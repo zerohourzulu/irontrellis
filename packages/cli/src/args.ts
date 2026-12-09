@@ -4,7 +4,6 @@
  * options, and positionals. Every command declares its options up front, so an
  * unknown or malformed option is a usage error before anything is opened.
  */
-import { codePointLength } from "@ramex-labs/irontrellis";
 
 export type OptionKind = "string" | "number" | "boolean" | "list";
 export type OptionSpec = Readonly<{
@@ -22,9 +21,12 @@ export type Parsed = Readonly<{ positionals: readonly string[]; options: Readonl
 
 export class UsageError extends Error {
   readonly code = "USAGE" as const;
-  constructor(message: string) {
+  /** f22 step 6: the closed detail of a row-based usage refusal (input-rows.ts: {reason, cause}); absent otherwise. */
+  declare readonly context?: unknown;
+  constructor(message: string, context?: unknown) {
     super(message);
     this.name = "UsageError";
+    if (context !== undefined) Object.defineProperty(this, "context", { value: context, enumerable: true });
   }
 }
 
@@ -44,6 +46,20 @@ export class InputError extends Error {
 /** The owner API's identifier and list limits (packages/core/src/input.ts `identifier` / `identifiers`). */
 export const MAX_IDENTIFIER_LENGTH = 128;
 export const MAX_LIST_LENGTH = 32;
+
+/**
+ * The length in characters, as the owner API counts them (core canonical.ts codePointLength): code points, a surrogate pair one
+ * and an unpaired surrogate one. Kept here so that the argument parser loads no core module (Astra-Sec finding 2, AS-2: the
+ * start step parses with it before the command graph loads); test/heap-b-start-leaf.test.mjs compares the two.
+ */
+export function codePointLength(v: string): number {
+  let pairs = 0;
+  for (let index = 0; index < v.length - 1; index += 1) {
+    const unit = v.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) { const next = v.charCodeAt(index + 1); if (next >= 0xdc00 && next <= 0xdfff) { pairs += 1; index += 1; } }
+  }
+  return v.length - pairs;
+}
 
 /** One identifier: non-empty, at most 128 characters, no control characters, well-formed Unicode. */
 export function checkIdentifier(label: string, value: string): string {

@@ -15,6 +15,8 @@
  * before it is returned (a wrong one is SIGNER_FAILED and never used).
  */
 import { EngineError } from "../errors.ts";
+import { privateFormatLabelMessage } from "../format-releases.ts";
+import { unknownFieldsReason } from "./shown.ts";
 import { isContentHash, suiteFor } from "../crypto/suites.ts";
 import type { Signer } from "../signer.ts";
 import type { ContentHash, HexSignature } from "../types.ts";
@@ -74,17 +76,24 @@ export function sshPublicKeyOf(publicKey: string, comment?: string): string {
  * defect is KEY_UNAVAILABLE with a message that names `where`.
  */
 export function parseKeyReference(value: unknown, where = "key reference"): OwnerKeyReference {
-  const bad = (why: string): never => { throw new EngineError("KEY_UNAVAILABLE", `${where} is not a valid key reference: ${why}`, { reason: "REFERENCE_INVALID" }); };
+  // f22 step 6 (MR-194): a signer backend's closed reason for a refused setting is kept as detail.signerReason (keys added only).
+  const bad = (why: string, signerReason?: string): never => { throw new EngineError("KEY_UNAVAILABLE", `${where} is not a valid key reference: ${why}`, { reason: "REFERENCE_INVALID", ...(signerReason === undefined ? {} : { signerReason }) }); };
   if (value === null || typeof value !== "object" || Array.isArray(value)) return bad("not a JSON record");
   const r = value as Record<string, unknown>;
   const extra = Object.keys(r).filter((key) => !["version", "keyId", "scheme", "publicKey", "signer", "comment"].includes(key));
-  if (extra.length > 0) bad(`unknown field(s) ${extra.join(", ")}`);
-  if (r.version !== OWNER_KEY_REF_VERSION && r.version !== OWNER_NEXT_KEY_REF_VERSION) bad(`version ${String(r.version)}`);
+  if (extra.length > 0) bad(unknownFieldsReason(extra.length)); // MR-491: a count, never the names
+  if (r.version !== OWNER_KEY_REF_VERSION && r.version !== OWNER_NEXT_KEY_REF_VERSION) {
+    // MR-491: only a label the code lists is named; any other version is never shown ("an unknown version", with the newer-release
+    // guidance when it is a well-formed label: privateFormatLabelMessage).
+    const sentence = privateFormatLabelMessage(r.version, [OWNER_KEY_REF_VERSION, OWNER_NEXT_KEY_REF_VERSION], "key reference");
+    bad(typeof r.version !== "string" ? "its version is not a string" : sentence ?? "an unknown version");
+  }
   if (typeof r.keyId !== "string" || !KEY_ID.test(r.keyId)) bad("keyId must be 1..128 characters without control characters");
-  if (r.scheme !== "ed25519") bad(`scheme must be ed25519 (owner keys held by a signer are Ed25519), got ${String(r.scheme)}`);
+  if (r.scheme !== "ed25519") bad("scheme must be ed25519 (owner keys held by a signer are Ed25519)"); // MR-491: no value
   if (typeof r.publicKey !== "string") bad("publicKey is missing");
   let publicKey: `0x${string}`;
-  try { publicKey = parsePublicKey(r.publicKey as string); } catch (error) { return bad(error instanceof Error ? error.message : String(error)); }
+  // MR-489 item 1: a fixed reason (the parser's own text may quote the file's value).
+  try { publicKey = parsePublicKey(r.publicKey as string); } catch { return bad("publicKey is not an Ed25519 public key (0x and 64 hex digits, or an ssh-ed25519 line)"); }
   if (!suiteFor("ed25519").isCredential(publicKey)) bad("publicKey is not an Ed25519 public key");
   if (r.comment !== undefined && (typeof r.comment !== "string" || r.comment.length > 512)) bad("comment must be a string of at most 512 characters");
   const spec = r.signer;
@@ -93,10 +102,14 @@ export function parseKeyReference(value: unknown, where = "key reference"): Owne
   if (typeof kind !== "string") return bad("signer.kind is missing");
   const backend = signerBackend(kind);
   if (backend === undefined) {
-    throw new EngineError("KEY_UNAVAILABLE", `${where} names signer kind "${kind}", which this installation does not know (known: ${signerBackendKinds().join(", ")})`, { reason: "UNKNOWN_SIGNER", kind });
+    // MR-491: neither the message nor the detail carries the kind the file names.
+    throw new EngineError("KEY_UNAVAILABLE", `${where} names a signer kind this installation does not know (known: ${signerBackendKinds().join(", ")})`, { reason: "UNKNOWN_SIGNER" });
   }
   let signer: SignerSpec;
-  try { signer = backend.parse(spec as Record<string, unknown>); } catch (error) { return bad(error instanceof Error ? error.message : String(error)); }
+  try { signer = backend.parse(spec as Record<string, unknown>); } catch (error) {
+    const own = error !== null && typeof error === "object" ? Object.getOwnPropertyDescriptor(error, "reason")?.value : undefined;
+    return bad(error instanceof Error ? error.message : String(error), typeof own === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(own) ? own : undefined);
+  }
   return Object.freeze({
     version: r.version as KeyReferenceVersion, keyId: r.keyId as string, scheme: "ed25519" as const, publicKey, signer,
     ...(r.comment === undefined ? {} : { comment: r.comment as string }),
@@ -124,9 +137,26 @@ export function withReferenceVersion(reference: OwnerKeyReference, version: KeyR
   return Object.freeze({ ...reference, version, keyId });
 }
 
-const signerError = (error: unknown, keyId: string): EngineError => {
-  if (error instanceof EngineError && (error.code === "KEY_UNAVAILABLE" || error.code === "SIGNER_FAILED")) return error;
-  return new EngineError("SIGNER_FAILED", `the signer for owner key ${keyId} failed: ${error instanceof Error ? error.message : String(error)}`, { keyId, reason: "BACKEND_ERROR" });
+/**
+ * MR-493: nor the key id or public key it names (not matched to a history here), nor any text the signer itself wrote (its stderr, its
+ * error message, the key it answered for); signer test (owner-run, refused to the agent by the hook) shows those.
+ * MR-491 (Astra at 9bb195ee): a signer's failure names the REFERENCE FILE (its path is not its content), never a value in it (a socket,
+ * an address, a mount or key name, a version, a token or CA file path, a program path); the backends' own messages and details carry
+ * none, and the detail keeps reason codes (and the status codes of a Vault reply). The operator finds the value in that file, or in
+ * doctor (run by the owner, which names signer paths on purpose).
+ */
+const signerError = (error: unknown, path?: string): EngineError => {
+  const where = path === undefined ? "" : ` (the key reference ${path})`;
+  if (error instanceof EngineError && (error.code === "KEY_UNAVAILABLE" || error.code === "SIGNER_FAILED")) {
+    if (path === undefined) return error;
+    const detail = (error.detail as Record<string, unknown> | undefined) ?? {};
+    // MR-493: the signer's own output was withheld (signerOutputBytes): the owner sees it with signer test.
+    const next = typeof detail.signerOutputBytes === "number" ? `. Next step: run irontrellis signer test --ref ${path} as the owner to see the signer's own output` : "";
+    return new EngineError(error.code, `${error.message}${where}${next}`, { ...detail, referencePath: path });
+  }
+  const code = (error as { code?: unknown } | null)?.code;
+  // MR-493: no key id (the reference names it; it is not matched to a history here) and no text from the failure.
+  return new EngineError("SIGNER_FAILED", `the signer the key reference names failed${typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? ` (${code})` : ""}${where}`, { reason: "BACKEND_ERROR", ...(path === undefined ? {} : { referencePath: path }) });
 };
 
 /**
@@ -136,18 +166,18 @@ const signerError = (error: unknown, keyId: string): EngineError => {
  */
 export function referenceSigner(reference: OwnerKeyReference, path?: string): Signer {
   const backend = signerBackend(reference.signer.kind);
-  if (backend === undefined) throw new EngineError("KEY_UNAVAILABLE", `unknown signer kind ${reference.signer.kind}`, { reason: "UNKNOWN_SIGNER" });
+  if (backend === undefined) throw new EngineError("KEY_UNAVAILABLE", `a signer kind this installation does not know${path === undefined ? "" : ` (the key reference ${path})`}`, { reason: "UNKNOWN_SIGNER" });
   const suite = suiteFor("ed25519");
   const key: ReferencedKey = Object.freeze({ keyId: reference.keyId, scheme: "ed25519", publicKey: reference.publicKey, publicKeyBytes: new Uint8Array(Buffer.from(reference.publicKey.slice(2), "hex")) });
   const signHash = async (hash: ContentHash, context: SignContext = {}): Promise<HexSignature> => {
     if (!isContentHash(hash)) throw new EngineError("INVALID_INPUT", "signHash expects a lowercase 0x-prefixed 32-byte hash");
     let raw: Uint8Array;
-    try { raw = await backend.sign(reference.signer, key, Buffer.from(hash.slice(2), "hex"), context); } catch (error) { throw signerError(error, reference.keyId); }
+    try { raw = await backend.sign(reference.signer, key, Buffer.from(hash.slice(2), "hex"), context); } catch (error) { throw signerError(error, path); }
     const signature = `0x${Buffer.from(raw).toString("hex")}` as HexSignature;
     if (raw.length !== 64 || !suite.isSignature(signature) || !suite.verify(hash, signature, reference.publicKey)) {
       throw new EngineError("SIGNER_FAILED",
-        `the ${backend.describe(reference.signer)} returned a signature that does not verify against owner key ${reference.keyId} (${reference.publicKey}); it was not used and nothing was written with it`,
-        { keyId: reference.keyId, signer: reference.signer.kind, reason: "SIGNATURE_INVALID" });
+        `the ${backend.describe(reference.signer)}${path === undefined ? "" : ` (the key reference ${path})`} returned a signature that does not verify against the public key the key reference names; it was not used and nothing was written with it`,
+        { signer: reference.signer.kind, reason: "SIGNATURE_INVALID", ...(path === undefined ? {} : { referencePath: path }) });
     }
     return signature;
   };

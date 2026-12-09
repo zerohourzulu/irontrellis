@@ -52,9 +52,9 @@ A model can interpret a request and propose an action. It can't create authority
 
 The evaluation time, and the head of the history that the answer must concern, have to be explicit at the interface that asks.
 
-The rules of a released format don't drift. Format 2 is released with the first public publication of 1.0.0-rc.2. From then on, a later version reads a format-2 history exactly as 1.0.0-rc.2 does, or refuses it, so the history keeps its verdicts. Fixes to the rules come as a new format.
+The rules of a released format don't drift. Format 2 is released with the first public publication of 1.0.0-rc.2. From then on, later versions must read a history 1.0.0-rc.2 writes exactly as 1.0.0-rc.2 does, or refuse it, so it keeps its verdicts. Fixes to the rules come as a new format.
 
-Conformance suites and independent checks give bounded evidence about implementations; they don't establish that every implementation agrees on every format. The packaged Python verifier covers legacy and format-1 histories. The separate format-2 checker and the selected Lean model proofs each have their own stated scope.
+Conformance suites and independent checks give bounded evidence about implementations; they don't establish that every implementation agrees on every format. The packaged Python verifier covers legacy, format-1 and some format-2 histories. The separate format-2 checker and the selected Lean model proofs each have their own stated scope.
 
 ## Plan for expiry, revocation and replacement
 
@@ -74,6 +74,6 @@ Privacy needs deliberate choices about what to keep and what to disclose: an aut
 
 ## What ships today, and what doesn't
 
-1.0.0-rc.2 supplies these signed-history primitives and policy rules. Autonomous institutions, agent estates, public-benefit arrangements and wider chain capabilities need designs, and deployment evidence, of their own. The founding Constitution, Continuity's original statement of vision, is historical context: it adds no runtime policy, and it doesn't claim that those future systems ship today. [Security](SECURITY.md) records what the current mechanisms don't establish.
+This release supplies these signed-history primitives and policy rules. Autonomous institutions, agent estates, public-benefit arrangements and wider chain capabilities need designs, and deployment evidence, of their own. The founding Constitution, Continuity's original statement of vision, is historical context: it adds no runtime policy, and it doesn't claim that those future systems ship today. [Security](SECURITY.md) records what the current mechanisms don't establish.
 
 *Last reviewed: 24 October 2026. This page is revisited at each release.*

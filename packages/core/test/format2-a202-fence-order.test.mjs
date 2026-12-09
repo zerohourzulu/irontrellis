@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync, copyFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { dispositionFixture } = await import("./helpers/duty-fixture.mjs");
@@ -31,7 +32,7 @@ async function setup(t) {
   const fenced = {};
   for (const type of TYPES) {
     const i = all.findIndex((e) => e.type === type);
-    const fork = mkdtempSync(join(tmpdir(), "irontrellis-a202-")); t.after(() => rmSync(fork, { recursive: true, force: true }));
+    const fork = tracked(mkdtempSync(join(tmpdir(), "irontrellis-a202-"))); t.after(() => rmSync(fork, { recursive: true, force: true }));
     writeFileSync(join(fork, basename(x.config.historyFile)), lines.slice(0, i).join("\n") + "\n");
     // The owner's key file(s), not the lock or the rollback pin: the cut copy is re-pinned as it is (acceptRollback).
     for (const n of readdirSync(x.dir)) if (n !== basename(x.config.historyFile) && !n.endsWith(".lock") && !n.endsWith(".head") && !n.startsWith(".")) copyFileSync(join(x.dir, n), join(fork, n));

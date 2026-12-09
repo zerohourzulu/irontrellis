@@ -1,0 +1,838 @@
+{
+ "version": "irontrellis-known-issues/1",
+ "release": "1.0.0-rc.3",
+ "source": {
+  "path": "docs/records/KNOWN-ISSUES-r3.md",
+  "sha256": "7522f9be4b2babfb1fba8324494b97706b24faceb344ee6a4088620d0a56f8d1"
+ },
+ "entries": [
+  {
+   "id": 1,
+   "title": "The snapshot base is written and read as one string, and Node caps a string at about 512 MiB (spec addendum A-44.2).",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "large-history"
+   ]
+  },
+  {
+   "id": 2,
+   "title": "The string limit does not stop the history itself at the cap (measured).",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "large-history"
+   ]
+  },
+  {
+   "id": 3,
+   "title": "The export view carries no byte count at `from` (§15, spec addendum A-65).",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 4,
+   "title": "Export closure is a superset (spec addendum A-65.3).",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 5,
+   "title": "The frozen generator computes the budget carry-in without its cap.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 6,
+   "title": "Append cost (spec addendum A-4.3).",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 7,
+   "title": "Prover cache.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 8,
+   "title": "An EIP-191 session in an Ed25519 deployment",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 9,
+   "title": "Strict Ed25519 pre-checks in format 1.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 10,
+   "title": "The suppression at the control-event reserve (RESERVE, spec addendum A-46.2) is not exercised end to end",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 11,
+   "title": "`USAGE_CHARGED` is future work (spec addendum A-25.3).",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 12,
+   "title": "Spool drains (spec addendum A-38.2).",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 13,
+   "title": "A process that exits right after `SPOOLED`",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 14,
+   "title": "The evidence tool uses its `operationId` as a raw intent id",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 15,
+   "title": "Some format-1 histories cannot be migrated (spec addendum A-63):",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 17,
+   "title": "Gaps in the regenerated conformance suite.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 18,
+   "title": "A snapshot resumes only from an owner-signed root (spec addenda A-19 and A-20).",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 19,
+   "title": "The frozen format-1 vector generator can no longer run; a second edition checks the vectors in its place.",
+   "status": "partly-resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 20,
+   "title": "The Python package reads only the format-2 owner control plane, and only in this repository.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 21,
+   "title": "A reconciliation observation cannot be repeated (a limit the specification states, spec addendum A-71.3):",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 22,
+   "title": "Single-signer writer paths.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 23,
+   "title": "Capacity inside a migrated prefix reports before the transition.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 24,
+   "title": "No writer path for a recovery rotation (spec erratum E-42).",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 25,
+   "title": "The core test fake witness does not model policies.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 27,
+   "title": "The local facade decodes a `$continuity.bigint` marker at `amount`.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 28,
+   "title": "The Python conformance adapter lacks `evaluate-authority`.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 30,
+   "title": "Only a selection of the Lean proof sources is in this repository.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 31,
+   "title": "The core tarball size budget was raised from 6 MB to 8 MB.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 32,
+   "title": "Three performance budgets are missed",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 33,
+   "title": "The control-event reserve is untested at true scale",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 34,
+   "title": "Tooling problems found, and how each was handled.",
+   "status": "partly-resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 43,
+   "title": "Two format-1 timing tests miss their budgets on a loaded Mac.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 46,
+   "title": "Skips depend on the host.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 50,
+   "title": "The fuzz differential skips format-2 inputs.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 52,
+   "title": "The conformance vector for a ▲ event (an administrative event, in the specification's type table) past its bound is missing (spec addendum A-179.6).",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 53,
+   "title": "No `--allow-test-anchoring` / `--test-barrier-mode` CLI flags, and no CLI host for the specification's anchoring warning (spec addendum A-179.4).",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 54,
+   "title": "No report producer and no connector inclusion check.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "anchors"
+   ]
+  },
+  {
+   "id": 55,
+   "title": "The live Shadownet runs were made with the experimental sending tool, not by IronTrellis itself.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 56,
+   "title": "Core `verify` has no input for anchor reports.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "anchors"
+   ]
+  },
+  {
+   "id": 57,
+   "title": "Two connector negative vectors (spec addendum A-161) are not produced.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 58,
+   "title": "The differential tests against the frozen specification oracle do not run in CI.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 60,
+   "title": "The absolute-path hardening is Claude Code only.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 61,
+   "title": "A PreToolUse hook that times out does not block.",
+   "status": "partly-resolved",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 62,
+   "title": "ConfigChange is not used.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 63,
+   "title": "The plugin is unsupported on Windows.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 64,
+   "title": "The package-manager refusals are tripwires only.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 65,
+   "title": "The shell refusals are best effort.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 66,
+   "title": "The plugin's Claude Code behaviors are not yet confirmed live.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 67,
+   "title": "Public details and launch-time edits.",
+   "status": "partly-resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 68,
+   "title": "Historical documents keep their original links.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 69,
+   "title": "The published-identity check is a CLI option only (by the project's decision).",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 70,
+   "title": "What an independent review left open (an AI review on 23 October 2026; the project re-ran it and triaged its findings).",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 71,
+   "title": "The barrier takes an anchor report's mode as given; 1.0.0-rc.3 checks no consensus-verified evidence (§8.3 (ii)).",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "anchors"
+   ]
+  },
+  {
+   "id": 72,
+   "title": "TypeScript and Python reject one malformed legacy genesis with different codes.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 73,
+   "title": "The frozen legacy conformance adapter still ends request lines at U+2028, U+2029 and a lone `\\r`.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 74,
+   "title": "The format-1 and format-2 parsers accept a JavaScript string whose lone surrogates pair up only after parsing; the Python verifier rejects it (format 1).",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 75,
+   "title": "An undeclared format-1 event field over 256 bytes is rejected with `INVALID_INPUT`, where rc.1 gives `EVENT_DATA_INVALID`.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 76,
+   "title": "The `frozen-r2.3` challenge profile is verify-only.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 77,
+   "title": "Codex and Cursor are recorded, with gaps.",
+   "status": "partly-resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 78,
+   "title": "The cooperative executor under the destination's default `REQUIRE_OWNER`.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 79,
+   "title": "A refusal not recorded within the recording budget waits in the spool, outside the history, until the same agent is refused again.",
+   "status": "partly-resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 80,
+   "title": "The anchor outbox has no clearance for SIGNER_RESULT_INVALID.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 81,
+   "title": "A gateway case that records calls keeps every record file, so its record directory only grows.",
+   "status": "partly-resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 82,
+   "title": "The portable receipt API takes at most 4,096 events per history, in every format.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 83,
+   "title": "A witness answer's cache lifetime (`cacheMs`) is outside the signed witness minimum.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 84,
+   "title": "The hook cannot admit sessions under an owner policy that needs two signatures to admit but one to fence.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 85,
+   "title": "The evidence server marks an unresolved repeat as no error.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 86,
+   "title": "The anchoring barrier's TEST_PROFILE_NOT_ALLOWED and TRUSTED_NODE_BARRIER_NOT_ALLOWED are a prefix of the error's `detail`, not a field.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 87,
+   "title": "The Codex and Cursor configuration guard has two remaining gaps.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 88,
+   "title": "The Python verifier refuses a legacy history that contains a duty-policy event (types 29–31).",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 89,
+   "title": "An over-length declared Identifier in a nested slot: `INVALID_INPUT` in TypeScript, `EVENT_DATA_INVALID` in Python.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 90,
+   "title": "A format-2-only control field in a format-1 event: `EVENT_DATA_INVALID` in TypeScript, `INVALID_INPUT` in Python.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 91,
+   "title": "The separately written format-2 checker has known gaps.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "implementers"
+   ]
+  },
+  {
+   "id": 92,
+   "title": "The managed-agents journal syncs directories on Windows too.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 93,
+   "title": "The experimental sending tool stopped once on an empty journal file after a random kill.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 94,
+   "title": "The gateway operator tool's `revoke` reports success when the owner's pin signature fails after the revocation is written.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 95,
+   "title": "Releases 1.0.0-rc.2.3 and earlier cannot read a history in version set 2.2 or later.",
+   "status": "by-design",
+   "readFirst": true,
+   "audience": [
+    "upgrade"
+   ]
+  },
+  {
+   "id": 96,
+   "title": "Witness limits that stay after the 1.0.0-rc.3 witness fixes.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "witness"
+   ]
+  },
+  {
+   "id": 97,
+   "title": "The proof container and the guest-source publication at release time.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 98,
+   "title": "A history file replaced after the identity check is not caught before the re-pin or the witness requests.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 99,
+   "title": "On 1.0.0-rc.2 to 1.0.0-rc.2.3, running `irontrellis migrate` a second time could delete a migrated history.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 100,
+   "title": "An admitted agent can slow a history, or use up its room, by writing a very large number of records.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "agents"
+   ]
+  },
+  {
+   "id": 101,
+   "title": "Override notices and required comments cover the `irontrellis` command only.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "overrides"
+   ]
+  },
+  {
+   "id": 102,
+   "title": "Two costs still grow faster than they should for steps an admitted agent can reach.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 103,
+   "title": "Some refusals by the coding-agent hook leave no refusal record.",
+   "status": "partly-resolved",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 104,
+   "title": "The trusted-host execution functions read the whole history file several times per call.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 105,
+   "title": "A witness's remembered refusal is kept in a side file, and nothing yet survives the deletion of that file.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "witness"
+   ]
+  },
+  {
+   "id": 106,
+   "title": "An epoch advance does not keep out an agent that runs under the coding-agent hook.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 107,
+   "title": "The rebuild script's exit status does not tell a refusal from a completed rebuild.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 108,
+   "title": "The text of `irontrellis witness status` does not show a remembered refusal.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "witness"
+   ]
+  },
+  {
+   "id": 109,
+   "title": "A history that ends partway through a key rotation stays quarantined.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 110,
+   "title": "On long histories, `irontrellis-mcp-ops snapshot`, `verify` and `inspect` can keep a compacted lookup table on disk, which costs time but not correctness.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "large-history"
+   ]
+  },
+  {
+   "id": 111,
+   "title": "An owner write on a very large history needs more memory than Node allows by default; the command now raises Node's limit itself when the machine has the memory, and is otherwise refused with the sizing rule.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "large-history"
+   ]
+  },
+  {
+   "id": 112,
+   "title": "Exporting a range that starts late in a long history is slow.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 113,
+   "title": "The specification does not yet cover version sets 2.2 to 2.4.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "implementers"
+   ]
+  },
+  {
+   "id": 114,
+   "title": "The coding-agent hook's default grant names the project, not a folder.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 116,
+   "title": "On small histories, the MCP gateway's `snapshot`, `verify` and `inspect` are slower than in 1.0.0-rc.2.3.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 117,
+   "title": "With four starts racing after a crash left a takeover guard behind, two gateways may serve one storage directory for a while.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 118,
+   "title": "On Windows, a process that dies between the rename and the creation-time restore leaves the history fenced.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 119,
+   "title": "On Windows, a key rotation with signed dispositions needs Windows PowerShell, an administrator's approval, and a local NTFS disk.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 120,
+   "title": "A sign-in briefing is advisory and not signed.",
+   "status": "by-design",
+   "readFirst": true,
+   "audience": [
+    "operators"
+   ]
+  },
+  {
+   "id": 121,
+   "title": "On Linux and macOS, without a shared store, one account's records are invisible to another.",
+   "status": "by-design",
+   "readFirst": true,
+   "audience": [
+    "operators"
+   ]
+  },
+  {
+   "id": 122,
+   "title": "On macOS, a logon session is a terminal session.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 123,
+   "title": "Inside tmux or screen, a second person attaching to the same session within 8 hours of the first person's briefing is not briefed automatically; run `irontrellis brief`.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 124,
+   "title": "On macOS and Windows, a new session can miss its first short briefing when its shell gets a process id that another session's shell had in the last 15 minutes.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 125,
+   "title": "The operator-record store is not pruned in 1.0.0-rc.3.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 126,
+   "title": "No automatic briefing is given under sudo.",
+   "status": "by-design",
+   "readFirst": true,
+   "audience": [
+    "operators"
+   ]
+  },
+  {
+   "id": 127,
+   "title": "On Windows, a short briefing shows the publication helper's approvals as recorded on this computer; only `irontrellis brief` reads the registry.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 128,
+   "title": "On ReFS and Dev Drive, IronTrellis accepts only the file ids it has measured to be exact.",
+   "status": "partly-resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 129,
+   "title": "Once, in a test on Windows, a reconciliation ended OUTCOME_UNKNOWN for a reason that could not be read.",
+   "status": "resolved",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 130,
+   "title": "On Windows, a file another program puts at the history's name in the instant before a key rotation is published can be overwritten without notice.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 131,
+   "title": "On FAT32 and exFAT disks a history cannot be made, its key rotated or an override recorded; a history copied there can only be read.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  }
+ ]
+}

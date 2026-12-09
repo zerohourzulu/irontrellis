@@ -56,6 +56,8 @@ if (request.version !== "irontrellis-sign-request/1" || request.scheme !== "ed25
 const message = Buffer.from(String(request.message), "base64");
 if (message.length !== 32) fail(`the message has ${message.length} bytes; IronTrellis signs 32-byte hashes`, 2);
 const dir = mkdtempSync(join(tmpdir(), "irontrellis-aws-"));
+// Removed on every exit: a refusal (fail) and the --public-key answer leave through process.exit, which skips `finally`.
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 try {
   const input = join(dir, "message.bin");
   writeFileSync(input, message, { mode: 0o600 });

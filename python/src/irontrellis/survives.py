@@ -20,6 +20,10 @@ from .replay import ReplayResult, replay
 from .state import AuthorityRecord, ReplayState
 
 QUERY_VERSION = "continuity-query-envelope/0.2"
+# SPEC §5.1.1 (format 2.1): the renamed envelope literal. Either literal is an accepted operation version; this package reads
+# only legacy and format-1 histories, whose answers carry no envelope literal here, so the result does not depend on it.
+QUERY_VERSION_2 = "irontrellis-query-envelope/2"
+QUERY_VERSIONS = (QUERY_VERSION, QUERY_VERSION_2)
 ADAPTER_POLICY_E5_HASH = "0x32c2a5608c7110f1a291517e136cedf62d59a2cb81be1141dd2705bce307ab29"
 ADAPTER_POLICY_E6_HASH = "0xa90baac702f22f5a5f71141318a7651c1d963bbbee28138bbea835d942d0114c"
 Rec = dict[str, Any]
@@ -327,7 +331,7 @@ def survives_portable(operation_version: Any, observed_events: Any, target_agent
     """Capture, discovery, replay and the SAME_HEAD coordinator branch for a SURVIVES question."""
     if not isinstance(operation_version, str):
         return _failure("INVALID_INPUT")
-    if operation_version != QUERY_VERSION:
+    if operation_version not in QUERY_VERSIONS:
         return _failure("UNSUPPORTED_VERSION")
     if not isinstance(observed_events, list):
         return _failure("INVALID_INPUT")

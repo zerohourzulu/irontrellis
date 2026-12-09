@@ -14,8 +14,8 @@ export {
   HEAD_STATEMENT_VERSION, validateHeadStatement, headStatementHash, signHeadStatement, signHeadStatementSync, validateSignedHeadStatement, verifySignedHeadStatement,
 } from "./statement.ts";
 export type { HeadStatement, SignedHeadStatement, StatementHead, StatementPrevious, SignedHeadStatementVerification } from "./statement.ts";
-export { WITNESS_ENTRY_VERSION, WITNESS_ENTRY_KINDS, encodeEntry, entryLeafHash, validateEntry } from "./entry.ts";
-export type { WitnessEntry, WitnessEntryKind, RegisteredEntry, HeadEntry, RotatedEntry, EquivocationEntry, SupersededEntry } from "./entry.ts";
+export { WITNESS_ENTRY_VERSION, WITNESS_ENTRY_VERSION_2, WITNESS_ENTRY_KINDS, encodeEntry, entryLeafHash, validateEntry, recoveryHeadOf } from "./entry.ts";
+export type { WitnessEntry, WitnessEntryKind, RegisteredEntry, HeadEntry, RecoveryHead, RotatedEntry, EquivocationEntry, SupersededEntry } from "./entry.ts";
 export { KEY_EVENT_BUNDLE_VERSION, validateKeyEventBundle, keyEventBundlePathFor } from "./bundle.ts";
 export type { KeyEventBundle } from "./bundle.ts";
 export { WITNESS_RECEIPT_VERSION, buildReceipt, verifyWitnessReceipt } from "./receipt.ts";

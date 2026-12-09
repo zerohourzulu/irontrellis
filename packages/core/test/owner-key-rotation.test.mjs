@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const signer = await import("../src/signer.ts");
@@ -215,7 +216,7 @@ const TD = { protocol: "irontrellis", version: "1", deploymentId: "rotation-owne
 // set has a commitment, is tested in pre-rotation.test.mjs). A rotation still commits the NEW set to a fresh next key by
 // default, so a second rotation here is pre-rotated through `<history>.owner-next-key.json`.
 async function setup(t, extra = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-rotation-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-rotation-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), owner: "operations", controller: "operator", now: () => (tick += 1), domain: TD, nextKey: false, ...extra };
@@ -416,7 +417,7 @@ test("rotateOwnerKey: a partial retire list keeps the other keys; the key file's
 });
 
 test("rotateOwnerKey: legacy histories have no owner keys; the rotation is admitted even when the history is full", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-rotation-legacy-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-rotation-legacy-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const legacy = await createLocalOwner({
     historyFile: join(dir, "legacy.jsonl"), owner: "operations", controller: "operator", now: () => 100, format: "continuity-event/0.2", [FORMAT1_TEST_TOOLING]: true,

@@ -13,6 +13,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
+const WIN_SKIP_ORACLE03 = process.platform === "win32" && "the frozen Continuity 0.3 reference (packages/reference-0.3), the oracle here, cannot write or read a history on Windows";
 
 const R = new URL("../../reference-0.3/", import.meta.url);
 const refPath = (rel) => new URL(rel, R).href;
@@ -124,7 +126,7 @@ async function legacyScenario(t, { policy = "E5" } = {}) {
     /** The reference refuses `op`; the twin store must refuse it too (same signer calls before the refusal). */
     async refuse(label, op) {
       const events = d.events, before = log.calls.length, now = clock;
-      await assert.rejects(runOp(handle(op), op), `reference: ${label} should refuse`);
+      await assert.rejects(runOp(handle(op), op), referenceRefusal, `reference: ${label} should refuse`);
       // A signer that appends a racer event changes the history by that one event and never by a duty event.
       const appended = [op.finding, op.outer].some((x) => x?.append !== undefined) ? 1 : 0;
       assert.equal(d.events.length, events.length + appended, `reference: ${label} appended`);
@@ -135,6 +137,12 @@ async function legacyScenario(t, { policy = "E5" } = {}) {
   return d;
 }
 const runOp = (duties, op) => duties[op.method](op.input);
+/**
+ * A reference refusal: the reference throws several kinds (ContinuityError, HistoryStoreError, AdministrativeProducerError,
+ * and plain TypeError from core-0.2's duty checks), so this accepts any Error except one that means the scenario itself is
+ * broken (an assertion failure, a ReferenceError or SyntaxError).
+ */
+const referenceRefusal = (e) => e instanceof Error && !(e instanceof ReferenceError) && !(e instanceof SyntaxError) && e.code !== "ERR_ASSERTION";
 /** A format-2 store holding `events`, pinned and attested by `owner` (the attestation is awaited before the handle is released). */
 async function twinStore(path, events, owner) {
   const store = createHistoryStore(path, events, { signer: owner });
@@ -167,7 +175,7 @@ const translateInput = (op, prefixState) => {
   return { ...input, descriptor: descriptor ?? legacy };
 };
 async function trellisRefusal(t, twin, refusal, workspace) {
-  const dir = mkdtempSync(join(workspace, "prefix-"));
+  const dir = tracked(mkdtempSync(join(workspace, "prefix-")));
   const path = join(dir, "history.jsonl");
   const prefix = twin.events.slice(0, refusal.length);
   await twinStore(path, prefix, twin.owner);
@@ -180,7 +188,7 @@ async function trellisRefusal(t, twin, refusal, workspace) {
   const attester = op.attester === undefined ? undefined : { session: op.attester, signHash: (() => { const sign = signerFrom(op.finding, hooks, mySign); return async (h) => { calls.push("finding"); return sign(h); }; })() };
   const outer = signerFrom(op.outer, hooks, mySign);
   const handle = openLocalDutyPolicy({ ...base, ...(op.options ?? {}), signHash: async (h) => { calls.push("outer"); return outer(h); } }, attester);
-  await assert.rejects(runOp(handle, op), `IronTrellis: ${refusal.label} should refuse`);
+  await assert.rejects(runOp(handle, op), core.IronTrellisError, `IronTrellis: ${refusal.label} should refuse`);
   assert.deepEqual(calls, refusal.calls, `${refusal.label}: signer calls before the refusal`);
   const after = core.openHistoryStore(path, { signer: twin.owner }).readAll();
   assert.equal(after.length, refusal.length + refusal.appended, `${refusal.label}: the twin store appended`);
@@ -189,7 +197,7 @@ async function trellisRefusal(t, twin, refusal, workspace) {
 }
 /** Runs the reference scenario, builds the twin, compares every checkpoint and re-attempts every refusal. */
 async function differential(t, name, scenario, options = {}) {
-  await t.test(name, async (t) => {
+  await t.test(name, { skip: WIN_SKIP_ORACLE03 }, async (t) => {
     const d = await legacyScenario(t, options);
     await scenario(d);
     const legacy = d.events;
@@ -199,7 +207,7 @@ async function differential(t, name, scenario, options = {}) {
     for (const checkpoint of d.log.checkpoints) compareAnswers(`${name} / ${checkpoint.label}`, legacy.slice(0, checkpoint.length), twin.events.slice(0, checkpoint.length), checkpoint.now);
     if (d.log.checkpoints.at(-1)?.length !== legacy.length) compareAnswers(`${name} / final`, legacy, twin.events, d.now());
     if (d.log.refusals.length > 0) {
-      const workspace = mkdtempSync(join(tmpdir(), "irontrellis-t5-"));
+      const workspace = tracked(mkdtempSync(join(tmpdir(), "irontrellis-t5-")));
       t.after(() => rmSync(workspace, { recursive: true, force: true }));
       for (const refusal of d.log.refusals) await trellisRefusal(t, twin, refusal, workspace);
     }
@@ -223,7 +231,7 @@ async function activated(d, { findingGrant = true, dispositionGrant = true } = {
 
 // ---------------------------------------------------------------- duty-activation.test.mjs (13 cases)
 
-test("T5: duty-activation (reference-0.3 duty-activation.test.mjs) — activation, queries, retries, grant variants, descriptor substitution, principals, lifecycle, post-sign checks", async (t) => {
+test("T5: duty-activation (reference-0.3 duty-activation.test.mjs) — activation, queries, retries, grant variants, descriptor substitution, principals, lifecycle, post-sign checks", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   await differential(t, "A1 activates the original E5 duty without changing prior evidence, spent allowance or revocation", async (d) => {
     d.grant(); d.checkpoint("granted");
     const r = await d.handle().activate(d.input);
@@ -257,21 +265,21 @@ test("T5: duty-activation (reference-0.3 duty-activation.test.mjs) — activatio
     await d.refuse("second-activation", activationOp(d, { ...d.input, id: "second" }));
     // The twin store answers the identical repeat as already recorded, without a signature.
     const twin = await twinOf(d.events, twinOwner());
-    const dir = mkdtempSync(join(tmpdir(), "irontrellis-t5-repeat-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-t5-repeat-"))); t.after(() => rmSync(dir, { recursive: true, force: true }));
     const path = join(dir, "history.jsonl"); await twinStore(path, twin.events, twin.owner);
     let calls = 0;
     const again = await openLocalDutyPolicy({ historyFile: path, domain: twin.events[0].data.domain, owner: "owner", controller: "controller", now: () => 100, signer: twin.owner, session: "session", signHash: async (h) => { calls++; return mySign(h); } }).activate({ ...d.input, descriptor: twin.state.attemptDutyPolicies.get("duty").descriptor });
     assert.equal(again.alreadyRecorded, true); assert.equal(calls, 0);
   });
-  await t.test("A5 the host API refuses executable selection input (host input shape, both engines; no history to compare)", async (t) => {
+  await t.test("A5 the host API refuses executable selection input (host input shape, both engines; no history to compare)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
     const d = await legacyScenario(t);
     let reads = 0;
-    assert.throws(() => d.handle().describe({ duty: "duty", get incidentSourceDigest() { reads++; return digest("a"); }, attesterRole: "role" })); assert.equal(reads, 0);
-    await assert.rejects(d.handle().activate({ ...d.input, unexpected: undefined })); assert.deepEqual(d.log.calls, []);
+    assert.throws(() => d.handle().describe({ duty: "duty", get incidentSourceDigest() { reads++; return digest("a"); }, attesterRole: "role" }), (e) => e.code === "INVALID_INPUT"); assert.equal(reads, 0);
+    await assert.rejects(d.handle().activate({ ...d.input, unexpected: undefined }), (e) => e.code === "INVALID_INPUT"); assert.deepEqual(d.log.calls, []);
     const { dutyFixture } = await import("./helpers/duty-fixture.mjs");
     const x = await dutyFixture(t);
-    assert.throws(() => x.duties.describe({ duty: "duty", get incidentSourceDigest() { reads++; return digest("a"); }, attesterRole: "role" })); assert.equal(reads, 0);
-    await assert.rejects(x.duties.activate({ ...x.input, unexpected: undefined })); assert.equal(x.calls, 0);
+    assert.throws(() => x.duties.describe({ duty: "duty", get incidentSourceDigest() { reads++; return digest("a"); }, attesterRole: "role" }), (e) => e.code === "INVALID_INPUT"); assert.equal(reads, 0);
+    await assert.rejects(x.duties.activate({ ...x.input, unexpected: undefined }), (e) => e.code === "INVALID_INPUT"); assert.equal(x.calls, 0);
   });
   await differential(t, "A6 activation requires the exact live dedicated grant (missing, broad action/resource, multiple resources, capped, amount-capped, expired, future, wrong grantee, revoked, wrong selected grant)", async (d) => {
     const variants = [["missing", null], ["broad-action", { actions: ["ACTIVATE_DUTY_POLICY", "other"] }], ["broad-resource", { resources: ["wrong"] }], ["multiple-resources", { resources: [d.selection.activationResource, "other"] }], ["capped", { maxTransactions: 1 }], ["amount-capped", { maxAmount: 1n }], ["expired", { expiresAt: 100 }], ["future", { notBefore: 101 }], ["wrong-grantee", { to: "replacement" }]];
@@ -340,7 +348,7 @@ test("T5: duty-activation (reference-0.3 duty-activation.test.mjs) — activatio
     await d.refuse("tenure", activationOp(d));
     assert.throws(() => d.handle({ options: { owner: "foreign" } }), (e) => e.code === "PROFILE_MISMATCH");
     const twin = await twinOf(d.events, twinOwner());
-    const dir = mkdtempSync(join(tmpdir(), "irontrellis-t5-owner-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-t5-owner-"))); t.after(() => rmSync(dir, { recursive: true, force: true }));
     const path = join(dir, "history.jsonl"); await twinStore(path, twin.events, twin.owner);
     assert.throws(() => openLocalDutyPolicy({ historyFile: path, domain: twin.events[0].data.domain, owner: "foreign", controller: "controller", now: () => 100, signer: twin.owner, session: "session", signHash: mySign }), (e) => e.code === "PROFILE_MISMATCH");
     d.checkpoint("succeeded");
@@ -372,7 +380,7 @@ test("T5: duty-activation (reference-0.3 duty-activation.test.mjs) — activatio
     await d.refuse("signer-throws", activationOp(d, d.input, { outer: { result: "throw" } }));
     await d.refuse("signature-zero", activationOp(d, d.input, { outer: { result: "zero" } }));
     await d.handle().activate(d.input);
-    for (const type of ["ATTEMPT_DUTY_DISPOSITION_RECORDED", "ATTEMPT_DUTY_CONTEST_RECORDED"]) assert.throws(() => d.append(`future:${type}`, type, { dutyId: "duty" }));
+    for (const type of ["ATTEMPT_DUTY_DISPOSITION_RECORDED", "ATTEMPT_DUTY_CONTEST_RECORDED"]) assert.throws(() => d.append(`future:${type}`, type, { dutyId: "duty" }), (e) => e.code === "INVALID_HISTORY");
     const twin = await twinOf(d.events, twinOwner());
     for (const type of ["ATTEMPT_DUTY_DISPOSITION_RECORDED", "ATTEMPT_DUTY_CONTEST_RECORDED"]) assert.equal(withProspectiveEvent(twin.state, { id: `future:${type}`, type, timestamp: 100, data: { dutyId: "duty" } }).ok, false);
     // A second activation of the same duty (a copy under another id) is refused by both replays.
@@ -386,7 +394,7 @@ test("T5: duty-activation (reference-0.3 duty-activation.test.mjs) — activatio
 
 // ---------------------------------------------------------------- duty-disposition.test.mjs (17 cases)
 
-test("T5: duty-disposition (reference-0.3 duty-disposition.test.mjs) — findings, eligibility, retries, views, fresh checks, attesters, forgeries", async (t) => {
+test("T5: duty-disposition (reference-0.3 duty-disposition.test.mjs) — findings, eligibility, retries, views, fresh checks, attesters, forgeries", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   await differential(t, "D1 a complete local investigation has two signatures, preserved transaction uncertainty and reserved remaining capacity", async (d) => {
     await activated(d); d.checkpoint("activated");
     const prep = d.handle({ attester: "session" }).prepareDisposition(completed);
@@ -437,7 +445,7 @@ test("T5: duty-disposition (reference-0.3 duty-disposition.test.mjs) — finding
     d.checkpoint("retired-contested");
     // The twin store repeats both without a signature.
     const twin = await twinOf(d.events, twinOwner());
-    const dir = mkdtempSync(join(tmpdir(), "irontrellis-t5-repeat-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-t5-repeat-"))); t.after(() => rmSync(dir, { recursive: true, force: true }));
     const path = join(dir, "history.jsonl"); await twinStore(path, twin.events, twin.owner);
     const count = []; const sign = async (h) => { count.push(1); return mySign(h); };
     const handle = openLocalDutyPolicy({ historyFile: path, domain: twin.events[0].data.domain, owner: "owner", controller: "controller", now: () => 100, signer: twin.owner, session: "session", signHash: sign }, { session: "session", signHash: sign });
@@ -546,26 +554,26 @@ test("T5: duty-disposition (reference-0.3 duty-disposition.test.mjs) — finding
     const again = await d.handle({ attester: "session" }).dispose(completed);
     assert.equal(again.alreadyRecorded, true); assert.equal(again.view.dutyDisposition, "NEEDS_REVIEW");
   });
-  await t.test("D13 a large escaped checklist: the reference's 8 KiB managed-profile envelope refuses it, format 2 (no fixed per-event envelope, SPEC C10) accepts it — a documented profile difference, not a rule divergence", async (t) => {
+  await t.test("D13 a large escaped checklist: the reference's 8 KiB managed-profile envelope refuses it, format 2 (no fixed per-event envelope, SPEC C10) accepts it — a documented profile difference, not a rule divergence", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
     const d = await legacyScenario(t); await activated(d);
     const input = mutable(completed);
     for (const key of KEYS) input.checklist[key].reason = "\\".repeat(256);
     input.disposition = "ESCALATED"; input.checklist.SOURCE_REVIEWED.state = "UNAVAILABLE"; input.nextStep = "\\".repeat(512);
     const before = d.log.calls.length;
-    await assert.rejects(d.handle({ attester: "session" }).dispose(input)); assert.equal(d.log.calls.length, before, "the reference refuses before any callback");
+    await assert.rejects(d.handle({ attester: "session" }).dispose(input), (e) => e.code === "EVENT_LIMIT"); assert.equal(d.log.calls.length, before, "the reference refuses before any callback");
     const twin = await twinOf(d.events, twinOwner());
-    const dir = mkdtempSync(join(tmpdir(), "irontrellis-t5-large-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-t5-large-"))); t.after(() => rmSync(dir, { recursive: true, force: true }));
     const path = join(dir, "history.jsonl"); await twinStore(path, twin.events, twin.owner);
     const handle = openLocalDutyPolicy({ historyFile: path, domain: twin.events[0].data.domain, owner: "owner", controller: "controller", now: () => 100, signer: twin.owner, session: "session", signHash: mySign }, { session: "session", signHash: mySign });
     const result = await handle.dispose(input);
     assert.equal(result.view.dutyDisposition, "ESCALATED");
   });
-  await t.test("D14 the single-signature route refuses finding events before its callback on both engines (DUTY_WRITER_REQUIRED)", async (t) => {
+  await t.test("D14 the single-signature route refuses finding events before its callback on both engines (DUTY_WRITER_REQUIRED)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
     const d = await legacyScenario(t); await activated(d);
     let calls = 0;
     await assert.rejects(refCommit(d.f.store, { expectedDomain: d.f.options.domain, runtimeSessionId: "session", transition: { id: "wrong-writer", type: "ATTEMPT_DUTY_DISPOSITION_RECORDED", timestamp: 100, data: { dutyId: "duty" } } }, { signHash: async (h) => { calls++; return refSign(h); }, now: () => 100 }), (e) => e.code === "DUTY_WRITER_REQUIRED");
     const twin = await twinOf(d.events, twinOwner());
-    const dir = mkdtempSync(join(tmpdir(), "irontrellis-t5-writer-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-t5-writer-"))); t.after(() => rmSync(dir, { recursive: true, force: true }));
     const path = join(dir, "history.jsonl"); await twinStore(path, twin.events, twin.owner);
     const { signedTransition } = await import("../src/runtime-writes.ts");
     const { configuration, openStore } = await import("../src/owner.ts");
@@ -587,7 +595,7 @@ test("T5: duty-disposition (reference-0.3 duty-disposition.test.mjs) — finding
     }
     assert.ok(resource);
   });
-  await t.test("D16 the retained-evidence reader (frozen lib/*.mjs, a spawned child) reports completion then persistent contest; IronTrellis reports the same views on the twin", async (t) => {
+  await t.test("D16 the retained-evidence reader (frozen lib/*.mjs, a spawned child) reports completion then persistent contest; IronTrellis reports the same views on the twin", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
     const d = await legacyScenario(t); await activated(d); await d.handle({ attester: "session" }).dispose(completed);
     const { runObservation } = await import(refPath("lib/reader-runner.mjs"));
     const { encode } = await import(refPath("lib/reader-contract.mjs"));
@@ -622,14 +630,14 @@ test("T5: duty-disposition (reference-0.3 duty-disposition.test.mjs) — finding
 
 // ---------------------------------------------------------------- duty-workflow.test.mjs (3 cases: the protected-evidence investigation example)
 
-test("T5: duty-workflow (reference-0.3 duty-workflow.test.mjs) — the frozen investigation example on the legacy case, its twin on IronTrellis; digest refusals are the host example's", async (t) => {
+test("T5: duty-workflow (reference-0.3 duty-workflow.test.mjs) — the frozen investigation example on the legacy case, its twin on IronTrellis; digest refusals are the host example's", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   await t.test("W1 local incident/report commitments (readDocumentDigest: a host file rule, no engine) — the frozen helper is used as it is", () => {
-    const dir = mkdtempSync(join(tmpdir(), "irontrellis-t5-doc-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-t5-doc-"))); t.after(() => rmSync(dir, { recursive: true, force: true }));
     const file = join(dir, "report"); writeFileSync(file, "incident");
     const d = readDocumentDigest(file); assert.equal(readDocumentDigest(file, d).value, d.value);
     writeFileSync(file, "different"); assert.throws(() => readDocumentDigest(file, d), /DOCUMENT_DIGEST_MISMATCH/);
   });
-  await t.test("W2+W3 the frozen `investigateDuty` drives the legacy case (activation, two completions around a later report, a contest); the twin reproduces every view; wrong bytes and a changing incident refuse on the example host", async (t) => {
+  await t.test("W2+W3 the frozen `investigateDuty` drives the legacy case (activation, two completions around a later report, a contest); the twin reproduces every view; wrong bytes and a changing incident refuse on the example host", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
     const d = await legacyScenario(t);
     const file = join(d.f.dir, "incident"); writeFileSync(file, "incident");
     // W2: wrong incident bytes cannot grant or activate.
@@ -663,7 +671,7 @@ test("T5: duty-workflow (reference-0.3 duty-workflow.test.mjs) — the frozen in
 
 // ---------------------------------------------------------------- duty-capacity.test.mjs (8) and duty-disposition-capacity.test.mjs (7): the quota census
 
-test("T5: duty quota (reference-0.3 duty-capacity + duty-disposition-capacity) — `dutyReservationOf` versus the format-2 capacity ledger, and the activation's six slots end to end", async (t) => {
+test("T5: duty quota (reference-0.3 duty-capacity + duty-disposition-capacity) — `dutyReservationOf` versus the format-2 capacity ledger, and the activation's six slots end to end", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const activate = (dutyId = "duty", limits = {}) => ({ id: `activate:${dutyId}`, type: "ATTEMPT_DUTY_POLICY_ACTIVATED", timestamp: 100, data: { descriptor: { dutyId, ...limits } } });
   const disposition = (n, dutyId = "duty", status = "COMPLETED_UNDER_POLICY") => ({ id: `disposition:${dutyId}:${n}`, type: "ATTEMPT_DUTY_DISPOSITION_RECORDED", timestamp: 100, data: { dutyId, status } });
   const contest = (n, dutyId = "duty") => ({ id: `contest:${dutyId}:${n}`, type: "ATTEMPT_DUTY_CONTEST_RECORDED", timestamp: 100, data: { dutyId } });
@@ -707,7 +715,7 @@ test("T5: duty quota (reference-0.3 duty-capacity + duty-disposition-capacity) �
     assert.equal(same([disposition(1), activate()], "pre-activation").dutyReserved, 6);
     assert.equal(same([contest(1)], "no-activation").dutyReserved, 0);
   });
-  await t.test("C1+DC5 the activation census adds six independent slots on a real E5 history and leaves the lifecycle and job census intact (descriptor limits never matter)", async (t) => {
+  await t.test("C1+DC5 the activation census adds six independent slots on a real E5 history and leaves the lifecycle and job census intact (descriptor limits never matter)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
     const d = await legacyScenario(t);
     const legacy = d.events, before = refCapacityOf(legacy), twin = await twinOf(legacy, twinOwner()), mine = capacityOf(twin.state);
     assert.equal(mine.lifecycleReserved, before.lifecycleReserved); assert.equal(mine.declaredJobs, before.declaredJobs); assert.equal(mine.dutyReserved, before.dutyReserved ?? 0);
@@ -722,7 +730,7 @@ test("T5: duty quota (reference-0.3 duty-capacity + duty-disposition-capacity) �
     for (const key of ["lifecycleReserved", "declaredJobs"]) assert.equal(after[key], before[key]);
     assert.equal(ledger.lifecycleReserved, before.lifecycleReserved);
   });
-  await t.test("C4+DC7 a signed activation reserves six slots durably on both engines; the quota is spent by dispositions and never released (format 2: SPEC §5.2/§13.5 — control events are never refused by a declared capacity, unlike the managed profile's control reserve)", async (t) => {
+  await t.test("C4+DC7 a signed activation reserves six slots durably on both engines; the quota is spent by dispositions and never released (format 2: SPEC §5.2/§13.5 — control events are never refused by a declared capacity, unlike the managed profile's control reserve)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
     const d = await legacyScenario(t); d.grant(); await d.handle().activate(d.input);
     assert.equal(refCapacityOf(d.events).dutyReserved, 6);
     const twin = await twinOf(d.events, twinOwner());
@@ -748,7 +756,7 @@ test("T5: duty quota (reference-0.3 duty-capacity + duty-disposition-capacity) �
 
 // ---------------------------------------------------------------- A-28: legacy histories carrying types 29–31 (the oracle writes them)
 
-test("A-28: a legacy history the oracle wrote with types 29–31 is read by the legacy reader exactly as the oracle reads it (views, attempts, queries, evidence index, quota byte-equal, no projection); types 32–40 and format 1 stay refused", async (t) => {
+test("A-28: a legacy history the oracle wrote with types 29–31 is read by the legacy reader exactly as the oracle reads it (views, attempts, queries, evidence index, quota byte-equal, no projection); types 32–40 and format 1 stay refused", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   // The frozen investigation example on the reference engine: activation, two completions around a later report, a contest.
   const d = await legacyScenario(t);
   const file = join(d.f.dir, "incident"); writeFileSync(file, "incident");

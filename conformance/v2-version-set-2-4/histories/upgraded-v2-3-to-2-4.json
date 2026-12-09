@@ -1,0 +1,110 @@
+[
+ {
+  "id": "event:upgraded:3",
+  "type": "DEPLOYMENT_INITIALIZED",
+  "timestamp": 100,
+  "data": {
+   "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+   "canonicalLineageId": "lineage:upgraded:1",
+   "domain": {
+    "deploymentId": "irontrellis-conformance-v2-version-set-2-4",
+    "protocol": "irontrellis",
+    "version": "2"
+   },
+   "finality": "LOCAL_ONLY",
+   "globalPolicySourceId": "policy:upgraded:2",
+   "ownerKeys": [
+    {
+     "credential": "0x5811874c70407d56946c33335d12cf562969f2fdd8e171ce998df57865848a7d",
+     "keyId": "owner:1",
+     "scheme": "ed25519"
+    }
+   ],
+   "policyVersion": "irontrellis-local-owner/2",
+   "rootRecognitionPolicy": "declared-principal-root/0.2",
+   "timeSource": "EVENT_TIMESTAMP",
+   "versions": {
+    "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+    "authorizationProofVersion": "irontrellis-authorization-proof/2",
+    "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+    "eventSchemaVersion": "irontrellis-event/2",
+    "historyHashAlgorithm": "sha256",
+    "overrideDispositionVersion": "irontrellis-override-disposition/1",
+    "projectionVersion": "irontrellis-projection/2",
+    "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+    "receiptSchemaVersion": "irontrellis-receipt/2",
+    "recordChainVersion": "irontrellis-record/2",
+    "refusalAccountingVersion": "irontrellis-refusal-accounting/1",
+    "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+    "signatureScheme": "ed25519",
+    "stateDerivationVersion": "irontrellis-state/2"
+   },
+   "writtenBy": {
+    "implementation": "irontrellis",
+    "release": "conformance"
+   }
+  }
+ },
+ {
+  "id": "event:upgraded:4",
+  "type": "PRINCIPAL_CREATED",
+  "timestamp": 100,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x3674fd68d93f301c6aa94b913afb7fdf6e1ba8eb13b18c75fa4ce3e2489d96738f34b2de5799789093fae948cc89c635ab3cf7688aa09179345a1e501a6ddd05"
+   },
+   "principalId": "operations"
+  }
+ },
+ {
+  "id": "event:upgraded:5",
+  "type": "AGENT_CREATED",
+  "timestamp": 100,
+  "data": {
+   "agentId": "worker",
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x14c179b1cace299c18e9af2e2aea62296d44008393a87d29c89a3fbcf160654c9847bdb17ac1effa06e21ec2eb126d63cb7132f83c7c3d9406f60197c202e90b"
+   },
+   "controllerId": "operator",
+   "initialControlEpoch": 1,
+   "principalId": "operations"
+  }
+ },
+ {
+  "id": "event:upgraded:6",
+  "type": "HISTORY_VERSION_UPGRADED",
+  "timestamp": 101,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0xde268165868dd3546735a8e9a0d6ee7810e581c0fc8e33d802f4c519e8865f503f5092c852d84963589bac56409e707eb4a38cb4e352fd2b70f026779e7fe20a"
+   },
+   "from": "2.3",
+   "reason": "storage recovery",
+   "to": "2.4"
+  }
+ },
+ {
+  "id": "event:upgraded:7",
+  "type": "STORAGE_GENERATION_ADVANCED",
+  "timestamp": 102,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0xf66ad4d0a3f30960c09b6703432bc1df8a40c9ad411fe2253705c3b73f599813890031bd8526732ca89a5b1c4763f04231d4e6a2cf12d5d8e3dc015efe1a860b"
+   },
+   "generationId": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee9",
+   "previousGenerationId": null,
+   "reason": "first-recovery",
+   "recoveryHead": {
+    "canonicalTime": 101,
+    "hash": "0xceafa14197fb4a173e7b9a8c3e9b008b73b3bf64e4b340d9bbac4c363a4467c4",
+    "position": 3
+   },
+   "slot": "attempts",
+   "storageId": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  }
+ }
+]

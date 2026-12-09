@@ -1,0 +1,250 @@
+{
+ "note": "SPEC-HEAP-SELF-RAISE-05 R25, R37: the sealed receipts the heap-need points and PEAK_PER_LIMIT come from (gate1, Linux, Node 24.19.0, at H10 b68970f0; the gateway start points are run G4 and the peaks at 5,888 MiB run G1, both b-refit-03). Each point is the smallest completing --max-old-space-size of a bisection; the need is that setting plus the 192 MiB young generation. An entry whose receipt starts with PENDING is not sealed yet, and test/heap-b-need.test.mjs fails while any is.",
+ "receipts": {
+  "b-refit-01": {
+   "gate1": "runs/b-refit-01",
+   "sha256sums": "bc6e7d0cf7db9239812bca50c54cf8138ae2db6f632fbe5fdad1d54fb438d667",
+   "package": "runs-mac/b-refit-receipts/b-refit-01-receipts.tgz",
+   "packageSha256": "65823b83c9bdd3d1e29c92bdc6d1850ba1fe039c15975b37f6d14606bf75f3d0"
+  },
+  "b-measure-01": {
+   "gate1": "runs/b-measure-01",
+   "sha256sums": "10fc3b25c9dea36ad9beb89211f6053d44ddc97a0e66a6cdaa417a60c73388fa",
+   "package": "runs-mac/b-measure-receipts/b-measure-01-receipts.tgz",
+   "packageSha256": "e09bb7e705c2c3455ae2fa2549330ce6caea28a76a8c2f16a8c5873792a8beda"
+  },
+  "b-refit-02": {
+   "gate1": "runs/b-refit-02",
+   "sha256sums": "24b191c0f54ede720d850c5194a6062921b969eae52eead0b23f5d6198734295",
+   "package": "runs-mac/b-refit-receipts/b-refit-02-receipts.tgz",
+   "packageSha256": "62aaad2dbc6c3d234d82ae66774cd6c6dd4b7c5d664c5be380144381ab661c44"
+  },
+  "b-refit-03": {
+   "gate1": "runs/b-refit-03",
+   "sha256sums": "100224b631045f8026fc623033b30ec67c865abfd3d28cfd49ee9b16b059641f",
+   "package": "runs-mac/b-refit-receipts/b-refit-03-receipts.tgz",
+   "packageSha256": "615c6827275be2cd08fc6ac57831494d4e9201e8ae0db1a72436d8928c2d8814"
+  },
+  "b-refit-04": {
+   "gate1": "runs/b-refit-04",
+   "sha256sums": "39acf4a34552526d56c0fb4d70cfebd95d39b938508cfd1c8dc10f38fba4c4a5",
+   "package": "runs-mac/b-refit-receipts/b-refit-04-receipts.tgz",
+   "packageSha256": "0d034ad26461c6ea1a076bd6c97a1d0cdb96d466cd4f17458cfcfe630788a619"
+  }
+ },
+ "points": {
+  "owner rotate-key": [
+   {
+    "historyBytes": 10486718,
+    "oldSpaceMiB": 112,
+    "receipt": "b-refit-02 R10-rotate (largest failing 96; the Mac's 22 Nov minimum 95 is lower, the higher is kept)"
+   },
+   {
+    "historyBytes": 104860990,
+    "oldSpaceMiB": 832,
+    "receipt": "b-refit-01 R100-rotate (largest failing 816)"
+   },
+   {
+    "historyBytes": 584063101,
+    "oldSpaceMiB": 4480,
+    "receipt": "b-refit-01 R557-rotate (largest failing 4416); R557-plain-confirm completes at 4480"
+   }
+  ],
+  "witness add": [
+   {
+    "historyBytes": 10486718,
+    "oldSpaceMiB": 112,
+    "receipt": "b-refit-02 R10-witness-add (largest failing 96; the Mac's 22 Nov minimum 111 is lower, the higher is kept)"
+   },
+   {
+    "historyBytes": 104860990,
+    "oldSpaceMiB": 832,
+    "receipt": "b-refit-01 R100-witness-add (largest failing 816)"
+   },
+   {
+    "historyBytes": 584063101,
+    "oldSpaceMiB": 4480,
+    "receipt": "b-refit-01 R557-witness-add (largest failing 4416)"
+   }
+  ],
+  "owner recover": [
+   {
+    "historyBytes": 10488698,
+    "oldSpaceMiB": 96,
+    "receipt": "b-refit-02 R10-recover (largest failing 80)"
+   },
+   {
+    "historyBytes": 104862973,
+    "oldSpaceMiB": 720,
+    "receipt": "b-refit-01 R100-recover (largest failing 704)"
+   },
+   {
+    "historyBytes": 584065087,
+    "oldSpaceMiB": 3840,
+    "receipt": "b-refit-04 R557-recover-low (largest failing 3776)"
+   }
+  ],
+  "revoke": [
+   {
+    "historyBytes": 10486718,
+    "oldSpaceMiB": 112,
+    "receipt": "b-refit-02 R10-revoke (largest failing 96)"
+   },
+   {
+    "historyBytes": 104860990,
+    "oldSpaceMiB": 832,
+    "receipt": "b-refit-02 R100-revoke (largest failing 816)"
+   },
+   {
+    "historyBytes": 584063101,
+    "oldSpaceMiB": 4480,
+    "receipt": "b-refit-02 R557-revoke (largest failing 4416)"
+   }
+  ],
+  "irontrellis-mcp-ops revoke": [
+   {
+    "historyBytes": 10486718,
+    "oldSpaceMiB": 128,
+    "receipt": "b-refit-02 R10-ops-revoke (largest failing 112)"
+   },
+   {
+    "historyBytes": 104860990,
+    "oldSpaceMiB": 832,
+    "receipt": "b-refit-02 R100-ops-revoke (largest failing 816)"
+   },
+   {
+    "historyBytes": 584063101,
+    "oldSpaceMiB": 4480,
+    "receipt": "b-refit-02 R557-ops-revoke (largest failing 4416)"
+   }
+  ]
+ },
+ "gatewayStart": {
+  "points": [
+   {
+    "historyBytes": 104860990,
+    "oldSpaceMiB": 416,
+    "receipt": "b-refit-03 G4-100 (largest failing 400)"
+   },
+   {
+    "historyBytes": 584063101,
+    "oldSpaceMiB": 2176,
+    "receipt": "b-refit-03 G4-557 (largest failing 2112)"
+   }
+  ]
+ },
+ "peakRuns": [
+  {
+   "route": "witness add",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 6394.8,
+   "printed": true,
+   "receipt": "b-measure-01 B557-r1"
+  },
+  {
+   "route": "witness add",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 6311.8,
+   "printed": true,
+   "receipt": "b-measure-01 B557-r2"
+  },
+  {
+   "route": "witness add",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 6397.2,
+   "printed": true,
+   "receipt": "b-measure-01 B557-r3"
+  },
+  {
+   "route": "owner rotate-key",
+   "oldSpaceMiB": 5120,
+   "heapLimitMiB": 5312,
+   "peakMiB": 5672.4,
+   "printed": true,
+   "receipt": "b-measure-01 B557-r1"
+  },
+  {
+   "route": "owner rotate-key",
+   "oldSpaceMiB": 5120,
+   "heapLimitMiB": 5312,
+   "peakMiB": 5639.8,
+   "printed": true,
+   "receipt": "b-measure-01 B557-r2"
+  },
+  {
+   "route": "owner rotate-key",
+   "oldSpaceMiB": 5120,
+   "heapLimitMiB": 5312,
+   "peakMiB": 5634.3,
+   "printed": true,
+   "receipt": "b-measure-01 B557-r3"
+  },
+  {
+   "route": "witness add",
+   "oldSpaceMiB": 20480,
+   "heapLimitMiB": 20672,
+   "peakMiB": 7230.7,
+   "printed": false,
+   "receipt": "b-measure-01 B557-h20"
+  },
+  {
+   "route": "owner rotate-key",
+   "oldSpaceMiB": 20480,
+   "heapLimitMiB": 20672,
+   "peakMiB": 6037.4,
+   "printed": false,
+   "receipt": "b-measure-01 B557-h20"
+  },
+  {
+   "route": "witness add",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 6394.5,
+   "printed": true,
+   "receipt": "b-refit-03 G1-557-r1"
+  },
+  {
+   "route": "owner rotate-key",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 5698.9,
+   "printed": true,
+   "receipt": "b-refit-03 G1-557-r1"
+  },
+  {
+   "route": "witness add",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 6445,
+   "printed": true,
+   "receipt": "b-refit-03 G1-557-r2"
+  },
+  {
+   "route": "owner rotate-key",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 5398.8,
+   "printed": true,
+   "receipt": "b-refit-03 G1-557-r2"
+  },
+  {
+   "route": "witness add",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 6395.5,
+   "printed": true,
+   "receipt": "b-refit-03 G1-557-r3"
+  },
+  {
+   "route": "owner rotate-key",
+   "oldSpaceMiB": 5888,
+   "heapLimitMiB": 6080,
+   "peakMiB": 5610.7,
+   "printed": true,
+   "receipt": "b-refit-03 G1-557-r3"
+  }
+ ]
+}

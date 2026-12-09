@@ -15,6 +15,8 @@
  * `memory[offset…offset+64)`; `take(i, memory, offset)` reads its 32-byte digest at `memory[offset…offset+32)`.
  */
 import { hash as oneShotHash } from "node:crypto";
+import { TEST_HOOKS } from "#test-seams";
+import { ownSeam } from "../seam-read.ts";
 
 /** The part of the WebAssembly JS API used here (the engine compiles without DOM typings). */
 declare const WebAssembly: {
@@ -194,7 +196,7 @@ export const nodeEngine = (): NodeEngine => {
 /** Which implementation hashes the nodes (`wasm-simd`, or `node-crypto` when SIMD is unavailable or failed its self-test). */
 export const nodeHasherKind = (): NodeEngine["kind"] => nodeEngine().kind;
 /** Test hook: force the `node:crypto` engine (`true`), or return to the default choice (`false`). */
-export const useNodeCryptoForTests = (force: boolean): void => { engine = force ? nativeEngine() : undefined; };
+const useNodeCryptoForTests = (force: boolean): void => { engine = force ? nativeEngine() : undefined; };
 
 /** `sha256(0x01 ‖ children(i))` for i in [0, count): `fill` writes node i's 64 child bytes, `take` reads its digest. */
 export function hashNodes(count: number, fill: (i: number, memory: Buffer, offset: number) => void, take: (i: number, memory: Buffer, offset: number) => void): void {
@@ -206,3 +208,7 @@ export function hashNodes(count: number, fill: (i: number, memory: Buffer, offse
     for (let i = 0; i < n; i += 1) take(from + i, e.memory, e.digests + 32 * i);
   }
 }
+
+// TEST-SEAMS-01 commit 2: test-only setters are module-private; they are handed to the live `#test-seams` (tests run with
+// --conditions=irontrellis-test). Published, the seams are inert: nothing is registered and nothing outside can call them.
+ownSeam(TEST_HOOKS, "register")?.("useNodeCryptoForTests", useNodeCryptoForTests);

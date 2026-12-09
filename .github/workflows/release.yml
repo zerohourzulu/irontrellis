@@ -10,12 +10,7 @@ name: Release
 # (npm >= 11.21.0; the job installs npm 11.21.1). Every package's trusted publisher on npmjs.com names owner
 # zerohourzulu, repository irontrellis, workflow release.yml, environment `npm`. Provenance and trusted publishing need
 # `id-token: write` and a public repository. After publishing, the workflow points both the `latest` and the `next`
-# dist-tags at the release itself.
-#
-# Release-day fallback (temporary): if the OIDC exchange fails, add an npm token as the secret NPM_TOKEN_FALLBACK in the
-# `npm` environment and re-run the failed job; npm uses the token only when OIDC does not authenticate. A re-run never
-# republishes a version npm already serves. Delete the secret straight afterwards. Normally the secret does not exist,
-# so a broken trusted-publisher setup fails loudly instead of quietly using a token.
+# dist-tags at the release itself. No npm token is stored or used anywhere: a broken trusted-publisher setup fails loudly.
 
 on:
   push:
@@ -83,7 +78,8 @@ jobs:
 
       # Pack ONCE. These files are what verify-install installs and checks below, and exactly these files are what the
       # publish job uploads to npm (it downloads them; it never builds or packs), so every tarball that reaches npm is one
-      # that was installed and checked.
+      # that was installed and checked. scripts/pack-hooks.cjs puts the dependency maps in one fixed order: pnpm
+      # resolves workspace:* concurrently, so without it the order (and the tarball's sha512) changes from run to run.
       - name: Pack every publishable package (once)
         run: |
           set -euo pipefail
@@ -91,7 +87,7 @@ jobs:
           mkdir -p "$out"
           for dir in packages/*/; do
             if [ "$(node -p "require('./${dir}package.json').private === true")" = true ]; then continue; fi
-            (cd "$dir" && pnpm pack --pack-destination "$out")
+            (cd "$dir" && pnpm pack --config.pnpmfile="$GITHUB_WORKSPACE/scripts/pack-hooks.cjs" --pack-destination "$out")
           done
           cd "$out"
           sha512sum -- *.tgz | tee SHA512SUMS
@@ -104,14 +100,27 @@ jobs:
         run: node scripts/verify-install.mjs --tarballs "$RUNNER_TEMP/release-tarballs" --json "$RUNNER_TEMP/verify-install.json"
 
       - name: The verified tarballs are unchanged
-        run: cd "$RUNNER_TEMP/release-tarballs" && sha512sum -c SHA512SUMS
+        run: cd "$RUNNER_TEMP/release-tarballs" && sha512sum --strict -c SHA512SUMS
+
+      # The detached release manifest (release-assets/README.md): it binds this commit and tree to the tarballs, the
+      # public verifier components (copied from the committed tree) and release-assets/pins.json. It is canonical and
+      # holds no hash of itself, so anyone can regenerate it from the tag (--check). It refuses a pending guest-source
+      # publication or unresolved container assets. SHA512SUMS then lists it and the verifier components like the tarballs.
+      - name: The release manifest and the public verifier components
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release-tarballs"
+          node scripts/release-manifest.mjs --tarballs "$out" --out "$out/irontrellis-release-manifest.json" --copy-assets "$out"
+          node scripts/release-manifest.mjs --tarballs "$out" --check "$out/irontrellis-release-manifest.json"
+          cd "$out"
+          find . -maxdepth 1 -type f ! -name '*.tgz' ! -name SHA512SUMS -printf '%f\n' | sort | while IFS= read -r file; do sha512sum -- "$file"; done >> SHA512SUMS
+          sha512sum --strict -c SHA512SUMS
+          cat SHA512SUMS
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-tarballs
-          path: |
-            ${{ runner.temp }}/release-tarballs/*.tgz
-            ${{ runner.temp }}/release-tarballs/SHA512SUMS
+          path: ${{ runner.temp }}/release-tarballs/
           if-no-files-found: error
           retention-days: 14
 
@@ -144,6 +153,8 @@ jobs:
         run: pnpm test:conformance
       - name: Conformance (legacy vectors)
         run: pnpm test:conformance:legacy
+      - name: Old histories read as the release that wrote them recorded (conformance/history-corpus)
+        run: pnpm check:history-corpus
 
   publish:
     name: publish to npm (the verified tarballs)
@@ -178,9 +189,10 @@ jobs:
         working-directory: release-tarballs
         run: |
           set -euo pipefail
-          sha512sum -c SHA512SUMS
+          sha512sum --strict -c SHA512SUMS
+          if [ -n "$(find . -mindepth 1 ! -type f -print -quit)" ]; then echo "the artifact holds something other than regular files" >&2; exit 1; fi
           listed="$(awk '{print $2}' SHA512SUMS | sort)"
-          present="$(find . -maxdepth 1 -name '*.tgz' -printf '%f\n' | sort)"
+          present="$(find . -maxdepth 1 -type f ! -name SHA512SUMS -printf '%f\n' | sort)"
           if [ "$listed" != "$present" ]; then
             echo "the artifact holds other files than the verified list" >&2
             exit 1
@@ -205,7 +217,7 @@ jobs:
         working-directory: release-tarballs
         env:
           DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN_FALLBACK }}   # empty unless the release-day fallback is in use (header)
+          NODE_AUTH_TOKEN: ""   # blanks setup-node's placeholder token (registry-url): only the OIDC trusted publisher authenticates
         run: |
           set -euo pipefail
           npm --version
@@ -256,7 +268,7 @@ jobs:
         working-directory: release-tarballs
         env:
           VERSION: ${{ needs.verify.outputs.version }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN_FALLBACK }}   # empty unless the release-day fallback is in use (header)
+          NODE_AUTH_TOKEN: ""   # blanks setup-node's placeholder token (registry-url): only the OIDC trusted publisher authenticates
         run: |
           set -euo pipefail
           for file in *.tgz; do
@@ -293,10 +305,19 @@ jobs:
         with:
           name: release-tarballs
           path: release-tarballs
+      # Attach exactly what SHA512SUMS lists (and SHA512SUMS), and only a manifest that this tag regenerates byte for byte.
+      - name: The release files are exactly the verified ones, and the manifest regenerates from this tag
+        run: |
+          set -euo pipefail
+          (cd release-tarballs && sha512sum --strict -c SHA512SUMS)
+          if [ -n "$(find release-tarballs -mindepth 1 ! -type f -print -quit)" ]; then echo "the artifact holds something other than regular files" >&2; exit 1; fi
+          listed="$(awk '{print $2}' release-tarballs/SHA512SUMS | sort)"
+          present="$(find release-tarballs -maxdepth 1 -type f ! -name SHA512SUMS -printf '%f\n' | sort)"
+          if [ "$listed" != "$present" ]; then echo "the artifact holds other files than the verified list" >&2; exit 1; fi
+          node scripts/release-manifest.mjs --tarballs release-tarballs --check release-tarballs/irontrellis-release-manifest.json
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body_path: release-notes.md
           prerelease: ${{ needs.verify.outputs.dist_tag == 'next' }}
           files: |
-            release-tarballs/*.tgz
-            release-tarballs/SHA512SUMS
+            release-tarballs/*

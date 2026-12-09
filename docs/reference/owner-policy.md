@@ -1,6 +1,8 @@
 # Owner approval policies: reference
 
-This page lists the format-2 rules for owner approval policies, human attestation and recovery, as this release builds them. The rules come from the format-2 specification and its addenda: A-91, A-92, A-96, A-97, A-99, A-102, A-106 to A-112 and A-116 to A-125. Where the addenda conflict, G6.3 wins over G6.2, G6.2 over G6.1 and G6.1 over G6. `docs/HISTORY-FORMAT.md` §15 gives the overview. A history without an `ownerPolicy` behaves exactly as before: any one owner key in force signs each control event alone.
+This page lists the format-2 rules for owner approval policies, human attestation and recovery, as this release builds them. Read it before you design a signing ceremony or a recovery procedure; [HISTORY-FORMAT §15](../HISTORY-FORMAT.md#15-format-2-owner-approval-policies) gives the overview. The rules come from the format-2 specification and its addenda, the numbered amendments published with it in [docs/spec](../spec/) (the [known issues](../records/KNOWN-ISSUES-r3.md) explain the numbering): A-91, A-92, A-96, A-97, A-99, A-102, A-106 to A-112 and A-116 to A-125. These addenda were adopted in four rounds (A-91 to A-95, A-96 to A-105, A-106 to A-115 and A-116 to A-125); where they conflict, a later round wins over an earlier one. A history without an `ownerPolicy` behaves exactly as before: any one owner key in force signs each control event alone.
+
+In the rules below, ◆ marks a control event (owner-signed), ◇ a session-signed event and ▲ an administrative event (runtime-signed), as in the type table of the [core specification](../spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md).
 
 ## 1. The policy
 
@@ -61,7 +63,17 @@ A key's class follows its credential. If one key id with a credential is `AGENT`
 
 **Recovery.** Under `recovery: "COMMITTED_NEXT_KEYS"` the admissible signers of an `OWNER_KEYS_ROTATED` include every key it reveals whose digest is in the commitment in force. Such a key counts toward `M_rot` with the current keys. It must still prove possession (§6). Without `recovery`, a committed key that is not in force cannot sign the rotation that reveals it.
 
-**No recovery writer in this release (A-197, known issue 24).** Replay honors a recovery rotation exactly as above. The owner API and CLI offer no way to author one: `rotateOwnerKey` needs a current owner key, and `prepareControlEvent` refuses `nextKeyAuthorizations` and key-changing rotations. A deployment that sets `recovery` therefore has a rule replay would honor and no shipped tool to exercise it. Recovering a lost quorum is possible only through an external producer of the event under §4 and the signature rules of §6, which this release neither ships nor documents. The writer is planned after this release. The owner API warns when a policy carrying `recovery` is written (`OWNER_POLICY_RECOVERY_NO_WRITER`).
+**Recovery writer.** `irontrellis owner recover` (owner API: `recoverOwnerKeys`, or `previewOwnerRecovery`, `prepareOwnerRecovery` and `commitOwnerRecovery`) writes a recovery rotation under a policy with `recovery: "COMMITTED_NEXT_KEYS"`.
+
+* The committed next keys it reveals sign the rotation. A surviving current key may sign too.
+* Each revealed key signs the challenge once. That one signature is both its control authorization and its proof of possession (`nextKeyAuthorizations`). Under a policy needing one signature, only the first revealed key's signature is recorded as the control authorization; the others are proofs only.
+* A revealed key can sign on another machine: `irontrellis cosign <prepared file> --key <its next-key file>`, with `--cosign-dir`.
+* The new owner key set is exactly the revealed keys plus the current keys named with `--keep-owner-key`. Nothing carries over otherwise.
+* The new commitment is exactly the next keys given. A committed key that is not revealed is dropped unless it is listed again.
+* The plan is shown before anything is signed (`--dry-run`; `--yes` is required off a terminal).
+* `owner status` shows the last recovery and what it dropped.
+* With remote witnesses, the witnesses must take the new keys too. With a surviving current key they take it as any rotation; with every current key lost, only under the conditions in [OPERATOR §4.3](../OPERATOR.md#43-recovering-lost-or-stolen-owner-keys) (the witness recovery signer, [witness protocol §9.2](witness-protocol.md#92-acceptance-rules)).
+* Releases 1.0.0-rc.2.3 and earlier had no writer for a recovery rotation (replay accepted one), and warned `OWNER_POLICY_RECOVERY_NO_WRITER`. That warning is no longer emitted.
 
 ## 5. Human attestation
 
@@ -106,7 +118,7 @@ The writer checks both before it signs or writes. It refuses with `TRANSITION_RE
 
 A rotation that keeps every owner key and changes the policy as written is a **policy rotation**. Out of a committed epoch it carries no `nextKeyAuthorizations` and restates the commitment unchanged. A rotation without `ownerPolicy` opens an epoch with the default policy. The rotation is signed under `M_rot` of the policy in force, not the one it sets.
 
-Under a policy (the rotation carries `ownerPolicy`, or the epoch it leaves has one), these rules apply in addition to `docs/HISTORY-FORMAT.md` §7:
+Under a policy (the rotation carries `ownerPolicy`, or the epoch it leaves has one), these rules apply in addition to [HISTORY-FORMAT §7](../HISTORY-FORMAT.md#7-control-authorization-and-owner-epochs):
 
 * Each revealed key carries exactly one `nextKeyAuthorizations` entry (`TRANSITION_INVALID`).
 * No owner key of the new set is a session or counterparty credential of the history (`EVENT_DATA_INVALID`).
@@ -119,7 +131,7 @@ Under a policy (the rotation carries `ownerPolicy`, or the epoch it leaves has o
 
 **Witness.** Epoch 0 takes its policy from the registered genesis. Each later epoch takes the policy of its rotation, as written. A head statement's signer must be qualified under the policy in force at its position, at its `canonicalTime`: not `AGENT` under `DECLARED`, and `HUMAN` under `ATTESTED`. If it is not, the answer is 400 `WITNESS_SIGNER_UNQUALIFIED` and nothing is recorded. A witness that lacks an epoch's policy answers 409 `WITNESS_POLICY_UNKNOWN`. τ for T2 is the head the witness holds at `previousHead`. Without it the answer is 409 `KEY_EVENT_HEAD_UNKNOWN`, and the owner sends that head's statement first.
 
-**Resume roots.** A `/2` pin seeds a snapshot resume only when all three hold:
+**Resume roots.** A pin with a format-2 head attestation (`irontrellis-head-attestation/2`) seeds a snapshot resume only when all three hold:
 
 * (a) its signer is not `AGENT` (under `ATTESTED`, is `HUMAN`) at the pinned head's time, under the policy in force there;
 * (b) under the policy in force after the file's head, no key with the signer's credential is `AGENT` (under `ATTESTED`, the credential has a statement in that policy);
@@ -134,3 +146,5 @@ Otherwise the store uses an in-file checkpoint or replays in full, and `verify` 
 ## 8. State
 
 The owner-key-epoch record carries `policy` as written when the epoch has one, and leaves it out for the default. The genesis record does not repeat `ownerPolicy`. The time each epoch opened is read from the events and is not stored.
+
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

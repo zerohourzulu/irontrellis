@@ -22,8 +22,9 @@ from .adapters import (
 from .canonical import (
     MAX_PROTOCOL_BIGINT, BigInt, CanonicalError, capture_value, is_content_hash, is_ethereum_address, is_public_key_hex, is_u53,
 )
+from .crypto.ed25519 import key_check as ed25519_key_check
 from .crypto.suites import SIGNATURE_SCHEMES, is_signature_65
-from .hashing import LEGACY_FORMAT, TRELLIS_FORMAT, hash_canonical
+from .hashing import LEGACY_FORMAT, TRELLIS2_FORMAT, TRELLIS_FORMAT, hash_canonical
 from .transparency import NoteError, parse_verifier_key
 
 EVENT_TYPES = (
@@ -41,8 +42,30 @@ CONTROL_EVENT_TYPES = frozenset((
 ))
 # Event types a legacy (continuity-event/0.2) history may not carry (UNSUPPORTED_EVENT_TYPE).
 TRELLIS_ONLY_EVENT_TYPES = frozenset(("ANCHOR_RECORDED", "OWNER_KEYS_ROTATED", "WITNESSES_BOUND", "WITNESSES_UNBOUND"))
+# Format 2 (SPEC-IRONTRELLIS-CORE-v2 §5): types 29–40 and 42, in projection-code order (code 41 is unassigned).
+FORMAT2_ONLY_EVENT_TYPES = (
+    "ATTEMPT_DUTY_POLICY_ACTIVATED", "ATTEMPT_DUTY_DISPOSITION_RECORDED", "ATTEMPT_DUTY_CONTEST_RECORDED", "BUDGET_DECLARED", "BUDGET_UPDATED",
+    "BUDGET_CLOSED", "STATE_CHECKPOINT", "COUNTERPARTY_REGISTERED", "COUNTERPARTY_RETIRED", "REQUEST_REFUSED", "EFFECT_RECORDED",
+    "COUNTERPARTY_RECEIPT_RECORDED", "RECONCILIATION_OBSERVED",
+    # Codes 43 and 44: known by name so a history carrying them is UNIMPLEMENTED here (Format2Unsupported, no
+    # verdict), not UNSUPPORTED_EVENT_TYPE: they are not in FORMAT2_IMPLEMENTED_TYPES.
+    "REFUSALS_RATE_LIMITED", "HISTORY_VERSION_UPGRADED",
+)
+FORMAT2_EVENT_TYPES = (*EVENT_TYPES, *FORMAT2_ONLY_EVENT_TYPES)
+# SPEC §12.1: the projection type code (the index, except RECONCILIATION_OBSERVED = 42).
+EVENT_TYPE_CODES = {name: (index if index < 41 else index + 1) for index, name in enumerate(FORMAT2_EVENT_TYPES)}
+FORMAT2_CONTROL_EVENT_TYPES = CONTROL_EVENT_TYPES | frozenset(("BUDGET_DECLARED", "BUDGET_UPDATED", "BUDGET_CLOSED", "STATE_CHECKPOINT", "COUNTERPARTY_REGISTERED", "COUNTERPARTY_RETIRED"))
+SESSION_SIGNED_EVENT_TYPES = frozenset((
+    "TRANSACTION_INTENT_DECLARED", "TRANSACTION_INTENT_ADMITTED", "REQUEST_REFUSED", "EFFECT_RECORDED", "COUNTERPARTY_RECEIPT_RECORDED",
+    "TRANSACTION_INTENT_CONSUMED", "TRANSACTION_OUTCOME_RECORDED", "RECEIPT_RECORDED", "RECONCILIATION_OBSERVED",
+))
+ADDITIONAL_CONTROL_AUTHORIZATIONS = "additionalControlAuthorizations"
+MAX_ADDITIONAL_CONTROL_AUTHORIZATIONS = 63
 ROOT_RECOGNITION_POLICY = "declared-principal-root/0.2"
 CONTROL_AUTHORIZATION_VERSION = "irontrellis-control-authorization/1"
+CONTROL_AUTHORIZATION_VERSION_2 = "irontrellis-control-authorization/2"
+PROJECTION_VERSION = "irontrellis-projection/2"
+STATE_DERIVATION_VERSION = "irontrellis-state/2"
 MAX_EVENT_DATA_BYTES = 1_048_576
 LEGACY_VERSIONS = {
     "eventSchemaVersion": "continuity-event/0.2",
@@ -66,6 +89,28 @@ TRELLIS_VERSIONS = {
     "administrativeAuthorizationVersion": "continuity-administrative-authorization/0.2",
 }
 _TRELLIS_VERSION_KEYS = (*TRELLIS_VERSIONS.keys(), "signatureScheme")
+# Format-2 genesis versions (SPEC §5.1): every key required, every value exact; any other key is UNSUPPORTED_VERSION.
+FORMAT2_VERSIONS = {
+    "eventSchemaVersion": "irontrellis-event/2",
+    "historyHashAlgorithm": "sha256",
+    "recordChainVersion": "irontrellis-record/2",
+    "stateDerivationVersion": "irontrellis-state/2",
+    "projectionVersion": "irontrellis-projection/2",
+    "receiptSchemaVersion": "irontrellis-receipt/2",
+    "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+    "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+    "authorizationProofVersion": "irontrellis-authorization-proof/2",
+    "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+    "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+}
+_FORMAT2_VERSION_KEYS = (*FORMAT2_VERSIONS.keys(), "signatureScheme")
+FORMAT2_GENESIS_OPTIONAL_KEYS = ("nextKeyDigests", "capacity", "migratedFrom", "checkpointPolicy", "projection", "ownerPolicy", "sessionTimeHorizonMs")
+# SPEC §5.1.1: version set 2.1 declares this query-envelope literal, and its genesis may carry ``writtenBy``. This package
+# does not replay 2.1 yet: a 2.1 genesis raises Format2Unsupported (UNIMPLEMENTED), never a verdict. The probe admits
+# ``writtenBy`` exactly as the TypeScript engine does (every declaration except the frozen 2.0 literal), so a version set
+# neither engine knows is UNSUPPORTED_VERSION in both, with or without it.
+QUERY_ENVELOPE_VERSION_2 = "irontrellis-query-envelope/2"
+FORMAT2_1_GENESIS_OPTIONAL_KEYS = (*FORMAT2_GENESIS_OPTIONAL_KEYS, "writtenBy")
 _LEGACY_VERSION_KEYS = tuple(LEGACY_VERSIONS.keys())
 ADMINISTRATIVE_EVENT_TYPES = (
     "OBLIGATION_CREATED", "OBLIGATION_PERFORMANCE_ASSIGNED", "OBLIGATION_STATUS_RECORDED", "OUTCOME_OBSERVATION_RECORDED",
@@ -96,11 +141,16 @@ def declared_digest_failure(what: str, declared: list[dict[str, Any]], digests: 
 
 
 def format_of_schema_version(version: Any) -> str | None:
-    return LEGACY_FORMAT if version == LEGACY_FORMAT else TRELLIS_FORMAT if version == TRELLIS_FORMAT else None
+    return LEGACY_FORMAT if version == LEGACY_FORMAT else TRELLIS_FORMAT if version == TRELLIS_FORMAT else TRELLIS2_FORMAT if version == TRELLIS2_FORMAT else None
 
 
 def hash_algorithm_of(history_format: str) -> str:
-    return "sha256" if history_format == TRELLIS_FORMAT else "keccak256"
+    return "sha256" if history_format in (TRELLIS_FORMAT, TRELLIS2_FORMAT) else "keccak256"
+
+
+def is_trellis(history_format: str) -> bool:
+    """The owner-signed formats (1 and 2): owner keys, control signatures, anchors and witnesses apply."""
+    return history_format in (TRELLIS_FORMAT, TRELLIS2_FORMAT)
 
 
 def is_event_type(value: Any) -> bool:
@@ -119,6 +169,12 @@ class V:
     problem: str | None = None
     kind: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    # Format 2: the event's timestamp (the genesis owner policy's t_set, A-93.2).
+    timestamp: int | None = None
+
+
+def _format2(v: V) -> bool:
+    return v.format == TRELLIS2_FORMAT
 
 
 def _legacy_shapes(v: V) -> bool:
@@ -193,7 +249,19 @@ def _u53(v: V, value: Any, path: str) -> bool:
     return True if is_u53(value) else _fail(v, path, "must be a U53")
 
 
+def is_amount_string(value: Any) -> bool:
+    """SPEC §3.3 Amount: a decimal string ``0|[1-9][0-9]*`` (ASCII, whole string), at most 78 characters, at most 2^256 − 1."""
+    if not isinstance(value, str) or not (1 <= len(value) <= 78) or not value.isascii() or not value.isdigit():
+        return False
+    if len(value) > 1 and value[0] == "0":
+        return False
+    return int(value) <= MAX_PROTOCOL_BIGINT
+
+
 def _amount(v: V, value: Any, path: str) -> bool:
+    if _format2(v):
+        # SPEC §3.3: a decimal string; a bigint (a marker decoded by capture) is a schema violation in format 2 (SPEC §3.1).
+        return is_amount_string(value) or _fail(v, path, "must be an Amount string, not a bigint marker" if isinstance(value, BigInt) else "must be an Amount")
     if not isinstance(value, BigInt):
         return _fail(v, path, "must be an Amount")
     if value.value < -MAX_PROTOCOL_BIGINT or value.value > MAX_PROTOCOL_BIGINT:
@@ -209,8 +277,26 @@ def _ethereum_address(v: V, value: Any, path: str) -> bool:
     return True if is_ethereum_address(value) else _fail(v, path, "must be an EthereumAddress")
 
 
-def _public_key_hex(v: V, value: Any, path: str) -> bool:
-    return True if is_public_key_hex(value) else _fail(v, path, "must be a 32-byte public key")
+def ed25519_key_problem(value: str) -> str | None:
+    """A-32.2: a declared format-2 Ed25519 key is a canonical point encoding, not of small order, in the prime-order subgroup."""
+    check = ed25519_key_check(bytes.fromhex(value[2:]))
+    return None if check == "OK" else f"is not a usable Ed25519 key ({check}; A-32.2)"
+
+
+def _public_key_hex(v: V, value: Any, path: str, declared: bool = True) -> bool:
+    if not is_public_key_hex(value):
+        return _fail(v, path, "must be a 32-byte public key")
+    if _format2(v):
+        # A-157: a format-2 PublicKey32 is lowercase (C4 grammar, before control authorization and the point test).
+        if not _is_lower_hex(value[2:]):
+            return _fail(v, path, "must be 0x + 64 lowercase hex (PublicKey32, r4 §3.3; A-157)")
+        problem = ed25519_key_problem(value) if declared else None
+        return problem is None or _fail(v, path, problem)
+    return True
+
+
+def _is_lower_hex(text: str) -> bool:
+    return all(c in "0123456789abcdef" for c in text)
 
 
 def _chain_id(v: V, value: Any, path: str) -> bool:
@@ -291,21 +377,27 @@ def _enum_list(v: V, value: Any, path: str, allowed: tuple[str, ...], nonempty: 
 def _domain(v: V, value: Any, path: str) -> bool:
     if not _legacy_shapes(v):
         r = _rec(v, value, path, ("protocol", "version", "deploymentId"))
-        return r is not None and r["protocol"] == "irontrellis" and r["version"] == "1" and _identifier(v, r["deploymentId"], f"{path}.deploymentId")
+        version = "2" if _format2(v) else "1"
+        return (r is not None and r["protocol"] == "irontrellis" and (r["version"] == version or _fail(v, f"{path}.version", f'must equal "{version}"'))
+                and _identifier(v, r["deploymentId"], f"{path}.deploymentId"))
     r = _rec(v, value, path, ("protocol", "version", "deploymentId", "chainId", "verifyingContract"))
     return (r is not None and r["protocol"] == "continuity" and r["version"] == "0.2" and _identifier(v, r["deploymentId"], f"{path}.deploymentId")
             and _chain_id(v, r["chainId"], f"{path}.chainId") and _ethereum_address(v, r["verifyingContract"], f"{path}.verifyingContract"))
 
 
 def _version_keys(v: V) -> tuple[str, ...]:
-    return _TRELLIS_VERSION_KEYS if v.format == TRELLIS_FORMAT else _LEGACY_VERSION_KEYS
+    return _FORMAT2_VERSION_KEYS if _format2(v) else _TRELLIS_VERSION_KEYS if v.format == TRELLIS_FORMAT else _LEGACY_VERSION_KEYS
+
+
+def expected_versions_of(history_format: str) -> dict[str, str]:
+    return FORMAT2_VERSIONS if history_format == TRELLIS2_FORMAT else TRELLIS_VERSIONS if history_format == TRELLIS_FORMAT else LEGACY_VERSIONS
 
 
 def _version_set(v: V, value: Any, path: str) -> bool:
     r = _rec(v, value, path, _version_keys(v))
     if r is None:
         return False
-    expected = TRELLIS_VERSIONS if v.format == TRELLIS_FORMAT else LEGACY_VERSIONS
+    expected = expected_versions_of(v.format)
     for key, expected_value in expected.items():
         if r[key] != expected_value:
             return _fail(v, f"{path}.{key}", f"must equal {expected_value}")
@@ -313,6 +405,11 @@ def _version_set(v: V, value: Any, path: str) -> bool:
 
 
 def _declared_version_set(v: V, value: Any, path: str) -> bool:
+    if _format2(v):
+        # SPEC §5.1: a missing or extra key is UNSUPPORTED_VERSION, decided from the probe; the probe needs identifier values only.
+        if not _is_record(value):
+            return _fail(v, path, "must be a plain protocol record")
+        return all(_identifier(v, value[key], f"{path}.{key}") for key in value)
     r = _rec(v, value, path, _version_keys(v))
     return r is not None and all(_identifier(v, r[key], f"{path}.{key}") for key in _version_keys(v))
 
@@ -622,7 +719,7 @@ def _attempt_duty_record(v: V, value: Any, path: str) -> bool:
             and _identifier(v, r["performanceAssigneeId"], f"{path}.performanceAssigneeId") and _literal(v, r["status"], f"{path}.status", ("OPEN",)))
 
 
-def _owner_keys(v: V, value: Any, path: str) -> bool:
+def _owner_keys(v: V, value: Any, path: str, declared: bool = True) -> bool:
     if not isinstance(value, list) or len(value) == 0:
         return _fail(v, path, "must be a nonempty owner-key list")
     if len(value) > 64:
@@ -632,7 +729,7 @@ def _owner_keys(v: V, value: Any, path: str) -> bool:
         p = f"{path}[{index}]"
         r = _rec(v, member, p, ("keyId", "scheme", "credential"))
         if (r is None or not _identifier(v, r["keyId"], f"{p}.keyId") or not _literal(v, r["scheme"], f"{p}.scheme", SIGNATURE_SCHEMES)
-                or not (_public_key_hex(v, r["credential"], f"{p}.credential") if r["scheme"] == "ed25519" else _ethereum_address(v, r["credential"], f"{p}.credential"))):
+                or not (_public_key_hex(v, r["credential"], f"{p}.credential", declared) if r["scheme"] == "ed25519" else _ethereum_address(v, r["credential"], f"{p}.credential"))):
             return False
         if r["keyId"] in seen:
             return _fail(v, f"{p}.keyId", "duplicates an owner key id")
@@ -677,6 +774,146 @@ def _next_key_authorizations(v: V, value: Any, path: str) -> bool:
 
 
 # ---------------------------------------------------------------- remote witness bindings (WITNESSES_BOUND / WITNESSES_UNBOUND)
+
+# ---------------------------------------------------------------- format-2 data shapes (SPEC §9.1, §11.1)
+
+
+def _amount_or_null(v: V, value: Any, path: str) -> bool:
+    return value is None or _amount(v, value, path)
+
+
+def _u53_or_null(v: V, value: Any, path: str) -> bool:
+    return value is None or _u53(v, value, path)
+
+
+def _budget_subjects(v: V, value: Any, path: str) -> bool:
+    r = _rec(v, value, path, ("actorIds", "roleIds", "actions", "resources"))
+    return r is not None and all(r[key] is None or _identifier_list(v, r[key], f"{path}.{key}", True, 256) for key in ("actorIds", "roleIds", "actions", "resources"))
+
+
+def _budget_period(v: V, value: Any, path: str) -> bool:
+    if not _is_record(value):
+        return _fail(v, path, "must be a budget period record")
+    if value.get("kind") == "NONE":
+        return _rec(v, value, path, ("kind",)) is not None
+    if value.get("kind") != "FIXED_WINDOW":
+        return _fail(v, f"{path}.kind", "must be NONE or FIXED_WINDOW")
+    r = _rec(v, value, path, ("kind", "lengthMs", "originMs", "carryUnused", "carryCap"))
+    if r is None or not _u53(v, r["lengthMs"], f"{path}.lengthMs") or not _u53(v, r["originMs"], f"{path}.originMs") or not _amount_or_null(v, r["carryCap"], f"{path}.carryCap"):
+        return False
+    if r["lengthMs"] < 1:
+        return _fail(v, f"{path}.lengthMs", "must be at least 1")
+    if not isinstance(r["carryUnused"], bool):
+        return _fail(v, f"{path}.carryUnused", "must be boolean")
+    if r["carryUnused"] and r["carryCap"] is None:
+        return _fail(v, f"{path}.carryCap", "is required when carryUnused is true")
+    if not r["carryUnused"] and r["carryCap"] is not None:
+        return _fail(v, f"{path}.carryCap", "must be null when carryUnused is false")
+    return True
+
+
+def _caps_present(r: dict[str, Any]) -> bool:
+    return r["amountCap"] is not None or r["countCap"] is not None or r["perOperationCap"] is not None
+
+
+def _counterparty_keys(v: V, value: Any, path: str) -> bool:
+    if not isinstance(value, list) or len(value) == 0:
+        return _fail(v, path, "must be a nonempty counterparty-key list")
+    if len(value) > 16:
+        return _fail_limit(v, path, "exceeds the 16-member counterparty-key bound")
+    seen: set[Any] = set()
+    for index, member in enumerate(value):
+        p = f"{path}[{index}]"
+        r = _rec(v, member, p, ("keyId", "scheme", "credential"))
+        if (r is None or not _identifier(v, r["keyId"], f"{p}.keyId") or not (r["scheme"] == "ed25519" or _fail(v, f"{p}.scheme", "must be ed25519"))
+                or not _public_key_hex(v, r["credential"], f"{p}.credential")):
+            return False
+        if r["keyId"] in seen:
+            return _fail(v, f"{p}.keyId", "duplicates a counterparty key id")
+        seen.add(r["keyId"])
+    return True
+
+
+# ---------------------------------------------------------------- owner approval policy and co-signatures (A-91.1, A-92.0; format 2)
+
+
+def _fail_text(v: V, text: str) -> bool:
+    if v.problem is None:
+        v.problem = text
+        v.kind = "SEMANTIC"
+    return False
+
+
+def _count_in(v: V, value: Any, path: str, low: int, high: int) -> bool:
+    return (type(value) is int and low <= value <= high) or _fail(v, path, f"must be an integer in {low}..{high}")
+
+
+def _nonempty_map(v: V, value: Any, path: str, member: Any) -> bool:
+    if not _is_record(value) or len(value) == 0:
+        return _fail(v, path, "must be a nonempty map")
+    return all(member(key, value[key], f"{path}.{key}") for key in value)
+
+
+def _bounded_list(v: V, value: Any, path: str, high: int, member: Any) -> bool:
+    if not isinstance(value, list) or len(value) == 0 or len(value) > high:
+        return _fail(v, path, f"must be a list of 1..{high} entries")
+    return all(member(entry, f"{path}[{index}]") for index, entry in enumerate(value))
+
+
+def _ed25519_subject(v: V, value: Any, path: str) -> bool:
+    r = _rec(v, value, path, ("keyId", "scheme", "credential"))
+    return (r is not None and _identifier(v, r["keyId"], f"{path}.keyId") and _literal(v, r["scheme"], f"{path}.scheme", ("ed25519",))
+            and _public_key_hex(v, r["credential"], f"{path}.credential", False))
+
+
+def _human_attestation(v: V, value: Any, path: str) -> bool:
+    r = _rec(v, value, path, ("version", "audience", "subject", "profile", "attesterKeyId", "evidenceDigest", "notBefore", "expiresAt", "signature"), ("historyId",))
+    return (r is not None and _literal(v, r["version"], f"{path}.version", ("irontrellis-human-attestation/1",)) and _domain(v, r["audience"], f"{path}.audience")
+            and _ed25519_subject(v, r["subject"], f"{path}.subject") and _identifier(v, r["profile"], f"{path}.profile")
+            and _identifier(v, r["attesterKeyId"], f"{path}.attesterKeyId") and _content_hash(v, r["evidenceDigest"], f"{path}.evidenceDigest")
+            and _u53(v, r["notBefore"], f"{path}.notBefore") and _u53(v, r["expiresAt"], f"{path}.expiresAt")
+            and ("historyId" not in r or _content_hash(v, r["historyId"], f"{path}.historyId"))
+            and (_is_signature_64(r["signature"]) or _fail(v, f"{path}.signature", "must be a lowercase 64-byte Ed25519 signature")))
+
+
+def _owner_policy_shape(v: V, value: Any, path: str) -> bool:
+    """A-91.1 with A-97.1: the closed ``ownerPolicy`` schema at C4 (ranges here, cross-field rules in ``owner_policy_failure``)."""
+    r = _rec(v, value, path, ("threshold",), ("byType", "keyClasses", "labels", "acknowledged", "humanFloor", "attesters", "attestations", "recovery"))
+    if r is None or not _count_in(v, r["threshold"], f"{path}.threshold", 1, 64):
+        return False
+    if "byType" in r and not _nonempty_map(v, r["byType"], f"{path}.byType", lambda _t, entry, at: _count_in(v, entry, at, 1, 64)):
+        return False
+    if "keyClasses" in r and not _nonempty_map(v, r["keyClasses"], f"{path}.keyClasses", lambda key, entry, at: _identifier(v, key, at) and _literal(v, entry, at, ("HUMAN", "AGENT"))):
+        return False
+
+    def label(key: str, entry: Any, at: str) -> bool:
+        return _identifier(v, key, at) and ((isinstance(entry, str) and _utf8_status(entry, 4096) == "VALID" and 0 < _label_length(entry) <= 64)
+                                            or _fail(v, at, "must be a label of 1..64 characters (A-89.2)"))
+    if "labels" in r and not _nonempty_map(v, r["labels"], f"{path}.labels", label):
+        return False
+    if "acknowledged" in r and not _literal(v, r["acknowledged"], f"{path}.acknowledged", ("SINGLE_SIGNER",)):
+        return False
+    if "humanFloor" in r and not _literal(v, r["humanFloor"], f"{path}.humanFloor", ("DECLARED", "ATTESTED")):
+        return False
+    if "recovery" in r and not _literal(v, r["recovery"], f"{path}.recovery", ("COMMITTED_NEXT_KEYS",)):
+        return False
+    if "attesters" in r and not _bounded_list(v, r["attesters"], f"{path}.attesters", 16, lambda entry, at: _ed25519_subject(v, entry, at)):
+        return False
+    return "attestations" not in r or _bounded_list(v, r["attestations"], f"{path}.attestations", 64, lambda entry, at: _human_attestation(v, entry, at))
+
+
+def _label_length(text: str) -> int:
+    """Code points (the TypeScript ``codePointLength``)."""
+    return len(text)
+
+
+def _additional_control_authorizations(v: V, value: Any, path: str) -> bool:
+    def member(entry: Any, at: str) -> bool:
+        r = _rec(v, entry, at, ("keyId", "signature"))
+        return (r is not None and _identifier(v, r["keyId"], f"{at}.keyId")
+                and (_is_signature_64(r["signature"]) or is_signature_65(r["signature"]) or _fail(v, f"{at}.signature", "must be a lowercase Signature")))
+    return _bounded_list(v, value, path, MAX_ADDITIONAL_CONTROL_AUTHORIZATIONS, member)
+
 
 _WITNESS_URL = re.compile(r"https?://[^/@]+(?:/.*)?", re.S)
 
@@ -848,6 +1085,19 @@ NAMED_LIMITS: dict[str, tuple] = {
     "WITNESSES_UNBOUND": _R({"verifierKeys": _L(None, MAX_BOUND_WITNESSES, "remote witness set"),
                              "acceptedLoss": _R({"reason": "I", "heads": _L(None, MAX_BOUND_WITNESSES, "accepted-loss head set")})}),
 }
+# Format 2: the genesis version set names the format-2 keys too; the format-2 types of the implemented subset.
+NAMED_LIMITS_2: dict[str, tuple] = {
+    **NAMED_LIMITS,
+    "DEPLOYMENT_INITIALIZED": _R({"domain": _LIMIT_DOMAIN, **_ids("canonicalLineageId", "policyVersion", "globalPolicySourceId"),
+                                  "versions": _R(_ids(*_LEGACY_VERSION_KEYS, *_TRELLIS_VERSION_KEYS, *_FORMAT2_VERSION_KEYS)),
+                                  "ownerKeys": _L(_R(_ids("keyId")), 64, "owner-key set"), "nextKeyDigests": _L(None, 64, "next-key digest set")}),
+    "STATE_CHECKPOINT": _R(_ids("checkpointId")),
+    "BUDGET_DECLARED": _R({**_ids("budgetId", "metric"), "subjects": _R({"actorIds": _id_set("actor set"), "roleIds": _id_set("role set"), "actions": _id_set("action set"), "resources": _id_set("resource set")})}),
+    "BUDGET_UPDATED": _R({**_ids("budgetId"), "subjects": _R({"actorIds": _id_set("actor set"), "roleIds": _id_set("role set"), "actions": _id_set("action set"), "resources": _id_set("resource set")})}),
+    "BUDGET_CLOSED": _R(_ids("budgetId")),
+    "COUNTERPARTY_REGISTERED": _R({**_ids("counterpartyId"), "keys": _L(_R(_ids("keyId")), 16, "counterparty-key set")}),
+    "COUNTERPARTY_RETIRED": _R(_ids("counterpartyId")),
+}
 
 
 def _preflight(v: V, value: Any, path: str, node: Any) -> bool:
@@ -892,9 +1142,29 @@ def _id_fields(v: V, r: dict[str, Any], *keys: str) -> bool:
     return all(_identifier(v, r[key], f"{P}.{key}") for key in keys)
 
 
+def _genesis_keys(v: V, data: Any = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    if _format2(v):
+        versions = data.get("versions") if _is_record(data) else None
+        frozen = _is_record(versions) and versions.get("queryEnvelopeVersion") == FORMAT2_VERSIONS["queryEnvelopeVersion"]
+        return (*_GENESIS_REQUIRED, "ownerKeys"), FORMAT2_GENESIS_OPTIONAL_KEYS if frozen else FORMAT2_1_GENESIS_OPTIONAL_KEYS
+    if v.format == TRELLIS_FORMAT:
+        return (*_GENESIS_REQUIRED, "ownerKeys"), ("nextKeyDigests", "capacity", "migratedFrom")
+    return _GENESIS_REQUIRED, ()
+
+
+class Format2Unsupported(Exception):
+    """A format-2 feature this package does not implement yet (``feature``); the verdict is left to the TypeScript engine."""
+
+    def __init__(self, feature: str, position: int | None = None) -> None:
+        super().__init__(f"UNIMPLEMENTED: format-2 {feature}" + ("" if position is None else f" (position {position})"))
+        self.feature = feature
+        self.position = position
+
+
 def _genesis_data(v: V, value: Any) -> bool:
-    trellis = v.format == TRELLIS_FORMAT
-    r = _rec(v, value, P, (*_GENESIS_REQUIRED, "ownerKeys") if trellis else _GENESIS_REQUIRED, ("nextKeyDigests", "capacity", "migratedFrom") if trellis else ())
+    trellis = is_trellis(v.format)
+    required, optional = _genesis_keys(v, value)
+    r = _rec(v, value, P, required, optional)
     if (r is None or not _domain(v, r["domain"], f"{P}.domain") or resolve_adapter_policy(r["adapterPolicyHash"]) is None
             or not _identifier(v, r["canonicalLineageId"], f"{P}.canonicalLineageId") or not _version_set(v, r["versions"], f"{P}.versions")
             or not _identifier(v, r["policyVersion"], f"{P}.policyVersion") or r["rootRecognitionPolicy"] != ROOT_RECOGNITION_POLICY
@@ -911,10 +1181,27 @@ def _genesis_data(v: V, value: Any) -> bool:
         clash = declared_digest_failure("genesis", r["ownerKeys"], r["nextKeyDigests"])
         if clash is not None:
             return _fail(v, f"{P}.nextKeyDigests", clash)
+    if "ownerPolicy" in r and not _owner_policy_shape(v, r["ownerPolicy"], f"{P}.ownerPolicy"):
+        return False
     if "capacity" in r:
-        c = _rec(v, r["capacity"], f"{P}.capacity", ("maxEvents",))
+        c = _rec(v, r["capacity"], f"{P}.capacity", ("maxEvents",), ("maxStateRecords",) if _format2(v) else ())
         if c is None or not (c["maxEvents"] is None or _u53(v, c["maxEvents"], f"{P}.capacity.maxEvents")):
             return False
+        if "maxStateRecords" in c and not (c["maxStateRecords"] is None or _u53(v, c["maxStateRecords"], f"{P}.capacity.maxStateRecords")):
+            return False
+    if "checkpointPolicy" in r:
+        c = _rec(v, r["checkpointPolicy"], f"{P}.checkpointPolicy", ("everyEvents",))
+        if c is None or not (c["everyEvents"] is None or (_u53(v, c["everyEvents"], f"{P}.checkpointPolicy.everyEvents")
+                                                          and (c["everyEvents"] >= 1 or _fail(v, f"{P}.checkpointPolicy.everyEvents", "must be at least 1")))):
+            return False
+    if "projection" in r and r["projection"] is not None and r["projection"] != PROJECTION_VERSION:
+        return _fail(v, f"{P}.projection", f"must be {PROJECTION_VERSION} or null")
+    if "sessionTimeHorizonMs" in r and r["sessionTimeHorizonMs"] is not None and not (
+            _u53(v, r["sessionTimeHorizonMs"], f"{P}.sessionTimeHorizonMs") and (r["sessionTimeHorizonMs"] >= 1 or _fail(v, f"{P}.sessionTimeHorizonMs", "must be at least 1"))):
+        return False
+    if "migratedFrom" in r and _format2(v):
+        # SPEC §16.2: a migrated format-2 history (shadow prefix, transcription, source attestation) is not implemented here.
+        raise Format2Unsupported("migration (migratedFrom)", 0)
     if "migratedFrom" in r:
         m = _rec(v, r["migratedFrom"], f"{P}.migratedFrom", ("format", "historyHash", "position", "recordHash", "genesis", "genesisEventId", "genesisTimestamp"))
         if (m is None or not _literal(v, m["format"], f"{P}.migratedFrom.format", (LEGACY_FORMAT,)) or not _content_hash(v, m["historyHash"], f"{P}.migratedFrom.historyHash")
@@ -928,6 +1215,13 @@ def _genesis_data(v: V, value: Any) -> bool:
                 return _fail_limit(v, f"{P}.migratedFrom.genesis{problem[len(P):]}", "invalid legacy genesis")
             location = re.sub(r": .*$", "", problem[len(P):]) if problem else ""
             return _fail(v, f"{P}.migratedFrom.genesis{location}", re.sub(r"^[^:]*: ", "", problem) if problem else "invalid legacy genesis")
+    if "ownerPolicy" in r:
+        # A-91.2 / A-95.2 row 0: the policy's validity after the §3.3 key test of the genesis owner keys (EVENT_DATA_INVALID).
+        from .owner_policy import owner_policy_failure
+        setting = None if v.timestamp is None else {"domain": r["domain"], "timestamp": v.timestamp, "nextKeyDigests": list(r.get("nextKeyDigests", [])), "genesis": True}
+        failure = owner_policy_failure(r["ownerPolicy"], r["ownerKeys"], migrated="migratedFrom" in r, setting=setting)
+        if failure is not None:
+            return _fail_text(v, failure)
     return True
 
 
@@ -943,12 +1237,15 @@ def _session_data(v: V, value: Any) -> bool:
             or not _identifier(v, r["credentialKeyId"], f"{P}.credentialKeyId") or not _literal(v, r["credentialScheme"], f"{P}.credentialScheme", SIGNATURE_SCHEMES)
             or ("expiresAt" in r and not _u53(v, r["expiresAt"], f"{P}.expiresAt"))):
         return False
+    # A-22.1 / A-58.4: a native format-2 session carries a U53 `expiresAt` (absent or null is EVENT_DATA_INVALID).
+    if _format2(v) and "expiresAt" not in r:
+        return _fail(v, f"{P}.expiresAt", "is required in a format-2 session admission")
     # A migrated legacy prefix re-records legacy admissions, whose credential is always an Ethereum address; the shadow's
     # legacy view could not hold an ed25519 key (it read `credentialAddress` of such an event and raised KeyError).
     if v.shadow and r["credentialScheme"] != "eip191-personal-sign-keccak256":
         return _fail(v, f"{P}.credentialScheme", "must be eip191-personal-sign-keccak256 in a migrated legacy prefix")
     if r["credentialScheme"] == "ed25519":
-        return _public_key_hex(v, r.get("credentialPublicKey"), f"{P}.credentialPublicKey") and ("credentialAddress" not in r or _fail(v, f"{P}.credentialAddress", "must be absent for ed25519"))
+        return _public_key_hex(v, r.get("credentialPublicKey"), f"{P}.credentialPublicKey", False) and ("credentialAddress" not in r or _fail(v, f"{P}.credentialAddress", "must be absent for ed25519"))
     return _ethereum_address(v, r.get("credentialAddress"), f"{P}.credentialAddress") and ("credentialPublicKey" not in r or _fail(v, f"{P}.credentialPublicKey", "must be absent for eip191"))
 
 
@@ -1057,11 +1354,48 @@ def _validate_event_data(v: V, event_type: str, value: Any) -> bool:
     if event_type == "OWNER_KEYS_ROTATED":
         # The new set has the genesis owner-key shape; `reason` is identifier-shaped text (1..256 UTF-8 bytes, no control characters).
         # Pre-rotation: `nextKeyDigests` commits the new epoch to its next keys; `nextKeyAuthorizations` proves possession of the revealed keys.
-        r = _rec(v, value, P, ("ownerKeys",), ("reason", "nextKeyDigests", "nextKeyAuthorizations"))
-        return (r is not None and _owner_keys(v, r["ownerKeys"], f"{P}.ownerKeys")
+        r = _rec(v, value, P, ("ownerKeys",), ("reason", "nextKeyDigests", "nextKeyAuthorizations", *(("ownerPolicy",) if _format2(v) else ())))
+        return (r is not None and _owner_keys(v, r["ownerKeys"], f"{P}.ownerKeys", not _format2(v))
                 and ("reason" not in r or _identifier(v, r["reason"], f"{P}.reason"))
                 and ("nextKeyDigests" not in r or _next_key_digests(v, r["nextKeyDigests"], f"{P}.nextKeyDigests"))
-                and ("nextKeyAuthorizations" not in r or _next_key_authorizations(v, r["nextKeyAuthorizations"], f"{P}.nextKeyAuthorizations")))
+                and ("nextKeyAuthorizations" not in r or _next_key_authorizations(v, r["nextKeyAuthorizations"], f"{P}.nextKeyAuthorizations"))
+                and ("ownerPolicy" not in r or _owner_policy_shape(v, r["ownerPolicy"], f"{P}.ownerPolicy")))
+    if event_type == "BUDGET_DECLARED":
+        r = _rec(v, value, P, ("budgetId", "subjects", "metric", "period", "amountCap", "countCap", "perOperationCap", "notBefore", "expiresAt"))
+        if (r is None or not _identifier(v, r["budgetId"], f"{P}.budgetId") or not _budget_subjects(v, r["subjects"], f"{P}.subjects")
+                or not (r["metric"] is None or _identifier(v, r["metric"], f"{P}.metric")) or not _budget_period(v, r["period"], f"{P}.period")
+                or not _amount_or_null(v, r["amountCap"], f"{P}.amountCap") or not _u53_or_null(v, r["countCap"], f"{P}.countCap")
+                or not _amount_or_null(v, r["perOperationCap"], f"{P}.perOperationCap") or not _u53_or_null(v, r["notBefore"], f"{P}.notBefore")
+                or not _u53_or_null(v, r["expiresAt"], f"{P}.expiresAt")):
+            return False
+        if not _caps_present(r):
+            return _fail(v, P, "a budget must cap at least one of amountCap, countCap, perOperationCap")
+        if r["notBefore"] is not None and r["expiresAt"] is not None and not r["expiresAt"] > r["notBefore"]:
+            return _fail(v, f"{P}.expiresAt", "must be after notBefore")
+        return True
+    if event_type == "BUDGET_UPDATED":
+        r = _rec(v, value, P, ("budgetId", "subjects", "amountCap", "countCap", "perOperationCap", "expiresAt"))
+        if (r is None or not _identifier(v, r["budgetId"], f"{P}.budgetId") or not _budget_subjects(v, r["subjects"], f"{P}.subjects")
+                or not _amount_or_null(v, r["amountCap"], f"{P}.amountCap") or not _u53_or_null(v, r["countCap"], f"{P}.countCap")
+                or not _amount_or_null(v, r["perOperationCap"], f"{P}.perOperationCap") or not _u53_or_null(v, r["expiresAt"], f"{P}.expiresAt")):
+            return False
+        return _caps_present(r) or _fail(v, P, "an update must leave at least one of amountCap, countCap, perOperationCap")
+    if event_type in ("BUDGET_CLOSED", "COUNTERPARTY_RETIRED"):
+        key = "budgetId" if event_type == "BUDGET_CLOSED" else "counterpartyId"
+        r = _rec(v, value, P, (key,))
+        return r is not None and _id_fields(v, r, key)
+    if event_type == "COUNTERPARTY_REGISTERED":
+        r = _rec(v, value, P, ("counterpartyId", "keys"))
+        return r is not None and _id_fields(v, r, "counterpartyId") and _counterparty_keys(v, r["keys"], f"{P}.keys")
+    if event_type == "STATE_CHECKPOINT":
+        r = _rec(v, value, P, ("checkpointId", "head", "stateRoot", "recordCount", "derivationVersion", "projectionHead"))
+        if r is None or not _id_fields(v, r, "checkpointId"):
+            return False
+        h = _rec(v, r["head"], f"{P}.head", ("hash", "position"))
+        return (h is not None and _content_hash(v, h["hash"], f"{P}.head.hash") and _u53(v, h["position"], f"{P}.head.position")
+                and _content_hash(v, r["stateRoot"], f"{P}.stateRoot") and _u53(v, r["recordCount"], f"{P}.recordCount")
+                and _literal(v, r["derivationVersion"], f"{P}.derivationVersion", (STATE_DERIVATION_VERSION,))
+                and (r["projectionHead"] is None or _content_hash(v, r["projectionHead"], f"{P}.projectionHead")))
     if event_type == "WITNESSES_BOUND":
         # Each witness (url, verifier key, optional name, allowInsecureHttp and its signed REGISTERED receipt) and the policy minimum.
         r = _rec(v, value, P, ("witnesses", "policy"))
@@ -1151,10 +1485,10 @@ def control_authorization_hash(domain: dict[str, Any], event_id: str, event_type
 def _genesis_probe(v: V, data: Any) -> dict[str, Any] | None:
     """Genesis probe (spec 01 §C.8): closed record with well-formed declared versions, before the exact version comparison."""
     path = "$.data"
-    if not _preflight(v, data, path, NAMED_LIMITS["DEPLOYMENT_INITIALIZED"]):
+    if not _preflight(v, data, path, (NAMED_LIMITS_2 if _format2(v) else NAMED_LIMITS)["DEPLOYMENT_INITIALIZED"]):
         return None
-    trellis = v.format == TRELLIS_FORMAT
-    r = _rec(v, data, path, (*_GENESIS_REQUIRED, "ownerKeys") if trellis else _GENESIS_REQUIRED, ("nextKeyDigests", "capacity", "migratedFrom") if trellis else ())
+    required, optional = _genesis_keys(v, data)
+    r = _rec(v, data, path, required, optional)
     if (r is None or not _domain(v, r["domain"], f"{path}.domain") or not _content_hash(v, r["adapterPolicyHash"], f"{path}.adapterPolicyHash")
             or not _identifier(v, r["canonicalLineageId"], f"{path}.canonicalLineageId") or not _declared_version_set(v, r["versions"], f"{path}.versions")
             or not _identifier(v, r["policyVersion"], f"{path}.policyVersion")
@@ -1170,13 +1504,28 @@ def _genesis_version_check(v: V, data: Any) -> EventValidation | None:
     versions = _genesis_probe(v, data)
     if versions is None:
         return _schema_failure(v, "$.data: invalid genesis version probe")
-    expected = TRELLIS_VERSIONS if v.format == TRELLIS_FORMAT else LEGACY_VERSIONS
-    if versions["eventSchemaVersion"] != expected["eventSchemaVersion"]:
-        return _invalid("UNSUPPORTED_EVENT_SCHEMA", f"$.data.versions.eventSchemaVersion: {versions['eventSchemaVersion']}")
+    if _format2(v) and versions.get("eventSchemaVersion") == TRELLIS2_FORMAT and versions.get("queryEnvelopeVersion") == QUERY_ENVELOPE_VERSION_2:
+        # SPEC §5.1.1: the 2.1 set (and its genesis-only rules: E7–E9, writtenBy) is not implemented here; no verdict.
+        # Nor are the later sets, each named exactly by the newest key it declares (never a lower set's name):
+        # 2.4 storageGenerationVersion, 2.3 overrideDispositionVersion, 2.2 refusalAccountingVersion.
+        if "storageGenerationVersion" in versions:
+            raise Format2Unsupported("version set 2.4 (2.3 plus storageGenerationVersion and recordRetentionVersion)", 0)
+        if "overrideDispositionVersion" in versions:
+            raise Format2Unsupported("version set 2.3 (2.2 plus overrideDispositionVersion)", 0)
+        if "refusalAccountingVersion" in versions:
+            raise Format2Unsupported("version set 2.2 (2.1 plus refusalAccountingVersion)", 0)
+        raise Format2Unsupported("version set 2.1 (SPEC §5.1.1)", 0)
+    expected = expected_versions_of(v.format)
+    if versions.get("eventSchemaVersion") != expected["eventSchemaVersion"]:
+        return _invalid("UNSUPPORTED_EVENT_SCHEMA", f"$.data.versions.eventSchemaVersion: {versions.get('eventSchemaVersion')}")
     for key, value in expected.items():
-        if versions[key] != value:
-            return _invalid("UNSUPPORTED_VERSION", f"$.data.versions.{key}: {versions[key]}")
-    if v.format == TRELLIS_FORMAT and versions.get("signatureScheme") not in SIGNATURE_SCHEMES:
+        if versions.get(key) != value:
+            return _invalid("UNSUPPORTED_VERSION", f"$.data.versions.{key}: {versions.get(key)}")
+    if _format2(v):
+        for key in versions:
+            if key not in _FORMAT2_VERSION_KEYS:
+                return _invalid("UNSUPPORTED_VERSION", f"$.data.versions.{key}: is not a format-2 version key")
+    if is_trellis(v.format) and versions.get("signatureScheme") not in SIGNATURE_SCHEMES:
         return _invalid("UNSUPPORTED_VERSION", f"$.data.versions.signatureScheme: {versions.get('signatureScheme')}")
     return None
 
@@ -1197,6 +1546,8 @@ def validate_event(raw: Any, history_format: str, position: int, shadow: bool = 
         return _invalid("INVALID_INPUT", v.problem or "$: invalid envelope")
     if not _is_record(raw["data"]):
         return _invalid("INVALID_INPUT", "$.data: must be a plain protocol record")
+    if history_format == TRELLIS2_FORMAT:
+        return _validate_event_2(v, raw, event_id, event_type, timestamp, position)
     try:
         # Replay bodies nest `data` four containers deep (spec 01 §A.8), leaving 28 levels under it.
         data = capture_value(raw["data"], max_total_bytes=MAX_EVENT_DATA_BYTES, max_depth=29)
@@ -1216,9 +1567,93 @@ def validate_event(raw: Any, history_format: str, position: int, shadow: bool = 
             return failure
     if not is_event_type(event_type) or (history_format == LEGACY_FORMAT and event_type in TRELLIS_ONLY_EVENT_TYPES):
         return _invalid("UNSUPPORTED_EVENT_TYPE", f"$.type: unsupported EventType {event_type!r}")
+    # The format-2 signature fields are refused before the named-limit preflight, as the TypeScript `validateEvent` does
+    # (found by the fuzzer: with a limit defect elsewhere TypeScript said EVENT_DATA_INVALID and Python INVALID_INPUT).
+    if history_format == TRELLIS_FORMAT and event_type in CONTROL_EVENT_TYPES and isinstance(data, dict):
+        for key in ("sourceControlAuthorization", ADDITIONAL_CONTROL_AUTHORIZATIONS):
+            if key in data:
+                return _invalid("EVENT_DATA_INVALID", f"$.data.{key}: is not a declared field")
     # Format-1 control events carry `controlAuthorization` beside their effect; the schema sees only the effect.
     effect = control_effect(data) if history_format == TRELLIS_FORMAT and event_type in CONTROL_EVENT_TYPES else data
     if not _preflight(v, effect, P, NAMED_LIMITS[event_type]) or not _validate_event_data(v, event_type, effect):
+        return _schema_failure(v, "$.data: invalid closed event payload")
+    return EventValidation(True, {"id": event_id, "type": event_type, "timestamp": timestamp, "data": data})
+
+
+# The format-2 event types this package replays (the owner control plane); every other type raises Format2Unsupported.
+FORMAT2_IMPLEMENTED_TYPES = frozenset((
+    "DEPLOYMENT_INITIALIZED", "PRINCIPAL_CREATED", "AGENT_CREATED", "ROLE_CREATED", "SUCCESSION_RULE_DECLARED", "AGENT_APPOINTED", "AGENT_UNAPPOINTED",
+    "ROLE_TRANSFERRED", "RUNTIME_SESSION_ADMITTED", "CONTROL_EPOCH_ADVANCED", "AUTHORITY_GRANTED", "AUTHORITY_REVOKED", "AGENT_TERMINATED",
+    "ANCHOR_RECORDED", "OWNER_KEYS_ROTATED", "WITNESSES_BOUND", "WITNESSES_UNBOUND", "STATE_CHECKPOINT",
+    "BUDGET_DECLARED", "BUDGET_UPDATED", "BUDGET_CLOSED", "COUNTERPARTY_REGISTERED", "COUNTERPARTY_RETIRED",
+))
+
+
+def _reserved_key_path(value: Any, path: str, depth: int = 0) -> str | None:
+    """SPEC §3.1: a key beginning with ``$continuity.`` anywhere in format-2 ``data`` (the marker record is not representable)."""
+    if depth > 64:
+        return None
+    if isinstance(value, list):
+        for index, member in enumerate(value):
+            found = _reserved_key_path(member, f"{path}[{index}]", depth + 1)
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, dict):
+        for key, member in value.items():
+            if isinstance(key, str) and key.startswith("$continuity."):
+                return f"{path}.{key}"
+            found = _reserved_key_path(member, f"{path}.{key}", depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def control_effect_2(data: Any) -> Any:
+    """Format 2: the effect a control event's schema sees, without its signatures (TypeScript ``controlEffect``)."""
+    if not isinstance(data, dict):
+        return data
+    return {key: member for key, member in data.items() if key not in ("controlAuthorization", "sourceControlAuthorization", ADDITIONAL_CONTROL_AUTHORIZATIONS)}
+
+
+def signed_control_effect_2(data: Any) -> Any:
+    """SPEC §6.1 (A-170.8): the effect the ``/2`` challenge hashes, also the ``succession.rule`` record."""
+    if not isinstance(data, dict):
+        return data
+    return {key: member for key, member in data.items()
+            if key not in ("controlAuthorization", "nextKeyAuthorizations", "sourceControlAuthorization", ADDITIONAL_CONTROL_AUTHORIZATIONS)}
+
+
+def _validate_event_2(v: V, raw: dict[str, Any], event_id: str, event_type: Any, timestamp: int, position: int) -> EventValidation:
+    """The format-2 tail of :func:`validate_event` (the TypeScript ``validateEvent`` with ``format = irontrellis-event/2``, no migrated prefix)."""
+    v.timestamp = timestamp
+    reserved = _reserved_key_path(raw["data"], "$.data")
+    if reserved is not None:
+        return _invalid("EVENT_DATA_INVALID", f"{reserved}: reserved key is not representable in format-2 event data")
+    try:
+        data = capture_value(raw["data"], max_total_bytes=MAX_EVENT_DATA_BYTES, max_depth=29)
+    except CanonicalError as error:
+        return _capture_failure(error)
+    if position == 0:
+        if event_type != "DEPLOYMENT_INITIALIZED":
+            return _invalid("GENESIS_REQUIRED", "$.type: history must begin with DEPLOYMENT_INITIALIZED")
+        failure = _genesis_version_check(v, data)
+        if failure is not None:
+            return failure
+    if not isinstance(event_type, str) or event_type not in FORMAT2_EVENT_TYPES:
+        return _invalid("UNSUPPORTED_EVENT_TYPE", f"$.type: unsupported EventType {event_type!r}")
+    if event_type not in FORMAT2_IMPLEMENTED_TYPES:
+        raise Format2Unsupported(f"event type {event_type}", position)
+    control = event_type in FORMAT2_CONTROL_EVENT_TYPES
+    if control and "sourceControlAuthorization" in data:
+        # Native history: allowed only inside a migrated prefix (SPEC §16.2 step 2(c)).
+        return _invalid("EVENT_DATA_INVALID", "$.data.sourceControlAuthorization: is allowed only inside the migrated prefix")
+    if control and ADDITIONAL_CONTROL_AUTHORIZATIONS in data:
+        path = f"$.data.{ADDITIONAL_CONTROL_AUTHORIZATIONS}"
+        if not _additional_control_authorizations(v, data[ADDITIONAL_CONTROL_AUTHORIZATIONS], path):
+            return _schema_failure(v, f"{path}: malformed")
+    effect = control_effect_2(data) if control else data
+    if not _preflight(v, effect, P, NAMED_LIMITS_2[event_type]) or not _validate_event_data(v, event_type, effect):
         return _schema_failure(v, "$.data: invalid closed event payload")
     return EventValidation(True, {"id": event_id, "type": event_type, "timestamp": timestamp, "data": data})
 

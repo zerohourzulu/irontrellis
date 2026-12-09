@@ -1,5 +1,6 @@
 // G2-APPLY: tests for the addenda applied after the E4 merge (earlier-addenda items routed to the lead, then the G2 list).
 // One test (or more) per ruling; each fails without the ruling.
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -7,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const core = await import("../src/index.ts");
@@ -21,7 +24,7 @@ const code = (value) => (e) => e.code === value;
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
 async function setup(t, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g2-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g2-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, ...options };
@@ -329,8 +332,8 @@ test("A-51.5: at most 64 assignments and 64 reviews per duty and 64 observations
 test("A-49: every C0 character is escaped as lowercase \\u00xx (\\b \\t \\n \\f \\r included), non-BMP characters are UTF-8, a lone surrogate is refused; a signed format-2 event carrying them replays", async (t) => {
   assert.equal(core.canonicalEncode("a\b\t\n\f\r\u0001\u001f\"\\é😀"), "\"a\\u0008\\u0009\\u000a\\u000c\\u000d\\u0001\\u001f\\\"\\\\é😀\"");
   assert.notEqual(core.canonicalEncode("\n"), JSON.stringify("\n")); // never the host serializer's short escapes
-  assert.throws(() => core.canonicalEncode("\ud800"));
-  assert.throws(() => core.canonicalEncode("x\udfffy"));
+  assert.throws(() => core.canonicalEncode("\ud800"), { name: "CanonicalError", message: /not well-formed Unicode/ });
+  assert.throws(() => core.canonicalEncode("x\udfffy"), { name: "CanonicalError", message: /not well-formed Unicode/ });
   // Signed fixture: a duty disposition whose checklist reasons (ProtocolStrings) carry the five short-escape characters and a
   // non-BMP character; the finding (attester) and the outer administrative authorization are signed over the canonical text.
   const { dispositionFixture, checklist } = await import("./helpers/duty-fixture.mjs");
@@ -608,7 +611,8 @@ test("A-32.2 / A-32.3 / A-32.4: declared keys must be canonical, not small-order
 
 // ---------------------------------------------------------------- A-52 (migrated prefix), A-40 (provenance), A-35 (prefix-only fields)
 
-const { migrateHistory } = await import("../src/migrate.ts");
+// 4ge R9 (S1): migrations that use an override record its disposition, as a real caller does (see the helper).
+const { migrateRecorded: migrateHistory } = await import("./helpers/migrate-recorded.mjs");
 const { createHistoryStore: createStrictStore, openHistoryStore: openStore } = await import("../src/store.ts");
 const { keyPairFromPrivateKey: keyFrom } = await import("../src/crypto/suites.ts");
 const { signerFromKeyPair } = await import("../src/signer.ts");
@@ -617,7 +621,7 @@ const migrationOwner = () => signerFromKeyPair(keyFrom("ed25519", "owner:1", `0x
 
 /** A pinned, engine-built format-1 source (owner API, format named) with a declaration, admission, consumption and receipt. */
 async function formatOneSource(t) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g2-f1-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g2-f1-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100, n = 0;
   const config = { historyFile: join(dir, "f1.jsonl"), domain: createLocalDomain({ format: "irontrellis-event/1", [FORMAT1_TEST_TOOLING]: true }), owner: "operations", controller: "operator", now: () => tick, format: "irontrellis-event/1", [FORMAT1_TEST_TOOLING]: true, nextKey: false, ids: () => `e:${(n += 1)}`, witness: false };
@@ -732,7 +736,7 @@ test("A-52.2: a migrated session without expiresAt signs the prefix only — aft
   ];
   const sourceEvents = [...legacy, ...extra];
   assert.equal(replay(sourceEvents).status, "ACCEPTED", "the extended legacy source replays");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g2-legacy-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g2-legacy-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, "legacy.jsonl"), target = join(dir, "legacy-2.jsonl");
   createStrictStore(source, sourceEvents, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true });
@@ -742,7 +746,8 @@ test("A-52.2: a migrated session without expiresAt signs the prefix only — aft
   assert.equal(state.runtimeSessions.get("session:g2").expiresAt, undefined);
   assert.equal(events[0].data.migratedFrom.sourceAttestation, null);
   // After the prefix: a CONNECTOR refusal signed by that session — expired (REFUSAL_AUTHORIZATION_INVALID); the session is valid in the prefix only.
-  const at = last.timestamp + 1;
+  // (After the whole migrated history: with 4ge R9 it ends with the nextKey: false disposition, stamped at its intent.)
+  const at = events.at(-1).timestamp + 1;
   const d = { refusalId: "r:g2", refusalSource: "CONNECTOR", request: { actorId: "a:first-look", action: "pay", resource: "vendor", claimedAt: at }, evaluationTime: at,
     expectedHistoryHead: state.head, decision: "DENY", code: "CONNECTOR_REFUSED", connector: { connectorId: "connector:g2", refusalCode: "UPSTREAM", detailDigest: `0x${"00".repeat(32)}` },
     runtimeSessionId: "session:g2", credentialKeyId: "key:g2", controlEpoch: 1 };
@@ -803,8 +808,8 @@ test("A-52.3: a source-derived state record over the §3.1 limits (here an inten
 });
 
 test("A-63: a format-1 source with a witness binding or a key rotation is refused at plan time (SOURCE_WITNESS_BOUND / SOURCE_KEY_ROTATED, nothing written); either type inside a prefix is EVENT_DATA_INVALID on replay", async (t) => {
-  const ROOT = new URL("../../../", import.meta.url).pathname;
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g2-a63-"));
+  const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g2-a63-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const revive = (_k, v) => (v !== null && typeof v === "object" && typeof v["$continuity.bigint"] === "string" ? BigInt(v["$continuity.bigint"]) : v);
   const witnessed = JSON.parse(readFileSync(join(ROOT, "conformance/v1/histories/witness-bound-v1.json"), "utf8"), revive);
@@ -856,7 +861,7 @@ test("A-41: enforcement callers refuse a fenced history always and a never-migra
 test("A-57: a corrupt snapshot with a correct pin is SNAPSHOT_STALE followed by a clean full replay (never misuse); a history whose replay fails reports the store failure, not ATTESTED_STATE_ROOT_MISMATCH", async (t) => {
   const histories = await import("./helpers/format2-histories.mjs");
   const { readSnapshotBase, snapshotPathFor } = await import("../src/snapshot.ts");
-  const { openHistoryStore: openRaw, storeCounters, resetStoreCountersForTests } = await import("../src/store.ts");
+  const { openHistoryStore: openRaw } = await import("../src/store.ts"); const { storeCounters, resetStoreCountersForTests } = await import("#test-seams");
   const dir = histories.tempDir();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { config, events } = await histories.richHistory(dir);
@@ -882,7 +887,8 @@ test("A-57: a corrupt snapshot with a correct pin is SNAPSHOT_STALE followed by 
   const at = 5;
   lines[at] = lines[at].replace(/"timestamp":(\d+)/, (_m, n) => `"timestamp":${Number(n) + 1}`);
   writeFileSync(path, lines.join("\n"));
-  assert.throws(() => openRaw(path, { trust: "FULL_REPLAY", witness: false }).state(), (e) => e.code !== "ATTESTED_STATE_ROOT_MISMATCH" && /INVALID_HISTORY|HASH|CHAIN/i.test(`${e.code} ${e.message}`));
+  // f22 step 6 (INVENTORY §5 #20, LAYER-DESIGN-02 §8.5): a positive assertion: the refusal this case must give, not "anything but X".
+  assert.throws(() => openRaw(path, { trust: "FULL_REPLAY", witness: false }).state(), (e) => e.code === "INVALID_HISTORY" && e.detail?.reason === "RECORD_INTEGRITY" && /^record 5: /.test(e.message));
 });
 
 test("A-33: a resumed reader's first lazy read of an edited prefix line that keeps its recordHash/previousHash fields fails with INVALID_HISTORY {position}; the snapshot is discarded (SNAPSHOT_STALE) and the full replay fails at the same position", async (t) => {
@@ -1121,7 +1127,7 @@ test("A-32.3 / A-36.2 / A-40.2 (reports): verify lists credential reuse, CONNECT
   const agent = (id) => ({ id: `event:${id}`, type: "AGENT_CREATED", timestamp: last.timestamp, data: { agentId: id, principalId, controllerId: "controller:g2", initialControlEpoch: 1 } });
   const session = (id, agentId, key) => ({ id: `event:${id}`, type: "RUNTIME_SESSION_ADMITTED", timestamp: last.timestamp, data: { sessionId: id, agentId, controllerId: "controller:g2", controlEpoch: 1, credentialKeyId: key, credentialAddress: FIXTURE_KEY.credential } });
   const events = [...legacy, agent("x:1"), agent("x:2"), session("s:x1", "x:1", "k:x1"), session("s:x2", "x:2", "k:x2")];
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g2-notes-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g2-notes-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, "legacy.jsonl");
   createStrictStore(source, events, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true });
@@ -1172,7 +1178,7 @@ test("A-65: the closure carries the type-40 body a COUNTERPARTY effect cites and
   for (const include of [{}, { fromRecords: true }]) assert.equal(core.verifyExportView(JSON.parse(JSON.stringify(core.exportViewState(state, { fromPosition: 0, toPosition: head, include })))).ok, true, JSON.stringify(include));
   // A migrated history: a range starting inside the prefix needs every prefix body 1…from.
   const { source } = await formatOneSource(t);
-  const target = join(mkdtempSync(join(tmpdir(), "irontrellis-g2-a65-")), "f2.jsonl");
+  const target = join(tracked(mkdtempSync(join(tmpdir(), "irontrellis-g2-a65-"))), "f2.jsonl");
   await migrateHistory({ source, target, now: () => 5000, signer: migrationOwner(), nextKey: false, migrationId: MIGRATION_ID });
   const migrated = openStore(target).state(), prefixEnd = migrated.genesis.migratedFrom.position, from = Math.max(1, prefixEnd - 2);
   const prefixView = core.exportViewState(migrated, { fromPosition: from, toPosition: migrated.head.position, include: { fromRecords: true, referencedEvents: true } });
@@ -1245,11 +1251,11 @@ test("A-54 / A-59 (profile g3, the default): declarations, refusals, effects and
 test("A-54: IRONTRELLIS_CHALLENGE_PROFILE selects frozen-r2.3 at load (the frozen suite verifies), defaults to g3, and refuses an unknown value", () => {
   const index = join(import.meta.dirname, "..", "src", "index.ts");
   const frozenFile = join(import.meta.dirname, "..", "..", "..", "conformance", "v2", "histories", "budget-v2.json");
-  const script = `const core = await import(${JSON.stringify(index)}); const events = JSON.parse((await import("node:fs")).readFileSync(${JSON.stringify(frozenFile)}, "utf8")); const r = core.replay(events); console.log(JSON.stringify([core.challengeProfile(), r.status, r.code ?? null]));`;
+  const script = `const core = await import(${JSON.stringify(pathToFileURL(index).href)}); const events = JSON.parse((await import("node:fs")).readFileSync(${JSON.stringify(frozenFile)}, "utf8")); const r = core.replay(events); console.log(JSON.stringify([core.challengeProfile(), r.status, r.code ?? null]));`;
   const run = (value) => {
     const env = { ...process.env };
     if (value === undefined) delete env.IRONTRELLIS_CHALLENGE_PROFILE; else env.IRONTRELLIS_CHALLENGE_PROFILE = value;
-    return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script], { env, encoding: "utf8" });
+    return spawnSyncBounded(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script], { env, encoding: "utf8" }, 60_000);
   };
   assert.deepEqual(JSON.parse(run("frozen-r2.3").stdout), ["frozen-r2.3", "ACCEPTED", null]);
   assert.deepEqual(JSON.parse(run(undefined).stdout), ["g3", "REJECTED", "DECLARATION_AUTHORIZATION_INVALID"]);
@@ -1265,7 +1271,7 @@ test("CHALLENGE-PROFILE-01: frozen-r2.3 is verify-only — an owner write, a ses
   const files = () => Object.fromEntries(readdirSync(dir).map((name) => [name, createHash("sha256").update(readFileSync(join(dir, name))).digest("hex")]));
   const before = files();
   const rt = openLocalRuntime({ ...f.config, session: "session:1", signHash: signHashWith(f.pair) });
-  const freshDir = mkdtempSync(join(tmpdir(), "irontrellis-g2-fresh-"));
+  const freshDir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g2-fresh-")));
   t.after(() => rmSync(freshDir, { recursive: true, force: true }));
   const fresh = { ...f.config, historyFile: join(freshDir, "history.jsonl") };
   core.setChallengeProfile("frozen-r2.3");

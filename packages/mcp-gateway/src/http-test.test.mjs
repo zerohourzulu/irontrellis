@@ -44,22 +44,22 @@ test('revocation policy exception, promise and rejected promise deny synchronous
 });
 test('revocation at signing prevents any upstream effect',async t=>{
  const f=await fixture(t,({config,disable})=>{const local=config.bindings[0].gateway.local;config.bindings[0].gateway.local={...local,async signHash(h){disable();return local.signHash(h)}}});
- const c=await f.client(await f.token());await assert.rejects(f.call(c));assert.equal(f.count(0),0);
+ const c=await f.client(await f.token());await assert.rejects(f.call(c),/"error":"invalid_token"/);assert.equal(f.count(0),0);
 });
 test('token expiry during signing and clock rollback prevent disclosure and dispatch',async t=>{
  const f=await fixture(t,({config,setClock})=>{const local=config.bindings[0].gateway.local;config.bindings[0].gateway.local={...local,async signHash(h){setClock(Date.now()+400000);return local.signHash(h)}}});
- await assert.rejects(f.call(await f.client(await f.token())));assert.equal(f.count(0),0);
+ await assert.rejects(f.call(await f.client(await f.token())),/"error":"invalid_token"/);assert.equal(f.count(0),0);
  const g=await fixture(t),token=await g.token();await g.raw(token);g.setClock(g.clock()-60000);assert.equal((await g.raw(token)).status,401);
 });
 test('revocation after an effect withholds output; renewed authority inspects without redelivery',async t=>{
  const f=await fixture(t);writeFileSync(join(f.cases[0].directory,'tickets.control.json'),JSON.stringify({delay:300}),{mode:0o600});
  const c=await f.client(await f.token()),pending=f.call(c);
- for(let i=0;i<200&&!f.count(0);i++)await new Promise(r=>setTimeout(r,10));assert.equal(f.count(0),1);f.disable();await assert.rejects(pending);
+ for(let i=0;i<200&&!f.count(0);i++)await new Promise(r=>setTimeout(r,10));assert.equal(f.count(0),1);f.disable();await assert.rejects(pending,/"error":"invalid_token"/);
  f.enable();f.advance();assert.equal((await f.call(await f.client(await f.token()))).status,'RECONCILIATION_ONLY');assert.equal(f.count(0),1);
 });
 test('Core retirement fences still-valid bearer before tool catalog or effect',async t=>{
  const f=await fixture(t),c=await f.client(await f.token());await f.cases[0].owner.advanceEpoch({agent:'worker',from:1,to:2});
- await assert.rejects(f.call(c));assert.equal(f.count(0),0);
+ await assert.rejects(f.call(c),/"error":"invalid_request"/);assert.equal(f.count(0),0);
 });
 test('Host Origin path content bounds duplicate headers and forwarding stripping protect listener',async t=>{
  const f=await fixture(t),token=await f.token();
@@ -71,9 +71,24 @@ test('Host Origin path content bounds duplicate headers and forwarding stripping
  const c=await f.client(token,{'x-forwarded-host':'evil.test','x-irontrellis-agent':'agent-b'});assert.equal((await f.call(c)).status,'RESPONSE_RETAINED');assert.equal(f.count(1),0);
 });
 test('binding rate and mutation limits refuse before second admission',async t=>{
- const f=await fixture(t),c=await f.client(await f.token());await f.call(c);await assert.rejects(f.call(c));assert.equal(f.count(0),1);
+ const f=await fixture(t),c=await f.client(await f.token());await f.call(c);await assert.rejects(f.call(c),/"error":"rate_limit"/);assert.equal(f.count(0),1);
 });
 test('incoming bearer is absent from history and durable gateway/upstream records',async t=>{
  const f=await fixture(t),token=await f.token();await f.call(await f.client(token));const dir=f.cases[0].directory;
  for(const path of [join(dir,'history.jsonl'),join(dir,'tickets.calls.jsonl'),...readdirSync(join(dir,'records')).map(n=>join(dir,'records',n))])assert.equal(readFileSync(path,'utf8').includes(token),false);
+});
+
+test('HTTP ingress rejects Transfer-Encoding while accepting a normal fixed-length request',async t=>{
+ const f=await fixture(t),token=await f.token(),url=new URL(f.service.resourceUrl);
+ const client=await f.client(token);await client.listTools({cursor:''},{cacheMode:'refresh'});
+ const payload=JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/list',params:{cursor:'',_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientCapabilities':{}}}});
+ const send=chunked=>new Promise((resolve,reject)=>{
+  const headers={'content-type':'application/json',accept:'application/json, text/event-stream',authorization:'Bearer '+token,'mcp-protocol-version':'2026-07-28','mcp-method':'tools/list',
+   ...(chunked?{'transfer-encoding':'chunked'}:{'content-length':Buffer.byteLength(payload)})};
+  const r=httpRequest(url,{method:'POST',headers},res=>{const chunks=[];res.on('data',b=>chunks.push(b));res.on('end',()=>resolve({status:res.statusCode,body:Buffer.concat(chunks).toString()}));res.on('error',reject)});
+  r.on('error',reject);r.write(payload);r.end();
+ });
+ const fixed=await send(false);assert.equal(fixed.status,200,fixed.body);
+ const chunked=await send(true);assert.equal(chunked.status,400,chunked.body);
+ assert.equal(f.count(0),0);
 });

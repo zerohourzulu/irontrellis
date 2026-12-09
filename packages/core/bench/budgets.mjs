@@ -35,6 +35,9 @@ export async function resolve(specifier, context, next) {
 
 const core = await import(new URL("index.ts", SRC));
 const storeModule = await import(new URL("store.ts", SRC));
+// TEST-SEAMS-01: the store counters are test-only; run this benchmark with --conditions=irontrellis-test.
+const seams = await import("#test-seams");
+if (seams.SEAMS_LIVE !== true) throw new Error("bench/budgets.mjs reads the store counters: run it with node --conditions=irontrellis-test");
 const { openLocalOwner } = await import(new URL("owner.ts", SRC));
 const { openLocalRuntime } = await import(new URL("runtime.ts", SRC));
 const { openLocalSimulation, commitTerms } = await import(new URL("simulation.ts", SRC));
@@ -247,10 +250,10 @@ console.log(`event mix: ${Object.entries(types).map(([t, n]) => `${t} ${n}`).joi
   };
   const measure = (label) => {
     check(); // the first open after a write may rebuild the snapshot base
-    storeModule.resetStoreCountersForTests();
+    seams.resetStoreCountersForTests();
     const runs = [];
     for (let r = 0; r < RUNS; r += 1) runs.push(time(check)[0]);
-    const counters = { ...storeModule.storeCounters };
+    const counters = { ...seams.storeCounters };
     const snapshotState = JSON.parse(readFileSync(`${historyFile}.state`, "utf8").slice(0, 200).replace(/,"records".*$/s, "}").replace(/,"stateRoot".*$/s, "}"));
     return { m: median(runs), runs, counters, base: snapshotState.position };
   };

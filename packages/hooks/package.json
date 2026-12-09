@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-hooks",
-  "version": "1.0.0-rc.2.3",
+  "version": "1.0.0-rc.3",
   "description": "The irontrellis-hook command: run Claude Code, OpenAI Codex CLI and Cursor sessions under IronTrellis — each session admitted as a runtime, side-effecting tool calls checked against the recorded grants, a handover record written when the session ends. Agents change. The structure holds.",
   "license": "Apache-2.0",
   "type": "module",
@@ -15,7 +15,7 @@
   "files": ["dist", "bin", "README.md", "LICENSE", "NOTICE"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test --experimental-strip-types \"test/**/*.test.mjs\"",
+    "test": "node ../../scripts/with-test-seams.mjs --test --experimental-strip-types \"test/**/*.test.mjs\"",
     "lint": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

@@ -1,6 +1,6 @@
 # IronTrellis witness server
 
-IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. `@ramex-labs/irontrellis-witness` provides `irontrellis-witness`, a small, self-hostable HTTP server that records owner-signed head statements for IronTrellis histories in an append-only RFC 6962 Merkle log and returns signed receipts. With it, a history file cannot be rolled back to an older attested state without the owner's own tools noticing. This is version 1.0.0-rc.2.3, installed from the `next` tag.
+IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. `@ramex-labs/irontrellis-witness` provides `irontrellis-witness`, a small, self-hostable HTTP server that records owner-signed head statements for IronTrellis histories in an append-only RFC 6962 Merkle log and returns signed receipts. With it, the owner's own tools notice when a history file has been rolled back to an older attested state, whenever they check against the witness (see the table below). This is version 1.0.0-rc.3, installed from the `next` tag.
 
 ## The problem: a genuine copy that is only old
 
@@ -116,4 +116,4 @@ Library: `import { Witness, createWitnessServer, serve, checkLog, decideRegister
 
 Runtime dependency: `@ramex-labs/irontrellis` only. Apache-2.0.
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

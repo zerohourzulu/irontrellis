@@ -1,3 +1,5 @@
+import {receiptReplayScope} from "./receipt-replay-scope.ts";
+import {withOwnedStateRead} from "./owned-state-read.ts";
 /**
  * Receipts (spec 03 §G, spec 04 §C.2): the signed artifact a runtime issues for
  * a consumed intent, its verification along eight independent axes, the
@@ -6,7 +8,7 @@
  * The payload hashes with the history's algorithm (selected by the payload's
  * domain) and is signed with the issuer session's credential scheme.
  */
-import { canonicalEncode, captureValue, CanonicalError, compareProtocolStrings, isIdentifier, isU53, isContentHash, isAmount, isAmountString, wireAmounts } from "./canonical.ts";
+import { canonicalEncode, captureEach, captureValue, CanonicalError, compareProtocolStrings, isIdentifier, isU53, isContentHash, isAmount, isAmountString, wireAmounts } from "./canonical.ts";
 import { sessionExpiredAt } from "./session-auth.ts";
 import { hashCanonical, hashEventHistoryPrefixes } from "./hash.ts";
 import { detectFormat, replay as replayEvents, withProspectiveEvent } from "./replay.ts";
@@ -242,14 +244,58 @@ const isCoreEvent = (e: unknown): boolean => isRecord(e) && (EVENT_TYPES as read
  * 2048 events. Nothing in a receipt's evidence cites the whole history — every
  * axis cites the genesis, the head and the events relevant to the receipt (the
  * issuer's control records, the intent's lifecycle, the proof's authority
- * events, the record occupant) — so format-1 histories drop this bound and keep
+ * events, the record occupant) — so format-1 and format-2 histories drop this
+ * bound (r5.2: a format-2 receipt has no history bound; KNOWN-ISSUES 82) and keep
  * only the 4096-reference evidence limit.
  */
 const RECEIPT_EVENT_OCCURRENCES = 4096;
 const LEGACY_FORMAT = "continuity-event/0.2";
-/** Portable verification: the bound applies unless every supplied (non-empty) history declares format 1. */
+const LATER_FORMATS: ReadonlySet<unknown> = new Set(["irontrellis-event/1", "irontrellis-event/2"]);
+/** Portable verification: the bound applies unless every supplied (non-empty) history declares format 1 or format 2. */
 const historyOccurrences = (issuance: readonly unknown[], observed: readonly unknown[]): number =>
-  [issuance, observed].some((events) => events.length > 0 && detectFormat(events) !== "irontrellis-event/1") ? issuance.length + observed.length : 0;
+  [issuance, observed].some((events) => events.length > 0 && !LATER_FORMATS.has(detectFormat(events))) ? issuance.length + observed.length : 0;
+
+/**
+ * KNOWN-ISSUES 82: how long a history a portable receipt call takes. `maxEvents` caps each supplied history; without it
+ * a format-1 or format-2 history is bounded by its genesis's `capacity.maxEvents`, else not at all, as the `*State` forms
+ * take any replayed state. A verifier of receipts from untrusted parties should pass `maxEvents`.
+ */
+export type ReceiptHistoryOptions = Readonly<{ maxEvents?: number }>;
+const historyCap = (options: unknown): number | undefined => {
+  if (options === undefined) return undefined;
+  if (!closed(options, [], ["maxEvents"])) throw new TypeError("options");
+  const cap = options.maxEvents;
+  if (cap !== undefined && !(Number.isSafeInteger(cap) && (cap as number) >= 1)) throw new TypeError("options.maxEvents");
+  return cap as number | undefined;
+};
+/**
+ * Captures a supplied history. A legacy history, or one whose genesis names no later format, is captured whole as the
+ * reference does (the canonical 4096-member and byte bounds); a format-1 or format-2 history event by event, each event
+ * under the canonical limits, the list bounded by `cap`, else by the genesis's `capacity.maxEvents`, else not at all.
+ */
+const captureHistory = (raw: unknown, cap: number | undefined): readonly unknown[] => {
+  if (!Array.isArray(raw)) throw new TypeError("events");
+  if (cap !== undefined && raw.length > cap) throw new RangeError("maxEvents");
+  const genesis = raw.length === 0 ? undefined : captureValue(raw[0]);
+  if (!LATER_FORMATS.has(detectFormat([genesis]))) return captureValue(raw) as readonly unknown[];
+  const declared = (genesis as { data?: { capacity?: { maxEvents?: unknown } } }).data?.capacity?.maxEvents;
+  return captureEach(raw, cap ?? (typeof declared === "number" ? declared : undefined));
+};
+/** Whether `raw` is a list whose genesis declares format 1 or format 2 (a throw is a malformed genesis). */
+const laterFormatHistory = (raw: unknown): boolean => Array.isArray(raw) && raw.length > 0 && LATER_FORMATS.has(detectFormat([captureValue(raw[0])]));
+/**
+ * Captures an operation input that carries `events`: a format-1 or format-2 history apart (`captureHistory`), every
+ * other field together, each field copied by its exact descriptor; any other history with the input whole, as before.
+ */
+const captureWithEvents = (input: Rec, cap: number | undefined): Rec => {
+  if (!laterFormatHistory(input.events)) {
+    if (cap !== undefined && Array.isArray(input.events) && input.events.length > cap) throw new RangeError("maxEvents");
+    return captureValue(input) as Rec;
+  }
+  const rest: Rec = {};
+  for (const key of Reflect.ownKeys(input)) if (key !== "events") Object.defineProperty(rest, key, Object.getOwnPropertyDescriptor(input, key)!);
+  return Object.freeze({ ...(captureValue(rest) as Rec), events: captureHistory(input.events, cap) });
+};
 /** The state forms: `issuanceEvents = observedEvents = state.events`. */
 const stateOccurrences = (state: ReplayState): number => (state.format === LEGACY_FORMAT ? 2 * state.events.length : 0);
 
@@ -259,14 +305,15 @@ const VERIFICATION_KEYS = ["operationVersion", "artifact", "expectedDomain", "ve
  * Spec 03 §G.3 steps before replay; `withEvents` selects the portable shape (with issuance and observed histories).
  * `occurrences` (state forms) is the legacy history-occurrence count the omitted histories stand for.
  */
-const parseVerification = (input: unknown, withEvents: boolean, occurrences = 0): VerificationArguments | ReceiptVerificationIndeterminate => {
+const parseVerification = (input: unknown, withEvents: boolean, occurrences = 0, options?: unknown): VerificationArguments | ReceiptVerificationIndeterminate => {
   if (!isRecord(input)) return indeterminate("INVALID_INPUT");
   if (input.operationVersion !== RECEIPT_VERIFICATION_VERSION) return indeterminate("UNSUPPORTED_RECEIPT_VERSION");
   if (!closed(input, withEvents ? [...VERIFICATION_KEYS, "issuanceEvents", "observedEvents"] : VERIFICATION_KEYS)) return indeterminate("INVALID_INPUT");
   let expectedDomain: unknown, time: unknown, issuance: unknown, observed: unknown, artifactValue: unknown;
   try {
+    const cap = historyCap(options);
     expectedDomain = captureValue(input.expectedDomain); time = captureValue(input.verifierTime);
-    if (withEvents) { issuance = captureValue(input.issuanceEvents); observed = captureValue(input.observedEvents); }
+    if (withEvents) { issuance = captureHistory(input.issuanceEvents, cap); observed = captureHistory(input.observedEvents, cap); }
   } catch { return indeterminate("INVALID_INPUT"); }
   if (!isDomain(expectedDomain) || !isU53(time) || (withEvents && (!Array.isArray(issuance) || !Array.isArray(observed)))) return indeterminate("INVALID_INPUT");
   // The reference bounds the captured histories before it reads the artifact.
@@ -279,16 +326,17 @@ const parseVerification = (input: unknown, withEvents: boolean, occurrences = 0)
 };
 
 /** Replays both histories (issuance up to the payload's issuance head) once each, then evaluates. */
-export const verifyReceipt = (input: unknown, replayFn: ReplayFn = replayEvents): ReceiptVerificationResult => {
-  const parsed = parseVerification(input, true);
+export const verifyReceipt = (input: unknown, replayFn: ReplayFn = replayEvents, options?: ReceiptHistoryOptions): ReceiptVerificationResult => {
+  const parsed = parseVerification(input, true, 0, options);
   if ("status" in parsed) return parsed;
   const { artifact, expectedDomain, time } = parsed, issuance = parsed.issuance as readonly unknown[], observed = parsed.observed as readonly unknown[];
+  return receiptReplayScope(replayFn).run(replay=>{
   // Discover both genesis interpreters before either supported-schema replay.
-  if (foreignGenesis(issuance, replayFn) || foreignGenesis(observed, replayFn)) return indeterminate("UNSUPPORTED_VERSION");
+  if (foreignGenesis(issuance, replay) || foreignGenesis(observed, replay)) return indeterminate("UNSUPPORTED_VERSION");
   const p = artifact.payload.issuance.historyHead.position, prefix = issuance.slice(0, Math.min(p + 1, issuance.length));
-  const historicalReplay = replayFn(prefix), currentReplay = replayFn(observed);
+  const historicalReplay = replay(prefix), currentReplay = replay(observed);
   if (historicalReplay.status !== "ACCEPTED" || currentReplay.status !== "ACCEPTED") return indeterminate("STATE_NOT_AUTHORITATIVE");
-  return evaluateReceipt(artifact, expectedDomain, time, { issuance, observed, old: historicalReplay.state, current: currentReplay.state });
+  return evaluateReceiptInReads(artifact, expectedDomain, time, { issuance, observed, old: historicalReplay.state, current: currentReplay.state });});
 };
 
 /**
@@ -306,13 +354,15 @@ export const verifyReceiptState = (state: ReplayState, input: unknown, replayFn:
 /** The state of `state.events.slice(0, position + 1)`: `state` itself when that is the whole history, else a replay. */
 const prefixState = (state: ReplayState, position: number, replayFn: ReplayFn): ReplayState | undefined => {
   if (position + 1 >= state.events.length) return state;
-  const replayed = replayFn(state.events.slice(0, position + 1));
+  const prefix=withOwnedStateRead(state,()=>state.events.slice(0,position+1));
+  const replayed = replayFn(prefix);
   return replayed.status === "ACCEPTED" ? replayed.state : undefined;
 };
 const verifyOnState = (state: ReplayState, artifact: ReceiptArtifact, expectedDomain: AuthorizationDomain, time: U53, replayFn: ReplayFn): ReceiptVerificationResult => {
-  const old = prefixState(state, artifact.payload.issuance.historyHead.position, replayFn);
+  return receiptReplayScope(replayFn,[state]).run(replay=>{
+  const old = prefixState(state, artifact.payload.issuance.historyHead.position, replay);
   if (old === undefined) return indeterminate("STATE_NOT_AUTHORITATIVE");
-  return evaluateReceipt(artifact, expectedDomain, time, { issuance: state.events, observed: state.events, old, current: state, issuanceHashes: state.eventHistoryHashes });
+  return evaluateReceiptInReads(artifact, expectedDomain, time, { issuance: state.events, observed: state.events, old, current: state, issuanceHashes: state.eventHistoryHashes });});
 };
 
 /**
@@ -321,6 +371,8 @@ const verifyOnState = (state: ReplayState, artifact: ReceiptArtifact, expectedDo
  * prefix hashes of `issuance` (saves rehashing a history already replayed).
  */
 type ReplayedHistories = Readonly<{ issuance: readonly unknown[]; observed: readonly unknown[]; old: ReplayState; current: ReplayState; issuanceHashes?: readonly ContentHash[] }>;
+const evaluateReceiptInReads=(artifact:ReceiptArtifact,expectedDomain:AuthorizationDomain,time:U53,histories:ReplayedHistories):ReceiptVerificationResult=>
+  withOwnedStateRead(histories.old,()=>histories.old===histories.current?evaluateReceipt(artifact,expectedDomain,time,histories):withOwnedStateRead(histories.current,()=>evaluateReceipt(artifact,expectedDomain,time,histories)));
 const evaluateReceipt = (artifact: ReceiptArtifact, expectedDomain: AuthorizationDomain, time: U53, histories: ReplayedHistories): ReceiptVerificationResult => {
   const { issuance, observed } = histories, P = artifact.payload, p = P.issuance.historyHead.position;
   // A candidate record at p+1 is relationship evidence only; it must still name a core event type.
@@ -399,27 +451,28 @@ const mapVerificationCode = (code: ReceiptVerificationIndeterminate["code"]): Re
 
 const RECORD_KEYS = ["operationVersion", "artifact", "expectedHistoryHead", "expectedDomain", "recordEventId"];
 /** Spec 03 §G.7 capture and structure; `withEvents` selects the portable shape. */
-const parseRecord = (input: unknown, withEvents: boolean): Readonly<{ value: Rec }> | Readonly<{ result: RecordIndeterminate }> => {
+const parseRecord = (input: unknown, withEvents: boolean, options?: unknown): Readonly<{ value: Rec }> | Readonly<{ result: RecordIndeterminate }> => {
   const refuse = (code: RecordIndeterminate["code"]) => ({ result: recordIndeterminate(code) });
   if (!isRecord(input)) return refuse("INVALID_INPUT");
   if (input.operationVersion !== RECEIPT_RECORD_ADMISSION_VERSION) return refuse("UNSUPPORTED_VERSION");
   // A-51: a format-2 record carries the issuer session's `recordAuthorization` (signed by the caller over the lifecycle challenge).
   if (!closed(input, withEvents ? [...RECORD_KEYS, "events"] : RECORD_KEYS, ["recordAuthorization"])) return refuse("INVALID_INPUT");
   let value: Rec;
-  try { value = captureValue(input) as Rec; } catch { return refuse("INVALID_INPUT"); }
+  try { value = withEvents ? captureWithEvents(input, historyCap(options)) : captureValue(input) as Rec; } catch { return refuse("INVALID_INPUT"); }
   if ((withEvents && !Array.isArray(value.events)) || !isHead(value.expectedHistoryHead) || !isDomain(value.expectedDomain) || !isIdentifier(value.recordEventId)) return refuse("INVALID_INPUT");
   return { value };
 };
 
 /** Pure prospective composition; PROPOSED never claims persistence. Replays `input.events` once. */
-export const proposeReceiptRecord = (input: unknown, replayFn: ReplayFn = replayEvents): ReceiptRecordProposal => {
-  const parsed = parseRecord(input, true);
+export const proposeReceiptRecord = (input: unknown, replayFn: ReplayFn = replayEvents, options?: ReceiptHistoryOptions): ReceiptRecordProposal => {
+  const parsed = parseRecord(input, true, options);
   if ("result" in parsed) return parsed.result;
   const value = parsed.value, events = value.events as readonly unknown[];
-  if (foreignGenesis(events, replayFn)) return recordIndeterminate("UNSUPPORTED_VERSION");
-  const replayed = replayFn(events);
+  return receiptReplayScope(replayFn).run(replay=>{
+  if (foreignGenesis(events, replay)) return recordIndeterminate("UNSUPPORTED_VERSION");
+  const replayed = replay(events);
   if (replayed.status !== "ACCEPTED") return recordIndeterminate("STATE_NOT_AUTHORITATIVE");
-  return proposeRecordOnState(replayed.state, value, replayFn);
+  return withOwnedStateRead(replayed.state,()=>proposeRecordOnState(replayed.state,value,replayFn));});
 };
 
 /**
@@ -431,7 +484,7 @@ export const proposeReceiptRecord = (input: unknown, replayFn: ReplayFn = replay
  */
 export const proposeReceiptRecordState = (state: ReplayState, input: unknown, replayFn: ReplayFn = replayEvents): ReceiptRecordProposal => {
   const parsed = parseRecord(input, false);
-  return "result" in parsed ? parsed.result : proposeRecordOnState(state, parsed.value, replayFn);
+  return "result" in parsed ? parsed.result : withOwnedStateRead(state,()=>proposeRecordOnState(state, parsed.value, replayFn));
 };
 
 const proposeRecordOnState = (state: ReplayState, value: Rec, replayFn: ReplayFn): ReceiptRecordProposal => {
@@ -458,7 +511,7 @@ const proposeRecordOnState = (state: ReplayState, value: Rec, replayFn: ReplayFn
   // The issuance prefix is `state` itself in the ordinary case (issued at the head, recorded as the next event).
   const verification = "status" in parsed ? parsed
     : artifact.payload.issuance.historyHead.position + 1 === state.events.length
-      ? evaluateReceipt(parsed.artifact, parsed.expectedDomain, parsed.time, { issuance: next.events, observed: next.events, old: state, current: next, issuanceHashes: next.eventHistoryHashes })
+      ? evaluateReceiptInReads(parsed.artifact, parsed.expectedDomain, parsed.time, { issuance: next.events, observed: next.events, old: state, current: next, issuanceHashes: next.eventHistoryHashes })
       : verifyOnState(next, parsed.artifact, parsed.expectedDomain, parsed.time, replayFn);
   if (verification.status === "INDETERMINATE") return recordIndeterminate(mapVerificationCode(verification.code), verification);
   if (!verification.current) return Object.freeze({ operationVersion: RECEIPT_RECORD_ADMISSION_VERSION, status: "REJECTED", verification });
@@ -467,9 +520,9 @@ const proposeRecordOnState = (state: ReplayState, value: Rec, replayFn: ReplayFn
 
 // ---------------------------------------------------------------- creation (spec 03 §G.2)
 type CreationArguments = Readonly<{ intentId: string; issuedAt: U53; externalOutcome: "NOT_PROVEN" | "SIMULATED" }>;
-const parseCreation = (input: unknown, withEvents: boolean): Rec & CreationArguments => {
+const parseCreation = (input: unknown, withEvents: boolean, options?: unknown): Rec & CreationArguments => {
   let stable: Rec;
-  try { stable = captureValue(input) as Rec; } catch { throw new TypeError("Malformed local receipt creation input."); }
+  try { stable = withEvents && isRecord(input) ? captureWithEvents(input, historyCap(options)) : captureValue(input) as Rec; } catch { throw new TypeError("Malformed local receipt creation input."); }
   if (!closed(stable, withEvents ? ["events", "intentId", "issuedAt", "externalOutcome"] : ["intentId", "issuedAt", "externalOutcome"]) || typeof stable.intentId !== "string" || !isU53(stable.issuedAt) ||
       (stable.externalOutcome !== "NOT_PROVEN" && stable.externalOutcome !== "SIMULATED") || (withEvents && !Array.isArray(stable.events))) throw new TypeError("Malformed local receipt creation input.");
   return stable as Rec & CreationArguments;
@@ -477,10 +530,12 @@ const parseCreation = (input: unknown, withEvents: boolean): Rec & CreationArgum
 const CAUSALLY_INVALID = "Receipt issuance requires a causally valid accepted prefix.";
 
 /** Signs a receipt for a consumed intent over the whole current history; the artifact is not a record witness. Replays `input.events` once. */
-export const createReceipt = async (input: CreateReceiptInput, signer: ReceiptSigner, replayFn: ReplayFn = replayEvents): Promise<ReceiptArtifact> => {
-  const stable = parseCreation(input, true), replayed = replayFn(stable.events as readonly unknown[]);
+export const createReceipt = async (input: CreateReceiptInput, signer: ReceiptSigner, replayFn: ReplayFn = replayEvents, options?: ReceiptHistoryOptions): Promise<ReceiptArtifact> => {
+  const stable = parseCreation(input, true, options);
+  return receiptReplayScope(replayFn).runAsync(async replay=>{
+  const replayed=replay(stable.events as readonly unknown[]);
   if (replayed.status !== "ACCEPTED" || stable.issuedAt < replayed.state.head.canonicalTime) throw new TypeError(CAUSALLY_INVALID);
-  return createOnState(replayed.state, stable, signer);
+  return createOnState(replayed.state, stable, signer);});
 };
 
 /**
@@ -495,11 +550,17 @@ export const createReceiptState = async (state: ReplayState, input: Omit<CreateR
   return createOnState(state, stable, signer);
 };
 
+const issuanceRefusals=new WeakSet<TypeError>();
+const issuanceRefusal=(message:string)=>{const error=new TypeError(message);issuanceRefusals.add(error);return error;};
+const isIssuanceRefusal=(error:unknown)=>error!==null&&typeof error==="object"&&issuanceRefusals.has(error as TypeError);
+
 const createOnState = async (state: ReplayState, stable: CreationArguments, signer: ReceiptSigner): Promise<ReceiptArtifact> => {
-  const issuedAt = stable.issuedAt, head = state.head;
+  const issuedAt = stable.issuedAt;
+  const prepared=withOwnedStateRead(state,()=>{
+  const head = state.head;
   const admission = state.intentAdmissions.get(stable.intentId), consumption = state.intentConsumptions.get(stable.intentId), declaration = state.intentDeclarations.get(stable.intentId);
-  if (admission === undefined || consumption === undefined || declaration === undefined) throw new TypeError("Receipt issuance requires exact admitted and consumed intent evidence.");
-  if (stable.externalOutcome !== assuranceFor(consumption.adapterId)) throw new TypeError("Receipt assurance must match the admitted adapter profile.");
+  if (admission === undefined || consumption === undefined || declaration === undefined) throw issuanceRefusal("Receipt issuance requires exact admitted and consumed intent evidence.");
+  if (stable.externalOutcome !== assuranceFor(consumption.adapterId)) throw issuanceRefusal("Receipt assurance must match the admitted adapter profile.");
   const proof = (state.events[admission.admissionEventPosition] as CanonicalEvent).data.authorizationProof as AuthorizationProof;
   const session = state.runtimeSessions.get(admission.runtimeSessionId);
   const payload = captureValue({
@@ -513,12 +574,15 @@ const createOnState = async (state: ReplayState, stable: CreationArguments, sign
     assurance: { finality: "LOCAL_ONLY", freshness: "CURRENT_AT_ISSUANCE", externalOutcome: stable.externalOutcome },
   }) as ReceiptPayload;
   if (!receiptControlIsCurrent(state, payload, issuedAt) || !evaluateReceiptPolicy(state, proof, issuedAt).live || signer.keyId !== admission.credentialKeyId || typeof signer.signHash !== "function") {
-    throw new TypeError("Receipt signer or issuance authority is not current.");
+    throw issuanceRefusal("Receipt signer or issuance authority is not current.");
   }
   const contentHash = hashCanonical(payload, state.hashAlgorithm);
+  return {head,payload,contentHash,proof};},isIssuanceRefusal);
+  const {head,payload,contentHash,proof}=prepared;
   const artifact: ReceiptArtifact = Object.freeze({ payload, contentHash, signature: await signer.signHash(contentHash) });
-  if (!sameHead(state.head, head)) throw new TypeError("Receipt issuance history changed while signing.");
+  return withOwnedStateRead(state,()=>{
+  if (!sameHead(state.head, head)) throw issuanceRefusal("Receipt issuance history changed while signing.");
   const verification = verifyReceiptState(state, { operationVersion: RECEIPT_VERIFICATION_VERSION, artifact, expectedDomain: proof.domain, verifierTime: issuedAt });
-  if (verification.status !== "EVALUATED" || !verification.historical) throw new TypeError("Signer did not return a valid historically authorized receipt artifact.");
-  return artifact;
+  if (verification.status !== "EVALUATED" || !verification.historical) throw issuanceRefusal("Signer did not return a valid historically authorized receipt artifact.");
+  return artifact;},isIssuanceRefusal);
 };

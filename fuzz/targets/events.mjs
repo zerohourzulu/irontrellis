@@ -11,8 +11,8 @@
 import { core, plain } from '../lib/env.mjs';
 import { crashFailure } from '../lib/invariants.mjs';
 import { Dictionary, clone, mutateValue, put } from '../lib/mutate.mjs';
-import { replaySeeds, storeSeeds } from '../lib/seeds.mjs';
-import { PYTHON_SKIP_REASON, format2Input } from '../lib/python.mjs';
+import { format2ReplaySeeds, replaySeeds, storeSeeds } from '../lib/seeds.mjs';
+import { pythonUnsupported } from '../lib/python.mjs';
 
 const pathClass = (reason) => String(reason).split(':')[0].replace(/\[\d+\]/g, '[]');
 const canonical = (value) => { try { return core.canonicalEncode(core.jsonParseWithBigints(JSON.stringify(value))); } catch (error) { return `unencodable: ${error.message}`; } };
@@ -22,7 +22,7 @@ export default {
   async setup(ctx) {
     const dict = new Dictionary();
     const inputs = [];
-    const histories = [...replaySeeds(), ...(await storeSeeds()).map((s) => ({ name: `store/${s.name}`, events: s.events }))];
+    const histories = [...replaySeeds(format2ReplaySeeds()), ...(await storeSeeds()).map((s) => ({ name: `store/${s.name}`, events: s.events }))];
     for (const { events } of histories) {
       const format = core.detectFormat(events) ?? core.LEGACY_FORMAT;
       events.forEach((event, position) => { dict.add(event); inputs.push({ event, format, position }); });
@@ -36,7 +36,7 @@ export default {
     const input = clone(base);
     const roll = rng.float();
     if (roll < 0.08) input.position = rng.pick([0, 1, input.position + 1, 2 ** 20]);
-    else if (roll < 0.12) input.format = input.format === core.LEGACY_FORMAT ? core.TRELLIS_FORMAT : core.LEGACY_FORMAT;
+    else if (roll < 0.12) input.format = rng.pick([core.LEGACY_FORMAT, core.TRELLIS_FORMAT, core.TRELLIS2_FORMAT].filter((format) => format !== input.format));
     else if (roll < 0.22 && input.event?.data && typeof input.event.data === 'object') { // graft the data of another event of the same (or another) type
       const donors = state.byType.get(rng.chance(0.7) ? input.event.type : rng.pick([...state.byType.keys()])) ?? [];
       if (donors.length) {
@@ -65,9 +65,11 @@ export default {
         failures.push({ invariant: 'PARSE_SERIALIZE_IDENTITY', key: `EVENT_ROUNDTRIP:${type}`, message: `a validated ${type} does not re-validate identically after a wire round trip (${again.reason ?? 'different event'})` });
       }
     }
-    if (state.ctx.python && format2Input({ format, event })) features.push(`py:skipped:${PYTHON_SKIP_REASON}`);
-    else if (state.ctx.python) {
-      const py = await state.ctx.python.request({ op: 'event', event, format, position });
+    const py = state.ctx.python ? await state.ctx.python.request({ op: 'event', event, format, position }) : undefined;
+    // A format-2 event type outside the Python subset (KNOWN-ISSUES 50): no verdict to compare.
+    if (py !== undefined && format === core.TRELLIS2_FORMAT) features.push(`tally:format2-${pythonUnsupported(py) !== undefined ? 'unanswered' : `compared-${ts.ok ? 'ok' : 'rejected'}`}`);
+    if (py !== undefined && pythonUnsupported(py) !== undefined) features.push(pythonUnsupported(py));
+    else if (py !== undefined) {
       if (py.crash) failures.push({ invariant: 'UNTYPED_CRASH', key: `PY_CRASH:validate_event:${py.crash.split(':')[0]}:${py.where?.at(-1)}`, message: `python validate_event: ${py.crash}`, detail: py });
       else if (py.ok !== ts.ok || (!ts.ok && py.code !== ts.code)) {
         failures.push({ invariant: 'TS_PY_DISAGREE', key: `EVENT:${type}:ts=${ts.ok ? 'OK' : ts.code}:py=${py.ok ? 'OK' : py.code}`,

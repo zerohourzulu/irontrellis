@@ -28,7 +28,7 @@ const load = (path) => import(pathToFileURL(join(ROOT, path)).href);
 const core = await load("packages/core/dist/index.js");
 const { deriveNamespace, encodeAnchorVerifyReport } = await load("packages/mcp-gateway/dist/anchor-profile/index.js");
 const { openAnchorBarrier } = await load("packages/mcp-gateway/dist/anchor-barrier.js");
-const { appendBarrier } = await load("packages/mcp-gateway/dist/dispatch-files.js");
+const { appendBarrier, liveAttempt } = await load("packages/mcp-gateway/dist/dispatch-files.js");
 const CHECK = process.argv.includes("--check");
 if (!process.argv.slice(2).every((a) => a === "--check")) { console.error("connector: only --check is supported"); process.exit(2); }
 const fail = (message) => { console.error(`connector: ${message}`); process.exit(1); };
@@ -123,7 +123,7 @@ async function run(v) {
     const selected = barrier.eligible(context, state);
     const outcome = { open: "OPENED", profileClass: barrier.profileClass, barrierMode: barrier.barrierMode, classLabel: barrier.classLabel, eligible: selected !== undefined,
       ...(selected === undefined ? {} : { evidenceMode: selected.evidence.mode }) };
-    const record = selected === undefined ? undefined : appendBarrier(storage, context, selected.evidence);
+    const record = selected === undefined ? undefined : appendBarrier(storage, context, selected.evidence, undefined, liveAttempt(storage));
     return { report, encoded, root, outcome, record };
   } finally {
     process.stderr.write = writeStderr;

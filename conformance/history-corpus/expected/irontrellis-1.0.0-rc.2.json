@@ -1,0 +1,4344 @@
+{
+ "recordedWith": "irontrellis-1.0.0-rc.2",
+ "order": 0,
+ "cli": "/tmp/claude-0/rc2/packages/cli/bin/irontrellis.mjs",
+ "observations": {
+  "legacy/handover-history": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x4958d40342fc047d3fff0d3ab0f36e572ea28d9a1bb6dcbfbc1961c52231b779",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "eventCount": 26,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": "LEGACY",
+    "pinnedHeadStatus": "UNPINNED",
+    "anchorLogStatus": "NOT_APPLICABLE",
+    "counts": {
+     "agents": 1,
+     "agents terminated": 1,
+     "roles": 1,
+     "grants live": 4,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 2,
+     "duties open": 1,
+     "intents declared": 2
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 26,
+    "sha256": "c81cef61e9fa29761a96ac967ac5c0c8fd48e53624461610cd9941f4df7c4015"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "cc2e40c37ad654d53557f2bd59bca3070e18f74d2bb6b7f2e473d2f0a6711005"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 2,
+    "error": null,
+    "decision": "DENY",
+    "code": "AGENT_INACTIVE",
+    "headPosition": 25
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "64e4806a069eb28c789c9c6bec3ba69268d478ac9245ca865c10a3b895430129"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x4958d40342fc047d3fff0d3ab0f36e572ea28d9a1bb6dcbfbc1961c52231b779",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "targetHead": null
+   }
+  },
+  "legacy/demo-08f957452f74": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0xf7cc956f6aca0e1fa4f3370c97bc48c9940ef4dfa18f5f8c78bfe85b3a112bea",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "eventCount": 26,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": "LEGACY",
+    "pinnedHeadStatus": "UNPINNED",
+    "anchorLogStatus": "NOT_APPLICABLE",
+    "counts": {
+     "agents": 1,
+     "agents terminated": 1,
+     "roles": 1,
+     "grants live": 4,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 2,
+     "duties open": 1,
+     "intents declared": 2
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 26,
+    "sha256": "c16fb6ccc551c187559ce7cac1414d6c01fac332f651edc97c92874c062117d4"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "6c2084c368c56632a337c0e60013f3e3b6e0db2dab2cce4e75c4afc7be47f1ec"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 2,
+    "error": null,
+    "decision": "DENY",
+    "code": "AGENT_INACTIVE",
+    "headPosition": 25
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "e9301d570ac39b304a5fd17ba1b476d5913072d714b07f2255c8428797e9123c"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0xf7cc956f6aca0e1fa4f3370c97bc48c9940ef4dfa18f5f8c78bfe85b3a112bea",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "targetHead": null
+   }
+  },
+  "legacy/core02-packet-r1": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x926212fcc391169c5934cecca2f546a759335451ff1837a148ac9e62de264725",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "eventCount": 26,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": "LEGACY",
+    "pinnedHeadStatus": "UNPINNED",
+    "anchorLogStatus": "NOT_APPLICABLE",
+    "counts": {
+     "agents": 1,
+     "agents terminated": 1,
+     "roles": 1,
+     "grants live": 5,
+     "grants revoked": 0,
+     "prohibitions": 0,
+     "sessions": 2,
+     "duties open": 0,
+     "intents declared": 2
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 26,
+    "sha256": "0c34f37423416f9e0ac17e7d98aec1d360dc2de8bb6ba1f1f8e583718742c255"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "f19b6ebd450c383e272ebe27b5a57a26f2088e1e82e500944357eea9149d0a7e"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 2,
+    "error": null,
+    "decision": "DENY",
+    "code": "AGENT_INACTIVE",
+    "headPosition": 25
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "73cf98543d98f0886882ba00b5e979754d502e82f6ebfb1d177f35aa80da6a77"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x926212fcc391169c5934cecca2f546a759335451ff1837a148ac9e62de264725",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "targetHead": null
+   }
+  },
+  "legacy/events/handover-history": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x4958d40342fc047d3fff0d3ab0f36e572ea28d9a1bb6dcbfbc1961c52231b779",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "legacy/events/handover-denied-history": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x619595a06c77d03ddd90f2ed006c88626e9cc346fd236c6916b28606126e4501",
+     "position": 26,
+     "canonicalTime": 26
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "legacy/events/mandate-history": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x6dae6c5c5dfd6d606dc7ce93c81d5f684a1c4d9536320929865d3b62517fb563",
+     "position": 6,
+     "canonicalTime": 6
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "legacy/events/original-core:legacy-handover-history": {
+   "replay": {
+    "status": "REJECTED",
+    "code": "UNSUPPORTED_VERSION",
+    "position": 0,
+    "head": null,
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "legacy/events/original-core:legacy-intake-history": {
+   "replay": {
+    "status": "REJECTED",
+    "code": "UNSUPPORTED_VERSION",
+    "position": 0,
+    "head": null,
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "legacy/events/original-core:cases:core02-packet-r1:export:history": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x926212fcc391169c5934cecca2f546a759335451ff1837a148ac9e62de264725",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "legacy/events/original-core:cases:core02-simulated-r1:export:history": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x25f014bfe6d88681bd6f3d55d4f8dedf29b29d3bf6124aae96be7073fc489c09",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "legacy/events/demo-08f957452f74:export:history": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xf7cc956f6aca0e1fa4f3370c97bc48c9940ef4dfa18f5f8c78bfe85b3a112bea",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "continuity-0.3/simulated/portable": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x48bee7ba39b4d97f4365dc37973626baee89ad92547a81cd9f05ca1a6a3b4a63",
+     "position": 15,
+     "canonicalTime": 100
+    },
+    "eventCount": 16,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": "LEGACY",
+    "pinnedHeadStatus": "UNPINNED",
+    "anchorLogStatus": "NOT_APPLICABLE",
+    "counts": {
+     "agents": 2,
+     "agents terminated": 0,
+     "roles": 1,
+     "grants live": 2,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 1,
+     "duties open": 0,
+     "intents declared": 1
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 16,
+    "sha256": "7fb71e13809d00f7bb6ba9c5bd5301766c23973a359196d722f7fd723d99030e"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "b09365debb489d4b82f6d923c1b20fb69e6cdb6281d16b80cff811748e818789"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 2,
+    "error": null,
+    "decision": "DENY",
+    "code": "REVOKED",
+    "headPosition": 15
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "1a04a9f77e719db54e03abd80fe9eed20f610597e58f657bfa61d701de53ec0b"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x48bee7ba39b4d97f4365dc37973626baee89ad92547a81cd9f05ca1a6a3b4a63",
+     "position": 15,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   }
+  },
+  "continuity-0.3/simulated/directory-store": {
+   "verify": {
+    "exit": 1,
+    "error": "INVALID_HISTORY",
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "status": {
+    "exit": 1,
+    "error": "INVALID_HISTORY",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "directory-manifest": {
+    "exit": 0,
+    "ok": true,
+    "code": null,
+    "events": 16,
+    "replay": "ACCEPTED",
+    "head": {
+     "hash": "0x48bee7ba39b4d97f4365dc37973626baee89ad92547a81cd9f05ca1a6a3b4a63",
+     "position": 15,
+     "canonicalTime": 100
+    }
+   },
+   "directory-reader": {
+    "exit": 0,
+    "ok": true,
+    "code": null,
+    "events": 16,
+    "replay": "ACCEPTED",
+    "head": {
+     "hash": "0x48bee7ba39b4d97f4365dc37973626baee89ad92547a81cd9f05ca1a6a3b4a63",
+     "position": 15,
+     "canonicalTime": 100
+    }
+   }
+  },
+  "continuity-0.3/e6/portable": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+     "position": 14,
+     "canonicalTime": 100
+    },
+    "eventCount": 15,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": "LEGACY",
+    "pinnedHeadStatus": "UNPINNED",
+    "anchorLogStatus": "NOT_APPLICABLE",
+    "counts": {
+     "agents": 2,
+     "agents terminated": 0,
+     "roles": 1,
+     "grants live": 2,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 1,
+     "duties open": 1,
+     "intents declared": 1
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 15,
+    "sha256": "a5e48f7089a5bbe0f7622924c0835d30af67c96ff43d003121488756166a8a96"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "3747af3e9f844b89725d20d35dd541f86d92d5e3f04e87708567cbb703bc237d"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 2,
+    "error": null,
+    "decision": "DENY",
+    "code": "REVOKED",
+    "headPosition": 14
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "e7ce4d6a54aa0f6697e66b6a17ec464ef2909cbcfc0acb0bb49569727646bfe6"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+     "position": 14,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   }
+  },
+  "continuity-0.3/e6/directory-store": {
+   "verify": {
+    "exit": 1,
+    "error": "INVALID_HISTORY",
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "status": {
+    "exit": 1,
+    "error": "INVALID_HISTORY",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "directory-manifest": {
+    "exit": 0,
+    "ok": true,
+    "code": null,
+    "events": 15,
+    "replay": "ACCEPTED",
+    "head": {
+     "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+     "position": 14,
+     "canonicalTime": 100
+    }
+   },
+   "directory-reader": {
+    "exit": 0,
+    "ok": true,
+    "code": null,
+    "events": 15,
+    "replay": "ACCEPTED",
+    "head": {
+     "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+     "position": 14,
+     "canonicalTime": 100
+    }
+   }
+  },
+  "format-1/authority-v1": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "irontrellis-event/1",
+    "head": {
+     "hash": "0x7d598415801df95d77d11c51e020cb46160d56578e466d1746add19a0a4c1dc9",
+     "position": 53,
+     "canonicalTime": 145
+    },
+    "targetHead": null
+   }
+  },
+  "format-1/handover-anchored-v1": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "irontrellis-event/1",
+    "head": {
+     "hash": "0x5c2e4eff2b0c3bc8446f3be36d57daaf692d1326000a167234f2e7b890d089ab",
+     "position": 22,
+     "canonicalTime": 117
+    },
+    "targetHead": null
+   }
+  },
+  "format-1/handover-v1": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "irontrellis-event/1",
+    "head": {
+     "hash": "0x2dd1d92a077af677ae890ef00d6833e4caad9e392b444569545a35cd462cf53f",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "targetHead": null
+   }
+  },
+  "format-1/migrated-v1": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "MIGRATION_TARGET",
+    "format": "irontrellis-event/1",
+    "head": {
+     "hash": "0x89dcc301784a87c0cca2872fa2c511598dbefa65ad89adfc3e279e4867142a1a",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "targetHead": null
+   }
+  },
+  "format-1/pre-rotation-v1": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "irontrellis-event/1",
+    "head": {
+     "hash": "0xf178f67bae2cea5608ad1d07323b0cbd0e5d6263cf57ba9f3d3fa2f6074c1631",
+     "position": 5,
+     "canonicalTime": 103
+    },
+    "targetHead": null
+   }
+  },
+  "format-1/rotation-v1": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NEEDS_MIGRATION",
+    "format": "irontrellis-event/1",
+    "head": {
+     "hash": "0x639b97df84a6bef2675de8112192fa62d61da09f963a5bc57e571fd0e92313a0",
+     "position": 6,
+     "canonicalTime": 104
+    },
+    "targetHead": null
+   }
+  },
+  "format-1/events/authority-v1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x7d598415801df95d77d11c51e020cb46160d56578e466d1746add19a0a4c1dc9",
+     "position": 53,
+     "canonicalTime": 145
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-1/events/handover-anchored-v1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x5c2e4eff2b0c3bc8446f3be36d57daaf692d1326000a167234f2e7b890d089ab",
+     "position": 22,
+     "canonicalTime": 117
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-1/events/handover-v1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x2dd1d92a077af677ae890ef00d6833e4caad9e392b444569545a35cd462cf53f",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-1/events/migrated-v1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x89dcc301784a87c0cca2872fa2c511598dbefa65ad89adfc3e279e4867142a1a",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-1/events/pre-rotation-v1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xf178f67bae2cea5608ad1d07323b0cbd0e5d6263cf57ba9f3d3fa2f6074c1631",
+     "position": 5,
+     "canonicalTime": 103
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-1/events/rotation-v1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x639b97df84a6bef2675de8112192fa62d61da09f963a5bc57e571fd0e92313a0",
+     "position": 6,
+     "canonicalTime": 104
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-1/events/witness-bound-v1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x4784b2bb9a4356bc915ee087a9334c269e2fadc519ad5477ce15ebe2fee59a1c",
+     "position": 23,
+     "canonicalTime": 116
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-2-r2.3/budget-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "CONNECTOR_SIGNERS",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "CONNECTOR_SIGNERS",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x5e553fdb7c5c95063c7575595992942b699fa27a7d04f50da00f140feb11155b",
+     "position": 39,
+     "canonicalTime": 1100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2-r2.3/budget-v2:default-profile": {
+   "verify-unpinned": {
+    "exit": 1,
+    "error": "INVALID_HISTORY",
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "status": {
+    "exit": 1,
+    "error": "INVALID_HISTORY",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   }
+  },
+  "format-2-r2.3/events/budget-v2-twin-format1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xdf2b4e6c2b1eab93ef436349bef045e4dac08764dae4d4dc25e40f31d871cd2a",
+     "position": 20,
+     "canonicalTime": 1100
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-2-r2.3/events/budget-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x5e553fdb7c5c95063c7575595992942b699fa27a7d04f50da00f140feb11155b",
+     "position": 39,
+     "canonicalTime": 1100
+    },
+    "stateRoot": "0x6a26a6a8a50f598f5f77e78d5403a45ac3d8f1750db3ede266fdcffbcf273d85",
+    "projectionHead": "0xa32ee7df5bb7591ae01dbcdcc9d9d20b20f97dcf58b4f4b7c283c1b1f624925a"
+   }
+  },
+  "format-2/v2-g3/budget-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "CONNECTOR_SIGNERS",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "CONNECTOR_SIGNERS",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x7cbde34ec02f0fcce4c50c80a4654d908bdc49d64fc4224c4b53d4cf49d67108",
+     "position": 39,
+     "canonicalTime": 1100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/v2-g3/events/budget-v2-twin-format1": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xdf2b4e6c2b1eab93ef436349bef045e4dac08764dae4d4dc25e40f31d871cd2a",
+     "position": 20,
+     "canonicalTime": 1100
+    },
+    "stateRoot": null,
+    "projectionHead": null
+   }
+  },
+  "format-2/v2-g3/events/budget-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x7cbde34ec02f0fcce4c50c80a4654d908bdc49d64fc4224c4b53d4cf49d67108",
+     "position": 39,
+     "canonicalTime": 1100
+    },
+    "stateRoot": "0xb08326ad01ff3fa8862655e421a1fd6fa45303e42141c15beed6ffab361db3d6",
+    "projectionHead": "0x5bf92cd774a7418eff2e09c83157bd70f8ffef8e61c8aceaaa9fc3872d635600"
+   }
+  },
+  "format-2/regenerated/authority-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x3b63e95445e5996750e458c077f8021a4409291ff7cfb61d37c88d240dc3903a",
+     "position": 53,
+     "canonicalTime": 145
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/budget-set-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xde86bc3ffdf857d6c34f34eb0168c1d9adb5f8a8ed586d521b33693dd4427be4",
+     "position": 261,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/budgets-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xc159be20741865d53ba8d096caa31185497f9cced8aba611cff42e7418c31d30",
+     "position": 11,
+     "canonicalTime": 1100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/capacity-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xcb036f5c7145be666060e38c0471d332680d65a181ae34f90d8967fe45161cc6",
+     "position": 6,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/checkpoints-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xfc6b43755eac2a17de86e6d1b4b98fee620030f19d4bec110dd09b90703430fd",
+     "position": 13,
+     "canonicalTime": 109
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/counterparty-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x312b8f4b45fa248da61f859440e329e5cf8604ac0d7edf1f85548714ecf0fe0a",
+     "position": 17,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/duty-capacity-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x00867be201000732cb2837888f0b93c3206d84b9378b8e9e1e9046e0a248d519",
+     "position": 17,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/duty-policy-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x9e8af38320bc382088dd2cc995b6fbab3c22873cbd8d72d099f474aafc4a73dd",
+     "position": 19,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/effects-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x53b9f873bccda32773c8dedba02aca973f9377c62f11ecf6e5df2863187a251b",
+     "position": 73,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/handover-anchored-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x0077d55e7b4626a06a62d36e71582be72978bacf45e13167b182e13496c1b537",
+     "position": 23,
+     "canonicalTime": 117
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/handover-budget-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xa0d58036e92c2b60c97e812a8131bd47c7d7cdff94cf668f209036bab8aff3b0",
+     "position": 20,
+     "canonicalTime": 200
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/handover-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x1b099e6f35af26a45f58d87d67aa504b77958943df4d282b6723ad67dc6c8d77",
+     "position": 22,
+     "canonicalTime": 116
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/horizon-max-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x5633680843e2d8f6c73c41f44360a36d6ba91f7ba01d19a68e3bd0d4d5bb2374",
+     "position": 3,
+     "canonicalTime": 9007199254740985
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/horizon-overflow-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x2890aca964fffccf2bd512668de55d9d5676f345ad25c2f03077cd779466e6b6",
+     "position": 3,
+     "canonicalTime": 9007199254740985
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/horizon-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x091321867f20b91707ffceea9f1b6bbb7cf75869c26eaa403915d9a3da73a778",
+     "position": 16,
+     "canonicalTime": 2500
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/lifecycle-fenced-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x09980dda0ab5e124832b8160eb44e7ebf269d15200c2e29a80b03da255fa8478",
+     "position": 14,
+     "canonicalTime": 103
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/lifecycle-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x31afca37666e3ad26efb05a6fddb9f336200882d7c9a1b56b6bf01ea8a101442",
+     "position": 13,
+     "canonicalTime": 102
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/migrated-format1-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "MIGRATION_TARGET",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xc4d3eac042b0b420635a8beb657d91fd7ee5d8d42841113cd0841d9d0cbdf09d",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/migrated-horizon-format1-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "MIGRATION_TARGET",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x519d955c354b9f7b4d07f8f41782ec75f022847d700bd8f020087e0232f9159d",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/migrated-horizon-legacy-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "MIGRATION_TARGET",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xc7b2b7b67d605c3f52a27133a491dca4d861888022505ff952727a90e83b03a0",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/migrated-legacy-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "MIGRATION_TARGET",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xc3616653aee88016b2a02132a95b0b87ae03ba86be5477aaa8676400fb190156",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/migrated-no-expiry-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "MIGRATION_TARGET",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xe1c9aa92b940313b93825f7c141b1791725125a708e18cb8848f6ba1da15e17c",
+     "position": 27,
+     "canonicalTime": 25
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/observation-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OBSERVATION_EQUIVOCATION"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OBSERVATION_EQUIVOCATION"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xcd381750ed405ca064a8c4ddccf507fca4936f8fcc9aca03e3a11ef1c58fb74c",
+     "position": 20,
+     "canonicalTime": 102
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/pre-rotation-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xf83fd13dfdc1b6448e83ce0c97813ccf17c127f144564b578cfcd00476121562",
+     "position": 5,
+     "canonicalTime": 103
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/reserve-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x4acd37e648257f611fba8bdb1b947eecd47bf55627bf65b32f3d13e6d4be728c",
+     "position": 8,
+     "canonicalTime": 100
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/rich-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "REMOTE_WITNESS_BINDING_WITHOUT_RECEIPT",
+     "REMOTE_WITNESS_NOT_CONSULTED",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE",
+     "REMOTE_WITNESS_BINDING_WITHOUT_RECEIPT",
+     "REMOTE_WITNESS_NOT_CONSULTED",
+     "OWNER_EVENT_AT_HEAD_TIME"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xfe43db621512d772fa8200454df7489465ef0e4e58a57829676566142e8c35ce",
+     "position": 61,
+     "canonicalTime": 128
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/rotation-v2": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x9c3be15096a54c6ef7232cc107a62c4f51f82dc25bbe99aea8b14a296a039d8b",
+     "position": 6,
+     "canonicalTime": 104
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "format-2/regenerated/events/authority-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x3b63e95445e5996750e458c077f8021a4409291ff7cfb61d37c88d240dc3903a",
+     "position": 53,
+     "canonicalTime": 145
+    },
+    "stateRoot": "0x97d086bfce49d8811fca40ae4ade2888640f8a4d03f305b65d583f8933644e6f",
+    "projectionHead": "0x3f30335861bed01e8b2104c1465f589eb817dbc69493e8de16b62d33a272cb43"
+   }
+  },
+  "format-2/regenerated/events/budget-set-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xde86bc3ffdf857d6c34f34eb0168c1d9adb5f8a8ed586d521b33693dd4427be4",
+     "position": 261,
+     "canonicalTime": 100
+    },
+    "stateRoot": "0x85d2230b1cf1d1e28d2cfeb35eb508916c598f57bc9219a8d74548ebd811db94",
+    "projectionHead": "0xa79d2a0d32602966dfa7293b6cc81370eab537292685562684c8a37f944b5828"
+   }
+  },
+  "format-2/regenerated/events/budgets-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xc159be20741865d53ba8d096caa31185497f9cced8aba611cff42e7418c31d30",
+     "position": 11,
+     "canonicalTime": 1100
+    },
+    "stateRoot": "0xcca3c54f7a0fcf9f2c5773e03421bff40bd91f11ff5bcf4921afd019b0d9df56",
+    "projectionHead": "0xb3b9e6e78d306a8d37cd6496ffede21058fa99203006642b472f6ab88fcfd5cb"
+   }
+  },
+  "format-2/regenerated/events/capacity-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xcb036f5c7145be666060e38c0471d332680d65a181ae34f90d8967fe45161cc6",
+     "position": 6,
+     "canonicalTime": 100
+    },
+    "stateRoot": "0x8d1ac7007fa3bce03457305e16820998504d334aba4882fc2d9d15b8cfe1647b",
+    "projectionHead": "0x3f9995325c764b9647f35c704d91e1b661e5832d17c58602594092121fa40d85"
+   }
+  },
+  "format-2/regenerated/events/checkpoints-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xfc6b43755eac2a17de86e6d1b4b98fee620030f19d4bec110dd09b90703430fd",
+     "position": 13,
+     "canonicalTime": 109
+    },
+    "stateRoot": "0xcf50e1d9fc78eb091b9745e92fb40a035b14c20c13e91ab5309cdddeb8aec554",
+    "projectionHead": "0x57befdc86f71e2811147e3341b5484b2e55bb272023dd78ada9dc1672722f6aa"
+   }
+  },
+  "format-2/regenerated/events/counterparty-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x312b8f4b45fa248da61f859440e329e5cf8604ac0d7edf1f85548714ecf0fe0a",
+     "position": 17,
+     "canonicalTime": 100
+    },
+    "stateRoot": "0x5ffac9eeba6203fc6af10ce69b422e839b3f3227e9e7f765a6d39d7c03cbf083",
+    "projectionHead": "0x4a972e7d7e38c47170540bd39f154161961d008b13343fc16a8a5df49d98828d"
+   }
+  },
+  "format-2/regenerated/events/duty-capacity-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x00867be201000732cb2837888f0b93c3206d84b9378b8e9e1e9046e0a248d519",
+     "position": 17,
+     "canonicalTime": 100
+    },
+    "stateRoot": "0xd728a2a800e8df51e3920c743fc808107317b4c1ecd2a5cefce92287b345756e",
+    "projectionHead": "0x9e7410a2c77d5e89718f61cada3a33fc9fa404388db332feb57bf46e19022ce9"
+   }
+  },
+  "format-2/regenerated/events/duty-policy-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x9e8af38320bc382088dd2cc995b6fbab3c22873cbd8d72d099f474aafc4a73dd",
+     "position": 19,
+     "canonicalTime": 100
+    },
+    "stateRoot": "0xd6b963793122a825a7ff7b45de51aebdcf5e91c7ff5f97f0775893702afacd0e",
+    "projectionHead": "0x28e431ff2d50b7cfb83eba11f5177b3b5c19a20c8da6369f8e03704392492671"
+   }
+  },
+  "format-2/regenerated/events/effects-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x53b9f873bccda32773c8dedba02aca973f9377c62f11ecf6e5df2863187a251b",
+     "position": 73,
+     "canonicalTime": 100
+    },
+    "stateRoot": "0xce219291f6695bee1b518063a8f25c4a673562e076bee706c1d010981c500d5d",
+    "projectionHead": "0xdb292d6631583842e5ff2e0f1ba9afdf52efe0b069c25aca3f43096523e99181"
+   }
+  },
+  "format-2/regenerated/events/handover-anchored-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x0077d55e7b4626a06a62d36e71582be72978bacf45e13167b182e13496c1b537",
+     "position": 23,
+     "canonicalTime": 117
+    },
+    "stateRoot": "0xcc58409b1f829a12712b55b07cffa17aa46b4edeb4c8d8ef7c4372522a2aafe0",
+    "projectionHead": "0xf819963c5c8cbe93b628d71fa842d696224079ef9ffcd9cfc45d978522dfe8aa"
+   }
+  },
+  "format-2/regenerated/events/handover-budget-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xa0d58036e92c2b60c97e812a8131bd47c7d7cdff94cf668f209036bab8aff3b0",
+     "position": 20,
+     "canonicalTime": 200
+    },
+    "stateRoot": "0xe789f26834ad99f820c3aa6352ad845faf504aa0cdcbd8cafa8f67e0a0504635",
+    "projectionHead": "0x77800119e2cf2f8952d044d0adce75efdc93230452a19963297e37284d4dc4d4"
+   }
+  },
+  "format-2/regenerated/events/handover-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x1b099e6f35af26a45f58d87d67aa504b77958943df4d282b6723ad67dc6c8d77",
+     "position": 22,
+     "canonicalTime": 116
+    },
+    "stateRoot": "0x19b3c65d0cfa12b33676c4265e3dbca0d4741f05615168772694459ae6c0918a",
+    "projectionHead": "0xd36b608eb582f17d79c183046c2e47edb438409b994000bd7311a9b9fd42244e"
+   }
+  },
+  "format-2/regenerated/events/horizon-max-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x5633680843e2d8f6c73c41f44360a36d6ba91f7ba01d19a68e3bd0d4d5bb2374",
+     "position": 3,
+     "canonicalTime": 9007199254740985
+    },
+    "stateRoot": "0x52a86c35bf317de2be42b63e4c8f846d229beff103b711ad50e4262a19193f64",
+    "projectionHead": "0xf1647bdc12f38cdce41befe01bca2df009ff5859457e60f5767a0af7abddd05f"
+   }
+  },
+  "format-2/regenerated/events/horizon-overflow-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x2890aca964fffccf2bd512668de55d9d5676f345ad25c2f03077cd779466e6b6",
+     "position": 3,
+     "canonicalTime": 9007199254740985
+    },
+    "stateRoot": "0xce5defe9c13ab67bb39572dbef2ade01335205c16de381c9986440b4dc119d7e",
+    "projectionHead": "0x701ce411bb70b17668c532079249a6f9fa13ecd50263cd6f7df16855a559a7bb"
+   }
+  },
+  "format-2/regenerated/events/horizon-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x091321867f20b91707ffceea9f1b6bbb7cf75869c26eaa403915d9a3da73a778",
+     "position": 16,
+     "canonicalTime": 2500
+    },
+    "stateRoot": "0x58aefabf9b7de094b69c3cbf67232523bc7643e6599c4047a6770e702e98c877",
+    "projectionHead": "0x4a7b926fab9d02f0c8144afb842efde45c729af5ba6b1b5485730a1fe2ae861f"
+   }
+  },
+  "format-2/regenerated/events/lifecycle-fenced-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x09980dda0ab5e124832b8160eb44e7ebf269d15200c2e29a80b03da255fa8478",
+     "position": 14,
+     "canonicalTime": 103
+    },
+    "stateRoot": "0x2afa36149a9add659bbffd43f71075e882415b0ade5b3bb9ff6743e2603741b3",
+    "projectionHead": "0x247e5b26adc00f12f23c73289896fbcb8f672ed1a2180b2392d5485dab02eae8"
+   }
+  },
+  "format-2/regenerated/events/lifecycle-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x31afca37666e3ad26efb05a6fddb9f336200882d7c9a1b56b6bf01ea8a101442",
+     "position": 13,
+     "canonicalTime": 102
+    },
+    "stateRoot": "0xc42cc5b7ac00915a13362b44a0298aeb2a56d462cf84fc16d294179888288b25",
+    "projectionHead": "0x63838fcc5769eb4b1ed96cac0dde596772f130666af38b4cffa36fdc8303cac3"
+   }
+  },
+  "format-2/regenerated/events/migrated-format1-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xc4d3eac042b0b420635a8beb657d91fd7ee5d8d42841113cd0841d9d0cbdf09d",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "stateRoot": "0xf3b573bd6ba9b45af056cb4e544b22f944834b39c1f757f9175bb69aacdcbb62",
+    "projectionHead": "0x512a0177f13acbf6f4831f13973c9fb5322d8013dbfdda484f8947c937c8be99"
+   }
+  },
+  "format-2/regenerated/events/migrated-horizon-format1-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x519d955c354b9f7b4d07f8f41782ec75f022847d700bd8f020087e0232f9159d",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "stateRoot": "0x570176df6d09eb7eb4342f0e435949198017711e4d2f6d465487091c42d718ac",
+    "projectionHead": "0x91b173415595a3c42d599cee6c54628173b543784e1a1317e11920613fa19354"
+   }
+  },
+  "format-2/regenerated/events/migrated-horizon-legacy-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xc7b2b7b67d605c3f52a27133a491dca4d861888022505ff952727a90e83b03a0",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "stateRoot": "0x710d1961ab88319f678bb4e2ecf38b4b54500469cfd68aabe3926ed0ee3e85eb",
+    "projectionHead": "0xa169fa585301acf8bf2ba3d64aec00f2ad7305402853e97ecd012cb86d16d271"
+   }
+  },
+  "format-2/regenerated/events/migrated-legacy-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xc3616653aee88016b2a02132a95b0b87ae03ba86be5477aaa8676400fb190156",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "stateRoot": "0x389fa6ec00c5690bdf4e243843fea8f77df36bb313f2ee55fa8321f70ada308f",
+    "projectionHead": "0x4d1aecffa3b1ce740ebad05938fcba897946a4303ecd1a8dc18f896d52ce0563"
+   }
+  },
+  "format-2/regenerated/events/migrated-no-expiry-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xe1c9aa92b940313b93825f7c141b1791725125a708e18cb8848f6ba1da15e17c",
+     "position": 27,
+     "canonicalTime": 25
+    },
+    "stateRoot": "0x013e45ac18cf9b7dcd1168c42996c2cbff73b14049340c018a3b33dea6531b58",
+    "projectionHead": "0xb1455ecb7a57d90188460807b9f6e5588fdf4005c137839fa5c586aabcfee57a"
+   }
+  },
+  "format-2/regenerated/events/observation-cap-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xcca7e7cfcc055f0b150ed186c2f28864267051c773233e8e9f12d61efc37cad4",
+     "position": 14,
+     "canonicalTime": 101
+    },
+    "stateRoot": "0xab4e730a1807115a39b0899e1e12c175b77c24c1101483a48c5d74c0d619f863",
+    "projectionHead": "0x3abfa38a74a1f3737da6fb92b54c06049977aba45caf8193bced552baf1d3f24"
+   }
+  },
+  "format-2/regenerated/events/observation-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xcd381750ed405ca064a8c4ddccf507fca4936f8fcc9aca03e3a11ef1c58fb74c",
+     "position": 20,
+     "canonicalTime": 102
+    },
+    "stateRoot": "0x849989f3e73642254a0fb908bb2eb9b1a4c27f3bd199be9b8b0360399b3e8b92",
+    "projectionHead": "0x3c7bfa4a722882cf25933c54901f33009b174c2d10c201f7308622ab0967a1ca"
+   }
+  },
+  "format-2/regenerated/events/pre-rotation-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xf83fd13dfdc1b6448e83ce0c97813ccf17c127f144564b578cfcd00476121562",
+     "position": 5,
+     "canonicalTime": 103
+    },
+    "stateRoot": "0x53416b00ed365ed831fd67f684598923f4acde853cd14e84d7c85bdffde54393",
+    "projectionHead": "0xf3d0c2a1bada8fac8b65f595f1031cb1df5e5cfe6a04e8703dde004902cd86a6"
+   }
+  },
+  "format-2/regenerated/events/reserve-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x4acd37e648257f611fba8bdb1b947eecd47bf55627bf65b32f3d13e6d4be728c",
+     "position": 8,
+     "canonicalTime": 100
+    },
+    "stateRoot": "0xacba3f15a444b6024a23dee2c2ef05783c8d100ab6c79555de955a53d63e8d75",
+    "projectionHead": "0x59d5d2637b3f25e3fda5a249f5823cbae3bc86ef2e7d91182347bb85b58c32b3"
+   }
+  },
+  "format-2/regenerated/events/rich-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xfe43db621512d772fa8200454df7489465ef0e4e58a57829676566142e8c35ce",
+     "position": 61,
+     "canonicalTime": 128
+    },
+    "stateRoot": "0x4237fa7dd28926f9d873e5eab90e066758f781967294875be93bc1f07a6423cd",
+    "projectionHead": "0xae101abf4260bdc59bdadeb60a193f712dd22566e0276c57c66147b09e7a9ea7"
+   }
+  },
+  "format-2/regenerated/events/rotation-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x9c3be15096a54c6ef7232cc107a62c4f51f82dc25bbe99aea8b14a296a039d8b",
+     "position": 6,
+     "canonicalTime": 104
+    },
+    "stateRoot": "0x5a18aa61863e58b083173b865feea6aebcaaa5b379a4e7525ee725d1d4d688f3",
+    "projectionHead": "0xdbef695ba82648e3ea8f89c2a8da7fc399b7e47ae1f53862684d8f41a5106a31"
+   }
+  },
+  "format-2/regenerated/events/witness-bound-v2": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xbb41c92067342173e5d52e9f376e42f6f351ffabb48c22ed2ebbb101519846e5",
+     "position": 24,
+     "canonicalTime": 116
+    },
+    "stateRoot": "0x3e5a9f4fdeb62ca0efbc7b6e3bdcc8cfee7db3e68c4f7e1be88e43337717d6f1",
+    "projectionHead": "0x2fe96164d5e2acea0f6e23c865fd916e9a951b5c66e795116cb7bb890f990af6"
+   }
+  },
+  "format-2/owner-policy/events/policy-history": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0x2425272ed64bae60d517ca3b27449f2d97a3604f960c14a690813553aedadf78",
+     "position": 6,
+     "canonicalTime": 106
+    },
+    "stateRoot": "0x326521ff91b47f2a26ffbaa1e687288aefbe8750475121636314129cfbbfa1a9",
+    "projectionHead": "0xfe636f6999f43d569d42048786f198f5670c8cd159028e9548de4eb14ff4e0c3"
+   }
+  },
+  "format-2/human-attestation/events/attestation-history": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xa302c5cdbc3f0b8008f2a3f121425e677cebb40ecfe40e654e5708f90f4e1716",
+     "position": 5,
+     "canonicalTime": 601
+    },
+    "stateRoot": "0xe4f342fb2e6cad37dc273b17e2fefad0fa46000997856a038b5ff533fe8480f0",
+    "projectionHead": "0xf17b74ff0c8d37cdee7d5e98dc936ff0098c7b0bfa540328c47d1d5c16d7b6d9"
+   }
+  },
+  "rc.2/native": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": []
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": []
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xc166ebca6734bfd48e08910cedbd05f31d4050f51f36f0b80256b00d47548130",
+     "position": 15,
+     "canonicalTime": 1793741419143
+    },
+    "eventCount": 16,
+    "stateRoot": "0x1e0c47fd7397f7710fa2d62defcfe3a565ba8ab45147e7fbd5e7dfb1c1159205",
+    "projectionHead": "0x1e6b0305636c01ab2517bb1d15eb53d6d1685ef85140350f35a1c0c09dc300a7",
+    "recordCount": 30,
+    "readOnly": null,
+    "pinnedHeadStatus": "MATCHES",
+    "anchorLogStatus": "OK",
+    "counts": {
+     "agents": 2,
+     "agents terminated": 0,
+     "roles": 1,
+     "grants live": 1,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 1,
+     "duties open": 0,
+     "intents declared": 0
+    },
+    "ok": true,
+    "failures": [],
+    "notes": []
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 16,
+    "sha256": "5ad35718aac79867f88360071742eb4eb798350f2c2260651e7681d232e77cbe"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "efdd46e3d4aadbfc47765fffd577f783356c72b4bceedc9250e7f118889fdffd"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 0,
+    "error": null,
+    "decision": "ALLOW",
+    "code": null,
+    "headPosition": 15
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "ca6dd8856e1e9deef6b20002c119375204efb25f97ad2fe9a24b0653537fe91b"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xc166ebca6734bfd48e08910cedbd05f31d4050f51f36f0b80256b00d47548130",
+     "position": 15,
+     "canonicalTime": 1793741419143
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "checkpoints": [
+     {
+      "position": 9,
+      "ok": true
+     },
+     {
+      "position": 15,
+      "ok": true
+     }
+    ]
+   }
+  },
+  "rc.2/rotated": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": []
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": []
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x7e9aba65affb4f7f91170f13a4deadae43e99ebee3993bf2bb0b98e395748435",
+     "position": 6,
+     "canonicalTime": 1793741422720
+    },
+    "eventCount": 7,
+    "stateRoot": "0xa9ea0b534c82a02297f5395fc1e6d7d6a9a9ffbd73b8bc1d175aa79cd502b8fd",
+    "projectionHead": "0x862f1ab211f11709cbf155112aa709f97a2c4653a5de3910e04629021ece00cb",
+    "recordCount": 15,
+    "readOnly": null,
+    "pinnedHeadStatus": "MATCHES",
+    "anchorLogStatus": "OK",
+    "counts": {
+     "agents": 1,
+     "agents terminated": 0,
+     "roles": 0,
+     "grants live": 2,
+     "grants revoked": 0,
+     "prohibitions": 0,
+     "sessions": 0,
+     "duties open": 0,
+     "intents declared": 0
+    },
+    "ok": true,
+    "failures": [],
+    "notes": []
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 7,
+    "sha256": "2d477e354418808c064985f949f7f67c331d34f18b98f8a9a3d1fff7688d8d22"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "18b12f8dc26fc35332fd8367927a98dc4420daae70e27ae239edcd9c6d4d0f6b"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 0,
+    "error": null,
+    "decision": "ALLOW",
+    "code": null,
+    "headPosition": 6
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "f1b6fb3aabfe54869f4faf319195366aee0e834b67c92b5a3c47556ed02e2826"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x7e9aba65affb4f7f91170f13a4deadae43e99ebee3993bf2bb0b98e395748435",
+     "position": 6,
+     "canonicalTime": 1793741422720
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "checkpoints": []
+   }
+  },
+  "rc.2/session-tail": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_ATTESTED_EARLIER",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_ATTESTED_EARLIER",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xea1ef7ef85b8df215729ee43413c1a5f71a3ddb34935db3b3ece82208f43ab3d",
+     "position": 5,
+     "canonicalTime": 1793741425888
+    },
+    "eventCount": 6,
+    "stateRoot": "0x4afc858e903690cef85b2f8be809603f43f8c92165d443f5d7a6ab824a49151f",
+    "projectionHead": "0x44f548397bcd9376f54556f091af9759189cd4c351df5c66842318c0a2993308",
+    "recordCount": 13,
+    "readOnly": null,
+    "pinnedHeadStatus": "MATCHES",
+    "anchorLogStatus": "NONE",
+    "counts": {
+     "agents": 1,
+     "agents terminated": 0,
+     "roles": 0,
+     "grants live": 1,
+     "grants revoked": 0,
+     "prohibitions": 0,
+     "sessions": 1,
+     "duties open": 0,
+     "intents declared": 0
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_ATTESTED_EARLIER",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 6,
+    "sha256": "17ae9781dacd0c38ea516772712c96d8cdade36b88e463708b6f86d302b157b7"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "21ddab4586f22d1174bdc3d4380e1bdc51d69a87c1746ac8555980a5df9ecc1b"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 0,
+    "error": null,
+    "decision": "ALLOW",
+    "code": null,
+    "headPosition": 5
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "7f1b5ea0c3380f45ddff253776b4fa421b16b883e81a07cc19440980eb2f928d"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0xea1ef7ef85b8df215729ee43413c1a5f71a3ddb34935db3b3ece82208f43ab3d",
+     "position": 5,
+     "canonicalTime": 1793741425888
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "checkpoints": []
+   }
+  },
+  "rc.2/witnessed": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "REMOTE_WITNESS_NOT_CONSULTED"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "REMOTE_WITNESS_NOT_CONSULTED"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "WITNESS_UNAVAILABLE",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "WITNESS_UNAVAILABLE",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "NATIVE_FORMAT_2",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x1ea05ae707f34c6939235309870e8c0b7511a2615932af34162b3bbf153fa5f1",
+     "position": 4,
+     "canonicalTime": 1793741288392
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 1,
+    "error": "WITNESS_UNAVAILABLE",
+    "ok": null,
+    "checkpoints": null
+   }
+  },
+  "rc.2/mig-legacy/source": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x4958d40342fc047d3fff0d3ab0f36e572ea28d9a1bb6dcbfbc1961c52231b779",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "eventCount": 26,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": "MIGRATED",
+    "pinnedHeadStatus": "UNPINNED",
+    "anchorLogStatus": "NOT_APPLICABLE",
+    "counts": {
+     "agents": 1,
+     "agents terminated": 1,
+     "roles": 1,
+     "grants live": 4,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 2,
+     "duties open": 1,
+     "intents declared": 2
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 26,
+    "sha256": "c81cef61e9fa29761a96ac967ac5c0c8fd48e53624461610cd9941f4df7c4015"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "cc2e40c37ad654d53557f2bd59bca3070e18f74d2bb6b7f2e473d2f0a6711005"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 2,
+    "error": null,
+    "decision": "DENY",
+    "code": "AGENT_INACTIVE",
+    "headPosition": 25
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "64e4806a069eb28c789c9c6bec3ba69268d478ac9245ca865c10a3b895430129"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "FENCED_SOURCE",
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x4958d40342fc047d3fff0d3ab0f36e572ea28d9a1bb6dcbfbc1961c52231b779",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "targetHead": {
+     "hash": "0x352633deab4e5cfa778a8f93ef858cb2da5b49a4fc5d1fa47111bfd9aafcb892",
+     "position": 25,
+     "canonicalTime": 25
+    }
+   }
+  },
+  "rc.2/mig-legacy/target": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x352633deab4e5cfa778a8f93ef858cb2da5b49a4fc5d1fa47111bfd9aafcb892",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "eventCount": 26,
+    "stateRoot": "0x4ca37b0b7bc073192aed291f9be7feef47a59a7f44a528ed4fa0e1c45caf909f",
+    "projectionHead": "0xb78652c9bf51479726cf705faeb97251630a9b91979fac5b6968a81fbc5a9543",
+    "recordCount": 50,
+    "readOnly": null,
+    "pinnedHeadStatus": "MATCHES",
+    "anchorLogStatus": "NONE",
+    "counts": {
+     "agents": 1,
+     "agents terminated": 1,
+     "roles": 1,
+     "grants live": 4,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 2,
+     "duties open": 1,
+     "intents declared": 2
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 26,
+    "sha256": "ba353750ab91ca5166044bd2c424fe60f88f0d30d481038fd0f800cba12f209b"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "f67188053fc40253cb859d906eed88a086e26b2bcc66ee4b5a0b71c954bb674a"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 2,
+    "error": null,
+    "decision": "DENY",
+    "code": "AGENT_INACTIVE",
+    "headPosition": 25
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "6a8ec4a5a55b26c26003d0840d8f16160ac42901a10769f7c141923136d6d0c4"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "MIGRATION_TARGET",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x352633deab4e5cfa778a8f93ef858cb2da5b49a4fc5d1fa47111bfd9aafcb892",
+     "position": 25,
+     "canonicalTime": 25
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "checkpoints": []
+   }
+  },
+  "rc.2/mig-v1/source": {
+   "verify": {
+    "exit": 1,
+    "error": "VERIFICATION_FAILED",
+    "ok": false,
+    "failures": [
+     "PIN_MISSING"
+    ],
+    "notes": [
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_MISSING",
+     "ANCHOR_LOG_NONE"
+    ]
+   },
+   "status": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "format": null,
+    "head": null,
+    "eventCount": null,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": null,
+    "pinnedHeadStatus": null,
+    "anchorLogStatus": null,
+    "counts": null,
+    "ok": null,
+    "failures": null,
+    "notes": null
+   },
+   "export": {
+    "exit": 1,
+    "error": "ROLLBACK_DETECTED",
+    "events": null,
+    "sha256": null
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "FENCED_SOURCE",
+    "format": "irontrellis-event/1",
+    "head": {
+     "hash": "0x2dd1d92a077af677ae890ef00d6833e4caad9e392b444569545a35cd462cf53f",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "targetHead": {
+     "hash": "0x696900a8c97d83bb859e2719cee9ae266bac4fc0cbf251aa3ae7466ccba68b05",
+     "position": 21,
+     "canonicalTime": 116
+    }
+   }
+  },
+  "rc.2/mig-v1/target": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "verify-unpinned": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x696900a8c97d83bb859e2719cee9ae266bac4fc0cbf251aa3ae7466ccba68b05",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "eventCount": 22,
+    "stateRoot": "0xfb734ca1c092613ed416a6f1c7e0c02ccc8cc803312210bd939b9c98099c0dd8",
+    "projectionHead": "0x32412c7761f604937701e28ba35fb8d37cd652be6000ef7deb4dca559791bb25",
+    "recordCount": 43,
+    "readOnly": null,
+    "pinnedHeadStatus": "MATCHES",
+    "anchorLogStatus": "NONE",
+    "counts": {
+     "agents": 1,
+     "agents terminated": 1,
+     "roles": 1,
+     "grants live": 3,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 2,
+     "duties open": 1,
+     "intents declared": 1
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "ANCHOR_LOG_NONE",
+     "MIGRATED_PREFIX"
+    ]
+   },
+   "export": {
+    "exit": 0,
+    "error": null,
+    "events": 22,
+    "sha256": "5fd57058757382d6a5d00b7d68e54638c790561aa131b7036dfb0e0797d42f02"
+   },
+   "survives": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "bae13ef55b2d9c639db813d83f9f0b9ed364b34c928b8d35a40d8a0cf45ca28f"
+   },
+   "handover": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": null
+   },
+   "authorize": {
+    "exit": 2,
+    "error": null,
+    "decision": "DENY",
+    "code": "AGENT_INACTIVE",
+    "headPosition": 21
+   },
+   "why": {
+    "exit": 0,
+    "error": null,
+    "answerSha256": "da10253aaee6cb899bf77aa983b70d89043dcc4f108202f4364db96372ecd7aa"
+   },
+   "migrate-status": {
+    "exit": 0,
+    "error": null,
+    "kind": "MIGRATION_TARGET",
+    "format": "irontrellis-event/2",
+    "head": {
+     "hash": "0x696900a8c97d83bb859e2719cee9ae266bac4fc0cbf251aa3ae7466ccba68b05",
+     "position": 21,
+     "canonicalTime": 116
+    },
+    "targetHead": null
+   },
+   "checkpoint-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "checkpoints": []
+   }
+  },
+  "rc.2/native/export-events": {
+   "replay": {
+    "status": "ACCEPTED",
+    "code": null,
+    "position": null,
+    "head": {
+     "hash": "0xc166ebca6734bfd48e08910cedbd05f31d4050f51f36f0b80256b00d47548130",
+     "position": 15,
+     "canonicalTime": 1793741419143
+    },
+    "stateRoot": "0x1e0c47fd7397f7710fa2d62defcfe3a565ba8ab45147e7fbd5e7dfb1c1159205",
+    "projectionHead": "0x1e6b0305636c01ab2517bb1d15eb53d6d1685ef85140350f35a1c0c09dc300a7"
+   }
+  },
+  "rc.2/native/view-full": {
+   "export-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "code": null,
+    "failures": []
+   }
+  },
+  "rc.2/native/view-mid-signed-start": {
+   "export-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "code": null,
+    "failures": []
+   }
+  },
+  "rc.2/native/view-mid-unsigned-start": {
+   "export-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "code": null,
+    "failures": []
+   }
+  },
+  "rc.2/rotated/view-full": {
+   "export-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "code": null,
+    "failures": []
+   }
+  },
+  "rc.2/rotated/view-mid-unsigned-start": {
+   "export-verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "code": null,
+    "failures": []
+   }
+  }
+ }
+}

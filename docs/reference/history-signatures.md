@@ -1,12 +1,10 @@
 # History signatures and owner epochs reference
 
-> Reference from `HISTORY-FORMAT.md` at `00ca4c0` (SHA-256 `aecc62db80fda785ca06b60107097316cdc453416d0fa61baef42c6e903bc35b`). Established scope: the retained field, byte, code, limit and ordered-check contracts below. Not established: a new engine audit, deployment test or broader edition coverage.
+This page gives the exact signatures of the two older history formats, legacy and format 1: how the owner key signs control events, how owner keys rotate and commit to their next keys, and how runtime sessions sign authorizations and receipts. Format 2 signs its own `/2` structures under its own owner-policy rules; check those separately (see the [owner-policy reference](owner-policy.md)). Changing a `/1` literal to `/2` in what this page shows does not give you the format-2 rules.
 
-Source section numbers are retained for cross-reference with [HISTORY-FORMAT.md](../HISTORY-FORMAT.md). Operational guidance stays in the narrative page. Format-2 owner-policy rules remain in the unchanged [owner-policy reference](owner-policy.md).
+> **Where this page comes from.** The exact details below (fields, bytes, codes, limits and the order of checks) were moved here from an earlier edition of [HISTORY-FORMAT.md](../HISTORY-FORMAT.md) (that file's SHA-256: `aecc62db80fda785ca06b60107097316cdc453416d0fa61baef42c6e903bc35b`). Moving them was not a new audit of the engine or a deployment test, and it does not extend them to other editions.
 
-**Edition boundary:** Historical legacy/format-1 signature and challenge reference. Format-2 `/2` bindings and owner-policy rules must be checked separately; replacing a literal is not a port.
-
-<!-- source: HISTORY-FORMAT.md:246-377; exact text except relative Markdown links -->
+Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which keeps the how-to guidance. The sections are spread over these reference pages: §1–§4 [encoding and hashes](history-encoding.md), §5–§6 [events](history-events.md), §7–§8 [signatures](history-signatures.md), §9, §10 and §13 [storage and side files](history-storage.md), §11–§12 [migration and worked example](history-migration-examples.md), §14 [reconciliation](history-reconciliation.md). "Spec 01" to "spec 04" are the four [legacy semantics](../legacy-semantics/README.md) documents. "The reference" (or "the reference SDK") is the Continuity Core 0.2.2 engine they describe, which IronTrellis keeps compatible (Continuity is IronTrellis's former name). Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
 
 ## 7. Control authorization (format 1)
 
@@ -140,4 +138,4 @@ Obligation and attempt-duty events carry `administrativeAuthorization = { challe
 
 A receipt artifact is `{ payload, contentHash, signature }` with `payload.schemaVersion` `continuity-receipt/0.2` (legacy, eip191 only) or `irontrellis-receipt/1` (format 1, either suite), `contentHash = hashCanonical(payload)` with the domain's algorithm, and `signature` by the issuing session's key over `contentHash`. `RECEIPT_RECORDED.receiptArtifactCommitment` is `hashCanonical(["continuity-receipt-artifact-commitment/0.2", contentHash, signature])` with the domain's algorithm, and `authorizationProofHash` is `hashCanonical(payload.authorization.proof)` (spec 03 §G). The payload shape is spec 03 §G.1. Receipt verification and record admission over a **legacy** history keep the reference's bound on the histories they carry (more than 4,096 events across the issuance and observed histories is `INVALID_INPUT`; record admission is `OUTPUT_LIMIT_EXCEEDED` from 2,048 events); format 1 has no such bound, because every receipt axis cites only the genesis, the head and the events relevant to the receipt.
 
-
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {fromJsonSchema} from '@modelcontextprotocol/server';
 import {check,data,exact,hash,same,privateDirectory,readPrivate,durableCreate} from './data.js';
 import {operationIdentity} from './gateway.js';
+import {recordClientResult} from './operator-refusals.js';
 
 export const TASKS_EXTENSION = 'io.modelcontextprotocol/tasks';
 const terminal = new Set(['completed','cancelled','failed']);
@@ -17,7 +18,7 @@ const messages = {
 };
 
 /** One host-owned task per fixed business job. Handles never confer authority. */
-export function createTaskManager({gateway,config,binding,now=Date.now,assertOwned=()=>{}}) {
+export function createTaskManager({gateway,config,binding,now=Date.now,assertOwned=()=>{},historyPath}) {
  const storage=privateDirectory(config.storage),jobs=new Map(),active=new Map(),cancelling=new Map();
  const context=hash({domain:config.local.domain,registry:config.registry,binding});
  for(const operation of config.operations){
@@ -25,7 +26,8 @@ export function createTaskManager({gateway,config,binding,now=Date.now,assertOwn
   const tool=gateway.tools().find(t=>t.name===operation.name);
   jobs.set(taskId,{...operation,taskId,schema:fromJsonSchema(tool.inputSchema),operationId:operationIdentity(config.local.domain,operation.businessKey)});
  }
- const path=(job,part)=>join(storage,job.taskId+'.'+part+'.json');
+ // f21 round 4 (U6): a task id holds a colon, which on Windows names an alternate data stream, not a file; there it becomes "_".
+ const path=(job,part)=>join(storage,(process.platform==='win32'?job.taskId.replaceAll(':','_'):job.taskId)+'.'+part+'.json');
  const stamp=()=>{const at=now();check(Number.isSafeInteger(at)&&at>=0,'CLOCK_INVALID');return new Date(at).toISOString();};
  function inspect(job,guard){assertSynchronous(assertOwned);assertSynchronous(guard);const state=gateway.status(job.name);check(state.status!=='REFUSED',state.reason??'INSPECTION_DENIED');return state;}
  function request(job){
@@ -43,8 +45,12 @@ export function createTaskManager({gateway,config,binding,now=Date.now,assertOwn
   const state=value.serviceState==='TOO_LATE'?value.serviceReport?.report?.state:value.serviceState;
   if(state==='CANCELLED')write(job,'terminal',{status:'cancelled'});
   else if(state==='APPLIED')write(job,'terminal',{status:'completed',result:callResult(value)});
-  else if(['DENIED','REFUSED'].includes(value.status)&&gateway.status(job.name).status==='NOT_STARTED')
-   write(job,'terminal',read(job,'cancel-request')?{status:'cancelled'}:{status:'completed',result:callResult(value)});
+  else if(['DENIED','REFUSED'].includes(value.status)&&gateway.status(job.name).status==='NOT_STARTED'){
+   const cancelled=read(job,'cancel-request');
+   write(job,'terminal',cancelled?{status:'cancelled'}:{status:'completed',result:callResult(value)});
+   // f25 P2: the task's refused result is final here and is what the client is handed; one operator-record line (never throws).
+   if(!cancelled)recordClientResult(value,historyPath===undefined?{}:{historyPath});
+  }
  }
  function view(job,guard){
   const current=inspect(job,guard),saved=request(job),end=read(job,'terminal');

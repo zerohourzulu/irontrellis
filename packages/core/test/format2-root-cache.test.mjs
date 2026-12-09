@@ -3,6 +3,7 @@
 // sequence of insertions, updates and deletions; the per-position roots computed lazily (undo lists) must equal the
 // root of the record set derived from scratch at that position; forks read the base and never touch it.
 import assert from "node:assert/strict";
+import * as seamsLive from "#test-seams";
 import { createHash, randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { test } from "node:test";
@@ -80,7 +81,7 @@ test("RecordTree: an in-place change rehashes one path; an append rehashes the r
 
 test("interior-node hashing (4-lane WebAssembly SIMD, node:crypto fallback) equals sha256(0x01 ‖ left ‖ right) for every count and lane", () => {
   for (const force of [false, true]) {
-    nodes.useNodeCryptoForTests(force);
+    seamsLive.useNodeCryptoForTests(force);
     try {
       assert.equal(nodes.nodeHasherKind(), force ? "node-crypto" : "wasm-simd", "SIMD is available on Node ≥ 22 (the self-test passed)");
       for (const count of [0, 1, 2, 3, 4, 5, 7, 1023, 1024, 1025, 3001]) {
@@ -95,7 +96,7 @@ test("interior-node hashing (4-lane WebAssembly SIMD, node:crypto fallback) equa
       const leaves = Array.from({ length: 777 }, (_v, i) => leafOfNumber(`e${i}`));
       assert.equal(new RecordTree(leaves.slice()).root(), scratch(leaves));
     } finally {
-      nodes.useNodeCryptoForTests(false);
+      seamsLive.useNodeCryptoForTests(false);
     }
   }
 });
@@ -111,11 +112,11 @@ test("rootAt(p) computed lazily (head cache, undo lists) equals the from-scratch
   for (const build of [richHistory, e2History]) {
     const dir = tempDir();
     try {
-      const { events } = await build(dir);
+      const { events } = await build(dir, build === richHistory ? { relayCoverage: true } : {});
       const full = core.replay(events);
       assert.equal(full.status, "ACCEPTED");
-      // The rich history carries every kind, A-71's `observation` and `reconciliation-cursor` included (inserted and updated in place).
-      if (build === richHistory) for (const kind of core.STATE_RECORD_KINDS) if (kind !== "shadow") assert.ok([...full.state.stateRecords.values()].some((e) => e.kind === kind), kind);
+      // The rich history carries every kind below, including genuine relay policy/intent/result writes (inserted and updated in place).
+      if (build === richHistory) for (const kind of core.STATE_RECORD_KINDS) if (kind !== "shadow" && kind !== "admissionLapse") assert.ok([...full.state.stateRecords.values()].some((e) => e.kind === kind), kind);
       const expected = [];
       for (let p = 0; p < events.length; p += 1) {
         const prefix = core.replay(events.slice(0, p + 1));

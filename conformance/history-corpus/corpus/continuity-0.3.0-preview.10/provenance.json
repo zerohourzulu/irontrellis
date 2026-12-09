@@ -1,0 +1,16 @@
+{
+  "package": "@ramex-labs/continuity",
+  "version": "0.3.0-preview.10",
+  "registryTarball": "https://registry.npmjs.org/@ramex-labs/continuity/-/continuity-0.3.0-preview.10.tgz",
+  "integrity": "sha512-OepX/DS6PcGrU+1sJRB+exEEwYlrzJz03lC0O6Ul3t30Scz0EBj/gyiqGXIuSIqbBKDxAglWaNqt+euhaXWarg==",
+  "tarballSha256": "2affd7cc9442515871377ff599bf32d9de9e61e935e5964cfaa402ff88d82ac0",
+  "fixtureSource": "corpus/continuity-0.3.0-preview.10.2/e6/portable.jsonl",
+  "operations": [
+    "prepareMigration",
+    "stageMigration",
+    "activateMigration",
+    "inspectMigration"
+  ],
+  "runtime": "node 24.19.0",
+  "writerResult": "npm-e6/writer.json"
+}

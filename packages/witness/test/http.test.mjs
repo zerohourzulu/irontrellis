@@ -35,7 +35,7 @@ test("the full §8.3 flow over HTTP: register, heads, rotation, reads, proofs, e
 
     const info = await client.get("/v1/witness");
     assert.equal(info.status, 200);
-    assert.deepEqual(info.json, { version: "irontrellis-witness/1", origin: handle.witness.origin, verifierKey: handle.witness.verifierKey, software: `irontrellis-witness ${witnessLib.VERSION}` });
+    assert.deepEqual(info.json, { version: "irontrellis-witness/1", origin: handle.witness.origin, verifierKey: handle.witness.verifierKey, software: `irontrellis-witness ${witnessLib.VERSION}`, recoverySigner: true });
 
     const registered = await client.register(s.events[0]);
     assert.equal(registered.status, 201);
@@ -427,6 +427,10 @@ test("request timeout: a request that never completes gets 408 and the connectio
       setTimeout(() => reject(new Error("no timeout")), 5_000).unref();
     });
     assert.match(reply, /^HTTP\/1\.1 408/);
+    // K1 #18: the raw replies of the client-error handler carry the same headers as every other reply.
+    assert.match(reply, /\r\ncache-control: no-store\r\n/i);
+    assert.match(reply, /\r\nx-content-type-options: nosniff\r\n/i);
+    assert.match(reply, /"code":"INVALID_REQUEST"/);
   });
 });
 
@@ -460,6 +464,45 @@ test("healthz, metrics and the access log (no bodies)", async () => {
   assert.equal(requests.find((line) => line.status === 409).code, "STALE_PREVIOUS");
   assert.doesNotMatch(JSON.stringify(lines), /signature|genesis|DEPLOYMENT_INITIALIZED/, "no bodies in the log");
   assert.ok(lines.some((line) => line.msg === "listening"));
+});
+
+test("a restarted witness never reports a checkpoint age from the unsigned stored time (future or old): age unknown until this process signs one", async () => {
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  for (const [label, edit] of [["future", () => Date.now() + 3_600_000], ["old", () => Date.now() - 86_400_000]]) {
+    const { dir, cleanup } = tempDir();
+    try {
+      const first = await startWitness({ dir });
+      const h = await buildHistory({ name: `age-${label}` });
+      const client1 = new TestClient(first.url, first.witness.verifierKey);
+      await client1.register(h.genesis);
+      await first.close();
+      // Alter only the unsigned outer `time` of the last record; the signed note stays valid.
+      const path = `${dir}/checkpoints.jsonl`;
+      const rows = readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      rows.at(-1).time = edit();
+      writeFileSync(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
+
+      const handle = await startWitness({ dir, init: false });
+      try {
+        const client = new TestClient(handle.url, handle.witness.verifierKey);
+        const health = await client.get("/healthz");
+        assert.equal(health.status, 200);
+        assert.equal(health.json.checkpointAgeMs, null, `${label}: the age is unknown after a restart, not taken from the stored time`);
+        const metrics = await client.get("/metrics");
+        assert.doesNotMatch(metrics.text, /^irontrellis_witness_checkpoint_age_seconds /m, `${label}: no age sample while unknown`);
+        // A new checkpoint issued by this process has this process's clock.
+        assert.equal((await client.post(`/v1/histories/${h.historyId}/heads`, await h.statement(0, null))).status, 201);
+        const after = await client.get("/healthz");
+        assert.equal(typeof after.json.checkpointAgeMs, "number");
+        assert.ok(after.json.checkpointAgeMs >= 0 && after.json.checkpointAgeMs < 60_000, `${label}: ${after.json.checkpointAgeMs}`);
+        assert.match((await client.get("/metrics")).text, /^irontrellis_witness_checkpoint_age_seconds [0-9.]+$/m);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      cleanup();
+    }
+  }
 });
 
 test("checkpointIntervalMs batches checkpoints; every reply's checkpoint still covers its entries", async () => {

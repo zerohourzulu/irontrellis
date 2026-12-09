@@ -65,8 +65,11 @@ export interface Protocol {
    * with the error shown. Not a blocking exit, so the hook wrapper and the plugin's launcher pass it on.
    */
   replyFailOpen(message: string): Reply;
-  /** The settings file (relative to the project) and the hook entries `install` prints or merges. */
-  install(command: string): InstallEntry;
+  /**
+   * The settings file (relative to the project) and the hook entries `install` prints or merges. `exec` (Claude Code on
+   * Windows, MR-439 item 4): the entries' program and first argument, written in exec form (`command` and `args`, no shell).
+   */
+  install(command: string, exec?: readonly string[]): InstallEntry;
   /** The tool → (action, resource) mapping `init` writes for this host. */
   defaultPolicy(): Readonly<{ sideEffecting: readonly Readonly<{ tool: string; action: string; resource: string }>[]; readOnly: readonly string[] }>;
 }

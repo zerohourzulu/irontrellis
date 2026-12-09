@@ -11,16 +11,18 @@
  */
 import { Server, type CallToolResult, type Tool } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
-import type { Readable, Writable } from "node:stream";
+import { PassThrough, type Readable, type Writable } from "node:stream";
 import { readFileSync } from "node:fs";
 import { guardedInput, type GuardOptions } from "./guard.ts";
 import type { Gateway, GatewayResult, ToolAnnotations } from "./gateway.ts";
+import { recordClientResult } from "./operator-refusals.ts";
 
 const packageVersion = (): string => {
   try { return (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version; } catch { return "0.0.0"; }
 };
 export const SERVER_INFO = Object.freeze({ name: "irontrellis-mcp-gateway", version: packageVersion() });
-const ERROR_STATUSES: ReadonlySet<string> = new Set(["DENIED", "REFUSED", "BUSY", "OUTCOME_UNKNOWN"]);
+// COMMITTED_WITH_FINDING (CHECKPOINT-OUTCOME-01): the record is committed, and a finding after it needs attention.
+const ERROR_STATUSES: ReadonlySet<string> = new Set(["DENIED", "REFUSED", "BUSY", "OUTCOME_UNKNOWN", "COMMITTED_WITH_FINDING"]);
 /** A DENY answer is an MCP tool error whose text opens with the decision and the WHY summary. */
 export function reply(value: GatewayResult): CallToolResult {
   const isError = ERROR_STATUSES.has(value.status) || value.upstreamResult?.isError === true;
@@ -53,22 +55,51 @@ export function catalog(gateway: Gateway): Tool[] {
   return tools;
 }
 
-export function gatewayServer(gateway: Gateway): Server {
+/** f25: what a gateway server knows of the history it serves, for the scope of a client's refusal line (P10). */
+export type GatewayServerScope = Readonly<{ historyPath?: string }>;
+export function gatewayServer(gateway: Gateway, scope: GatewayServerScope = {}): Server {
   const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
   const names = new Set(gateway.tools().map((t) => t.name));
   server.setRequestHandler("tools/list", () => ({ tools: catalog(gateway) }));
-  const answer = async (name: string, args: Record<string, unknown>): Promise<CallToolResult> => {
-    if (name === "irontrellis_status" && gateway.mode === "exactly-once") return reply(gateway.status(String(args.job)));
-    if (name === "irontrellis_why") return reply(gateway.why(String(args.job), args.arguments));
-    if (!names.has(name)) return reply({ status: "REFUSED", reason: "UNKNOWN_TOOL" });
-    return reply(await gateway.run(name, args));
+  const answer = async (name: string, args: Record<string, unknown>): Promise<GatewayResult> => {
+    if (name === "irontrellis_status" && gateway.mode === "exactly-once") return gateway.status(String(args.job));
+    if (name === "irontrellis_why") return gateway.why(String(args.job), args.arguments);
+    if (!names.has(name)) return { status: "REFUSED", reason: "UNKNOWN_TOOL" };
+    return await gateway.run(name, args);
   };
   // The era codec projection is the identity for these object-shaped results; it is applied as the SDK requires of low-level handlers.
-  server.setRequestHandler("tools/call", async ({ params }) => server.projectCallToolResult(await answer(params.name, params.arguments ?? {}), undefined));
+  // f25 P2: the result is handed to the client here, once; a refusal leaves its one operator-record line after
+  // the result is final (publicError only builds the value and is never the writer).
+  server.setRequestHandler("tools/call", async ({ params }) => {
+    const value = await answer(params.name, params.arguments ?? {});
+    const result = server.projectCallToolResult(reply(value), undefined);
+    recordClientResult(value, scope);
+    return result;
+  });
   return server;
 }
 
-export type ServeOptions = Readonly<{ input?: Readable; output?: Writable; guard?: GuardOptions }>;
+/**
+ * MR-217(1)(b): the answer to a `server/discover` frame from a server with the gateway's identity and capabilities and no
+ * gateway behind it, the same options as serveGateway. The MCP SDK probes a 2026-07-28 connection on a disposable process
+ * that sends only `server/discover` and is then stopped (on Windows, ended outright); answering it this way lets that
+ * process end without having taken the host lease or opened the case. Resolves the reply line, or undefined if none came.
+ */
+export async function discoveryReply(frame: Buffer): Promise<string | undefined> {
+  const input = new PassThrough(), output = new PassThrough();
+  const transport = new StdioServerTransport(input, output, { maxBufferSize: 16385 });
+  const handle = await serveStdio(() => new Server(SERVER_INFO, { capabilities: { tools: {} } }), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => process.stderr.write("GATEWAY_TRANSPORT_ERROR\n") });
+  try {
+    return await new Promise<string | undefined>((done) => {
+      let text = "";
+      const timer = setTimeout(() => done(undefined), 10_000);
+      output.on("data", (chunk: Buffer) => { text += chunk.toString("utf8"); const end = text.indexOf("\n"); if (end >= 0) { clearTimeout(timer); done(text.slice(0, end + 1)); } });
+      input.write(frame);
+    });
+  } finally { await handle.close(); }
+}
+
+export type ServeOptions = Readonly<{ input?: Readable; output?: Writable; guard?: GuardOptions; historyPath?: string }>;
 /**
  * Serve a gateway on stdio behind the strict-JSON input guard, for 2026-07-28 and 2025-era clients alike
  * (no subscriptions). The transport buffer is bounded to one guarded frame. Resolves once serving has started.
@@ -76,5 +107,5 @@ export type ServeOptions = Readonly<{ input?: Readable; output?: Writable; guard
 export async function serveGateway(gateway: Gateway, options: ServeOptions = {}): Promise<StdioServerHandle> {
   const transport = new StdioServerTransport(guardedInput(options.input ?? process.stdin, options.guard), options.output ?? process.stdout,
     { maxBufferSize: (options.guard?.maxFrameBytes ?? 16384) + 1 });
-  return serveStdio(() => gatewayServer(gateway), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => process.stderr.write("GATEWAY_TRANSPORT_ERROR\n") });
+  return serveStdio(() => gatewayServer(gateway, options.historyPath === undefined ? {} : { historyPath: options.historyPath }), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => process.stderr.write("GATEWAY_TRANSPORT_ERROR\n") });
 }

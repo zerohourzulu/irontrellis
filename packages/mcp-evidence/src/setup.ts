@@ -8,6 +8,7 @@
 import { mkdirSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isEntryPoint } from "./entry.ts";
+import { recordRefusal } from "@ramex-labs/irontrellis/internal-operator";
 import { createLocalDomain, createLocalOwner, generateKeyPair, selectEvidence, type LocalOwner } from "@ramex-labs/irontrellis";
 
 export const HOUR = 3600_000;
@@ -60,8 +61,11 @@ const SETUP_ERRORS: Readonly<Record<string, readonly [string, string]>> = {
 };
 const refuse = (reason: string, detail: string, usage = false): void => {
   if (usage) process.stderr.write(USAGE);
-  process.stderr.write(JSON.stringify({ status: "REFUSED", reason, detail }) + "\n");
+  // f22 step 5 (G12): keys added only: the next step and the effect sentence.
+  process.stderr.write(JSON.stringify({ status: "REFUSED", reason, detail, nextStep: usage ? "Run irontrellis-evidence-setup <new-directory> (a directory that does not exist yet)." : "Choose a new directory this user can create, then run irontrellis-evidence-setup again.", outcome: "Nothing was set up." }) + "\n");
   process.exitCode = 2;
+  // f25 P2: one operator-record line after the refusal is written (USAGE is not persisted, P4); it never throws.
+  try { recordRefusal({ surface: "irontrellis-evidence", operation: "setup", code: /^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : "SETUP_FAILED", effect: "none" }); } catch { /* P9 */ }
 };
 
 /** The `irontrellis-evidence-setup` command line. Called without `await` below, so this module (and the package index) has no top-level await and `require()` of the package works. */

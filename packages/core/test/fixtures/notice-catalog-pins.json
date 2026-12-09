@@ -1,0 +1,101 @@
+{
+ "note": "Append-only pins of the override notice catalog (packages/core/src/notices.ts). Before 1.0.0-rc.3 ships, a reviewed wording change may update a pin; from then on an entry is never changed or removed: a new wording is a new edition with a new pin.",
+ "pins": [
+  {
+   "noticeId": "questions.allow-unpinned/1",
+   "sha256": "0x5f5da048bcd3b1c448583bde75df1dd0c02c0429e7ab3a6bf6ae49a8214e5370"
+  },
+  {
+   "noticeId": "questions.no-witness/1",
+   "sha256": "0x027ed0a0cf637d119a4f27566729726c05df4a09149a5e2c175a939f9bb24101"
+  },
+  {
+   "noticeId": "verify.allow-unpinned/1",
+   "sha256": "0xf310a43f52b1a1baf791ea479c6929ebfee43f58a9df20137024c8ed2aef0a49"
+  },
+  {
+   "noticeId": "verify.no-remote/1",
+   "sha256": "0xb4bc4bef8957ce8569a879f23d8e2d1bb0c0e4f527fcf4976a7d5d753d5bd780"
+  },
+  {
+   "noticeId": "verify.allow-unreachable-witness/1",
+   "sha256": "0xdd07019bf0e257237d240478edd368c9541fff06fe868b99027f98724e5baa4c"
+  },
+  {
+   "noticeId": "verify.accept-missing-anchor-entries/1",
+   "sha256": "0x4f2484850bb594d1ace109555eb02fd82d2727a17d5bc4ad444f6214e3e7460d"
+  },
+  {
+   "noticeId": "export.verify.allow-unauthenticated-start/1",
+   "sha256": "0x91607668e9a71ad192f41e36f541ed58cf8a2a76e0c7403c6aae33fc70fef493"
+  },
+  {
+   "noticeId": "verify.accept-rollback/1",
+   "sha256": "0x496566a33c321390da9732ca1f6ae25c3fd0e843cddc30e75c5953a0c01c7eab"
+  },
+  {
+   "noticeId": "repin.accept-rollback/1",
+   "sha256": "0x15df3afd45b076acfa0f681a1b405c6c9659a8fb5c9539e51c2611bbfd5761ad"
+  },
+  {
+   "noticeId": "migrate.accept-unpinned-source/1",
+   "sha256": "0xafdfa3e83d63f347e524808f28a21a62096fd24252d4ed1ae67526cf5d8d4c4c"
+  },
+  {
+   "noticeId": "new-history.reuse-existing-key/1",
+   "sha256": "0x19450fee30b52ac5ace892c21b521038d9da384ba2ac42dc6276bdda39380b20"
+  },
+  {
+   "noticeId": "new-history.no-next-key/1",
+   "sha256": "0x24b466a4f1d28f9455112606efd9855ef24cbe2031ec69e60b3c0eef514c8a8d"
+  },
+  {
+   "noticeId": "init.no-require-on-open/1",
+   "sha256": "0xc697e73e0d1155d0b61937f494e02085b1e8ec3456d80e071cecfe20d97fab1e"
+  },
+  {
+   "noticeId": "witness.allow-insecure-http/1",
+   "sha256": "0x3adeebb5886f4d7f42262519356af44548cd122b124ed9ff8263670b8c5930af"
+  },
+  {
+   "noticeId": "witness.add.allow-offline/1",
+   "sha256": "0x7955035362d8a886de0194bebf63f5d3a1989f18656b99575ae82982679c37a3"
+  },
+  {
+   "noticeId": "witness.remove.accept-loss/1",
+   "sha256": "0xe5c103cacc89e60078444b6772912e79ccfe0f8a9bc810568d18da3f9c1312eb"
+  },
+  {
+   "noticeId": "owner.emergency/1",
+   "sha256": "0x316ac1c865d37cf57da7995140412206e2172d91b73909d9806e595b7686eb71"
+  },
+  {
+   "noticeId": "owner.reset-policy/1",
+   "sha256": "0x9aeb9996c1065ac2c94ec9abd10afc2680f56ce461ec3021161d1fa5f4e6fc40"
+  },
+  {
+   "noticeId": "owner.recover/1",
+   "sha256": "0x79deee1bb3a4db93828821038df13ab95b22e1a1f289e7c3bdb5aef4435a3005"
+  },
+  {
+   "noticeId": "counterparty.allow-key-rebind/1",
+   "sha256": "0xf25774853b365995ce89eea337bca2f0fee89d349b716accd89b81781eeed879"
+  },
+  {
+   "noticeId": "anchor.allow-remote/1",
+   "sha256": "0x195d5d6f523f5c8fcf556751688be8de4a99bbdb2311d494b23202cb7cbaf922"
+  },
+  {
+   "noticeId": "anchor.allow-public-log/1",
+   "sha256": "0x94533dd462c20b23b12e93cb35f0a82713e31d8307aabf828cc9e450b479ee24"
+  },
+  {
+   "noticeId": "hook.init.allow-run-shell/1",
+   "sha256": "0x13677388a4e4bb26bc9cfac3c2c16313fcbfd37655b5b48d0da25e6b12b7d720"
+  },
+  {
+   "noticeId": "hook.init.allow-run-shell/2",
+   "sha256": "0xd6353f0d7e60743f7e5544753649792dcd4d6bfcb22113ab222ec21e1d07833f"
+  }
+ ]
+}

@@ -15,6 +15,8 @@ from .crypto.keccak import KeccakState, keccak256
 
 LEGACY_FORMAT = "continuity-event/0.2"
 TRELLIS_FORMAT = "irontrellis-event/1"
+# Format 2 (SPEC-IRONTRELLIS-CORE-v2) has no wrapper hash: its head is the record chain of ``irontrellis.format2``.
+TRELLIS2_FORMAT = "irontrellis-event/2"
 _FORMATS = {
     LEGACY_FORMAT: ("keccak256", "continuity-event-history/0.2"),
     TRELLIS_FORMAT: ("sha256", "irontrellis-event-history/1"),

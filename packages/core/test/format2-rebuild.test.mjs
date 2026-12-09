@@ -18,7 +18,8 @@ const { observeState } = await import("../src/observation.ts");
 const { headroom } = await import("../src/budgets.ts");
 const { capacityOf } = await import("../src/capacity.ts");
 const { rebuildReplayState, recomputeRoot } = await import("../src/state-rebuild.ts");
-const { openHistoryStore, storeCounters, resetStoreCountersForTests } = await import("../src/store.ts");
+const { hasAdmissionDispatchEvidence, indexedLatestRefusal, overrideEventCovered } = await import("../src/state.ts");
+const { openHistoryStore } = await import("../src/store.ts"); const { storeCounters, resetStoreCountersForTests } = await import("#test-seams");
 const { readSnapshotBase, snapshotPathFor, journalPathFor } = await import("../src/snapshot.ts");
 const histories = await import("./helpers/format2-histories.mjs");
 
@@ -29,6 +30,21 @@ const VECTORS = JSON.parse(readFileSync(join(V2, "vectors.json"), "utf8"));
 const json = (value) => JSON.stringify(value, (_key, v) => (typeof v === "bigint" ? `${v.toString()}n` : v instanceof Map ? [...v] : v instanceof Set ? [...v] : v));
 const accepted = (events) => { const r = core.replay(events); assert.equal(r.status, "ACCEPTED", `${r.code} ${r.reason} @${r.position}`); return r; };
 const records = (state) => core.stateRecordsOf(state).map((e) => ({ kind: e.kind, key: e.key, record: e.record }));
+
+// Independent slow oracle for the derived evidence index, including each record-rebuilt prefix.
+function assertDispatchEvidenceIndexes(state) {
+  for (const [id, admission] of state.intentAdmissions) {
+    const expected = (state.outcomeObservations.get(id)?.length ?? 0) > 0 ||
+      [...state.effects.values()].some(effect => effect.intentId === id) ||
+      state.events.some(event => event.type === "COUNTERPARTY_RECEIPT_RECORDED" && event.data.intentId === id) ||
+      [...state.reconciliationObservations.values()].some(o => o.match?.result === "MATCHED" && o.match.position === admission.admissionEventPosition);
+    assert.equal(hasAdmissionDispatchEvidence(state, id), expected, `dispatch evidence for ${id}`);
+  }
+  const latest = new Map();
+  for (const refusal of state.refusals.values()) if (!latest.has(refusal.actorId) || latest.get(refusal.actorId).position < refusal.position) latest.set(refusal.actorId, refusal);
+  for (const [actorId, refusal] of latest) assert.deepEqual(indexedLatestRefusal(state, actorId), refusal, `latest refusal for ${actorId}`);
+  for (const disposition of state.overrideDispositions.values()) for (const eventId of disposition.coveredEventIds) assert.equal(overrideEventCovered(state, disposition.path, eventId), true);
+}
 
 /** Every answer the state gives: the grid of requests at each time, the agents' survival, headroom per budget, capacity, the record set. */
 function answersOf(state, grid) {
@@ -63,6 +79,8 @@ async function t2(t, name, events, grid, splits = events.map((_e, k) => k)) {
   for (const k of splits) {
     const prefix = accepted(events.slice(0, k + 1));
     const state = rebuildReplayState(records(prefix.state), events);
+    assertDispatchEvidenceIndexes(prefix.state);
+    assertDispatchEvidenceIndexes(state);
     rebuilt += 1;
     assert.equal(state.head.position, k);
     assert.deepEqual(core.stateRootOf(state), core.stateRootOf(prefix.state), `${name}: root at ${k}`);
@@ -89,12 +107,15 @@ test("T2: the E2 scenarios (budgets, refusals, effects, counterparties, handover
   await t2(t, "e2", events, grid);
 });
 
-test("T2: a history with obligations, duties, receipts, consumptions, outcomes, observations, succession, rotation, anchors and witness bindings rebuilds at every split", async (t) => {
+test("T2: a history with obligations, duties, receipts, consumptions, outcomes, observations, succession, rotation, anchors, witness bindings and signed relays rebuilds at every split", async (t) => {
   const dir = histories.tempDir();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const { events, grid } = await histories.richHistory(dir);
+  const { events, grid } = await histories.richHistory(dir, { relayCoverage: true });
+  for (const type of ["RELAY_POLICY_SET", "RELAY_INTENT_RECORDED", "RELAY_RESULT_RECORDED"])
+    assert.ok(events.some(event => event.type === type), `signed rich history exercises ${type}`);
   const kinds = new Set(core.stateRecordsOf(accepted(events).state).map((e) => e.kind));
-  for (const kind of core.STATE_RECORD_KINDS) if (kind !== "shadow") assert.ok(kinds.has(kind), `kind ${kind} is exercised`);
+  // This older fixture cannot contain the 2.3 admission-lapse kind; its replay and rebuild are covered by the dedicated boundary tests.
+  for (const kind of core.STATE_RECORD_KINDS) if (kind !== "shadow" && kind !== "admissionLapse") assert.ok(kinds.has(kind), `kind ${kind} is exercised`);
   await t2(t, "rich", events, grid);
 });
 

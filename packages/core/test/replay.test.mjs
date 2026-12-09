@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import { referenceCore as core, referenceCore02, referenceCore03, fixturePath, viemAccounts, vectorsPath, DEMO_CASE } from "./reference.mjs";
 import { assertDecisionParity } from "./decision-parity.mjs";
+import { tracked } from "./support/tmp.mjs";
 const refReplay = await referenceCore02("core/portable-replay.ts");
 const refCanonical = await referenceCore02("core/canonical.ts");
 const { PortableFileEventStore } = await referenceCore02("indexer/portable-file-event-store.ts");
@@ -134,7 +135,7 @@ const { openLocalExecution } = await referenceCore03("execution.ts");
 const { openLocalAttemptRecorder } = await referenceCore03("attempts.ts");
 const { produceAdministrativeEvent } = await referenceCore02("administration/index.ts");
 const credential = () => { const a = privateKeyToAccount(generatePrivateKey()); return { address: a.address, signHash: (hash) => a.signMessage({ message: { raw: hash } }) }; };
-const workspace = (t) => { const dir = mkdtempSync(join(tmpdir(), "irontrellis-replay-")); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const workspace = (t) => { const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-replay-"))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 
 /** Handover with a simulated execution, receipt, obligation, succession, reassignment and a recorded status. */
 const handoverHistory = async (t) => {
@@ -544,13 +545,13 @@ test("a migrated handover history replays against the legacy shadow: runtime-sig
   assert.equal(replay(migrated.slice(0, S.head.position + 1)).status, "ACCEPTED");
   // The store's open path applies the same rule: a file holding only part of the prefix does not open.
   const { createHistoryStore, openHistoryStore } = await import("../src/store.ts");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-shadow-store-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-shadow-store-")));
   try {
-    createHistoryStore(join(dir, "partial.jsonl"), migrated.slice(0, 10));
+    createHistoryStore(join(dir, "partial.jsonl"), migrated.slice(0, 10), (await import("../src/internal-format1.ts")).format1TestOptions({}));
     assert.throws(() => openHistoryStore(join(dir, "partial.jsonl")).state(), (e) => e.code === "INVALID_HISTORY" && /migrated prefix incomplete/.test(e.message));
     // Created with the owner signer, so the pin carries the owner's attestation that every opener requires.
     const { signerFromKeyPair } = await import("../src/signer.ts");
-    createHistoryStore(join(dir, "whole.jsonl"), migrated, { signer: signerFromKeyPair(owner) });
+    createHistoryStore(join(dir, "whole.jsonl"), migrated, (await import("../src/internal-format1.ts")).format1TestOptions({ signer: signerFromKeyPair(owner) }));
     assert.deepEqual(openHistoryStore(join(dir, "whole.jsonl")).state().head, T.head);
   } finally {
     rmSync(dir, { recursive: true, force: true });

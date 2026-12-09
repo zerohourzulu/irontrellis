@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { createLocalDomain, createLocalOwner, openLocalSimulation, openLocalRuntime, commitTerms, replay } = core;
@@ -35,7 +36,7 @@ const accepted = (events) => { const r = replay(events); assert.equal(r.status, 
  * event as the next event of `events` (any data, any signing session) for the replay tests.
  */
 async function observationCase(t, { maxEvents } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-obs-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-obs-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const clock = { t: 100 };
   let n = 0;
@@ -231,7 +232,7 @@ test("A-71.0 / A-78: type 42 is UNSUPPORTED_EVENT_TYPE in a legacy or format-1 h
     assert.equal(v.code, "EVENT_DATA_INVALID");
     assert.match(v.reason, /inside a migrated prefix/);
   }
-  assert.equal(core.EVENT_TYPES.length, 42);
+  assert.equal(core.EVENT_TYPES.length, 52); // Existing48 plus Relay r4 section3 exact types49-52; old code41/type42 migration refusals remain pinned above.
   assert.equal(core.isEventType("RECONCILIATION_OBSERVED"), true);
 });
 

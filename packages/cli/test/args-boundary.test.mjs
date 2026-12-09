@@ -4,17 +4,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tracked } from "./support/tmp.mjs";
 
 const BIN = resolve(fileURLToPath(new URL(".", import.meta.url)), "../bin/irontrellis.mjs");
-const run = (args, env) => spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ...env } });
+const run = (args, env) => spawnSyncBounded(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ...env } }, 60_000);
 const parsed = (r) => { try { return JSON.parse(r.stdout); } catch (error) { assert.fail(`not one JSON document (${error.message}):\n${r.stdout}\n${r.stderr}`); } };
 
 test("--json before the command: a stray true/false after it is an unexpected argument, answered as JSON", (t) => {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), "irontrellis-args-boundary-"));
+  const dir = tracked(mkdtempSync(join(realpathSync(tmpdir()), "irontrellis-args-boundary-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const env = { IRONTRELLIS_HISTORY: join(dir, "h.jsonl") };
   assert.equal(run(["init", "--owner", "ops", "--controller", "op"], env).status, 0);
@@ -38,5 +40,5 @@ test("--json before the command: a stray true/false after it is an unexpected ar
   // Unchanged: an explicit value after the flag itself still applies.
   const off = run(["status", "--json", "false"], env);
   assert.equal(off.status, 0);
-  assert.throws(() => JSON.parse(off.stdout));
+  assert.throws(() => JSON.parse(off.stdout), SyntaxError);
 });

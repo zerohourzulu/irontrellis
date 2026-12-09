@@ -9,9 +9,10 @@
  * can run `verify`, `why`, `handover` on it. The head is anchored in the local
  * anchor log `<history>.anchors`, so `verify` has a log to compare with.
  */
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   anchorHead, anchorsPathFor, commitTerms, createLocalDomain, createLocalOwner, generateKeyPair, loadOwnerKeyFile, openHistoryStore, openLocalRuntime, openLocalSimulation,
   ownerKeyPathFor, signHashWith, verifyHistory,
@@ -19,7 +20,7 @@ import {
 import { UsageError, flag, positionals, str, type OptionSpec, type Parsed } from "./args.ts";
 import type { Command, Outcome } from "./commands.ts";
 import { CliError, observe, openReader, queryAt, type Global } from "./history.ts";
-import { dim, formatTime, type Lines, type Style } from "./output.ts";
+import { VERSION, dim, formatTime, shellWord, type Lines, type Style } from "./output.ts";
 import { handoverReport } from "./report.ts";
 import type { HandoverReport } from "@ramex-labs/irontrellis";
 import { headLine, renderHandover, renderResponsible, renderSurvives, renderWhy } from "./render.ts";
@@ -123,7 +124,7 @@ export const demo: Command = Object.freeze({
           for (const line of steps) out.add(`  ${dim(s, "·")} ${line}`);
           out.blank();
           out.add(`${dim(s, "history")}  ${headLine(reader.state.head)}`);
-          out.add(`${dim(s, "verify ")}  ${verification.ok ? "VERIFIED" : s.strong("FAILED")} · chain ${verification.chain} · pinned head ${verification.pinnedHeadStatus}${verification.pinnedAttestation === undefined ? "" : ` (${verification.pinnedAttestation === "VERIFIED" ? "owner-attested" : `attestation ${verification.pinnedAttestation}`})`} · witness ${verification.anchorLogStatus} · control signatures ${verification.controlSignatures}`);
+          out.add(`${dim(s, "verify ")}  ${verification.ok ? "VERIFIED" : s.strong("FAILED")} · chain ${verification.chain} · pinned head ${verification.pinnedHeadStatus}${verification.pinnedAttestation === undefined ? "" : ` (${verification.pinnedAttestation === "VERIFIED" ? "owner-attested" : `attestation ${verification.pinnedAttestation}`})`} · local anchor log ${verification.anchorLogStatus} (same owner key) · control signatures ${verification.controlSignatures}`);
           out.blank();
         }
         out.add(`${s.strong("WHY")} was bea allowed to read incident:42?  ${dim(s, `(as admitted at position ${played.admissionPosition}, ${formatTime(then.at)})`)}`);
@@ -151,8 +152,42 @@ export const demo: Command = Object.freeze({
   },
 });
 
-const replayCommands = (historyFile: string): string[] => {
-  const base = `irontrellis --history ${historyFile}`;
+/** How this CLI was started: its own bin, the script node was given, the environment and the working directory. */
+export type Launch = Readonly<{ bin: string; argv1?: string | undefined; env: Readonly<Record<string, string | undefined>>; cwd: string }>;
+
+const OWN_BIN = fileURLToPath(new URL("../bin/irontrellis.mjs", import.meta.url));
+const processLaunch = (): Launch => ({ bin: OWN_BIN, argv1: process.argv[1], env: process.env, cwd: process.cwd() });
+const real = (p: string): string => { try { return realpathSync(p); } catch { return resolve(p); } };
+
+/**
+ * The command prefix the reader can type, in the shell they launched the demo from, to run this same CLI.
+ * A bare `irontrellis` is on PATH after neither README path (npx, a source build), so it is printed only when
+ * the first `irontrellis` on PATH is this CLI and no package manager put it there for this one run.
+ */
+export function invocation(launch: Launch = processLaunch()): string {
+  const { env } = launch, bin = real(launch.bin);
+  const script = launch.argv1 !== undefined && real(launch.argv1) === bin ? launch.argv1 : launch.bin;
+  // npx: npm's exec cache and the PATH npx gave this process are gone when it exits; pin the version that wrote the history.
+  const npx = (env.npm_command === "exec" && /^npm\//.test(env.npm_config_user_agent ?? "")) || /[\\/]_npx[\\/]/.test(bin) || /[\\/]_npx[\\/]/.test(script);
+  if (npx) return `npx irontrellis@${VERSION}`;
+  const packageManager = env.npm_command !== undefined || env.npm_lifecycle_event !== undefined;
+  if (!packageManager) {
+    for (const dir of (env.PATH ?? "").split(delimiter)) {
+      if (dir === "") continue;
+      const candidate = join(dir, "irontrellis");
+      if (!existsSync(candidate)) continue;
+      if (real(candidate) === bin) return "irontrellis";
+      break; // the shell would run a different irontrellis
+    }
+  }
+  // A source build (`node packages/cli/bin/irontrellis.mjs demo`) or any other direct launch: the same node command.
+  const absolute = resolve(launch.cwd, script), inside = relative(launch.cwd, absolute);
+  return `node ${shellWord(inside !== "" && !inside.startsWith("..") && !isAbsolute(inside) ? inside : absolute)}`;
+}
+
+/** The follow-up commands the demo prints, each a complete shell command line. */
+export const replayCommands = (historyFile: string, prefix: string = invocation()): string[] => {
+  const base = `${prefix} --history ${shellWord(historyFile)}`;
   return [
     `${base} verify`,
     `${base} status`,

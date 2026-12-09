@@ -46,10 +46,18 @@ const legacyAdministrativeTypes = (reason) =>
   (reason.includes(".transitionEventType: ") && reason.endsWith(SEVEN) ? `${reason}, ATTEMPT_DUTY_POLICY_ACTIVATED, ATTEMPT_DUTY_DISPOSITION_RECORDED, ATTEMPT_DUTY_CONTEST_RECORDED` : reason);
 
 test("adapter policy hashes, descriptors and profiles equal the reference constants", () => {
-  assert.deepEqual(editions.ADAPTER_POLICY_HASHES, {
+  // E1–E6 are the reference's identifiers byte for byte; E7–E9 (SPEC §5.1.1, format 2.1) have no reference counterpart.
+  const { E7, E8, E9, ...referenceEditions } = editions.ADAPTER_POLICY_HASHES;
+  assert.deepEqual(referenceEditions, {
     E1: refAdapter.PORTABLE_ADAPTER_POLICY_HASH, E2: refAdapter.PORTABLE_ADAPTER_POLICY_E2_HASH, E3: refAdapter.PORTABLE_ADAPTER_POLICY_E3_HASH,
     E4: refAdapter.PORTABLE_ADAPTER_POLICY_E4_HASH, E5: refAdapter.PORTABLE_ADAPTER_POLICY_E5_HASH, E6: refAdapter.PORTABLE_ADAPTER_POLICY_E6_HASH,
   });
+  assert.deepEqual({ E7, E8, E9 }, {
+    E7: "0x0495d47d6cf21aea0cd4a051fc388ec11bfdf7bff86a368d0e7a9333bcba0719",
+    E8: "0x7a165597cc5407639793633575814fc1f5d3b7e8c4e071af8f814258709f517d",
+    E9: "0xfd6954be0a1b1b28380ec0e305032522640e365b3332d3ffdf3f1d7cb8265512",
+  });
+  for (const hash of [E7, E8, E9]) assert.equal(refAdapter.resolvePortableAdapterPolicy(hash), undefined, "the frozen reference never resolves E7–E9");
   assert.equal(events.ADAPTER_POLICY_HASHES.E1, "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7");
   for (const id of Object.keys(editions.ADAPTER_DESCRIPTORS)) {
     assert.deepEqual(editions.knownAdapterProfile(id), refAdapter.knownPortableAdapterProfile(id), id);
@@ -63,7 +71,7 @@ test("adapter policy hashes, descriptors and profiles equal the reference consta
     assert.equal(canonicalEncode(policy), canonicalEncode(ref));
   }
   assert.equal(editions.resolveAdapterPolicy(`0x${"1".repeat(64)}`), undefined);
-  assert.throws(() => editions.approvedAdapterProfileForPolicy(editions.ADAPTER_POLICY_HASHES.E1, "adapter:remote-service-report"));
+  assert.throws(() => editions.approvedAdapterProfileForPolicy(editions.ADAPTER_POLICY_HASHES.E1, "adapter:remote-service-report"), { code: "ADAPTER_PROFILE_UNKNOWN" });
 });
 
 test("adapter acknowledgments, no-effects and evidence match the reference for every fixture consumption", () => {

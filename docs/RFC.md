@@ -38,7 +38,7 @@ How someone could check the result.
 
 ## Changes to how a history is judged
 
-Format 2 is released with the first public publication of 1.0.0-rc.2. From then on, a later version reads a format-2 history exactly as 1.0.0-rc.2 does, or refuses it, so a published history keeps its verdicts. A proposal that would change how a format-2 history is decided, such as what is hashed or signed, a record's schema, or the decision procedure, therefore comes as a new format, not as an edit to format 2.
+Format 2 is released with the first public publication of 1.0.0-rc.2. From then on, later versions must read a history 1.0.0-rc.2 writes exactly as 1.0.0-rc.2 does, or refuse it, so a published history keeps its verdicts. A proposal that would change how a format-2 history is decided, such as what is hashed or signed, a record's schema, or the decision procedure, therefore comes as a new format, not as an edit to format 2.
 
 ## How a decision is made
 

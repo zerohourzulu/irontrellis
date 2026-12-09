@@ -6,12 +6,14 @@
 // Also: a loopback proxy in front of Vault that can rewrite requests and answers (a signature with another key
 // version, a forged signature, captured headers), and a silent server (timeouts). Not a test file.
 import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "../support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "../support/tmp.mjs";
 
 export const VAULT_IMAGE = process.env.IRONTRELLIS_VAULT_IMAGE ?? "hashicorp/vault:1.20";
 
@@ -27,7 +29,8 @@ function availability() {
 }
 export const vaultAvailable = availability();
 /** `test(name, vaultSkip, fn)`: skipped, with the reason, when no Vault can be had. */
-export const vaultSkip = vaultAvailable.ok ? {} : { skip: vaultAvailable.reason };
+// MR-358: the run that executes these at the final head is named with the reason (a Docker host, Vault 1.20 dev mode).
+export const vaultSkip = vaultAvailable.ok ? {} : { skip: vaultAvailable.reason + "; runs at the final head in skips-01 PLAN.md run D (receipt docker/vault-*.tap)" };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -42,10 +45,10 @@ export async function startVault() {
     token = process.env.IRONTRELLIS_VAULT_TOKEN;
   } else {
     token = `root-${randomBytes(12).toString("hex")}`;
-    const run = spawnSync("docker", ["run", "-d", "--rm", "-p", "127.0.0.1:0:8200", "-e", `VAULT_DEV_ROOT_TOKEN_ID=${token}`, VAULT_IMAGE], { encoding: "utf8", timeout: 60_000 });
+    const run = spawnSyncBounded("docker", ["run", "-d", "--rm", "-p", "127.0.0.1:0:8200", "-e", `VAULT_DEV_ROOT_TOKEN_ID=${token}`, VAULT_IMAGE], { encoding: "utf8", timeout: 60_000 });
     if (run.status !== 0) throw new Error(`docker run ${VAULT_IMAGE} failed: ${run.stderr}`);
     container = run.stdout.trim();
-    const port = spawnSync("docker", ["port", container, "8200/tcp"], { encoding: "utf8" }).stdout.trim().split("\n")[0];
+    const port = spawnSyncBounded("docker", ["port", container, "8200/tcp"], { encoding: "utf8" }, 60_000).stdout.trim().split("\n")[0];
     address = `http://${port.replace(/^0\.0\.0\.0/, "127.0.0.1")}`;
   }
   const api = async (method, path, body, as = token) => {
@@ -159,7 +162,7 @@ export async function startSilentServer() {
 
 /** A self-signed certificate for 127.0.0.1 (openssl): { key, cert, certFile } (the cert is its own CA). `undefined` without openssl. */
 export function selfSignedCert(dir) {
-  const out = dir ?? mkdtempSync(join(tmpdir(), "itv-"));
+  const out = dir ?? tracked(mkdtempSync(join(tmpdir(), "itv-")));
   const r = spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=127.0.0.1",
     "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", join(out, "tls.key"), "-out", join(out, "tls.crt")], { encoding: "utf8", timeout: 30_000 });
   if (r.status !== 0) return undefined;

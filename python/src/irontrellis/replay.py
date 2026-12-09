@@ -12,7 +12,7 @@ from typing import Any
 
 from .canonical import CanonicalError
 from .events import CONTROL_EVENT_TYPES, format_of_schema_version, legacy_projection, validate_event
-from .hashing import LEGACY_FORMAT, TRELLIS_FORMAT
+from .hashing import LEGACY_FORMAT, TRELLIS2_FORMAT, TRELLIS_FORMAT
 from .owner_keys import control_signature_failure, owner_keys_at
 from .state import ReplayHooks, ReplayState, apply_transition
 
@@ -28,6 +28,9 @@ class ReplayResult:
     code: str | None = None
     position: int | None = None
     reason: str | None = None
+    # Format 2 (SPEC-IRONTRELLIS-CORE-v2 §7.1, §12): rootAt(head) and the projection head of an accepted history.
+    state_root: str | None = None
+    projection_head: str | None = None
 
     @property
     def accepted(self) -> bool:
@@ -174,7 +177,15 @@ def replay(events: Any, hooks: ReplayHooks | None = None) -> ReplayResult:
     ``eventSchemaVersion`` this package does not implement, such as the format-2 one, is UNSUPPORTED_VERSION at position 0)."""
     if not isinstance(events, list):
         return ReplayResult("REJECTED", code="INVALID_INPUT", reason="events must be an array")
-    return replay_from(ReplayState(detect_format(events) or LEGACY_FORMAT), events, hooks)
+    history_format = detect_format(events) or LEGACY_FORMAT
+    if history_format == TRELLIS2_FORMAT:
+        # The owner control plane of format 2 (irontrellis.format2); anything else raises Format2Unsupported.
+        from .format2 import replay2
+        result = replay2(events)
+        if result["status"] != "ACCEPTED":
+            return ReplayResult("REJECTED", code=result["code"], position=result["position"], reason=result["reason"])
+        return ReplayResult("ACCEPTED", result["state"], result["head"], result["eventCount"], state_root=result["stateRoot"], projection_head=result["projectionHead"])
+    return replay_from(ReplayState(history_format), events, hooks)
 
 
 def replay_portable(operation_version: Any, events: Any) -> ReplayResult:

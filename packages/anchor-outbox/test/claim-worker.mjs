@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {canonicalEncode} from '@ramex-labs/irontrellis';
 import {encodeRawStatementCall} from '../src/index.ts';
-import {openAnchorOutboxInternalForTests as openAnchorOutbox} from '../src/internal.ts'; // CR-A195-01
+import '../src/index.ts'; import {openAnchorOutboxInternalForTests as openAnchorOutbox} from '#test-seams'; // CR-A195-01 (TEST-SEAMS-01: test-only)
 const f=JSON.parse(readFileSync(process.argv[3],'utf8')),history=JSON.parse(readFileSync(process.argv[4],'utf8')),canonical=v=>Buffer.from(canonicalEncode(v));
 let signerCalls=0,sendCalls=0;
 try{

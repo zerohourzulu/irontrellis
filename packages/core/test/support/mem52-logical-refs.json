@@ -1,0 +1,174 @@
+{
+  "keyEncoding": "namespace, NUL, then key components joined by NUL",
+  "countUnit": "one distinct live full key",
+  "order": "first insertion; replacing a value retains position",
+  "rows": [
+    {
+      "namespace": "agent",
+      "components": [
+        "agentId"
+      ],
+      "storage": "entity",
+      "update": "Creation and optional termination event IDs and positions. Merge termination into the original row.",
+      "stateSourceLine": 496
+    },
+    {
+      "namespace": "role",
+      "components": [
+        "roleId"
+      ],
+      "storage": "entity",
+      "update": "Role creation event ID and position.",
+      "stateSourceLine": 502
+    },
+    {
+      "namespace": "tenure",
+      "components": [
+        "tenureId"
+      ],
+      "storage": "entity",
+      "update": "Opening event ID and position. Merge the closing event ID and position into the same row.",
+      "stateSourceLine": 473
+    },
+    {
+      "namespace": "succession",
+      "components": [
+        "ruleId"
+      ],
+      "storage": "cell",
+      "update": "Succession rule creation event ID and position.",
+      "stateSourceLine": 510
+    },
+    {
+      "namespace": "obligation",
+      "components": [
+        "obligationId"
+      ],
+      "storage": "cell",
+      "update": "Assignment and status event references. Merge fields as the obligation changes.",
+      "stateSourceLine": 1004
+    },
+    {
+      "namespace": "intentOutcomes",
+      "components": [
+        "intentId"
+      ],
+      "storage": "cell",
+      "update": "Append the next outcome to the ordered outcome list for this intent.",
+      "stateSourceLine": 879
+    },
+    {
+      "namespace": "intentReceipts",
+      "components": [
+        "intentId"
+      ],
+      "storage": "metadata",
+      "update": "Increment the receipt count for this intent.",
+      "stateSourceLine": 906
+    },
+    {
+      "namespace": "checkpointId",
+      "components": [
+        "checkpointId"
+      ],
+      "storage": "metadata",
+      "update": "Bind accepted checkpoint ID to its event position.",
+      "stateSourceLine": 1282
+    },
+    {
+      "namespace": "latestRefusal",
+      "components": [
+        "actorId"
+      ],
+      "storage": "metadata",
+      "update": "Replace the latest refusal ID for this actor.",
+      "stateSourceLine": 1342
+    },
+    {
+      "namespace": "admissionBudgetFacts",
+      "components": [
+        "intentId"
+      ],
+      "storage": "facts",
+      "update": "Save the matching budget IDs and their period indices at admission, including an empty match list.",
+      "stateSourceLine": 768
+    },
+    {
+      "namespace": "dispatchEffectCount",
+      "components": [
+        "intentId"
+      ],
+      "storage": "metadata",
+      "update": "Increment once for each accepted effect for this intent.",
+      "stateSourceLine": 1960
+    },
+    {
+      "namespace": "dispatchMatchedPosition",
+      "components": [
+        "decimal position"
+      ],
+      "storage": "metadata",
+      "update": "Mark a valid matched position present.",
+      "stateSourceLine": 1964
+    },
+    {
+      "namespace": "counterpartyEnvelopes",
+      "components": [
+        "intentId",
+        "counterpartyId",
+        "envelopeDigest"
+      ],
+      "storage": "metadata",
+      "update": "Write the envelope amount for the full triple. The two-ID prefix alone owns no member.",
+      "stateSourceLine": 1974
+    },
+    {
+      "namespace": "dispatchEnvelopePresent",
+      "components": [
+        "intentId"
+      ],
+      "storage": "metadata",
+      "update": "Mark the intent present when indexing a counterparty envelope.",
+      "stateSourceLine": 1975
+    },
+    {
+      "namespace": "receiptDigest",
+      "components": [
+        "envelopeDigest"
+      ],
+      "storage": "metadata",
+      "update": "Write intent ID and receipt event ID when the event ID is supplied. Last write for the digest wins.",
+      "stateSourceLine": 1976
+    },
+    {
+      "namespace": "observationIndex",
+      "components": [
+        "streamId",
+        "eventRef"
+      ],
+      "storage": "metadata",
+      "update": "Keep the earliest position and prepend a node for each accepted observation digest.",
+      "stateSourceLine": 2007
+    },
+    {
+      "namespace": "observationDigest",
+      "components": [
+        "streamId",
+        "eventRef",
+        "eventDigest"
+      ],
+      "storage": "metadata",
+      "update": "Bind the accepted digest to its position.",
+      "stateSourceLine": 2008
+    },
+    {
+      "namespace": "overrideCoverage",
+      "components": [
+        "JSON([path,eventId])"
+      ],
+      "storage": "coverage",
+      "update": "Mark each accepted path and covered event. Repeated set of a bit preserves membership.",
+      "stateSourceLine": 1676
+    }
+  ]
+}

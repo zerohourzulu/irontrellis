@@ -1,3 +1,10 @@
+import { inheritReplayGeneration } from "./replay-generation.ts";
+import {foreignMembershipOf,bindForeignMembership,ForkForeignMembership,foreignEntityKeys,foreignMemberKey} from './foreign-credential-index.ts';
+import {EngineError} from './errors.ts';
+import { canonicalRecordText, canonicalBodyBytes } from "./state-records.ts";
+import { successionCandidates, generationCandidates, inheritEventPositions } from "./replay-event-positions.ts";
+import { forkIndexedRelaySet, entityRuntime, isEntityMap, forkEntityBudget, forkFiveEntityField, registerEntityValueReader, withEntityMapValue } from "./entity-runtime.ts";
+import { entityFacts, bindEntityFacts, inheritEntityFacts } from "./entity-facts.ts";
 /**
  * Replay state model and the per-type transitions (spec 01 §D.4, §D.7, §D.8,
  * §D.10–D.13; spec 03 §K). The state is mutated in place by the reducer in
@@ -5,17 +12,22 @@
  * so a rejected event leaves the state untouched. Records inside the maps are
  * replaced, never mutated, so snapshots handed out earlier stay valid.
  */
-import { amountOf, canonicalEncode, compareProtocolStrings, parseAmountString } from "./canonical.ts";
+import { amountOf, canonicalEncode, compareProtocolStrings, isIdentifier, isU53, parseAmountString } from "./canonical.ts";
 import { createHistoryHasher, hashCanonical, HistoryHasher, type PrefixHasher } from "./hash.ts";
-import { counterpartyRecordChallenge, effectChallenge, envelopeSigningHash, envelopeDigest, intentDeclarationHash, lifecycleAuthorizationHash, reconciliationChallenge, refusalChallenge, sessionAuthorizationFailure, sessionFailureCode, type LifecycleAuthorization, type SessionBinding } from "./session-auth.ts";
-import { chargedUsage, closedBudgetRecord, declaredBudgetRecord, updatedBudgetRecord, usageKey, type BudgetRecord } from "./budgets.ts";
+import { counterpartyRecordChallenge, effectChallenge, envelopeSigningHash, envelopeDigest, intentDeclarationHash, lifecycleAuthorizationHash, reconciliationChallenge, refusalChallenge, rateCountChallenge, sessionAuthorizationFailure, sessionFailureCode, type LifecycleAuthorization, type SessionBinding } from "./session-auth.ts";
+import { admittedBudgetFacts, admissionBudgetFactsKey, BudgetUsageMap, budgetCheckForAdmittedFacts, chargedUsage, closedBudgetRecord, declaredBudgetRecord, updatedBudgetRecord, usageKey, type AdmittedBudgetFacts, type BudgetRecord } from "./budgets.ts";
+import { OrderedRecordKeys } from "./ordered-record-keys.ts";
+import type {OrderedKeyAccess} from "./ordered-record-keys.ts";
+import {isCompactSortedKeys} from "./compact-sorted-keys.ts";
+import { forkArray } from "./fork-array.ts";
 import { suiteFor } from "./crypto/suites.ts";
-import { authorizeState } from "./authority.ts";
+import { authorizeState, evaluateReceiptPolicy } from "./authority.ts";
+import { inheritExportEvidenceState } from "./authority-evidence.ts";
 import {
   type AdapterIdentity, evaluateAdapterAcknowledgment, evaluateAdapterNoEffect, policyEnablesAttemptDuties, policyEnablesAttemptReviews,
   REMOTE_SERVICE_REPORT_ADAPTER_ID, resolveAdapterPolicy, sameAdapterEvidence, SIMULATED_ADAPTER_ID, validateAdapterAcknowledgment, validateAdapterProfileForPolicy,
 } from "./adapter-editions.ts";
-import { controlEffect, hashAlgorithmOf, isFormat2, LEGACY_FORMAT, MAX_BOUND_WITNESSES, ownerKeyDigest, sessionCredential, TRELLIS2_FORMAT, dutyLiteralFailure } from "./events.ts";
+import { controlEffect, hashAlgorithmOf, isFormat2, isFormat2_1Versions, isFormat2_2Versions, isFormat2_3Versions, isFormat2_4Versions, LEGACY_FORMAT, MAX_BOUND_WITNESSES, OVERRIDE_HISTORY_PATHS, ownerKeyDigest, sessionCredential, TRELLIS2_FORMAT, dutyLiteralFailure, relayAuthorizationHash, relayCommandRowId } from "./events.ts";
 import { ownerKeyEpochAt, ownerKeyEventTransition } from "./owner-keys.ts";
 import { credentialId } from "./owner-policy.ts";
 import {
@@ -27,10 +39,10 @@ import { reconciliationCursorKey, type RecordChange } from "./state-records.ts";
 import { lazyStateRoots, RootLog } from "./state-roots.ts";
 import type {
   AdministrativeRequirements, AgentRecord, AttemptDutyRecord, BoundPolicy, BoundWitness, AttemptDutyReview, AttemptDutyState, AuthorityConstraints, AuthorityGrant, AuthorityRecord, AuthorityUsage, AuthorizationProof,
-  CanonicalEvent, ContentHash, DutyDispositionRefRecord, DutyPolicyActivationRecord, EventType, EvidenceReference, GenesisRecord, HistoryFormat, HistoryHead, IntentAdmissionRecord,
+  CanonicalEvent, ContentHash, DenialCode, DutyDispositionRefRecord, DutyPolicyActivationRecord, EventType, EvidenceReference, Format2VersionSet, GenesisRecord, HistoryFormat, HistoryHead, IntentAdmissionRecord,
   IntentConsumptionRecord, IntentDeclarationRecord, IntentOutcomeState, MigratedFrom, NonceRecord, NonceReservation, ObligationRecord, ObligationState,
   ObligationTransitionPolicy, OutcomeObservationRecord, OutcomeRecord, OwnerKey, OwnerKeyEpoch, PermissionGrant, PrincipalRecord, ReceiptCommitmentRecord, RecognizedRoot,
-  ReplayCode, ReplayState, RoleRecord, RoleTenureRecord, RuntimeSessionRecord, SignatureScheme, StateRecordEntry, SuccessionRuleData, TransactionIntent, U53, UsageCounter,
+  RelayCompensationKind, RelayPolicyRecord, RelayStateRecord, ReplayCode, ReplayState, RoleRecord, RoleTenureRecord, RuntimeSessionRecord, SignatureScheme, StateRecordEntry, SuccessionRuleData, TransactionIntent, U53, UsageCounter,
 } from "./types.ts";
 
 export type AnchorRecord = Readonly<{ head: HistoryHead; anchor: string; eventId: string; eventPosition: U53 }>;
@@ -133,7 +145,7 @@ export interface MutableReplayState extends ReplayState {
   usageCounters: Map<string, UsageCounter>;
   stateRecords: Map<string, StateRecordEntry>;
   /** The record keys (`kind\u0000key`) in (kind, key) byte order: the leaf order of SPEC §7.1. */
-  sortedRecordKeys: string[];
+  sortedRecordKeys: OrderedKeyAccess;
   /** `rootAt(p)` by position, computed on first read by `rootLog` (an array-shaped view; `state-roots.ts`). */
   stateRoots: ContentHash[];
   /** Format 2: the per-position undo lists, the roots computed so far and the head's aligned-subtree cache (A-67). */
@@ -145,6 +157,17 @@ export interface MutableReplayState extends ReplayState {
   budgetUsage: Map<string, Readonly<Record<string, unknown>>>;
   counterparties: Map<string, Readonly<Record<string, unknown>>>;
   refusals: Map<string, Readonly<Record<string, unknown>>>;
+  rateCountBatches: Map<string, Readonly<Record<string, unknown>>>;
+  historyVersion: ReplayState["historyVersion"];
+  overrideDispositions: Map<string, Readonly<Record<string, unknown>>>;
+  admissionLapses: Map<string, Readonly<Record<string, unknown>>>;
+  storageGenerations: Map<string, Readonly<Record<string, unknown>>>;
+  storageSlots: Map<string, Readonly<Record<string, unknown>>>;
+  recordRetentions: Map<string, Readonly<Record<string, unknown>>>;
+  relayPolicy: RelayPolicyRecord | undefined;
+  relays: Map<string, RelayStateRecord>;
+  relayOpen: Set<string>;
+  relayRecovered: Set<string>;
   effects: Map<string, Readonly<Record<string, unknown>>>;
   /** A-71.4: the `observation` and `reconciliation-cursor` records (the `(streamId, eventRef)` index lives in `recordRefs`, `observationIndexKey`). */
   reconciliationObservations: Map<string, Readonly<Record<string, unknown>>>;
@@ -163,7 +186,7 @@ export interface MutableReplayState extends ReplayState {
 export const EMPTY_HEAD: HistoryHead = Object.freeze({ hash: `0x${"0".repeat(64)}` as ContentHash, position: 0, canonicalTime: 0 });
 const NO_GENESIS = Object.freeze({}) as unknown as GenesisRecord;
 
-export const createReplayState = (format: HistoryFormat): MutableReplayState => withRootLog({
+export const createOrdinaryReplayState = (format: HistoryFormat): MutableReplayState => withRootLog({
   format, hashAlgorithm: hashAlgorithmOf(format), signatureScheme: "eip191-personal-sign-keccak256",
   events: [], eventHistoryHashes: [], eventPositionsById: new Map(), head: EMPTY_HEAD, genesis: NO_GENESIS,
   hasher: createHistoryHasher(format), lastTimestamp: undefined, ownerTime: undefined,
@@ -174,11 +197,14 @@ export const createReplayState = (format: HistoryFormat): MutableReplayState => 
   attemptDutyIdsBySourceIntent: new Map(), attemptDutyPolicies: new Map(), attemptDutyDispositions: new Map(), receiptCommitments: new Map(), obligations: new Map(), obligationIdsBySourceIntent: new Map(),
   nonceReservationsByActor: new Map(), authorities: new Map(), recognizedRoots: new Map(), authorityUsage: new Map(), anchors: [],
   ownerKeyEpochs: [], boundWitnesses: Object.freeze([]), boundPolicy: undefined, declarationPositions: new Map(), shadow: undefined,
-  recordRefs: new Map(), nonceRecords: new Map(), usageCounters: new Map(), stateRecords: new Map(), sortedRecordKeys: [], projectionHeads: [],
-  budgets: new Map(), budgetUsage: new Map(), counterparties: new Map(), refusals: new Map(), effects: new Map(),
+  recordRefs: new Map(), nonceRecords: new Map(), usageCounters: new Map(), stateRecords: new Map(), sortedRecordKeys: new OrderedRecordKeys(), projectionHeads: [],
+  budgets: new Map(), budgetUsage: new BudgetUsageMap(), counterparties: new Map(), refusals: new Map(), rateCountBatches: new Map(), historyVersion: undefined, overrideDispositions: new Map(), admissionLapses: new Map(), storageGenerations: new Map(), storageSlots: new Map(), recordRetentions: new Map(), effects: new Map(),
+  relayPolicy: undefined, relays: new Map(), relayOpen: new Set(), relayRecovered: new Set(),
   reconciliationObservations: new Map(), reconciliationCursors: new Map(),
   canonicalBytes: 0, capacityIntents: new Map(), capacityDuties: new Map(), capacityObligations: new Map(), capacityDutyQuota: new Map(), lifecycleReserved: 0, dutyReserved: 0,
 });
+/** Public detached replay stays ordinary. The private held-reader installs its own bounded owner explicitly. */
+export const createReplayState = (format: HistoryFormat): MutableReplayState => createOrdinaryReplayState(format);
 /** Attaches the root log and the lazy `stateRoots` view to a state (its own, or a fork's reading earlier positions through `parent`). */
 const withRootLog = (state: Omit<MutableReplayState, "rootLog" | "stateRoots">, parent?: RootLog, parentLimit?: number): MutableReplayState => {
   const s = state as MutableReplayState;
@@ -199,14 +225,16 @@ const withRootLog = (state: Omit<MutableReplayState, "rootLog" | "stateRoots">, 
  */
 class OverlayMap<K, V> extends Map<K, V> {
   readonly #base: ReadonlyMap<K, V>;
+  readonly #onSet:((key:K,value:V)=>void)|undefined;
   readonly #copy: ((value: V) => V) | undefined;
   readonly #changed = new Map<K, V>();
   readonly #added = new Map<K, V>();
   #own: Map<K, V> | undefined = undefined;
-  constructor(base: ReadonlyMap<K, V>, copy?: (value: V) => V) {
+  constructor(base: ReadonlyMap<K, V>, copy?: (value: V) => V,onSet?: (key:K,value:V)=>void) {
     super();
     this.#base = base;
-    this.#copy = copy;
+    this.#copy = copy;this.#onSet=onSet;
+    registerEntityValueReader(this,(key,project)=>{const k=key as K;if(this.#own!==undefined)return project(this.#own.get(k));if(this.#added.has(k))return project(this.#added.get(k));if(this.#changed.has(k))return project(this.#changed.get(k));return withEntityMapValue(this.#base,k,project);});
   }
   #baseValue(key: K, value: V): V {
     if (this.#changed.has(key)) return this.#changed.get(key) as V;
@@ -231,7 +259,7 @@ class OverlayMap<K, V> extends Map<K, V> {
     if (this.#own !== undefined) this.#own.set(key, value);
     else if (this.#base.has(key)) this.#changed.set(key, value);
     else this.#added.set(key, value);
-    return this;
+    this.#onSet?.(key,value);return this;
   }
   override delete(key: K): boolean {
     return this.#materialize().delete(key);
@@ -251,7 +279,10 @@ class OverlayMap<K, V> extends Map<K, V> {
     yield* this.#added.entries();
   }
   override *keys(): MapIterator<K> {
-    for (const [key] of this.entries()) yield key;
+    // Keys do not observe values: avoid hydration and copy-on-first-value-read for every base member.
+    if(this.#own!==undefined){yield* this.#own.keys();return;}
+    yield* this.#base.keys();
+    yield* this.#added.keys();
   }
   override *values(): MapIterator<V> {
     for (const [, value] of this.entries()) yield value;
@@ -270,7 +301,7 @@ const NESTED_COPIES: Readonly<Record<string, (value: never) => unknown>> = Objec
   currentTenureIdsByAgent: (value: Set<string>) => new Set(value),
   credentialAddressKeysByAgent: (value: Set<string>) => new Set(value),
   runtimeSessionIdsByAgent: (value: string[]) => value.slice(),
-  nonceReservationsByActor: (value: Map<string, NonceReservation>) => new Map(value),
+  nonceReservationsByActor: (value: Map<string, NonceReservation>) => new OverlayMap(value),
   capacityIntents: (value: Set<string>) => new Set(value),
 });
 
@@ -278,7 +309,8 @@ const NESTED_COPIES: Readonly<Record<string, (value: never) => unknown>> = Objec
  * A cheap private copy of `state` that `applyEvent` may extend without touching
  * `state`: maps are copy-on-write overlays, sets and arrays are shallow copies,
  * records are shared (they are replaced, never mutated). Cost is O(events)
- * pointer copies for the arrays, with no re-validation and no hashing.
+ * pointer copies for the public fork's arrays, with no re-validation and no hashing. Private preflights may use an
+ * array-shaped append overlay that must not escape their synchronous operation.
  *
  * The fork reads through to `state`, so it is only meaningful while `state`
  * does not change: use it synchronously and drop it. Returns `undefined` when
@@ -290,24 +322,53 @@ export const forkReplayState = (state: ReplayState): MutableReplayState | undefi
   if (source.shadow !== undefined && source.events.length <= source.shadow.until) return undefined;
   return overlayOf(source);
 };
+/** Internal synchronous preflight: the returned state must never escape to public callers. */
+export const forkReplayStatePrivate = (state: ReplayState): MutableReplayState | undefined => {
+  const source = state as MutableReplayState;
+  if (source.shadow !== undefined && source.events.length <= source.shadow.until) return undefined;
+  return overlayOf(source, true);
+};
 /**
  * A scratch copy of a migrated prefix's shadow view (`ShadowContext.view`), for a transition whose event is rejected
  * whatever the transition decides (A-40.2): it learns the transition's verdict without writing to the shared maps.
+ * Like a private preflight, it is synchronous and borrows unchanged prefix arrays until discarded.
  */
-export const forkShadowView = (view: MutableReplayState): MutableReplayState => overlayOf(view);
-const overlayOf = (source: MutableReplayState): MutableReplayState => {
+export const forkShadowView = (view: MutableReplayState): MutableReplayState => overlayOf(view, true);
+const boundedForeignForks=new WeakSet<object>();
+const overlayOf = (source: MutableReplayState, privateArrays = false): MutableReplayState => {
   const fork: Record<string, unknown> = {};
+  // Bounded forks borrow the stable host for their synchronous lifetime.
+  // Copying these arrays would materialize history and demand unplanned hashes.
+  const boundedArrays=entityRuntime(source)!==undefined||boundedForeignForks.has(source);
+  const foreignBase=foreignMembershipOf(source),foreignTrial=foreignBase===undefined?undefined:new ForkForeignMembership(foreignBase);
+  const memory=entityRuntime(source)?.ledger;const trial=memory?.nextTrial()??0;
   // Own and inherited enumerable fields: a shadow view inherits the host state's maps.
   for (const key in source) {
     // The fork's roots: earlier positions through the base (unchanged while the fork lives), its own from its own records.
     if (key === "rootLog" || key === "stateRoots") continue;
     const value: unknown = source[key as keyof MutableReplayState];
-    fork[key] = value instanceof Map ? new OverlayMap(value, NESTED_COPIES[key] as ((v: unknown) => unknown) | undefined)
+    const fiveFork=forkIndexedRelaySet(value)??forkFiveEntityField(value);
+    fork[key] = foreignTrial!==undefined&&(key==='runtimeSessions'||key==='counterparties') ? new OverlayMap(value as ReadonlyMap<string,Readonly<Record<string,unknown>>>,undefined,(id,record)=>{const kind=key==='runtimeSessions'?'session':'counterparty';foreignTrial.setEntity(JSON.stringify([kind,id]),foreignEntityKeys(kind,record));}) : fiveFork!==undefined?fiveFork:(value instanceof OrderedRecordKeys || isCompactSortedKeys(value)) ? value.clone()
+      : key === "budgetUsage" && isEntityMap(value) ? forkEntityBudget(value as Map<string, Readonly<Record<string, unknown>>>)
+      : value instanceof Map || isEntityMap(value) ? new OverlayMap(value, NESTED_COPIES[key] as ((v: unknown) => unknown) | undefined,key==="stateRecords"&&memory!==undefined?(recordKey,entry)=>{
+        const key=String(trial)+"\0"+String(recordKey), record=(entry as StateRecordEntry).record;
+        if(memory.boundedStaging) memory.trackForkRecord(key,canonicalBodyBytes(record,memory));
+        else memory.trackText("forkCanonicalBody",key,canonicalRecordText(record));
+      }:undefined)
       : value instanceof Set ? new Set(value)
-      : Array.isArray(value) ? value.slice()
+      : Array.isArray(value) ? ((privateArrays||boundedArrays) && ["events", "eventHistoryHashes", "projectionHeads", "shadowHashes", "anchors"].includes(key) ? forkArray(value) : value.slice())
       : value;
   }
-  return withRootLog(fork as unknown as MutableReplayState, source.rootLog, source.events.length);
+  if (Array.isArray(fork.events)) fork.events = inheritReplayGeneration(source, fork.events);
+  const result = withRootLog(inheritReplayGeneration(source, fork as unknown as MutableReplayState), source.rootLog, source.events.length);
+  if(entityRuntime(source)!==undefined||boundedForeignForks.has(source))boundedForeignForks.add(result);
+  if(foreignTrial!==undefined)bindForeignMembership(result,foreignTrial);
+  inheritEventPositions(source, result);
+  inheritExportEvidenceState(source, result);
+  inheritEntityFacts(source, result);
+  const rebuildFacts = admissionFactsRebuilders.get(source);
+  if (rebuildFacts !== undefined) admissionFactsRebuilders.set(result, rebuildFacts);
+  return result;
 };
 
 /**
@@ -338,15 +399,18 @@ const openShadow = (state: MutableReplayState, migrated: MigratedFrom): string |
   const genesisEvent: CanonicalEvent = Object.freeze({ id: migrated.genesisEventId, type: "DEPLOYMENT_INITIALIZED" as const, timestamp: migrated.genesisTimestamp, data: migrated.genesis as unknown as Readonly<Record<string, unknown>> });
   const hash = hasher.push(genesisEvent);
   if (host2 && migrated.position === 0 && hash !== migrated.historyHash) return "migratedFrom.historyHash does not reproduce the source genesis";
-  const hashes = [hash];
-  const events = host2 ? [genesisEvent] : undefined;
+  const hashes = entityRuntime(state)?.createShadowHashes(hash) ?? [hash];
+  const events = host2 ? entityRuntime(state)?.createShadowEvents(genesisEvent,sourceFormat,migrated.position) ?? [genesisEvent] : undefined;
   const own = (value: unknown, writable = false): PropertyDescriptor => ({ value, writable, enumerable: true, configurable: false });
-  const view = Object.create(state, {
+  const view = inheritReplayGeneration(state, Object.create(state, {
     head: own(Object.freeze({ hash, position: 0, canonicalTime: migrated.genesisTimestamp }), true),
     genesis: own(migrated.genesis), format: own(sourceFormat), hashAlgorithm: own(hashAlgorithmOf(sourceFormat)),
     signatureScheme: own(migrated.genesis.versions.signatureScheme), eventHistoryHashes: own(hashes),
     ...(host2 ? { events: own(events), prefixOfFormat2: own(true) } : {}),
-  }) as MutableReplayState;
+  }) as MutableReplayState);
+  // This source shadow shares the host maps/event commit; its facts must share that
+  // SAME owner port too. Private forks still use inheritEntityFacts's own trial delta.
+  const facts=entityFacts(state);if(facts!==undefined)bindEntityFacts(view,facts);
   state.shadow = { view, hasher, hashes, until: migrated.position, expectedHash: migrated.historyHash, sourceFormat, events };
   state.shadowHashes = hashes;
   return undefined;
@@ -697,6 +761,22 @@ const applyIntentDeclared2 = (s: MutableReplayState, event: CanonicalEvent, posi
   s.nonceRecords.set(nonceKey, Object.freeze({ actorId: fields.actorId, nonce: fields.nonce, intentId: fields.intentId, position }));
   return undefined;
 };
+/** Rebuildable, non-wire facts captured against the state before admission. */
+type AdmissionFactsRebuilder = (intentId: string) => ReadonlyMap<string, AdmittedBudgetFacts>;
+const admissionFactsRebuilders = new WeakMap<object, AdmissionFactsRebuilder>();
+/** Export-view rebuild metadata: never a state record or a visible recordRefs entry. */
+export const setAdmissionFactsRebuilder = (s: ReplayState, rebuild: AdmissionFactsRebuilder): void => { admissionFactsRebuilders.set(s, rebuild); };
+export const readAdmissionBudgetFacts = (s: ReplayState, intentId: string): AdmittedBudgetFacts | undefined => {
+  const privateFacts = entityFacts(s); if (privateFacts !== undefined) return privateFacts.get(intentId);
+  const entries = s.recordRefs.get(admissionBudgetFactsKey(intentId))?.entries as readonly (readonly [string, U53 | null])[] | undefined;
+  if (entries !== undefined) return new Map(entries);
+  const found = admissionFactsRebuilders.get(s)?.(intentId).get(intentId);
+  return found === undefined ? undefined : new Map(found);
+};
+export const rememberAdmissionBudgetFacts = (s: MutableReplayState, intentId: string, facts: AdmittedBudgetFacts): void => {
+  const privateFacts = entityFacts(s); if (privateFacts !== undefined) { privateFacts.set(intentId, facts); return; }
+  s.recordRefs.set(admissionBudgetFactsKey(intentId), Object.freeze({ entries: Object.freeze([...facts].map(([id, period]) => Object.freeze([id, period]))) }));
+};
 const applyIntentAdmitted = (s: MutableReplayState, event: CanonicalEvent, position: U53, nextHead: HistoryHead, hooks: ReplayHooks): Result => {
   const validation = hooks.validateIntentAdmissionTransition(s, event, position, nextHead);
   if (!validation.ok) return validation.reason;
@@ -706,6 +786,10 @@ const applyIntentAdmitted = (s: MutableReplayState, event: CanonicalEvent, posit
   if (reservations?.has(admission.nonce)) return "nonce already reserved";
   if (!usage.every((u) => s.authorityUsage.has(u.authorityId))) return "usage update for an uncapped authority";
   if (!s.intentDeclarations.has(admission.intentId)) return "intent not declared";
+  const admittedProof = event.data.authorizationProof as { request: { amount?: unknown } };
+  const admittedAmount = admittedProof.request.amount === undefined ? undefined : amountOf(admittedProof.request.amount);
+  const admittedRequest = { ...admittedProof.request, ...(admittedAmount === undefined ? {} : { amount: admittedAmount }) } as Parameters<typeof admittedBudgetFacts>[1];
+  const admissionFacts = admittedBudgetFacts(s, admittedRequest, event.timestamp);
   if (bookkeeping2(s)) {
     // SPEC §8.6: the intent's nonce record (created at declaration) must name this intent; SPEC §7.2 `usage` counts every controlling authority.
     const record = s.nonceRecords.get(hashCanonical([admission.actorId, admission.nonce], "sha256"));
@@ -723,6 +807,7 @@ const applyIntentAdmitted = (s: MutableReplayState, event: CanonicalEvent, posit
   }
   const actorReservations = reservations ?? new Map<string, NonceReservation>();
   s.intentAdmissions.set(admission.intentId, admission);
+  rememberAdmissionBudgetFacts(s, admission.intentId, admissionFacts);
   actorReservations.set(admission.nonce, Object.freeze({
     intentId: admission.intentId, admissionEventId: event.id, admissionEventPosition: position, admissionHead: nextHead,
   }));
@@ -770,7 +855,7 @@ const applyIntentConsumed = (s: MutableReplayState, event: CanonicalEvent, posit
   const d = event.data as { intentId: string; adapterId: string; idempotencyKey: ContentHash; submissionFingerprint: ContentHash; transactionReference: string; acknowledgment: Rec; evidenceReference: Rec };
   const admission = s.intentAdmissions.get(d.intentId);
   const outcome = s.intentOutcomeStates.get(d.intentId);
-  if (admission === undefined || s.intentConsumptions.has(d.intentId) || (outcome !== undefined && own(outcome, "terminal") !== undefined) ||
+  if (admission === undefined || s.admissionLapses.has(d.intentId) || s.intentConsumptions.has(d.intentId) || (outcome !== undefined && own(outcome, "terminal") !== undefined) ||
       !admissionControlIsCurrent(s, admission, event.timestamp)) return "consumption preconditions failed";
   const identity = admission.adapterIdentity as unknown as AdapterIdentity;
   if (d.adapterId !== identity.adapterProfile.profileId || d.idempotencyKey !== identity.idempotencyKey || d.submissionFingerprint !== identity.submissionFingerprint) {
@@ -780,6 +865,7 @@ const applyIntentConsumed = (s: MutableReplayState, event: CanonicalEvent, posit
   if (evaluation === undefined) return "acknowledgment does not match the admitted identity";
   if (d.transactionReference !== evaluation.transactionReference) return "transaction reference mismatch";
   if (!sameAdapterEvidence(d.evidenceReference, evaluation.evidence)) return "evidence reference mismatch";
+  s.relayOpen.delete(d.intentId); s.relayRecovered.delete(d.intentId);
   s.intentConsumptions.set(d.intentId, Object.freeze({
     intentId: d.intentId, eventId: event.id, eventPosition: position, head: nextHead, adapterId: identity.adapterProfile.profileId,
     idempotencyKey: d.idempotencyKey, submissionFingerprint: d.submissionFingerprint, transactionReference: d.transactionReference,
@@ -791,6 +877,17 @@ const applyOutcomeRecorded = (s: MutableReplayState, event: CanonicalEvent, posi
   const d = event.data as { intentId: string; status: string; attesterId: string; evidenceReference: Rec; noEffect?: Rec };
   const admission = s.intentAdmissions.get(d.intentId);
   if (admission === undefined) return "intent not admitted";
+  if (d.status === "NOT_DISPATCHED_AUTHORITY_LAPSED") {
+    const failure = admissionLapseFailure(s, event);
+    if (failure !== undefined) return failure;
+    const record: OutcomeRecord = Object.freeze({ intentId: d.intentId, eventId: event.id, eventPosition: position, head: nextHead,
+      status: d.status, attesterId: d.attesterId, evidenceReference: d.evidenceReference });
+    recordAdmissionLapse(s, event, position);
+    s.intentOutcomeStates.set(d.intentId, Object.freeze({ latest: record, terminal: record }));
+    ref(s, "intentOutcomes", d.intentId, { outcomes: Object.freeze([...((s.recordRefs.get(`intentOutcomes\u0000${d.intentId}`)?.outcomes as readonly OutcomeRecord[] | undefined) ?? []), record]) });
+    return undefined;
+  }
+  if (s.admissionLapses.has(d.intentId)) return "admission already closed by a lapse";
   const existing = s.intentOutcomeStates.get(d.intentId);
   const existingTerminal = existing === undefined ? undefined : own(existing, "terminal");
   if (existingTerminal !== undefined && d.status !== "DISPUTED") return "terminal outcome already recorded";
@@ -890,10 +987,10 @@ const applyObligationPerformanceAssigned = (s: MutableReplayState, event: Canoni
   if (role === undefined || rule === undefined || tenure === undefined || tenure.closed || tenure.agentId !== d.toAgentId || tenure.roleId !== record.durableRoleId ||
       rule.roleId !== record.durableRoleId || rule.principalId !== role.principalId || rule.predecessorAgentId !== d.fromAgentId || rule.successorAgentId !== d.toAgentId ||
       rule.trigger !== "AGENT_TERMINATED" || !rule.permittedEventTypes.includes("OBLIGATION_PERFORMANCE_ASSIGNED")) return "succession does not cover the reassignment";
-  // The spec asks for the *last* matching termination and succession transfer, so the history is scanned (rare event).
+  // Keep the last matching termination and transfer in position order.
   let terminationPosition: number | undefined, transferPosition: number | undefined;
   // (The body is read only for the two types the scan is about: an export-view verifier holds stand-ins for the others, export-view.ts.)
-  for (let p = 0; p < s.events.length; p += 1) {
+  for (const p of successionCandidates(s, d.fromAgentId, record.creationRoleTenureId, tenure.id)) {
     const earlier = s.events[p]!;
     if (earlier.type === "AGENT_TERMINATED") {
       const e = earlier.data;
@@ -1045,7 +1142,7 @@ const applyOwnerKeyEvent = (s: MutableReplayState, event: CanonicalEvent, positi
   if (insidePrefix(s)) return "owner key rotation is not allowed inside a migrated prefix";
   const outcome = ownerKeyEventTransition(s.ownerKeyEpochs, event, {
     domain: s.genesis.domain, previousHead: { hash: s.eventHistoryHashes[position - 1]!, position: position - 1 }, algorithm: s.hashAlgorithm,
-  }, { policies: isFormat2(s.format), foreignDigests: () => new Set(foreignCredentials(s).map(ownerKeyDigest)) });
+  }, { policies: isFormat2(s.format), foreignDigests: () => foreignCredentialMembership(s,ownerKeyDigest) });
   if (!outcome.ok) return outcome.reason;
   s.ownerKeyEpochs = outcome.epochs.slice();
   return undefined;
@@ -1061,7 +1158,20 @@ export const foreignCredentials = (s: ReplayState): readonly Readonly<{ scheme: 
   ...Array.from(s.counterparties.values()).flatMap((record) => (record as CounterpartyRecord).keys),
 ];
 /** `foreign(σ)` by §3.3 credential identity. */
-export const foreignCredentialIds = (s: ReplayState): ReadonlySet<string> => new Set(foreignCredentials(s).map(credentialId));
+/** Private bounded membership: iterate one hydrated record at a time, never collect foreign population. */
+export function foreignCredentialMembership<T>(s:ReplayState,identify:(key:Readonly<{scheme:SignatureScheme;credential:string}>)=>T):ReadonlySet<T>{
+  if(entityRuntime(s)===undefined&&!boundedForeignForks.has(s))return new Set(foreignCredentials(s).map(identify));
+  const values=<V>(map:ReadonlyMap<string,V>)=>{const view=map as ReadonlyMap<string,V>&{readOnlyValues?:()=>IterableIterator<V>};return view.readOnlyValues?view.readOnlyValues():map.values();};
+  const unavailable=():never=>{throw new EngineError('READ_UNAVAILABLE','foreign credential view supports membership only',{reason:'PROJECTION_UNSUPPORTED',field:'foreignCredentials'});};
+  return Object.freeze({get size():number{return unavailable();},has(value:T){
+    const indexed=foreignMembershipOf(s);
+    if(indexed!==undefined){const mode=identify===credentialId?'identity':identify===ownerKeyDigest?'digest':undefined;if(mode===undefined||typeof value!=='string')return unavailable();return indexed.count(foreignMemberKey(mode,value))>0;}
+    for(const session of values(s.runtimeSessions))if(identify({scheme:session.credentialScheme,credential:session.credentialAddressKey})===value)return true;
+    for(const record of values(s.counterparties))for(const key of (record as CounterpartyRecord).keys)if(identify(key)===value)return true;
+    return false;
+  },entries:unavailable,keys:unavailable,values:unavailable,forEach:unavailable,[Symbol.iterator]:unavailable});
+}
+export const foreignCredentialIds = (s: ReplayState): ReadonlySet<string> => foreignCredentialMembership(s,credentialId);
 /**
  * A-110.2 / A-117.4 (rows 8 and 36): while the epoch in force at `position` carries `policy`, a session or counterparty
  * credential may be neither an owner credential in force, nor committed as a next owner key, nor an attester credential
@@ -1234,8 +1344,19 @@ const applyCounterpartyRetired = (s: MutableReplayState, event: CanonicalEvent):
 };
 // ---- SPEC §10.1 refusals
 const sameShortHead = (a: Readonly<{ hash: ContentHash; position: U53 }>, b: HistoryHead): boolean => a.hash === b.hash && a.position === b.position;
+const latestRefusalKey = (actorId: string): string => `latestRefusal\u0000${actorId}`;
+/** Rebuildable per-actor refusal index; the accepted record remains in `refusals`. */
+export const indexLatestRefusal = (s: MutableReplayState, actorId: string, refusalId: string): void => {
+  s.recordRefs.set(latestRefusalKey(actorId), Object.freeze({ refusalId }));
+};
+export const indexedLatestRefusal = (s: ReplayState, actorId: string): Rec | undefined => {
+  const id = s.recordRefs.get(latestRefusalKey(actorId))?.refusalId;
+  return typeof id === "string" ? s.refusals.get(id) as Rec | undefined : undefined;
+};
 const applyRequestRefused = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
   const { refusalAuthorization, ...d } = event.data as Rec & { refusalAuthorization: { hash: ContentHash; signature: string }; refusalSource: string; request: Rec & { actorId: string; amount?: string }; expectedHistoryHead: HistoryHead; evaluationTime: U53; refusalId: string; decision: string; code: string; budgetId?: string; connector?: { connectorId: string } };
+  // 1.0.0-rc.3: the host hook fields are format 2.3 only.
+  if ((Object.hasOwn(d, "hookEvent") || Object.hasOwn(d, "hostCallId")) && !versionSetAtLeast(s, "2.3")) return "REQUEST_REFUSED hookEvent/hostCallId need a history of format-2 version set 2.3 (a 2.3 genesis, or an earlier HISTORY_VERSION_UPGRADED to 2.3)";
   const binding = d as unknown as SessionBinding;
   const outcome = sessionAuthorizationFailure(s, binding, event.timestamp, hashCanonical(refusalChallenge(s.genesis.domain, d, event), "sha256"), refusalAuthorization.hash, refusalAuthorization.signature);
   if (!outcome.ok) return failWith(sessionFailureCode(outcome, "REFUSAL_AUTHORIZATION_INVALID"), outcome.reason);
@@ -1264,6 +1385,518 @@ const applyRequestRefused = (s: MutableReplayState, event: CanonicalEvent, posit
     refusalId: d.refusalId, refusalSource: d.refusalSource, decision: d.decision, code: d.code, budgetId: d.budgetId ?? null, actorId: d.request.actorId, action: d.request.action,
     resource: d.request.resource, amount: d.request.amount ?? null, evaluationTime: d.evaluationTime, eventId: event.id, position,
   }));
+  indexLatestRefusal(s, d.request.actorId, d.refusalId);
+  return undefined;
+};
+// ---- REFUSALS_RATE_LIMITED (format 2.2; RATE-LIMIT-COUNT-SCOPING-01..03)
+/** The clock skew a batch's last attempt may run ahead of the count event (equal to execution.ts MAX_CLOCK_SKEW_MS). */
+const RATE_COUNT_SKEW_MS = 300_000;
+/**
+ * A signed count of refusals that A-23's per-process rate limit did not record one by one. Authorized like
+ * REQUEST_REFUSED: the counting actor's own runtime session (`signedBy: SESSION`) or the hook's connector session
+ * (`signedBy: CONNECTOR`, `connectorId` = the signing session's agent); current, not fenced, not expired at the event
+ * time; citing the head immediately before it. Batches may overlap in time (parallel processes); a `batchId` is counted
+ * at most once in the history (the idempotency key a crashed writer relies on).
+ */
+/**
+ * Whether a history carries `REFUSALS_RATE_LIMITED`: its genesis declares 2.2, or a `HISTORY_VERSION_UPGRADED`
+ * before this point upgraded it to 2.2. Nothing before the upgrade position reads this (the prefix replays as before).
+ */
+export const acceptsRateCounts = (s: Readonly<{ genesis: ReplayState["genesis"]; historyVersion: ReplayState["historyVersion"] }>): boolean =>
+  versionSetAtLeast(s, "2.2");
+/** The version set a history is at now: its genesis set, or the target of its latest upgrade. */
+export const historyVersionSetOf = (s: Readonly<{ genesis: ReplayState["genesis"]; historyVersion: ReplayState["historyVersion"] }>): Format2VersionSet =>
+  isFormat2_4Versions(s.genesis.versions) || s.historyVersion?.to === "2.4" ? "2.4"
+  : isFormat2_3Versions(s.genesis.versions) || s.historyVersion?.to === "2.3" ? "2.3"
+    : isFormat2_2Versions(s.genesis.versions) || s.historyVersion?.to === "2.2" ? "2.2"
+      : isFormat2_1Versions(s.genesis.versions) ? "2.1" : "2.0";
+/** The rank of each format-2 version set: a later set allows everything an earlier one does. */
+const SET_ORDER: Readonly<Record<Format2VersionSet, number>> = Object.freeze({ "2.0": 0, "2.1": 1, "2.2": 2, "2.3": 3, "2.4": 4 });
+/** Whether a history is at version set `set` or a later one (2.4 allows everything 2.3 does, and so on). */
+export const versionSetAtLeast = (s: Readonly<{ genesis: ReplayState["genesis"]; historyVersion: ReplayState["historyVersion"] }>, set: Format2VersionSet): boolean =>
+  SET_ORDER[historyVersionSetOf(s)] >= SET_ORDER[set];
+/** Whether a history carries `OVERRIDE_DISPOSITION_RECORDED`: it is at version set 2.3 or later (genesis or upgrade). */
+export const acceptsOverrideDispositions = (s: Readonly<{ genesis: ReplayState["genesis"]; historyVersion: ReplayState["historyVersion"] }>): boolean =>
+  versionSetAtLeast(s, "2.3");
+const applyRefusalsRateLimited = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  if (!acceptsRateCounts(s)) return "REFUSALS_RATE_LIMITED needs a history of format-2 version set 2.2 (a 2.2 genesis, or an earlier HISTORY_VERSION_UPGRADED)";
+  const { countAuthorization, ...d } = event.data as Rec & {
+    countAuthorization: { hash: ContentHash; signature: string }; actorId: string; signedBy: "SESSION" | "CONNECTOR"; connectorId?: string;
+    batches: readonly (Rec & { batchId: string; count: U53; firstAttemptAt: U53; lastAttemptAt: U53; merged: boolean; saturated: boolean })[];
+    evaluationTime: U53; expectedHistoryHead: HistoryHead; cause?: "RATE_LIMITED" | "COALESCED";
+  };
+  // 1.0.0-rc.3: `cause` is required at 2.3 and refused below it (a 2.2 count reads as RATE_LIMITED).
+  const at2_3 = versionSetAtLeast(s, "2.3");
+  if (at2_3 && d.cause === undefined) return "REFUSALS_RATE_LIMITED needs cause in a history of format-2 version set 2.3";
+  if (!at2_3 && d.cause !== undefined) return "REFUSALS_RATE_LIMITED cause needs a history of format-2 version set 2.3";
+  const binding = d as unknown as SessionBinding;
+  const outcome = sessionAuthorizationFailure(s, binding, event.timestamp, hashCanonical(rateCountChallenge(s.genesis.domain, d, event), "sha256"), countAuthorization.hash, countAuthorization.signature);
+  if (!outcome.ok) return failWith(sessionFailureCode(outcome, "REFUSAL_AUTHORIZATION_INVALID"), outcome.reason);
+  if (d.signedBy === "CONNECTOR" && d.connectorId === d.actorId) return "a CONNECTOR count names the counted actor as its connector (that is a SESSION count)";
+  const boundTo = d.signedBy === "CONNECTOR" ? d.connectorId! : d.actorId;
+  if (outcome.session.agentId !== boundTo) return d.signedBy === "CONNECTOR" ? "the signing session's agent is not the count's connector" : "the signing session's agent is not the counted actor";
+  if (d.evaluationTime !== event.timestamp) return "count evaluationTime differs from the event timestamp";
+  if (position === 0 || !sameHead(d.expectedHistoryHead, s.head)) return "count does not cite the head immediately before it";
+  const seen = new Set<string>();
+  for (const batch of d.batches) {
+    if (batch.firstAttemptAt > batch.lastAttemptAt) return `batch ${batch.batchId}: firstAttemptAt is after lastAttemptAt`;
+    if (batch.lastAttemptAt > event.timestamp + RATE_COUNT_SKEW_MS) return `batch ${batch.batchId}: lastAttemptAt is ahead of the count by more than the clock skew`;
+    if (seen.has(batch.batchId) || s.rateCountBatches.has(batch.batchId)) return `batch ${batch.batchId} is already counted`;
+    seen.add(batch.batchId);
+  }
+  for (const batch of d.batches) {
+    s.rateCountBatches.set(batch.batchId, Object.freeze({
+      batchId: batch.batchId, actorId: d.actorId, count: batch.count, firstAttemptAt: batch.firstAttemptAt, lastAttemptAt: batch.lastAttemptAt,
+      merged: batch.merged, saturated: batch.saturated, signedBy: d.signedBy, eventId: event.id, position,
+      // Only a 2.3 count carries it, so a 2.2 state record (and state root) is unchanged.
+      ...(d.cause === undefined ? {} : { cause: d.cause }),
+    }));
+  }
+  return undefined;
+};
+// ---- HISTORY_VERSION_UPGRADED (UPGRADE-BUILD-PLAN-01; owner-signed, checked as a control event before this)
+/**
+ * The one-way upgrade of a 2.0/2.1 history to 2.2. `from` must be the set the history is at (its genesis set): a second
+ * upgrade, an upgrade of a 2.2 genesis and a downgrade (not expressible: `to` is "2.2" only) are refused. The genesis is
+ * unchanged, so its literals (query envelope, adapter edition, writtenBy) keep their meaning; only REFUSALS_RATE_LIMITED
+ * is allowed from the next position on.
+ */
+const applyHistoryVersionUpgraded = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  const d = event.data as Rec & { from: "2.0" | "2.1" | "2.2" | "2.3"; to: "2.2" | "2.3" | "2.4" };
+  const now = historyVersionSetOf(s);
+  // An upgrade to a set the history is already at, or past (the 2.2 wording kept as released).
+  if (SET_ORDER[d.to] <= SET_ORDER[now]) {
+    if (s.historyVersion !== undefined && s.historyVersion.to === now) return `the history was already upgraded to ${now} at position ${s.historyVersion.position}`;
+    return `the history's genesis is already version set ${now}`;
+  }
+  if (d.from !== now) return `the upgrade names from ${d.from}, but the history is at ${now}`;
+  const prior = s.historyVersion;
+  s.historyVersion = Object.freeze({
+    from: d.from, to: d.to, position, eventId: event.id,
+    ...(prior === undefined ? {} : { prior: Object.freeze({ from: prior.from as "2.0" | "2.1" | "2.2", to: prior.to as "2.2" | "2.3", position: prior.position, eventId: prior.eventId }) }),
+  });
+  return undefined;
+};
+// ---- STORAGE_GENERATION_ADVANCED (version set 2.4, design 02 §2.3 + acceptance 20261110T034043Z; owner-signed, checked as a
+// control event before this). A storageId is bound to exactly one slot for life; a slot's id changes only by an owner rebind,
+// which retires the previous id for good. State is bounded: one record per id (latest and previous generation, count,
+// retired), one per slot, at most STORAGE_ID_LIMIT ids per history.
+export const STORAGE_ID_LIMIT = 64;
+export const RETENTION_POLICY_LIMIT = 256;
+export const RETENTION_MINIMUM_DAYS = 30;
+const applyStorageGenerationAdvanced = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  if (!versionSetAtLeast(s, "2.4")) return "STORAGE_GENERATION_ADVANCED needs a history of format-2 version set 2.4 (VERSION_SET)";
+  const d = event.data as Rec & { slot: string; storageId: string; generationId: string; previousGenerationId: string | null; recoveryHead: HistoryHead; rebind?: { previousStorageId: string } };
+  if (position === 0 || !sameHead(d.recoveryHead, s.head)) return "STALE_RECOVERY_HEAD: recoveryHead is not the head immediately before the event";
+  const current = s.storageGenerations.get(d.storageId) as (Rec & { slot: string; generationId: string; previousGenerationId: string | null; generationCount: number; retired: boolean }) | undefined;
+  const slot = s.storageSlots.get(d.slot) as (Rec & { storageId: string }) | undefined;
+  if (current !== undefined && current.slot !== d.slot) return `STORAGE_SLOT_FOREIGN: storageId ${d.storageId} is bound to slot ${current.slot} for life`;
+  if (current !== undefined && current.retired) return `STORAGE_RETIRED: storageId ${d.storageId} was retired by a rebind and can never be active again`;
+  if (d.rebind !== undefined) {
+    if (slot === undefined || slot.storageId !== d.rebind.previousStorageId) return "SLOT_BOUND: rebind.previousStorageId is not the slot's active storageId";
+    if (current !== undefined) return "SLOT_BOUND: a rebind must bind a storageId the history has not seen";
+  } else if (slot !== undefined && slot.storageId !== d.storageId) return `SLOT_BOUND: slot ${d.slot} is bound to another storageId; rebinding needs an owner rebind`;
+  if ((current?.generationId ?? null) !== d.previousGenerationId) return "GENERATION_CHAIN: previousGenerationId is not the latest generation of this storageId";
+  // Design 02 §2.3 as accepted: a generationId "used anywhere before" (Astra-Sec 20261110T061611Z): every earlier recovery event
+  // in the history, including retired slots. Confirm the position against its event.
+  for (const p of generationCandidates(s, d.generationId)) {
+    const earlier = s.events[p]!;
+    if (earlier.type === "STORAGE_GENERATION_ADVANCED" && (earlier.data as Rec).generationId === d.generationId) return "GENERATION_REUSED: the generationId was used before";
+  }
+  if (current === undefined && s.storageGenerations.size >= STORAGE_ID_LIMIT) return `STORAGE_CAPACITY: a history binds at most ${STORAGE_ID_LIMIT} storageIds`;
+  if (d.rebind !== undefined) {
+    const old = s.storageGenerations.get(d.rebind.previousStorageId);
+    if (old !== undefined) s.storageGenerations.set(d.rebind.previousStorageId, Object.freeze({ ...old, retired: true }));
+  }
+  s.storageGenerations.set(d.storageId, Object.freeze({
+    storageId: d.storageId, slot: d.slot, generationId: d.generationId, previousGenerationId: d.previousGenerationId,
+    eventPosition: position, recoveryHeadPosition: d.recoveryHead.position, generationCount: (current?.generationCount ?? 0) + 1, retired: false,
+    eventId: event.id, position,
+  }));
+  s.storageSlots.set(d.slot, Object.freeze({ slot: d.slot, storageId: d.storageId, eventId: event.id, position }));
+  for (const intent of s.relayOpen) {
+    const affected=withEntityMapValue(s.relays,intent,chain=>chain!.storageId===d.storageId||chain!.storageId===d.rebind?.previousStorageId);
+    if (affected) { s.relayOpen.delete(intent); s.relayRecovered.add(intent); }
+  }
+  return undefined;
+};
+/**
+ * The narrow, detached projection a storage check needs (version set 2.4; the Coordinator, 10 Nov 2026: no live state
+ * crosses the H2 boundary). Built by core from the state it holds (under the writer lock when the caller holds it): the
+ * history id, whether the history is at 2.4, the bound id's latest generation, the slot's active id and the ids the slot
+ * has left (at most STORAGE_ID_LIMIT). Plain frozen data; nothing in it refers back to the state.
+ */
+export type StorageGenerationRecordView = Readonly<{ storageId: string; slot: string; generationId: string; previousGenerationId: string | null; eventPosition: number; recoveryHeadPosition: number; retired: boolean }>;
+export type StorageGenerationView = Readonly<{
+  historyId: string; atVersionSet24: boolean; slot: string;
+  record: StorageGenerationRecordView | null; slotStorageId: string | null; retiredInSlot: readonly StorageGenerationRecordView[];
+}>;
+const generationRecordView = (r: Rec): StorageGenerationRecordView => Object.freeze({
+  storageId: r.storageId as string, slot: r.slot as string, generationId: r.generationId as string, previousGenerationId: (r.previousGenerationId as string | null) ?? null,
+  eventPosition: r.eventPosition as number, recoveryHeadPosition: r.recoveryHeadPosition as number, retired: r.retired === true,
+});
+export function storageGenerationView(state: ReplayState, binding: Readonly<{ id: string | undefined; slot: string }>): StorageGenerationView {
+  const record = binding.id === undefined ? undefined : state.storageGenerations.get(binding.id) as Rec | undefined;
+  const slot = state.storageSlots.get(binding.slot) as Rec | undefined;
+  const retired: StorageGenerationRecordView[] = [];
+  for (const r of state.storageGenerations.values() as Iterable<Rec>) if (r.slot === binding.slot && r.retired === true) retired.push(generationRecordView(r));
+  return Object.freeze({
+    historyId: state.eventHistoryHashes[0]!, atVersionSet24: versionSetAtLeast(state, "2.4"), slot: binding.slot,
+    record: record === undefined ? null : generationRecordView(record), slotStorageId: (slot?.storageId as string | undefined) ?? null, retiredInSlot: Object.freeze(retired),
+  });
+}
+/** The history's own proof that a storage generation was published: an admission at or after `position` (a full scan). */
+export function admittedSince(state: ReplayState, position: number): boolean {
+  for (const admission of state.intentAdmissions.values()) if (admission.admissionHead.position >= position) return true;
+  return false;
+}
+// ---- signed relay rows (format 2.4)
+type RelayRow = Readonly<{ intentId: string; runtimeSessionId: string; credentialKeyId: string; controlEpoch: U53;
+  expectedHistoryHead: HistoryHead; relayAuthorization: Readonly<{ hash: ContentHash; signature: string }> }>;
+type RelayIntentRow = RelayRow & Readonly<{ admissionEventId: string; durableAdmissionHead: Pick<HistoryHead, "hash" | "position">; target: string; expiresAt: U53; storageId: ContentHash }>;
+type RelayResultRow = RelayRow & Readonly<{ seq: U53; kind: "ANCHORED"; reportDigest: ContentHash; statementHead: Pick<HistoryHead, "hash" | "position"> }>;
+type RelayCompensationRow = RelayRow & Readonly<{ seq: U53; kind: RelayCompensationKind; reason: string; expiresAt?: U53; commandId?: string }>;
+/** One pure effect projection shared with relay readers and operator output. Preconditions are checked by replay/writers. */
+export type RelayRowEffect = Readonly<{ eventId: string; position: U53; seq: U53 }> & (
+  Readonly<{ kind: "ANCHORED"; reportDigest: ContentHash; statementPosition: U53 }> |
+  Readonly<{ kind: "EXPIRED" | "CANCELLED"; reason: string }> |
+  Readonly<{ kind: "RESCHEDULED"; expiresAt: U53 }> | Readonly<{ kind: "HELD" | "RELEASED" }>);
+export function applyRelayRowEffect(chain: RelayStateRecord, row: RelayRowEffect): RelayStateRecord {
+  const base = { ...chain, seq: row.seq, lastPosition: row.position, lastEventId: row.eventId };
+  switch (row.kind) {
+    case "ANCHORED": return Object.freeze({ ...base, status: "ANCHORED", reportDigest: row.reportDigest, statementPosition: row.statementPosition });
+    case "EXPIRED": case "CANCELLED": return Object.freeze({ ...base, status: row.kind, held: false, reason: row.reason });
+    case "RESCHEDULED": return Object.freeze({ ...base, expiresAt: row.expiresAt });
+    case "HELD": case "RELEASED": return Object.freeze({ ...base, held: row.kind === "HELD" });
+  }
+}
+const relayRecoveredInState = (s: ReplayState, chain: RelayStateRecord): boolean => {
+  const record = s.storageGenerations.get(chain.storageId);
+  return relayStorageRecovered(chain, record === undefined ? undefined : generationRecordView(record));
+};
+/** Both derived indexes are functions of existing records and never enter the state root. */
+export function rebuildRelayIndexes(s: MutableReplayState): void {
+  s.relayOpen.clear(); s.relayRecovered.clear();
+  for (const [intent, chain] of s.relays) {
+    if (s.intentConsumptions.has(intent) || chain.status === "EXPIRED" || chain.status === "CANCELLED") continue;
+    (relayRecoveredInState(s, chain) ? s.relayRecovered : s.relayOpen).add(intent);
+  }
+}
+const relayRowAuthorization = (s: MutableReplayState, event: CanonicalEvent, d: RelayRow): Result => {
+  if (!versionSetAtLeast(s, "2.4")) return "VERSION_SET: relay rows require version set 2.4";
+  const auth = d.relayAuthorization;
+  const outcome = sessionAuthorizationFailure(s, d, event.timestamp, relayAuthorizationHash(s.genesis.domain, event, s.head), auth.hash, auth.signature);
+  if (!outcome.ok) return failWith(sessionFailureCode(outcome, "RELAY_AUTHORIZATION_INVALID"), outcome.reason);
+  if (!sameHead(d.expectedHistoryHead, s.head)) return "RELAY_HEAD: row does not cite the preceding head";
+  const policy = s.relayPolicy;
+  if (policy === undefined) return "RELAY_POLICY_REQUIRED: no relay policy is in force";
+  const operator = event.type === "RELAY_COMPENSATION_RECORDED" && (d as RelayCompensationRow).kind !== "EXPIRED";
+  if (d.runtimeSessionId !== (operator ? policy.operatorSessionId : policy.connectorSessionId)) return "RELAY_SIGNER: session is not the policy's signer for this kind";
+  return undefined;
+};
+const applyRelayPolicy = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  if (!versionSetAtLeast(s, "2.4")) return "VERSION_SET: relay policy requires version set 2.4";
+  const d = controlEffect(event.data) as { connectorSessionId: string; operatorSessionId: string | null; reason: string };
+  if (!s.runtimeSessions.has(d.connectorSessionId) || (d.operatorSessionId !== null && !s.runtimeSessions.has(d.operatorSessionId))) return "RELAY_SESSION_UNKNOWN: policy names an unknown runtime session";
+  s.relayPolicy = Object.freeze({ ...d, eventId: event.id, position });
+  return undefined;
+};
+const applyRelayIntent = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  const d = event.data as RelayIntentRow;
+  const authorization = relayRowAuthorization(s, event, d); if (authorization !== undefined) return authorization;
+  const admission = s.intentAdmissions.get(d.intentId), head = admission?.admissionHead;
+  if (admission === undefined || head === undefined || d.admissionEventId !== admission.admissionEventId || d.durableAdmissionHead.position !== head.position ||
+      d.durableAdmissionHead.hash !== head.hash || s.eventHistoryHashes[head.position] !== head.hash) return "RELAY_ADMISSION: intent does not cite its durable admission";
+  if (s.relays.has(d.intentId)) return "RELAY_CHAIN: intent already has a relay chain";
+  if (d.expiresAt <= event.timestamp) return "RELAY_DEADLINE: intent deadline must be after its timestamp";
+  const generation = s.storageGenerations.get(d.storageId);
+  if (generation === undefined || generation.retired === true) return "RELAY_STORAGE: storage is not bound or is retired";
+  if ((generation.recoveryHeadPosition as number) >= head.position) return "RELAY_STORAGE_RECOVERED: admission is at or before recovery head";
+  s.relays.set(d.intentId, Object.freeze({ intentId: d.intentId, status: "PENDING", held: false, target: d.target, expiresAt: d.expiresAt, seq: 0,
+    lastPosition: position, lastEventId: event.id, anchoredPosition: head.position, anchoredHash: head.hash, admissionEventId: d.admissionEventId, intentPosition: position, storageId: d.storageId }));
+  // A chain can be registered after dispatch evidence; readers apply D separately.
+  if (!s.intentConsumptions.has(d.intentId)) s.relayOpen.add(d.intentId);
+  return undefined;
+};
+const applyRelayResult = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  const d = event.data as RelayResultRow;
+  const authorization = relayRowAuthorization(s, event, d); if (authorization !== undefined) return authorization;
+  const chain = s.relays.get(d.intentId);
+  if (chain === undefined || chain.status !== "PENDING") return "RELAY_CHAIN: ANCHORED requires a pending chain";
+  if (relayRecoveredInState(s, chain)) return "RELAY_STORAGE_RECOVERED: storage was recovered";
+  if (d.seq !== chain.seq + 1) return "RELAY_CHAIN: sequence is not the next sequence";
+  if (s.eventHistoryHashes[chain.anchoredPosition] !== chain.anchoredHash) return "RELAY_ADMISSION: cited admission hash changed";
+  if (event.timestamp >= chain.expiresAt) return "RELAY_DEADLINE: ANCHORED is at or after the deadline";
+  if (d.statementHead.position < chain.anchoredPosition || d.statementHead.position >= position || s.eventHistoryHashes[d.statementHead.position] !== d.statementHead.hash) return "RELAY_REPORT: statement head does not cover the admission in this history";
+  s.relays.set(d.intentId, applyRelayRowEffect(chain, { eventId: event.id, position, seq: d.seq, kind: "ANCHORED", reportDigest: d.reportDigest, statementPosition: d.statementHead.position }));
+  return undefined;
+};
+const applyRelayCompensation = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  const d = event.data as RelayCompensationRow;
+  const authorization = relayRowAuthorization(s, event, d); if (authorization !== undefined) return authorization;
+  if (d.kind !== "EXPIRED" && event.id !== relayCommandRowId(d.intentId, d.commandId!)) return "RELAY_COMMAND_ID: event id does not identify this command";
+  if (relayDispatchEvidence(s, d.intentId)) return "RELAY_DISPATCHED: history holds dispatch evidence";
+  const chain = s.relays.get(d.intentId);
+  if (chain === undefined || chain.status === "EXPIRED" || chain.status === "CANCELLED") return "RELAY_CHAIN: no open chain";
+  if (relayRecoveredInState(s, chain)) return "RELAY_STORAGE_RECOVERED: storage was recovered";
+  if (d.seq !== chain.seq + 1) return "RELAY_CHAIN: sequence is not the next sequence";
+  if ((d.kind === "EXPIRED" || d.kind === "RESCHEDULED") && chain.status !== "PENDING") return "RELAY_CHAIN: kind requires pending chain";
+  if (d.kind === "EXPIRED" && event.timestamp < chain.expiresAt) return "RELAY_DEADLINE: EXPIRED precedes the deadline";
+  if (d.kind === "RESCHEDULED" && (d.expiresAt! <= event.timestamp || d.expiresAt === chain.expiresAt)) return "RELAY_DEADLINE: reschedule must change deadline to a future time";
+  if ((d.kind === "HELD" && chain.held) || (d.kind === "RELEASED" && !chain.held)) return "RELAY_HOLD: hold state does not allow this kind";
+  if (["RESCHEDULED", "HELD", "RELEASED"].includes(d.kind) && d.seq > 250) return "RELAY_CHAIN_FULL: non-closing row exceeds chain bound";
+  const effect: RelayRowEffect = d.kind === "RESCHEDULED" ? { eventId: event.id, position, seq: d.seq, kind: d.kind, expiresAt: d.expiresAt! }
+    : d.kind === "HELD" || d.kind === "RELEASED" ? { eventId: event.id, position, seq: d.seq, kind: d.kind }
+    : { eventId: event.id, position, seq: d.seq, kind: d.kind, reason: d.reason };
+  s.relays.set(d.intentId, applyRelayRowEffect(chain, effect));
+  if (d.kind === "EXPIRED" || d.kind === "CANCELLED") s.relayOpen.delete(d.intentId);
+  return undefined;
+};
+
+// ---- RECORD_RETENTION_POLICY_SET (version set 2.4, design 02 §3.2; owner-signed). Every event adds a record keyed by
+// (storageId, effectivePosition = the event's position); none is overwritten, so the policy in force at any reconciliation
+// stays known. Inert until packed record storage exists: replay accepts and records it; the writer refuses (RETENTION_INACTIVE).
+const applyRecordRetentionPolicySet = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  if (!versionSetAtLeast(s, "2.4")) return "RECORD_RETENTION_POLICY_SET needs a history of format-2 version set 2.4 (VERSION_SET)";
+  const d = event.data as Rec & { slot: string; storageId: string; policy: "KEEP_ALL" | "PRUNE_AFTER_DAYS"; days?: number; custody?: { disclosureHash: string; location: string } };
+  const slot = s.storageSlots.get(d.slot) as (Rec & { storageId: string }) | undefined;
+  if (slot === undefined || slot.storageId !== d.storageId) return "RETENTION_STORAGE_UNKNOWN: storageId is not the slot's active storageId";
+  if (d.policy === "PRUNE_AFTER_DAYS") {
+    if (d.days === undefined || d.days < RETENTION_MINIMUM_DAYS) return `RETENTION_MINIMUM: PRUNE_AFTER_DAYS needs days of at least ${RETENTION_MINIMUM_DAYS}`;
+    if (d.custody === undefined) return "CUSTODY_REQUIRED: PRUNE_AFTER_DAYS needs a signed external-custody disclosure";
+  }
+  let count = 0;
+  for (const r of s.recordRetentions.values()) if (r.storageId === d.storageId) count += 1;
+  if (count >= RETENTION_POLICY_LIMIT) return `RETENTION_CAPACITY: at most ${RETENTION_POLICY_LIMIT} retention policies per storageId`;
+  s.recordRetentions.set(`${d.storageId}@${position}`, Object.freeze({
+    storageId: d.storageId, slot: d.slot, policy: d.policy, ...(d.days === undefined ? {} : { days: d.days }),
+    ...(d.custody === undefined ? {} : { custodyDisclosureHash: d.custody.disclosureHash }), effectivePosition: position, eventId: event.id, position,
+  }));
+  return undefined;
+};
+// ---- OVERRIDE_DISPOSITION_RECORDED (version set 2.3; owner-signed, checked as a control event before this)
+/** The clock skew an intent's time may run ahead of the event recording it (as for rate counts). */
+const DISPOSITION_SKEW_MS = 300_000;
+const overrideCoverageKey = (path: string, eventId: string): string => `overrideCoverage\u0000${JSON.stringify([path, eventId])}`;
+export const overrideEventCovered = (s: ReplayState, path: string, eventId: string): boolean => s.recordRefs.has(overrideCoverageKey(path, eventId));
+export const indexOverrideCoverage = (s: MutableReplayState, path: string, ids: readonly string[]): void => {
+  for (const id of ids) s.recordRefs.set(overrideCoverageKey(path, id), Object.freeze({ present: true }));
+};
+/**
+ * An operator's disposition of an override, accept or force path (4ge/4gf; HISTORY-FORMAT §1). Requires version set
+ * 2.3; an `intentId` is recorded at most once; every covered event id names an event at a lower position, of a type
+ * the path writes (`OVERRIDE_HISTORY_PATHS`), and not already covered by another disposition of the same path; the
+ * intent's time is not ahead of the event by more than the clock skew. Adds one `overrideDisposition` record, keyed by
+ * the intentId. Replay cannot check that the covered events and this one were committed in one append: that is the
+ * writer's guarantee, not something the history encodes.
+ */
+export function overrideDispositionFailure(s: ReplayState, event: CanonicalEvent, position: U53, planned?: CanonicalEvent): string | undefined {
+  if (!acceptsOverrideDispositions(s)) return "OVERRIDE_DISPOSITION_RECORDED needs a history of format-2 version set 2.3 (a 2.3 genesis, or an earlier HISTORY_VERSION_UPGRADED to 2.3)";
+  const d = event.data as Rec & { intentId: string; path: string; coveredEventIds: readonly string[]; intentAt: U53 };
+  if (s.overrideDispositions.has(d.intentId)) return `intent ${d.intentId} already has a recorded disposition`;
+  // 4ge R7 (Astra-Sec HIGH 2; spec draft 04): an imported disposition names the history it was imported into; it must be
+  // THIS history (its id is the hash of its first record), so a record cannot be replayed into another history.
+  if (d.recordedFrom === "LOG_IMPORT" && d.originHistoryId !== s.eventHistoryHashes[0]) return `the imported disposition names history ${String(d.originHistoryId)}, not this history`;
+  const types: readonly string[] = Object.hasOwn(OVERRIDE_HISTORY_PATHS, d.path) ? OVERRIDE_HISTORY_PATHS[d.path] as readonly string[] : [];
+  for (const id of d.coveredEventIds) {
+    const inPlan = planned?.id === id;
+    const at = inPlan ? s.head.position + 1 : s.eventPositionsById.get(id);
+    if (at === undefined || at >= position) return `covered event ${id} is not an event at a lower position`;
+    const type = inPlan ? planned.type : s.events[at]?.type;
+    if (type === undefined || !types.includes(type)) return `covered event ${id} is a ${type ?? "missing"} event, which the path "${d.path}" does not write`;
+  }
+  if (d.coveredEventIds.some((id) => overrideEventCovered(s, d.path, id))) return `an event covered here already has a disposition of the path "${d.path}"`;
+  if (d.intentAt > event.timestamp + DISPOSITION_SKEW_MS) return "intentAt is ahead of the event by more than the clock skew";
+  return undefined;
+}
+const applyOverrideDispositionRecorded = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  const problem = overrideDispositionFailure(s, event, position);
+  if (problem) return problem;
+  const d = event.data as Rec & { intentId: string; path: string; coveredEventIds: readonly string[]; intentAt: U53 };
+  s.overrideDispositions.set(d.intentId, Object.freeze({ ...d, eventId: event.id, position }));
+  indexOverrideCoverage(s, d.path, d.coveredEventIds);
+  return undefined;
+};
+/** Authority identifiers on the admitted proof's controlling delegation paths. */
+const admittedProofAuthorityIds = (s: ReplayState, admission: IntentAdmissionRecord): ReadonlySet<string> | undefined => {
+  const event = s.events[admission.admissionEventPosition];
+  if (event?.type !== "TRANSACTION_INTENT_ADMITTED") return undefined;
+  const proof = event.data.authorizationProof as { controllingAuthorityIds?: readonly string[] } | undefined;
+  if (!Array.isArray(proof?.controllingAuthorityIds)) return undefined;
+  const ids = new Set<string>();
+  for (const id of proof.controllingAuthorityIds) {
+    let cursor: string | undefined = id;
+    while (cursor !== undefined && !ids.has(cursor)) {
+      ids.add(cursor);
+      const authority: AuthorityRecord | undefined = s.authorities.get(cursor);
+      if (authority === undefined) return undefined;
+      cursor = (authority.grant as { parentAuthorityId?: string }).parentAuthorityId;
+    }
+  }
+  return ids;
+};
+
+/** History-only dispatch predicate shared by relay replay, writers and data views. */
+export const relayDispatchEvidence = (state: ReplayState, intentId: string): boolean =>
+  state.intentConsumptions.has(intentId) || state.intentOutcomeStates.has(intentId) || hasAdmissionDispatchEvidence(state, intentId);
+/** Missing or mismatched storage is uncertain; the signed recovery boundary is inclusive. */
+export const relayStorageRecovered = (chain: Pick<RelayStateRecord, "storageId" | "anchoredPosition">,
+  generation: Readonly<{ storageId: string; retired: boolean; recoveryHeadPosition: number }> | null | undefined): boolean =>
+  generation == null || generation.storageId !== chain.storageId || generation.retired || generation.recoveryHeadPosition >= chain.anchoredPosition;
+
+export type VisibleAdmissionLapse = Readonly<{ cause: "REVOKED" | "EXPIRED"; authorityId: string }> | Readonly<{ cause: "FENCED" }>;
+/** History evidence that requires reconciliation rather than a local no-dispatch closure. */
+export const hasAdmissionDispatchEvidence = (state: ReplayState, intentId: string): boolean =>
+  !state.intentAdmissions.has(intentId) ||
+  (state.outcomeObservations.get(intentId)?.length ?? 0) > 0 ||
+  dispatchEffectCount(state, intentId) > 0 ||
+  state.recordRefs.has(dispatchEnvelopeKey(intentId)) ||
+  state.recordRefs.has(dispatchMatchedPositionKey(state.intentAdmissions.get(intentId)!.admissionEventPosition));
+/**
+ * Derive only facts visible in the accepted history at an authoritative time.
+ * An empty list is not an authorization decision: policy, usage and budgets
+ * require a separate current-head evaluation. Undefined means facts could not
+ * be established and must not be converted into permission to dispatch.
+ */
+export const visibleAdmissionLapses = (s: ReplayState, intentId: string, at: U53): readonly VisibleAdmissionLapse[] | undefined => {
+  if (!Number.isSafeInteger(at) || at < 0 || at < s.head.canonicalTime) return undefined;
+  const admission = s.intentAdmissions.get(intentId);
+  if (admission === undefined) return undefined;
+  const ids = admittedProofAuthorityIds(s, admission);
+  if (ids === undefined) return undefined;
+  const out: VisibleAdmissionLapse[] = [];
+  for (const id of [...ids].sort(compareProtocolStrings)) {
+    const authority = s.authorities.get(id)!;
+    if (authority.revocationEventPosition !== undefined) out.push(Object.freeze({ cause: "REVOKED", authorityId: id }));
+    if (authority.grant.constraints.expiresAt !== undefined && authority.grant.constraints.expiresAt <= at)
+      out.push(Object.freeze({ cause: "EXPIRED", authorityId: id }));
+  }
+  if (!admissionControlIsCurrent(s, admission, at)) out.push(Object.freeze({ cause: "FENCED" }));
+  return Object.freeze(out);
+};
+
+export type AdmittedAuthorityLimitResult =
+  | Readonly<{ status: "PASS" }>
+  | Readonly<{ status: "UNKNOWN" }>
+  | Readonly<{ status: "DENY"; code: "CUMULATIVE_AMOUNT_EXCEEDED" | "TRANSACTION_COUNT_EXCEEDED"; authorityId: string }>;
+/**
+ * Check already-recorded usage on the admission's own authority graph. This
+ * adds neither a count nor an amount: the admission was charged at admission.
+ * It does not check authorization, control, prohibitions, or budgets.
+ */
+export const admittedAuthorityLimits = (s: ReplayState, intentId: string): AdmittedAuthorityLimitResult => {
+  const admission = s.intentAdmissions.get(intentId);
+  if (admission === undefined) return Object.freeze({ status: "UNKNOWN" });
+  const ids = admittedProofAuthorityIds(s, admission);
+  if (ids === undefined) return Object.freeze({ status: "UNKNOWN" });
+  let cumulative: string | undefined, count: string | undefined;
+  for (const id of [...ids].sort(compareProtocolStrings)) {
+    const constraints = s.authorities.get(id)!.grant.constraints;
+    const maxCount = constraints.maxTransactions, maxAmount = constraints.maxCumulativeAmount;
+    if (maxCount === undefined && maxAmount === undefined) continue;
+    const used = s.authorityUsage.get(id);
+    if (used === undefined) return Object.freeze({ status: "UNKNOWN" });
+    if (maxAmount !== undefined && used.admittedCumulativeAmount > maxAmount && cumulative === undefined) cumulative = id;
+    if (maxCount !== undefined && used.admittedTransactionCount > maxCount && count === undefined) count = id;
+  }
+  if (cumulative !== undefined) return Object.freeze({ status: "DENY", code: "CUMULATIVE_AMOUNT_EXCEEDED", authorityId: cumulative });
+  if (count !== undefined) return Object.freeze({ status: "DENY", code: "TRANSACTION_COUNT_EXCEEDED", authorityId: count });
+  return Object.freeze({ status: "PASS" });
+};
+
+/** Current denial on an already accepted admission; never replays a history prefix. */
+export function currentAdmittedDenial(state: ReplayState, intentId: string, now: number): DenialCode | null | undefined {
+  if (!isIdentifier(intentId)) throw new TypeError("Invalid portable intent identifier.");
+  if (!isU53(now)) throw new TypeError("Invalid authoritative use time.");
+  if (now < state.head.canonicalTime) throw new TypeError("Authoritative use time precedes the observed durable head.");
+  const admission = state.intentAdmissions.get(intentId);
+  if (admission === undefined) return undefined;
+  const event = state.events[admission.admissionEventPosition];
+  if (event?.type !== "TRANSACTION_INTENT_ADMITTED") return undefined;
+  const proof = event.data.authorizationProof as unknown as AuthorizationProof;
+  let policyDenial: DenialCode | undefined;
+  if (!evaluateReceiptPolicy(state, proof, now, code => { policyDenial = code; }).live) return policyDenial;
+  const limits = admittedAuthorityLimits(state, intentId);
+  if (limits.status === "UNKNOWN") return undefined;
+  if (limits.status === "DENY") return limits.code;
+  const wireAmount: unknown = proof.request.amount;
+  const amount = wireAmount === undefined ? undefined : amountOf(wireAmount);
+  if (wireAmount !== undefined && amount === undefined) return undefined;
+  const request = { ...proof.request, ...(amount === undefined ? {} : { amount }) } as import("./types.ts").ActionRequest;
+  const position = admission.admissionEventPosition, previous = state.events[position - 1], head = proof.historyHead;
+  if (position < 1 || previous === undefined || head.position !== position - 1 || head.hash !== state.eventHistoryHashes[position - 1] || head.canonicalTime !== previous.timestamp) return undefined;
+  const facts = readAdmissionBudgetFacts(state, intentId);
+  if (facts === undefined) return undefined;
+  return budgetCheckForAdmittedFacts(state, facts, request, now)?.code ?? null;
+}
+
+/** Shared history-only lapse validation. The caller must separately check any local attempt marker. */
+export const admissionLapseFailure = (s: ReplayState, event: CanonicalEvent): string | undefined => {
+  const d = event.data as Rec & { intentId: string; evidenceReference: Rec; lapses: readonly Rec[] };
+  if (!versionSetAtLeast(s, "2.3")) return `${event.type} needs a history of format-2 version set 2.3 (a 2.3 genesis, or an earlier HISTORY_VERSION_UPGRADED to 2.3)`;
+  const admission = s.intentAdmissions.get(d.intentId);
+  if (admission === undefined) return "intent not admitted";
+  if (s.admissionLapses.has(d.intentId) || s.intentConsumptions.has(d.intentId) || s.intentOutcomeStates.get(d.intentId)?.terminal !== undefined) return "admission is already consumed or closed";
+  const ref = d.evidenceReference, admissionEvent = s.events[admission.admissionEventPosition];
+  if (ref.eventId !== admission.admissionEventId || ref.type !== "TRANSACTION_INTENT_ADMITTED" || ref.position !== admission.admissionEventPosition ||
+      ref.recordHash !== s.eventHistoryHashes[admission.admissionEventPosition] || admissionEvent?.type !== "TRANSACTION_INTENT_ADMITTED") return "admission evidence reference does not match this history";
+  if (hasAdmissionDispatchEvidence(s, d.intentId) ||
+      s.recordRefs.has(dispatchEnvelopeKey(d.intentId))) return "outcome evidence already exists";
+  const proofIds = admittedProofAuthorityIds(s, admission);
+  if (proofIds === undefined) return "admission proof or authority is unavailable";
+  const controlCurrent = admissionControlIsCurrent(s, admission, event.timestamp);
+  const failedAuthority = [...proofIds].some((id) => {
+    const a = s.authorities.get(id)!;
+    return a.revocationEventPosition !== undefined || (a.grant.constraints.expiresAt !== undefined && a.grant.constraints.expiresAt <= event.timestamp);
+  });
+  for (const lapse of d.lapses) {
+    if (lapse.cause === "FENCED") { if (controlCurrent) return "admission control is current"; continue; }
+    if (lapse.cause === "OTHER") { if (!controlCurrent || failedAuthority) return "OTHER cannot replace a lapsed authority or control fence"; continue; }
+    const id = lapse.authorityId as string, a = s.authorities.get(id);
+    if (!proofIds.has(id) || a === undefined) return "lapsed authority is not in the admission proof path";
+    if (lapse.cause === "REVOKED" && (a.revocationEventPosition === undefined || a.revocationEventPosition >= s.events.length)) return "authority was not revoked before the closure";
+    if (lapse.cause === "EXPIRED" && (a.grant.constraints.expiresAt === undefined || a.grant.constraints.expiresAt > event.timestamp)) return "authority is not expired at the closure";
+  }
+  const visible = visibleAdmissionLapses(s, d.intentId, event.timestamp);
+  if (visible === undefined) return "admission lapses cannot be established";
+  if (visible.length > 0) {
+    if (canonicalEncode(d.lapses) !== canonicalEncode(visible)) return "admission lapse list is incomplete or does not match this history";
+  } else {
+    const denial = currentAdmittedDenial(s, d.intentId, event.timestamp);
+    if (denial == null || d.lapses.length !== 1 || d.lapses[0]?.cause !== "OTHER" || d.lapses[0]?.code !== denial)
+      return "OTHER does not match the current admitted denial";
+  }
+  return undefined;
+};
+
+/**
+ * Derive an owner candidate from history only when the admitted session is
+ * no longer current. This does not establish local dispatch-file state, sign,
+ * or append anything; those checks belong under the host's writer lock.
+ */
+export const ownerAdmissionLapseCandidate = (s: ReplayState, intentId: string, at: U53, currentDenial?: DenialCode): Readonly<Record<string, unknown>> | undefined => {
+  if (!versionSetAtLeast(s, "2.3")) return undefined;
+  const admission = s.intentAdmissions.get(intentId);
+  if (admission === undefined || (admissionControlIsCurrent(s, admission, at) && currentDenial === undefined) || s.admissionLapses.has(intentId) ||
+      s.intentConsumptions.has(intentId) || s.intentOutcomeStates.get(intentId)?.terminal !== undefined ||
+      hasAdmissionDispatchEvidence(s, intentId)) return undefined;
+  const lapses = visibleAdmissionLapses(s, intentId, at), hash = s.eventHistoryHashes[admission.admissionEventPosition];
+  if (lapses === undefined || (lapses.length === 0 && currentDenial === undefined) || hash === undefined ||
+      s.events[admission.admissionEventPosition]?.id !== admission.admissionEventId ||
+      s.events[admission.admissionEventPosition]?.type !== "TRANSACTION_INTENT_ADMITTED") return undefined;
+  return Object.freeze({ intentId, evidenceReference: Object.freeze({ eventId: admission.admissionEventId, type: "TRANSACTION_INTENT_ADMITTED",
+    position: admission.admissionEventPosition, recordHash: hash }), lapses: lapses.length > 0 ? lapses : Object.freeze([Object.freeze({ cause: "OTHER", code: currentDenial! })]), observation: "NOT_DISPATCHED_BY_THIS_HOST" });
+};
+/** Add the shared closure after all validation; session writers use the same map and state record. */
+export const recordAdmissionLapse = (s: MutableReplayState, event: CanonicalEvent, position: U53): void => {
+  const d = event.data;
+  s.admissionLapses.set(d.intentId as string, Object.freeze({ intentId: d.intentId, evidenceReference: d.evidenceReference, lapses: d.lapses,
+    observation: d.observation, eventId: event.id, position }));
+};
+const applyAdmissionLapseRecorded = (s: MutableReplayState, event: CanonicalEvent, position: U53): Result => {
+  const failure = admissionLapseFailure(s, event);
+  if (failure !== undefined) return failure;
+  recordAdmissionLapse(s, event, position);
   return undefined;
 };
 // ---- SPEC §10.2 effects
@@ -1279,22 +1912,22 @@ const applyEffectRecorded = (s: MutableReplayState, event: CanonicalEvent, posit
     const counterparty = s.counterparties.get(d.measurer.id) as CounterpartyRecord | undefined;
     if (counterparty === undefined || counterparty.status !== "ACTIVE") return "measurer is not an active counterparty";
     // A-36.1: the effect cites an earlier recorded envelope of that counterparty for the intent and carries its amount.
-    const digests = s.recordRefs.get(counterpartyEnvelopeKey(d.intentId, d.measurer.id))?.digests as Readonly<Record<string, string>> | undefined;
     const detail = (event.data as Rec).detailDigest;
-    if (typeof detail !== "string" || digests === undefined || !Object.hasOwn(digests, detail)) return "a COUNTERPARTY effect's detailDigest must be the envelopeDigest of an earlier recorded receipt of that counterparty for the intent (A-36.1)";
-    if (digests[detail] !== d.amount) return "a COUNTERPARTY effect's amount must equal its envelope's amount (A-36.1)";
+    const amount = typeof detail === "string" ? counterpartyEnvelopeAmount(s, d.intentId, d.measurer.id, detail) : undefined;
+    if (amount === undefined) return "a COUNTERPARTY effect's detailDigest must be the envelopeDigest of an earlier recorded receipt of that counterparty for the intent (A-36.1)";
+    if (amount !== d.amount) return "a COUNTERPARTY effect's amount must equal its envelope's amount (A-36.1)";
   } else if (d.measurer.id !== outcome.session.agentId) return "measurer is not the signing session's agent";
   // A-37.1: a SESSION-measured effect is the intent's actor's own (CONNECTOR effects may concern any admitted intent).
   if (d.measurer.kind === "SESSION" && s.intentDeclarations.get(d.intentId)?.data.actorId !== outcome.session.agentId) return "a SESSION effect must be recorded by a session of the intent's actor (A-37.1)";
   if (!intentIsAdmitted(s, d.intentId)) return "effect names an intent that is not admitted";
   if (d.observedAt > event.timestamp) return "effect observedAt is after the event timestamp";
-  let count = 0;
-  for (const effect of s.effects.values()) if (effect.intentId === d.intentId) count += 1;
+  const count = dispatchEffectCount(s, d.intentId);
   if (count >= MAX_EFFECTS_PER_INTENT) return failWith("EFFECT_LIMIT", `at most ${MAX_EFFECTS_PER_INTENT} effects per intent`);
   if (s.effects.has(d.effectId)) return "effect id already recorded";
   s.effects.set(d.effectId, Object.freeze({
     effectId: d.effectId, intentId: d.intentId, measurerKind: d.measurer.kind, measurerId: d.measurer.id, metric: d.metric, unit: d.unit, amount: d.amount, observedAt: d.observedAt, eventId: event.id, position,
   }));
+  indexDispatchEffect(s, d.intentId);
   return undefined;
 };
 // ---- SPEC §11.2 counterparty receipts
@@ -1316,34 +1949,70 @@ const applyCounterpartyReceiptRecorded = (s: MutableReplayState, event: Canonica
   if ((envelope.observedAt as number) > event.timestamp) return "envelope observedAt is after the event timestamp (A-45.1)";
   if (envelope.previousReceiptDigest !== counterparty!.lastReceiptDigest) return "envelope breaks the counterparty's receipt chain";
   s.counterparties.set(counterparty!.counterpartyId, Object.freeze({ ...counterparty!, lastReceiptDigest: envelopeDigest(envelope), receiptCount: counterparty!.receiptCount + 1 }));
-  recordCounterpartyEnvelope(s, d.intentId, envelope.counterpartyId, envelopeDigest(envelope), envelope.amount as string);
+  recordCounterpartyEnvelope(s, d.intentId, envelope.counterpartyId, envelopeDigest(envelope), envelope.amount as string, event.id);
   return undefined;
 };
 /**
  * A-36.1: the envelope digests (with their amounts) of the accepted type-40 events per (intentId, counterpartyId) —
  * bookkeeping beside the §7.2 records (no state record), rebuilt from the type-40 event bodies (state-rebuild.ts).
  */
+// Derived indexes only: record projection ignores these keys; rebuild reconstructs them from accepted records/events.
+const dispatchEffectKey = (intentId: string): string => `dispatchEffectCount\u0000${intentId}`;
+const dispatchEnvelopeKey = (intentId: string): string => `dispatchEnvelopePresent\u0000${intentId}`;
+const dispatchMatchedPositionKey = (position: U53): string => `dispatchMatchedPosition\u0000${position}`;
+export const dispatchEffectCount = (s: ReplayState, intentId: string): number => (s.recordRefs.get(dispatchEffectKey(intentId))?.count as number | undefined) ?? 0;
+/** Whether the supplied replay state records an effect for the intent. This is not proof of no external effect. */
+export const hasRecordedIntentEffect = (state: ReplayState, intentId: string): boolean => dispatchEffectCount(state, intentId) > 0;
+export const indexDispatchEffect = (s: MutableReplayState, intentId: string): void => {
+  s.recordRefs.set(dispatchEffectKey(intentId), Object.freeze({ count: dispatchEffectCount(s, intentId) + 1 }));
+};
+export const indexDispatchMatch = (s: MutableReplayState, match: { result?: unknown; position?: unknown }): void => {
+  if (match.result === "MATCHED" && typeof match.position === "number" && Number.isSafeInteger(match.position) && match.position >= 0)
+    s.recordRefs.set(dispatchMatchedPositionKey(match.position), Object.freeze({ present: true }));
+};
 export const counterpartyEnvelopeKey = (intentId: string, counterpartyId: string): string => `counterpartyEnvelopes\u0000${intentId}\u0000${counterpartyId}`;
-export const recordCounterpartyEnvelope = (s: MutableReplayState, intentId: string, counterpartyId: string, digest: ContentHash, amount: string): void => {
-  const key = counterpartyEnvelopeKey(intentId, counterpartyId);
-  const known = (s.recordRefs.get(key)?.digests as Readonly<Record<string, string>> | undefined) ?? {};
-  s.recordRefs.set(key, Object.freeze({ digests: Object.freeze({ ...known, [digest]: amount }) }));
+const counterpartyEnvelopeDigestKey = (intentId: string, counterpartyId: string, digest: string): string => `${counterpartyEnvelopeKey(intentId, counterpartyId)}\u0000${digest}`;
+export const counterpartyEnvelopeAmount = (s: ReplayState, intentId: string, counterpartyId: string, digest: string): string | undefined =>
+  s.recordRefs.get(counterpartyEnvelopeDigestKey(intentId, counterpartyId, digest))?.amount as string | undefined;
+export const receiptDigestKey = (digest: ContentHash): string => `receiptDigest\u0000${digest}`;
+export const receiptByDigest = (s: ReplayState, digest: ContentHash): Readonly<{ intentId: string; eventId: string }> | undefined =>
+  s.recordRefs.get(receiptDigestKey(digest)) as Readonly<{ intentId: string; eventId: string }> | undefined;
+export const recordCounterpartyEnvelope = (s: MutableReplayState, intentId: string, counterpartyId: string, digest: ContentHash, amount: string, eventId?: string): void => {
+  s.recordRefs.set(counterpartyEnvelopeDigestKey(intentId, counterpartyId, digest), Object.freeze({ amount }));
+  s.recordRefs.set(dispatchEnvelopeKey(intentId), Object.freeze({ present: true }));
+  if (eventId !== undefined) s.recordRefs.set(receiptDigestKey(digest), Object.freeze({ intentId, eventId }));
 };
 // ---- SPEC §10.3 / A-71 (post-E5): reconciliation observations (type 42)
 /** The `(streamId, eventRef)` index of the accepted observations (A-71.3 step 6, A-89.5: one index for the whole history). */
 export const observationIndexKey = (streamId: string, eventRef: string): string => `observationIndex\u0000${streamId}\u0000${eventRef}`;
 type ObservationIndex = Readonly<{ earliest: U53; digests: Readonly<Record<string, U53>> }>;
+type ObservationDigestNode = Readonly<{ digest: string; position: U53; previous: ObservationDigestNode | null }>;
+type ObservationIndexHead = Readonly<{ earliest: U53; head: ObservationDigestNode }>;
+const observationDigestPrefix = (streamId: string, eventRef: string): string => `observationDigest\u0000${streamId}\u0000${eventRef}\u0000`;
+export const observationPositionOf = (s: ReplayState, streamId: string, eventRef: string, digest: string): U53 | undefined =>
+  s.recordRefs.get(`${observationDigestPrefix(streamId, eventRef)}${digest}`)?.position as U53 | undefined;
+export const observationEarliestOf = (s: ReplayState, streamId: string, eventRef: string): U53 | undefined =>
+  s.recordRefs.get(observationIndexKey(streamId, eventRef))?.earliest as U53 | undefined;
 /**
  * The accepted observations of `(streamId, eventRef)`: the earliest one's position and, per `eventDigest`, the position of
  * the one accepted observation with it (A-86.1: a second one is OBSERVATION_DUPLICATE). Bookkeeping beside the records,
  * rebuilt from the `observation` records (state-rebuild.ts).
  */
-export const observationIndexOf = (s: ReplayState, streamId: string, eventRef: string): ObservationIndex | undefined =>
-  s.recordRefs.get(observationIndexKey(streamId, eventRef)) as ObservationIndex | undefined;
+export const observationIndexOf = (s: ReplayState, streamId: string, eventRef: string): ObservationIndex | undefined => {
+  const index = s.recordRefs.get(observationIndexKey(streamId, eventRef)) as ObservationIndexHead | undefined;
+  if (index === undefined) return undefined;
+  const entries: ObservationDigestNode[] = [];
+  for (let node: ObservationDigestNode | null = index.head; node !== null; node = node.previous) entries.push(node);
+  const digests: Record<string, U53> = {};
+  for (let i = entries.length - 1; i >= 0; i--) digests[entries[i]!.digest] = entries[i]!.position;
+  return Object.freeze({ earliest: index.earliest, digests: Object.freeze(digests) });
+};
 export const indexObservation = (s: MutableReplayState, streamId: string, eventRef: string, eventDigest: string, position: U53): void => {
   const key = observationIndexKey(streamId, eventRef);
-  const known = s.recordRefs.get(key) as ObservationIndex | undefined;
-  s.recordRefs.set(key, Object.freeze({ earliest: known?.earliest ?? position, digests: Object.freeze({ ...known?.digests, [eventDigest]: position }) }));
+  const known = s.recordRefs.get(key) as ObservationIndexHead | undefined;
+  const head = Object.freeze({ digest: eventDigest, position, previous: known?.head ?? null });
+  s.recordRefs.set(key, Object.freeze({ earliest: known?.earliest ?? position, head }));
+  s.recordRefs.set(`${observationDigestPrefix(streamId, eventRef)}${eventDigest}`, Object.freeze({ position }));
 };
 /** A-71.4 / A-89.1: the cursor after an accepted observation at `position` (created with `count = 1`). */
 export const advancedCursor = (previous: Rec | undefined, reconcilerAgentId: string, streamId: string, eventRef: string, position: U53): Rec =>
@@ -1378,14 +2047,16 @@ const applyReconciliationObserved = (s: MutableReplayState, event: CanonicalEven
     if (actor === undefined) return "a MATCHED observation must cite an accepted TRANSACTION_INTENT_ADMITTED or REQUEST_REFUSED";
     if (actor !== d.call.actorId) return "the cited decision's actor is not call.actorId";
   }
-  const index = observationIndexOf(s, d.source.streamId, d.source.eventRef);
-  if (index !== undefined && Object.hasOwn(index.digests, d.source.eventDigest)) {
-    return failWith("OBSERVATION_DUPLICATE", `an observation of ${d.source.streamId}/${d.source.eventRef} with this digest is accepted at ${index.digests[d.source.eventDigest]} (A-86)`);
+  const earliest = observationEarliestOf(s, d.source.streamId, d.source.eventRef);
+  const existingPosition = observationPositionOf(s, d.source.streamId, d.source.eventRef, d.source.eventDigest);
+  if (existingPosition !== undefined) {
+    return failWith("OBSERVATION_DUPLICATE", `an observation of ${d.source.streamId}/${d.source.eventRef} with this digest is accepted at ${existingPosition} (A-86)`);
   }
   if (s.reconciliationObservations.has(d.observationId)) return "observation id already recorded";
   s.reconciliationObservations.set(d.observationId, Object.freeze({
-    observationId: d.observationId, reconcilerAgentId: d.reconcilerAgentId, source: d.source, call: d.call, match: d.match, equivocates: index?.earliest ?? null, eventId: event.id, position,
+    observationId: d.observationId, reconcilerAgentId: d.reconcilerAgentId, source: d.source, call: d.call, match: d.match, equivocates: earliest ?? null, eventId: event.id, position,
   }));
+  indexDispatchMatch(s, d.match);
   const cursorKey = reconciliationCursorKey(d.reconcilerAgentId, d.source.streamId);
   s.reconciliationCursors.set(cursorKey, advancedCursor(s.reconciliationCursors.get(cursorKey), d.reconcilerAgentId, d.source.streamId, d.source.eventRef, position));
   indexObservation(s, d.source.streamId, d.source.eventRef, d.source.eventDigest, position);
@@ -1505,7 +2176,7 @@ const applyLifecycle2 = (s: MutableReplayState, event: CanonicalEvent, position:
     if (data.runtimeSessionId !== binding.runtimeSessionId || data.controlEpoch !== binding.controlEpoch) return invalid("the receipt's runtimeSessionId and controlEpoch must equal the signing binding");
   }
   // A-51.5 bounds (before any state change; TRANSITION_INVALID like the preconditions they follow).
-  if (event.type === "TRANSACTION_OUTCOME_RECORDED" && (((s.recordRefs.get(`intentOutcomes\u0000${intentId}`)?.outcomes as readonly unknown[] | undefined)?.length ?? 0) >= MAX_OUTCOMES_PER_INTENT)) {
+  if (event.type === "TRANSACTION_OUTCOME_RECORDED" && !(versionSetAtLeast(s, "2.3") && data.status === "NOT_DISPATCHED_AUTHORITY_LAPSED") && (((s.recordRefs.get(`intentOutcomes\u0000${intentId}`)?.outcomes as readonly unknown[] | undefined)?.length ?? 0) >= MAX_OUTCOMES_PER_INTENT)) {
     if (s.intentAdmissions.has(intentId)) return failWith("TRANSITION_INVALID", `at most ${MAX_OUTCOMES_PER_INTENT} outcomes per intent (A-51.5)`);
   }
   if (event.type === "RECEIPT_RECORDED" && receiptCountOf(s, intentId) >= MAX_RECEIPTS_PER_INTENT && s.intentDeclarations.has(intentId)) return failWith("TRANSITION_INVALID", `at most ${MAX_RECEIPTS_PER_INTENT} receipt records per intent (A-51.5)`);
@@ -1594,6 +2265,16 @@ const transition = (s: MutableReplayState, event: CanonicalEvent, position: U53,
     case "COUNTERPARTY_REGISTERED": return applyCounterpartyRegistered(s, event, position);
     case "COUNTERPARTY_RETIRED": return applyCounterpartyRetired(s, event);
     case "REQUEST_REFUSED": return applyRequestRefused(s, event, position);
+    case "REFUSALS_RATE_LIMITED": return applyRefusalsRateLimited(s, event, position);
+    case "HISTORY_VERSION_UPGRADED": return applyHistoryVersionUpgraded(s, event, position);
+    case "OVERRIDE_DISPOSITION_RECORDED": return applyOverrideDispositionRecorded(s, event, position);
+    case "ADMISSION_LAPSE_RECORDED": return applyAdmissionLapseRecorded(s, event, position);
+    case "STORAGE_GENERATION_ADVANCED": return applyStorageGenerationAdvanced(s, event, position);
+    case "RECORD_RETENTION_POLICY_SET": return applyRecordRetentionPolicySet(s, event, position);
+    case "RELAY_POLICY_SET": return applyRelayPolicy(s, event, position);
+    case "RELAY_INTENT_RECORDED": return applyRelayIntent(s, event, position);
+    case "RELAY_RESULT_RECORDED": return applyRelayResult(s, event, position);
+    case "RELAY_COMPENSATION_RECORDED": return applyRelayCompensation(s, event, position);
     case "EFFECT_RECORDED": return applyEffectRecorded(s, event, position);
     case "COUNTERPARTY_RECEIPT_RECORDED": return applyCounterpartyReceiptRecorded(s, event);
     case "RECONCILIATION_OBSERVED": return applyReconciliationObserved(s, event, position);

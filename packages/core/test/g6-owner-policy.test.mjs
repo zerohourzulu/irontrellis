@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const core = await import("../src/index.ts");
@@ -17,7 +18,7 @@ const { keyPairFromPrivateKey } = await import("../src/crypto/suites.ts");
 const { signerFromKeyPair } = await import("../src/signer.ts");
 const { FORMAT2_VERSIONS } = await import("../src/events.ts");
 const { ADAPTER_POLICY_HASH } = await import("../src/adapter-editions.ts");
-const { openHistoryStore, createHistoryStore, storeCounters, resetStoreCountersForTests } = await import("../src/store.ts");
+const { openHistoryStore, createHistoryStore } = await import("../src/store.ts"); const { storeCounters, resetStoreCountersForTests } = await import("#test-seams");
 const { stateRecordsOf } = await import("../src/state-records.ts");
 
 const code = (value, reason) => (e) => e.code === value && (reason === undefined || e.detail?.reason === reason);
@@ -99,7 +100,10 @@ test("A-91.2 / A-99 / A-102 validity at the genesis and on a rotation (EVENT_DAT
   assert.equal(at0({ threshold: 1, humanFloor: "ATTESTED" }), "EVENT_DATA_INVALID@0");          // A-93.2 rule 1: needs attesters and statements
   assert.equal(at0({ threshold: 1, recovery: "COMMITTED_NEXT_KEYS" }), "ACCEPTED@0");            // A-97 (hold lifted): in the schema
   assert.equal(at0({ threshold: 1, recovery: "ANY_NEXT_KEY" }), "EVENT_DATA_INVALID@0");          // a closed literal
-  assert.equal(at0({ threshold: 1 }, [O1, { ...pub(O2), keyId: "owner:1b", credential: O1.credential }]), "EVENT_DATA_INVALID@0"); // A-99
+  const aliasedKeys = [O1, { ...pub(O2), keyId: "owner:1b", credential: O1.credential }];
+  for (const policy of [{ threshold: 1 }, { threshold: 2 }, { threshold: 1, byType: { OVERRIDE_DISPOSITION_RECORDED: 2 } }]) {
+    assert.equal(at0(policy, aliasedKeys), "EVENT_DATA_INVALID@0");
+  }
   // Without a policy the alias is today's behaviour.
   const alias = genesis([O1, { ...pub(O2), keyId: "owner:1b", credential: O1.credential }]);
   assert.equal(rejected([alias, sign([alias], principal, [O1])]), "ACCEPTED@1");
@@ -122,7 +126,7 @@ test("maximum sizes (A-95.7, MAILBOX-G6.1 item 12): a rotation with 63 co-signat
   assert.equal(rotation.data.additionalControlAuthorizations.length, 63);
   const result = replay([...base, rotation]);
   assert.equal(result.status, "ACCEPTED", result.reason);
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g6-size-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g6-size-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "history.jsonl");
   createHistoryStore(path, [...base, rotation], { witness: false, readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true }).close?.();
@@ -136,7 +140,7 @@ test("maximum sizes (A-95.7, MAILBOX-G6.1 item 12): a rotation with 63 co-signat
 // ---------------------------------------------------------------- the writer (A-92.4, A-96.4)
 
 async function owner(t, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g6-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g6-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 1000;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, signer: signerFromKeyPair(O1), witness: false, ...options };
@@ -258,7 +262,7 @@ test("A-101.2 resume-root-human-both-policies: a pin by a HUMAN key under the po
 });
 
 test("creation: a genesis policy the creation's own events cannot satisfy is refused before any file exists; coOwnerKeys need format 2", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g6-create-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g6-create-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const base = { historyFile: join(dir, "h.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => 1000, signer: signerFromKeyPair(O1), witness: false };
   await assert.rejects(createLocalOwner({ ...base, coOwnerKeys: [pub(O2)], ownerPolicy: { threshold: 2 } }), code("INVALID_INPUT", "POLICY_UNSATISFIABLE_AT_CREATION"));
@@ -266,28 +270,20 @@ test("creation: a genesis policy the creation's own events cannot satisfy is ref
   await assert.rejects(createLocalOwner({ ...base, format: "irontrellis-event/1", [FORMAT1_TEST_TOOLING]: true, domain: { ...createLocalDomain(), version: "1" }, coOwnerKeys: [pub(O2)] }), code("INVALID_INPUT"));
 });
 
-test("A-197.1 (SHOULD): writing a policy that carries recovery warns OWNER_POLICY_RECOVERY_NO_WRITER, and ownerKeyStatus warns while it is in force; a policy without recovery does not", async (t) => {
+test("known issue 24 resolved: A-197.1's warning is retired (a recovery rotation has a writer); no write result or ownerKeyStatus carries OWNER_POLICY_RECOVERY_NO_WRITER", async (t) => {
   const { handle } = await owner(t, { coOwnerKeys: [pub(O2), pub(O3)] });
-  const plain = await handle.rotateOwnerPolicy({ ownerPolicy: { threshold: 1 } });
-  assert.equal(plain.warning, undefined);
-  assert.equal(handle.ownerKeyStatus().warnings.some((w) => w.code === "OWNER_POLICY_RECOVERY_NO_WRITER"), false);
   const withRecovery = await handle.rotateOwnerPolicy({ ownerPolicy: { threshold: 1, recovery: "COMMITTED_NEXT_KEYS" } });
-  assert.equal(withRecovery.warning, core.OWNER_POLICY_RECOVERY_NO_WRITER);
-  assert.match(withRecovery.warning, /^OWNER_POLICY_RECOVERY_NO_WRITER: .*\(known issue 24, A-197\)$/);
-  // The number points at the published entry for it (LAUNCH-TEXT-01, A-003): KNOWN-ISSUES 24 is the missing recovery writer.
-  const knownIssues = readFileSync(new URL("../../../docs/records/KNOWN-ISSUES-r2.5.md", import.meta.url), "utf8");
-  assert.match(knownIssues, /^24\. \*\*No writer path for a recovery rotation \(A-197\.1/m);
-  const warned = handle.ownerKeyStatus().warnings.find((w) => w.code === "OWNER_POLICY_RECOVERY_NO_WRITER");
-  assert.ok(warned && /no writer/.test(warned.message), JSON.stringify(handle.ownerKeyStatus().warnings));
-  // JOB75-08: the two-phase path warns on both halves; a policy without recovery does not.
+  assert.equal(withRecovery.warning, undefined);
+  assert.equal(handle.ownerKeyStatus().warnings.some((w) => w.code === "OWNER_POLICY_RECOVERY_NO_WRITER"), false);
   const prepared = await handle.prepareOwnerPolicyRotation({ ownerPolicy: { threshold: 1, recovery: "COMMITTED_NEXT_KEYS", labels: { "owner:1": "two-phase" } } });
-  assert.equal(prepared.warning, core.OWNER_POLICY_RECOVERY_NO_WRITER);
+  assert.equal(prepared.warning, undefined);
   const signature = await signerFromKeyPair(O1).signHash(prepared.challengeHash);
-  assert.equal((await handle.submitControlEvent(prepared, [{ keyId: "owner:1", signature }])).warning, core.OWNER_POLICY_RECOVERY_NO_WRITER);
-  assert.equal((await handle.prepareOwnerPolicyRotation({ ownerPolicy: { threshold: 1 } })).warning, undefined);
+  assert.equal((await handle.submitControlEvent(prepared, [{ keyId: "owner:1", signature }])).warning, undefined);
+  assert.equal(typeof core.OWNER_POLICY_RECOVERY_NO_WRITER, "string", "the constant stays exported (deprecated)");
+  assert.equal(typeof handle.recoverOwnerKeys, "function");
 });
 
-test("JOB75-08 / A-197.1: a genesis policy carrying recovery is warned by ownerKeyStatus from the first open (no write result carries it)", async (t) => {
+test("known issue 24 resolved: a genesis policy carrying recovery is not warned by ownerKeyStatus", async (t) => {
   const { handle } = await owner(t, { coOwnerKeys: [pub(O2), pub(O3)], ownerPolicy: { threshold: 1, recovery: "COMMITTED_NEXT_KEYS" } });
-  assert.ok(handle.ownerKeyStatus().warnings.some((w) => w.code === "OWNER_POLICY_RECOVERY_NO_WRITER"));
+  assert.equal(handle.ownerKeyStatus().warnings.some((w) => w.code === "OWNER_POLICY_RECOVERY_NO_WRITER"), false);
 });

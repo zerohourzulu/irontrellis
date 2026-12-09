@@ -19,10 +19,12 @@
  * the spool: a drain by a process that does not hold the actor's session would record it in the CONNECTOR shape
  * (A-38 (i)); that drainer is not built (KNOWN-ISSUES).
  */
-import { appendFileSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { appendFileSync, closeSync, fsyncSync, linkSync, renameSync, unlinkSync } from "node:fs";
+import { openRegularFileForAppendSync, readRegularFileSync } from "./platform.ts";
 import { randomBytes } from "node:crypto";
 import { IronTrellisError } from "./input.ts";
-import type { RefusalInput, RefusalResult } from "./session-writes.ts";
+import type { RecordRefusalOptions, RefusalInput, RefusalResult } from "./session-writes.ts";
+import { countIfRateLimited } from "./refusal-counts.ts";
 
 export const REFUSAL_SPOOL_VERSION = "irontrellis-refusal-spool/1";
 export const refusalSpoolPathFor = (historyPath: string): string => `${historyPath}.refusals.spool`;
@@ -30,7 +32,7 @@ export const refusalSideLogPathFor = (historyPath: string): string => `${history
 /** The engine's read-only inspection of the spool (A-179.4, A-196): how many refusal inputs wait in it (torn lines not counted). */
 export function spooledRefusalCount(historyPath: string): number {
   let text: string;
-  try { text = readFileSync(refusalSpoolPathFor(historyPath), "utf8"); } catch { return 0; }
+  try { text = readRegularFileSync(refusalSpoolPathFor(historyPath), "utf8"); } catch { return 0; }
   return text.split("\n").filter((line) => { try { return (JSON.parse(line) as { version?: unknown })?.version === REFUSAL_SPOOL_VERSION; } catch { return false; } }).length;
 }
 
@@ -39,20 +41,36 @@ export type SpoolEntry = Readonly<{
   version: typeof REFUSAL_SPOOL_VERSION; refusalId: string; attemptedAt: number;
   request: Readonly<Omit<RefusalInput["request"], "claimedAt">>; source?: "CORE" | "BUDGET";
 }>;
-type Writes = Readonly<{ recordRefusal: (input: RefusalInput) => Promise<RefusalResult> }>;
+type Writes = Readonly<{ recordRefusal: (input: RefusalInput, options?: RecordRefusalOptions) => Promise<RefusalResult> }>;
 
 const appendLine = (path: string, value: unknown): void => appendLines(path, [value]);
 /** One append and one fsync for all of `values` (a drain puts its kept entries back in one write, not one per entry). */
 const appendLines = (path: string, values: readonly unknown[]): void => {
-  const fd = openSync(path, "a", 0o600);
+  const fd = openRegularFileForAppendSync(path, 0o600);
   try { appendFileSync(fd, values.map((value) => `${JSON.stringify(value)}\n`).join("")); fsyncSync(fd); } finally { closeSync(fd); }
 };
 
 /**
- * A-38.1: waits for `attempt` at most `budgetMs`; past it the entry is spooled (`SPOOLED`) or, when the spool cannot be
- * written, `RECORD_DEADLINE`. The attempt itself is never cancelled (its result is the same refusal id).
+ * The write failures that mean the history could not take the refusal just then: another writer holds the lock, the file
+ * cannot be opened or appended (a full disk), or the head moved under the write. The input is spooled for a later drain,
+ * as a write past the budget is, instead of being lost. A drain is idempotent by refusal id, so an append that did land
+ * (WRITE_UNCONFIRMED may have committed) is found ALREADY_RECORDED there. Any other failure (a refusal the replay does
+ * not reproduce, an ended session) is not a matter of availability: it is thrown as before, never spooled.
  */
-export async function boundedRefusal(historyPath: string, attempt: Promise<RefusalResult>, entry: SpoolEntry, budgetMs: number): Promise<RefusalResult> {
+const SPOOLED_ON_FAILURE: ReadonlySet<string> = new Set(["STORE_BUSY", "HISTORY_CONFLICT", "READ_UNAVAILABLE", "WRITE_UNCONFIRMED"]);
+const spooledOnFailure = (error: unknown): boolean => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && SPOOLED_ON_FAILURE.has(code);
+};
+
+/**
+ * A-38.1: waits for `attempt` at most `budgetMs`; past it the entry is spooled (`SPOOLED`) or, when the spool cannot be
+ * written, `RECORD_DEADLINE`. The attempt itself is never cancelled (its result is the same refusal id). A write that fails
+ * within the budget because the history is not available to write (SPOOLED_ON_FAILURE) is spooled the same way.
+ * MR-474: `report.deadlineReached` is set when the bound's own timer decided (the budget was spent, whatever a later clock read
+ * says): a caller then has nothing of the budget left for what follows (the counts' flush gets 0).
+ */
+export async function boundedRefusal(historyPath: string, attempt: Promise<RefusalResult>, entry: SpoolEntry, budgetMs: number, report?: { deadlineReached: boolean }): Promise<RefusalResult> {
   let timer: NodeJS.Timeout | undefined;
   // A budget of 0 never waits (the write still runs and names the same refusal id).
   const deadline = budgetMs <= 0 ? Promise.resolve("DEADLINE" as const) : new Promise<"DEADLINE">((resolve) => { timer = setTimeout(() => resolve("DEADLINE"), budgetMs); });
@@ -60,6 +78,9 @@ export async function boundedRefusal(historyPath: string, attempt: Promise<Refus
   try {
     const first = await Promise.race([attempt, deadline]);
     if (first !== "DEADLINE") return first;
+    if (report !== undefined) report.deadlineReached = true;
+  } catch (error) {
+    if (!spooledOnFailure(error)) throw error;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -97,8 +118,17 @@ export async function drainRefusalSpool(historyPath: string, writes: Writes, act
   const spool = refusalSpoolPathFor(historyPath), claimed = `${spool}.${process.pid}.${randomBytes(4).toString("hex")}.draining`;
   try { renameSync(spool, claimed); } catch { return []; }
   let text: string;
-  try { text = readFileSync(claimed, "utf8"); } catch { return []; }
+  try { text = readRegularFileSync(claimed, "utf8"); } catch (error) {
+    // MR-481: the spool this drain just claimed cannot be read. It is put back under the spool's name (a link, which never
+    // replaces a spool written meanwhile; the claimed name is then removed), and the drain refuses, named: its entries are
+    // never left under a `.draining` name no later drain reads, as if the spool had been empty.
+    const code = (error as { code?: unknown } | null)?.code;
+    let back = false;
+    try { linkSync(claimed, spool); back = true; try { unlinkSync(claimed); } catch { /* both names hold it: a later drain claims it once */ } } catch { /* left at the claimed name */ }
+    throw new IronTrellisError("READ_UNAVAILABLE", false, `the refusal spool ${spool} cannot be read (${String(code ?? "unknown")}); ${back ? "it was put back" : `it was left at ${claimed}`}, and nothing was drained`, { path: spool, cause: code });
+  }
   const outcomes: DrainOutcome[] = [], kept: SpoolEntry[] = [];
+  let expired = false; // MR-474: a write outlasted the deadline (the timer's own result)
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     let entry: SpoolEntry;
@@ -106,7 +136,8 @@ export async function drainRefusalSpool(historyPath: string, writes: Writes, act
     if (entry?.version !== REFUSAL_SPOOL_VERSION || typeof entry.refusalId !== "string" || entry.request?.actorId === undefined) continue;
     if (entry.request.actorId !== actorId) { kept.push(entry); outcomes.push({ refusalId: entry.refusalId, outcome: "KEPT" }); continue; }
     const pastDeadline = (): boolean => {
-      if (remaining() > 0) return false;
+      // MR-474: once a write OUTLASTED the deadline (its timer decided), no entry starts, whatever a later clock read says.
+      if (!expired && remaining() > 0) return false;
       if (options.report !== undefined) options.report.deadlineReached = true;
       kept.push(entry); outcomes.push({ refusalId: entry.refusalId, outcome: "KEPT" });
       return true;
@@ -117,13 +148,17 @@ export async function drainRefusalSpool(historyPath: string, writes: Writes, act
     if (pastDeadline()) continue; // known() and now() take time too: checked again just before the write starts
     let outcome: string;
     try {
-      const write = writes.recordRefusal({ refusalId: entry.refusalId, request: { ...entry.request, claimedAt: drainedAt }, ...(entry.source === undefined ? {} : { source: entry.source }) });
+      const write = writes.recordRefusal({ refusalId: entry.refusalId, request: { ...entry.request, claimedAt: drainedAt }, ...(entry.source === undefined ? {} : { source: entry.source }) }, { countRateLimited: false });
       const result = deadline === undefined ? await write : await withinDeadline(write, remaining());
       if (result === OUTLASTED) {
+        expired = true;
         if (options.report !== undefined) { options.report.deadlineReached = true; options.report.writeStillRunning = true; }
         kept.push(entry); outcomes.push({ refusalId: entry.refusalId, outcome: "KEPT" }); continue;
       }
       outcome = "recorded" in result && result.recorded === false ? result.reason : "RECORDED";
+      // Final (the write answered within the deadline and the entry leaves the spool), so it is counted now; a write
+      // that outlasted the deadline is never counted (its entry is kept and decided again by a later drain).
+      countIfRateLimited(historyPath, actorId, drainedAt, result);
       // A-179.4: past the session time horizon the entry stays spooled until an owner event moves ownerTime.
       if (outcome === "SESSION_TIME_HORIZON") { kept.push(entry); outcomes.push({ refusalId: entry.refusalId, outcome }); continue; }
     } catch (error) {

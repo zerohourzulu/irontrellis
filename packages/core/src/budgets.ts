@@ -1,3 +1,6 @@
+import {compareWellFormed} from "./canonical.ts";
+import { withOwnedStateRead } from "./owned-state-read.ts";
+import { budgetPeriodRangeRows } from "./budget-period-range.ts";
 /**
  * Format 2 budgets (SPEC §9), written from the SPEC text: the §9.1 declaration, update and close records, §9.2
  * matching (incl. `roleIds` by the roles the actor currently holds), §9.3 periods, the §9.4 saturating checks
@@ -26,6 +29,8 @@ export function periodIndex(period: BudgetPeriod, t: U53): U53 | null {
   return t < period.originMs ? null : Math.floor((t - period.originMs) / period.lengthMs);
 }
 export const usageKey = (budgetId: string, k: U53): string => `${budgetId}/${k}`;
+/** Rebuildable admission-time matching facts, kept outside the wire records. */
+export const admissionBudgetFactsKey = (intentId: string): string => `admissionBudgetFacts\u0000${intentId}`;
 
 /** The roles `actorId` currently holds (tenures with status CURRENT), SPEC §9.2. */
 export function rolesHeldBy(state: ReplayState, actorId: string): ReadonlySet<string> {
@@ -62,7 +67,7 @@ export function budgetMatches(state: ReplayState, b: BudgetRecord, request: Acti
 export function matchingBudgets(state: ReplayState, request: ActionRequest, t: U53): readonly BudgetRecord[] {
   const out: BudgetRecord[] = [];
   for (const record of state.budgets.values()) { const b = record as BudgetRecord; if (budgetMatches(state, b, request, t)) out.push(b); }
-  return out.sort((x, y) => (Buffer.from(x.budgetId, "utf8").compare(Buffer.from(y.budgetId, "utf8"))));
+  return out.sort((x, y) => compareWellFormed(x.budgetId,y.budgetId));
 }
 
 export const MAX_AMOUNT: Amount = (1n << 256n) - 1n;
@@ -75,6 +80,31 @@ const usedAmount = (state: ReplayState, budgetId: string, k: U53): Amount => Big
  * `carryIn` costs O(log n + periods with usage in [p0, k)) instead of a scan of every usage record.
  */
 const periodIndexCache = new WeakMap<object, Readonly<{ size: number; byBudget: ReadonlyMap<string, readonly U53[]> }>>();
+type CarryCacheEntry = { budget: BudgetRecord; period: U53; carry: Amount; used: Amount };
+const carryCache = new WeakMap<object, Map<string, CarryCacheEntry>>();
+/** Tracks direct Map writes; untracked maps use the reference implementation. */
+export class BudgetUsageMap extends Map<string, Readonly<Record<string, unknown>>> {
+  override set(key: string, value: Readonly<Record<string, unknown>>): this {
+    const cache = carryCache.get(this), id = value.budgetId, period = value.periodIndex;
+    const previous = this.get(key);
+    if (cache !== undefined && previous !== undefined && previous.budgetId !== id) cache.clear();
+    if (cache !== undefined && typeof id === "string") {
+      const entry = cache.get(id);
+      if (entry !== undefined) {
+        if (typeof period !== "number" || !Number.isSafeInteger(period) || period < entry.period || key !== usageKey(id, period) || typeof value.amount !== "string" || !/^(0|[1-9][0-9]*)$/.test(value.amount)) cache.delete(id);
+        else {
+          const nextCarry = carryFromEntry(entry, period);
+          entry.period = period; entry.carry = nextCarry; entry.used = BigInt(value.amount);
+        }
+      }
+    }
+    if (!this.has(key)) periodIndexCache.delete(this);
+    return super.set(key, value);
+  }
+  override delete(key: string): boolean { carryCache.delete(this); periodIndexCache.delete(this); return super.delete(key); }
+  override clear(): void { carryCache.delete(this); periodIndexCache.delete(this); super.clear(); }
+}
+
 const usedPeriodsOf = (state: ReplayState, budgetId: string): readonly U53[] => {
   const usage = state.budgetUsage as ReadonlyMap<string, unknown>;
   let cached = periodIndexCache.get(usage);
@@ -98,6 +128,14 @@ const usedPeriods = (state: ReplayState, budgetId: string, from: U53, to: U53): 
   const list = usedPeriodsOf(state, budgetId);
   return list.slice(lowerBound(list, from), lowerBound(list, to));
 };
+/** Private ranged maps stream verified row bodies; ordinary maps keep the original cached path.
+ * No historical logical get is used on the range path, so a frame need not pin every period.
+ */
+function* usedPeriodAmounts(state:ReplayState,budgetId:string,from:U53,to:U53):Iterable<Readonly<{periodIndex:U53;used:Amount}>> {
+  const rows=budgetPeriodRangeRows(state.budgetUsage,budgetId,from,to);
+  if(rows!==undefined){for(const row of rows)yield {periodIndex:row.periodIndex,used:BigInt(row.amount)};}
+  else {for(const periodIndex of usedPeriods(state,budgetId,from,to))yield {periodIndex,used:usedAmount(state,budgetId,periodIndex)};}
+}
 /**
  * SPEC §9.5 rollover `carryIn(B, k)` as amended by A-50: `f(p0) = c0`, `f(j+1) = min(C, max(0, min(MAX, cap + f(j)) − used(j)))`
  * (the unused part of the saturated effective allowance; intermediate sums are exact bigints), and an
@@ -105,7 +143,7 @@ const usedPeriods = (state: ReplayState, budgetId: string, from: U53, to: U53): 
  * it, else `(firstPeriod, 0)`; `carryIn(B, carryBase.periodIndex) = carryBase.carryIn` exactly; `0` for `k ≤ p0`.
  * Work is O(periods with usage between p0 and k), never O(k).
  */
-export function carryIn(state: ReplayState, b: BudgetRecord, k: U53): Amount {
+function carryInReference(state: ReplayState, b: BudgetRecord, k: U53): Amount {
   if (b.period.kind === "NONE" || !b.period.carryUnused || b.amountCap === null) return 0n;
   const cap = BigInt(b.amountCap), ccap = BigInt(b.period.carryCap as string);
   let p0 = b.firstPeriod, c0 = 0n;
@@ -115,16 +153,50 @@ export function carryIn(state: ReplayState, b: BudgetRecord, k: U53): Amount {
   }
   if (k <= p0) return 0n;
   let current = p0, carry = c0;
-  for (const j of usedPeriods(state, b.budgetId, p0, k)) {
+  for (const {periodIndex:j,used} of usedPeriodAmounts(state,b.budgetId,p0,k)) {
     if (j > current) carry = minAmount(ccap, carry + BigInt(j - current) * cap);
     // A-50: unused EFFECTIVE (saturated) allowance — `max(0, min(MAX, cap + f(j)) − used(j))`.
-    let unused = minAmount(MAX_AMOUNT, cap + carry) - usedAmount(state, b.budgetId, j);
+    let unused = minAmount(MAX_AMOUNT, cap + carry) - used;
     if (unused < 0n) unused = 0n;
     carry = minAmount(ccap, unused);
     current = j + 1;
   }
   if (k > current) carry = minAmount(ccap, carry + BigInt(k - current) * cap);
   return carry;
+}
+/** Advance from a cached period to a later one using the identical saturation rules. */
+function carryFromEntry(entry: CarryCacheEntry, k: U53): Amount {
+  if (k === entry.period) return entry.carry;
+  const b = entry.budget;
+  if (b.period.kind !== "FIXED_WINDOW" || b.amountCap === null || b.period.carryCap === null) return 0n;
+  const cap = BigInt(b.amountCap), ccap = BigInt(b.period.carryCap);
+  let carry = minAmount(MAX_AMOUNT, cap + entry.carry) - entry.used;
+  if (carry < 0n) carry = 0n;
+  carry = minAmount(ccap, carry);
+  return minAmount(ccap, carry + BigInt(k - entry.period - 1) * cap);
+}
+/** Fast for nondecreasing-time queries on tracked live maps; past/untracked queries use the reference path. */
+export function carryIn(state: ReplayState, b: BudgetRecord, k: U53): Amount {
+  if (b.period.kind === "NONE" || !b.period.carryUnused || b.amountCap === null) return 0n;
+  const usage = state.budgetUsage;
+  if (!(usage instanceof BudgetUsageMap)) return carryInReference(state, b, k);
+  let byBudget = carryCache.get(usage);
+  if (byBudget === undefined) { byBudget = new Map(); carryCache.set(usage, byBudget); }
+  let entry = byBudget.get(b.budgetId);
+  // A normal budget update freezes carry at its current period. When all
+  // cached usage is at or before that base, re-anchor without rescanning.
+  if (entry !== undefined && entry.budget !== b && b.carryBase !== null && entry.period <= b.carryBase.periodIndex) {
+    const base = b.carryBase.periodIndex;
+    entry = { budget: b, period: base, carry: BigInt(b.carryBase.carryIn), used: usedAmount(state, b.budgetId, base) };
+    byBudget.set(b.budgetId, entry);
+  }
+  if (entry === undefined || entry.budget !== b) {
+    const periods = usedPeriodsOf(state, b.budgetId);
+    const last = Math.max(b.firstPeriod, b.carryBase?.periodIndex ?? 0, periods.at(-1) ?? 0);
+    entry = { budget: b, period: last, carry: carryInReference(state, b, last), used: usedAmount(state, b.budgetId, last) };
+    byBudget.set(b.budgetId, entry);
+  }
+  return k < entry.period ? carryInReference(state, b, k) : carryFromEntry(entry, k);
 }
 /** SPEC §9.4: `allowed(B, k) = min(MAX, amountCap + carryIn(B, k))`, `remaining = max(0, allowed − used)`; `null` without an amountCap. */
 export function remainingAmount(state: ReplayState, b: BudgetRecord, k: U53): Amount | null {
@@ -185,11 +257,50 @@ export function budgetCheckAfterAllow(state: ReplayState, request: ActionRequest
   }
   return null;
 }
+
+/**
+ * Recheck a request already admitted in `admissionState`. Existing usage is
+ * observed without adding a second charge. Its old-period charge stays there;
+ * a rolled budget is not charged or cumulatively tested in the new period.
+ * Per-operation limits remain applicable to the request itself.
+ */
+/** Matching budget periods at admission. A null period still means it matched. */
+export type AdmittedBudgetFacts = ReadonlyMap<string, U53 | null>;
+export function admittedBudgetFacts(state: ReplayState, request: ActionRequest, admittedAt: U53): AdmittedBudgetFacts {
+  return new Map(matchingBudgets(state, request, admittedAt).map(b => [b.budgetId, periodIndex(b.period, admittedAt)]));
+}
+export function budgetCheckForAdmitted(state: ReplayState, admissionState: ReplayState, request: ActionRequest, admittedAt: U53, evaluationTime: U53): BudgetVerdict | null {
+  return budgetCheckForAdmittedFacts(state, admittedBudgetFacts(admissionState, request, admittedAt), request, evaluationTime);
+}
+export function budgetCheckForAdmittedFacts(state: ReplayState, facts: AdmittedBudgetFacts, request: ActionRequest, evaluationTime: U53): BudgetVerdict | null {
+  const matching = matchingBudgets(state, request, evaluationTime);
+  if (matching.length > MAX_MATCHING_BUDGETS) return { code: "BUDGET_SET_TOO_LARGE", budgetId: matching[MAX_MATCHING_BUDGETS]!.budgetId };
+  const amount = request.amount ?? 0n;
+  for (const b of matching) {
+    const k = periodIndex(b.period, evaluationTime);
+    if (k === null) return { code: "BUDGET_PERIOD_UNDEFINED", budgetId: b.budgetId };
+    if (b.perOperationCap !== null && amount > BigInt(b.perOperationCap)) return { code: "BUDGET_PER_OPERATION_EXCEEDED", budgetId: b.budgetId };
+    const wasCharged = facts.has(b.budgetId);
+    const oldPeriod = facts.get(b.budgetId);
+    if (wasCharged && oldPeriod !== null && oldPeriod !== undefined && oldPeriod !== k) continue;
+    const used = state.budgetUsage.get(usageKey(b.budgetId, k)) as BudgetUsageRecord | undefined;
+    const checkedCount = (used?.count ?? 0) + (wasCharged ? 0 : 1);
+    const checkedAmount = BigInt(used?.amount ?? "0") + (wasCharged ? 0n : amount);
+    if (b.countCap !== null && checkedCount > b.countCap) return { code: "BUDGET_COUNT_EXCEEDED", budgetId: b.budgetId };
+    if (b.amountCap !== null) {
+      const allowed = minAmount(MAX_AMOUNT, BigInt(b.amountCap) + carryIn(state, b, k));
+      if (checkedAmount > allowed) return { code: "BUDGET_AMOUNT_EXCEEDED", budgetId: b.budgetId };
+    }
+    if (checkedAmount > MAX_AMOUNT) return { code: "AMOUNT_OVERFLOW", budgetId: b.budgetId };
+  }
+  return null;
+}
 /**
  * SPEC §9.7 headroom (pure view): `null` for an unknown budget. `at` is any U53; a view of the past is computed as-of
  * that time over the current record set. Adapter op `headroom`.
  */
-export function headroom(state: ReplayState, budgetId: string, at: U53): Readonly<Record<string, unknown>> | null {
+export function headroom(state: ReplayState, budgetId: string, at: U53): Readonly<Record<string, unknown>> | null { return withOwnedStateRead(state, () => headroomOwned(state, budgetId, at)); }
+function headroomOwned(state: ReplayState, budgetId: string, at: U53): Readonly<Record<string, unknown>> | null {
   const b = state.budgets.get(budgetId) as BudgetRecord | undefined;
   if (b === undefined) return null;
   const k = periodIndex(b.period, at);

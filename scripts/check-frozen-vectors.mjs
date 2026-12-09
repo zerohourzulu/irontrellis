@@ -9,7 +9,10 @@
  *  - conformance/FROZEN.sha256     conformance/legacy (byte-frozen Continuity vectors and runner),
  *                                  conformance/v1 (the format-1 suite), conformance/inputs-ref
  *                                  (the two reference vectors from the frozen suites);
- *  - conformance/v2/FROZEN.sha256  conformance/v2 (the format-2 suite from the architect package).
+ *  - conformance/v2/FROZEN.sha256  conformance/v2 (the format-2 suite from the architect package);
+ *  - conformance/history-corpus/FROZEN.sha256  the old-history corpus and the verdicts each release recorded for it
+ *                                  (conformance/history-corpus/corpus, conformance/history-corpus/expected). A new release
+ *                                  adds files and appends their lines; a listed line never changes.
  * Each list's own sha256 is pinned below, so a list cannot be edited to match a changed vector, and the v2
  * MANIFEST.json must have the sha256 the architect package's MANIFEST.json records for it. A file that is
  * missing, changed, or present in a frozen directory without being listed is a finding.
@@ -23,6 +26,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const LISTS = [
   { list: "conformance/FROZEN.sha256", base: "conformance", dirs: ["legacy", "v1", "inputs-ref"], sha256: "501b196795fc2bacd7029a640fb3240aaefa3e4e91fcf1b9d66fac26c98d33ef" },
   { list: "conformance/v2/FROZEN.sha256", base: "conformance/v2", dirs: ["."], sha256: "158e500260b95bb056158a0ab566bade98aab42b29e300e00384ba6de9a097b0" },
+  { list: "conformance/history-corpus/FROZEN.sha256", base: "conformance/history-corpus", dirs: ["corpus", "expected"], sha256: "30f7c433d8b185051300897369ef9a405351c45a83a333c5c0243ff82cc835ca" },
 ];
 /** Recorded in the architect package's MANIFEST.json for conformance/v2/MANIFEST.json. */
 const PINNED = { "conformance/v2/MANIFEST.json": "948385f84bd830ddea8d972800a83bad4c03c9b04e28432b1f5b411febf43b42" };

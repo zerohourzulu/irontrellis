@@ -17,7 +17,7 @@ import { hashCanonical } from "./hash.ts";
 import { ownerKeyDigest } from "./owner-key-digest.ts";
 import { parseVerifierKey } from "./transparency/note.ts";
 import {
-  ADAPTER_POLICY_HASHES, REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION, resolveAdapterPolicy,
+  ADAPTER_POLICY_HASHES, REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION, REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION_2, REMOTE_SERVICE_REPORT_PROFILE_2, adapterPolicyAllowedForVersionSet, resolveAdapterPolicy,
   validateAdapterAcknowledgmentShape, validateAdapterNoEffectShape, validateKnownAdapterProfile,
 } from "./adapter-editions.ts";
 import { ATTESTATION_POLICY_FIELDS, MAX_ADDITIONAL_CONTROL_AUTHORIZATIONS, ownerPolicyFailure } from "./owner-policy.ts";
@@ -27,8 +27,23 @@ import type {
   SignatureScheme, U53,
 } from "./types.ts";
 import { readonlySet } from "./readonly-collections.ts";
+import { formatLabelMessage } from "./format-releases.ts";
 
 export { ADAPTER_POLICY_HASHES };
+
+export const RELAY_AUTHORIZATION_VERSION = "irontrellis-relay-authorization/1";
+export const RELAY_COMMAND_VERSION = "irontrellis-relay-command/1";
+/** The signed, intent-scoped identity of one operator command. */
+export const relayCommandRowId = (intentId: string, commandId: string): string =>
+  `relay:${hashCanonical([RELAY_COMMAND_VERSION, intentId, commandId], "sha256")}`;
+/** Binds the row's own envelope, payload, session and exact preceding history head. */
+export function relayAuthorizationHash(domain: AuthorizationDomain, event: Readonly<Pick<CanonicalEvent, "id" | "type" | "timestamp" | "data">>, previousHead: Readonly<Pick<HistoryHead, "hash" | "position">>): ContentHash {
+  const { relayAuthorization: _omitted, ...row } = event.data;
+  return hashCanonical({ version: RELAY_AUTHORIZATION_VERSION, domain, eventId: event.id, eventType: event.type, timestamp: event.timestamp,
+    rowHash: hashCanonical(row, "sha256"), eventHistoryHash: previousHead.hash, eventHistoryPosition: previousHead.position,
+    runtimeSessionId: row.runtimeSessionId, credentialKeyId: row.credentialKeyId, controlEpoch: row.controlEpoch }, "sha256");
+}
+
 
 export const LEGACY_FORMAT: HistoryFormat = "continuity-event/0.2";
 export const TRELLIS_FORMAT: HistoryFormat = "irontrellis-event/1";
@@ -90,12 +105,97 @@ export const FORMAT2_VERSIONS: Readonly<Record<string, string>> = Object.freeze(
   runtimeAuthorizationVersion: "irontrellis-runtime-authorization/2",
   administrativeAuthorizationVersion: "irontrellis-administrative-authorization/2",
 });
+/** The renamed query-envelope literal; a format-2 genesis that declares it is a format-2.1 history (SPEC §5.1.1). */
+export const QUERY_ENVELOPE_VERSION_2 = "irontrellis-query-envelope/2";
+/**
+ * Format-2.1 genesis versions (SPEC §5.1.1): the format-2 set with the renamed query-envelope literal. Same twelve keys;
+ * the event schema stays `irontrellis-event/2`, so every other rule of format 2 applies unchanged. A 2.1 genesis also
+ * selects its adapter edition from E1–E3 or E7–E9 (the renamed remote-report acknowledgment), never E4–E6.
+ * Writers emitted this set by default until version set 2.2; new format-2 histories now default to 2.4
+ * (`DEFAULT_FORMAT2_VERSION_SET`); readers accept it beside `FORMAT2_VERSIONS`, which stays frozen. A 2.1 genesis may also
+ * carry `writtenBy` (informational only).
+ */
+export const FORMAT2_1_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
+  ...FORMAT2_VERSIONS,
+  queryEnvelopeVersion: QUERY_ENVELOPE_VERSION_2,
+});
+/** The format-2.2 key and literal (RATE-LIMIT-COUNT-SCOPING-01..03): signed counts of rate-limited refusals. */
+export const REFUSAL_ACCOUNTING_VERSION = "irontrellis-refusal-accounting/1";
+/**
+ * Format-2.2 genesis versions: the 2.1 set plus `refusalAccountingVersion`, the one key a 2.2 genesis adds. A 2.2 history
+ * may carry `REFUSALS_RATE_LIMITED` (signed counts of refusals A-23 did not record individually); 2.0 and 2.1 may not.
+ * Every 2.1 rule (query envelope, adapter editions E7–E9, `writtenBy`) applies to 2.2 unchanged. Releases 1.0.0-rc.2.3 and earlier refuse
+ * a 2.2 genesis, by design: as measured, with EVENT_DATA_INVALID on `writtenBy` (which every writer of this release sets), and
+ * with UNSUPPORTED_VERSION on the unknown version key only once `writtenBy` is removed.
+ */
+export const FORMAT2_2_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
+  ...FORMAT2_1_VERSIONS,
+  refusalAccountingVersion: REFUSAL_ACCOUNTING_VERSION,
+});
+/** The format-2.3 key and literal (4ge/4gf): owner-signed dispositions of override, accept and force paths. */
+export const OVERRIDE_DISPOSITION_VERSION = "irontrellis-override-disposition/1";
+/**
+ * Format-2.3 genesis versions: the 2.2 set plus `overrideDispositionVersion`, the one key a 2.3 genesis adds. A 2.3
+ * history may carry `OVERRIDE_DISPOSITION_RECORDED`; everything 2.2 allows, 2.3 allows too. Releases before 1.0.0-rc.3
+ * cannot read a 2.2 or 2.3 genesis.
+ */
+export const FORMAT2_3_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
+  ...FORMAT2_2_VERSIONS,
+  overrideDispositionVersion: OVERRIDE_DISPOSITION_VERSION,
+});
+/** The format-2.4 keys and literals (version-set 2.4 design 02, Astra-Sec 20261110T034043Z): owner-recorded storage
+ * recovery generations, and the owner's signed retention policy for recorded-call files (inert until packing exists). */
+export const STORAGE_GENERATION_EVENT_VERSION = "irontrellis-storage-generation-event/1";
+export const RECORD_RETENTION_VERSION = "irontrellis-record-retention/1";
+/**
+ * Format-2.4 genesis versions: the 2.3 set plus `storageGenerationVersion` and `recordRetentionVersion`. A 2.4 history may
+ * carry `STORAGE_GENERATION_ADVANCED` and `RECORD_RETENTION_POLICY_SET`; everything 2.3 allows, 2.4 allows too. Releases
+ * 1.0.0-rc.2.3 and earlier refuse a 2.4 genesis with EVENT_DATA_INVALID on `writtenBy` (measured on the published
+ * 1.0.0-rc.2.3), as they do a 2.2 or 2.3 genesis.
+ */
+export const FORMAT2_4_VERSIONS: Readonly<Record<string, string>> = Object.freeze({
+  ...FORMAT2_3_VERSIONS,
+  storageGenerationVersion: STORAGE_GENERATION_EVENT_VERSION,
+  recordRetentionVersion: RECORD_RETENTION_VERSION,
+});
+/** The format-2 version sets a reader accepts (2.0, 2.1 by `queryEnvelopeVersion`; 2.2 by `refusalAccountingVersion`; 2.3 by `overrideDispositionVersion`; 2.4 by `storageGenerationVersion`). */
+export const FORMAT2_VERSION_SETS: readonly Readonly<Record<string, string>>[] = Object.freeze([FORMAT2_VERSIONS, FORMAT2_1_VERSIONS, FORMAT2_2_VERSIONS, FORMAT2_3_VERSIONS, FORMAT2_4_VERSIONS]);
+/** True iff a genesis `versions` record declares the format-2.4 key (it then must equal the 2.4 set exactly). */
+export const isFormat2_4Versions = (versions: unknown): boolean =>
+  versions !== null && typeof versions === "object" && (versions as Record<string, unknown>).eventSchemaVersion === TRELLIS2_FORMAT &&
+  Object.hasOwn(versions as object, "storageGenerationVersion");
+/** True iff a genesis `versions` record declares the format-2.3 key (it then must equal the 2.3 set exactly). */
+export const isFormat2_3Versions = (versions: unknown): boolean =>
+  versions !== null && typeof versions === "object" && (versions as Record<string, unknown>).eventSchemaVersion === TRELLIS2_FORMAT &&
+  Object.hasOwn(versions as object, "overrideDispositionVersion");
+/**
+ * True iff a genesis `versions` record declares the format-2.2 key: a 2.2 genesis, or a 2.3 genesis (which carries the
+ * 2.2 key as well). Each must equal its own set exactly.
+ */
+export const isFormat2_2Versions = (versions: unknown): boolean =>
+  versions !== null && typeof versions === "object" && (versions as Record<string, unknown>).eventSchemaVersion === TRELLIS2_FORMAT &&
+  Object.hasOwn(versions as object, "refusalAccountingVersion");
+/** True iff a genesis `versions` record declares the format-2.1 set's distinguishing literal. */
+export const isFormat2_1Versions = (versions: unknown): boolean =>
+  versions !== null && typeof versions === "object" && (versions as Record<string, unknown>).eventSchemaVersion === TRELLIS2_FORMAT &&
+  (versions as Record<string, unknown>).queryEnvelopeVersion === QUERY_ENVELOPE_VERSION_2;
+/**
+ * The exact set a format-2 genesis is judged against: 2.1 when it declares the renamed literal, otherwise the frozen
+ * format-2 set (so an old or malformed genesis is reported exactly as before).
+ */
+const format2VersionsFor = (versions: unknown): Readonly<Record<string, string>> =>
+  isFormat2_4Versions(versions) ? FORMAT2_4_VERSIONS : isFormat2_3Versions(versions) ? FORMAT2_3_VERSIONS : isFormat2_2Versions(versions) ? FORMAT2_2_VERSIONS : isFormat2_1Versions(versions) ? FORMAT2_1_VERSIONS : FORMAT2_VERSIONS;
 const TRELLIS_VERSION_KEYS = Object.freeze([...Object.keys(TRELLIS_VERSIONS), "signatureScheme"]);
-const FORMAT2_VERSION_KEYS = Object.freeze([...Object.keys(FORMAT2_VERSIONS), "signatureScheme"]);
+/** Every key a format-2 genesis `versions` may carry (the 2.2 and 2.3 keys included); which ones it must carry depends on its set. */
+const FORMAT2_VERSION_KEYS = Object.freeze([...Object.keys(FORMAT2_4_VERSIONS), "signatureScheme"]);
 const LEGACY_VERSION_KEYS = Object.freeze(Object.keys(LEGACY_VERSIONS));
-/** The exact version literals a genesis of `format` must declare (`signatureScheme` aside). */
-export const expectedVersionsOf = (format: HistoryFormat): Readonly<Record<string, string>> =>
-  format === TRELLIS2_FORMAT ? FORMAT2_VERSIONS : format === TRELLIS_FORMAT ? TRELLIS_VERSIONS : LEGACY_VERSIONS;
+/**
+ * The exact version literals a genesis of `format` must declare (`signatureScheme` aside). For format 2 this is the
+ * frozen 2.0 set unless `declared` (the genesis `versions`) names the 2.1 set. Every key but `queryEnvelopeVersion` is
+ * equal in both sets, so callers reading one of those keys need not pass `declared`.
+ */
+export const expectedVersionsOf = (format: HistoryFormat, declared?: unknown): Readonly<Record<string, string>> =>
+  format === TRELLIS2_FORMAT ? format2VersionsFor(declared) : format === TRELLIS_FORMAT ? TRELLIS_VERSIONS : LEGACY_VERSIONS;
 export const SIGNATURE_SCHEMES: readonly SignatureScheme[] = Object.freeze(["eip191-personal-sign-keccak256", "ed25519"]);
 /** The administrative (▲) event types of legacy and format-1 histories (the reference kernel's seven; its message texts cite exactly these). */
 export const ADMINISTRATIVE_EVENT_TYPES: readonly EventType[] = Object.freeze([
@@ -147,6 +247,8 @@ type V = {
   format: HistoryFormat; shadow?: HistoryFormat; problem?: string; kind?: "SEMANTIC" | "LIMIT"; ghosts?: Map<object, readonly string[]>;
   /** Format 2: the event's position and the genesis `migratedFrom.position` (the positional rules of SPEC §8.6 and §16.2 step 2(c)/(d)). */
   position?: number; migratedUntil?: number;
+  /** Version set 2.3 at this position: OWNER_KEYS_ROTATED.reason and acceptedLoss.reason are comment strings. */
+  commentReasons?: boolean;
   /** The event's timestamp (the genesis policy's `t_set`, A-93.2). */
   timestamp?: number;
 };
@@ -343,12 +445,13 @@ const domain = (v: V, value: unknown, path: string): boolean => {
     identifier(v, r.deploymentId, `${path}.deploymentId`) && chainId(v, r.chainId, `${path}.chainId`) &&
     ethereumAddress(v, r.verifyingContract, `${path}.verifyingContract`);
 };
-const versionKeys = (v: V): readonly string[] => (format2(v) ? FORMAT2_VERSION_KEYS : v.format === TRELLIS_FORMAT ? TRELLIS_VERSION_KEYS : LEGACY_VERSION_KEYS);
+const versionKeys = (v: V, declared?: unknown): readonly string[] =>
+  (format2(v) ? [...Object.keys(format2VersionsFor(declared)), "signatureScheme"] : v.format === TRELLIS_FORMAT ? TRELLIS_VERSION_KEYS : LEGACY_VERSION_KEYS);
 /** Exact version literals; `UNSUPPORTED_*` codes are decided by the reducer from the probe, this is the closed schema. */
 const versionSet = (v: V, value: unknown, path: string): boolean => {
-  const r = rec(v, value, path, versionKeys(v));
+  const r = rec(v, value, path, versionKeys(v, value));
   if (r === undefined) return false;
-  const expected = expectedVersionsOf(v.format);
+  const expected = expectedVersionsOf(v.format, r);
   for (const [key, expectedValue] of Object.entries(expected)) {
     if (r[key] !== expectedValue) return fail(v, `${path}.${key}`, `must equal ${expectedValue}`);
   }
@@ -543,10 +646,17 @@ const authorizationProof = (v: V, value: unknown, path: string): boolean => {
     u53(v, r.controlEpoch, `${path}.controlEpoch`) && identifier(v, r.roleId, `${path}.roleId`) && identifier(v, r.roleTenureId, `${path}.roleTenureId`) &&
     identifier(v, r.intentId, `${path}.intentId`) && identifier(v, r.nonce, `${path}.nonce`));
 };
+/** The renamed remote-report tuple (E7–E9) exists only in format 2; legacy and format-1 shapes keep refusing it as before. */
 const adapterProfile = (v: V, value: unknown, path: string): boolean => {
   const r = rec(v, value, path, ["profileId", "profileVersion", "descriptorHash"]);
-  return r !== undefined && validateKnownAdapterProfile(r);
+  return r !== undefined && validateKnownAdapterProfile(r) && (shapesOf(v) === TRELLIS2_FORMAT || r.descriptorHash !== REMOTE_SERVICE_REPORT_PROFILE_2.descriptorHash);
 };
+/**
+ * The remote-report acknowledgment literal of an observation: the original everywhere, the renamed one in format 2 only.
+ * Which of the two a given history may carry is pinned by its descriptor hash (shape check) and the genesis edition (replay).
+ */
+const remoteReportAcknowledgmentLiteral = (v: V, value: unknown): boolean =>
+  value === REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION || (shapesOf(v) === TRELLIS2_FORMAT && value === REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION_2);
 const RESULT_DIGESTS: Readonly<Record<string, string | undefined>> = Object.freeze({
   LOCAL_PACKET_CREATED: "manifestDigest", REMOTE_SERVICE_REPORTED: "reportDigest", LOCAL_DOCUMENT_RELEASED: "publicationManifestDigest", LOCAL_ENDPOINT_STATE_CHANGED: "transitionDigest",
 });
@@ -835,12 +945,13 @@ const acceptedLoss = (v: V, value: unknown, path: string): boolean => {
     const h = rec(v, item, at, ["verifierKey", "head"]);
     return h !== undefined && witnessVerifierKey(v, h.verifierKey, `${at}.verifierKey`) && historyHead(v, h.head, `${at}.head`);
   };
-  return r !== undefined && identifier(v, r.reason, `${path}.reason`) && witnessList(v, r.heads, `${path}.heads`, lossHead, (item) => (item as Rec).verifierKey, "accepted-loss head");
+  return r !== undefined && (v.commentReasons === true ? dispositionText(v, r.reason, `${path}.reason`) : identifier(v, r.reason, `${path}.reason`)) &&
+    witnessList(v, r.heads, `${path}.heads`, lossHead, (item) => (item as Rec).verifierKey, "accepted-loss head");
 };
 
 // ---------------------------------------------------------------- named-limit preflight (spec 01 §C.7)
 
-type Limit = "I" | "B" | { r: Readonly<Record<string, Limit>> } | { l: Limit | undefined; max?: number | undefined; name?: string | undefined }
+type Limit = "I" | "IC" | "B" | { r: Readonly<Record<string, Limit>> } | { l: Limit | undefined; max?: number | undefined; name?: string | undefined }
   | { t: string; common?: Limit; variants: Readonly<Record<string, Limit>> };
 const R = (r: Readonly<Record<string, Limit>>): Limit => ({ r });
 const L = (l: Limit | undefined, max?: number, name?: string): Limit => (max === undefined ? { l } : { l, max, name });
@@ -923,11 +1034,11 @@ const NAMED_LIMITS: Readonly<Record<EventType, Limit>> = Object.freeze({
   ATTEMPT_DUTY_REVIEW_CLOSED: R({ ...ids("dutyId", "actorId"), observationEventIds: L("I", 128, "attempt-review-observations"), ...ADMIN }),
   ANCHOR_RECORDED: R(ids("anchor")),
   OWNER_KEYS_ROTATED: R({
-    ownerKeys: L(R(ids("keyId")), 64, "owner-key set"), reason: "I", nextKeyDigests: L(undefined, 64, "next-key digest set"),
+    ownerKeys: L(R(ids("keyId")), 64, "owner-key set"), reason: "IC", nextKeyDigests: L(undefined, 64, "next-key digest set"),
     nextKeyAuthorizations: L(R(ids("keyId")), 64, "next-key authorization set"),
   }),
   WITNESSES_BOUND: R({ witnesses: L(R(ids("name")), MAX_BOUND_WITNESSES, "remote witness set") }),
-  WITNESSES_UNBOUND: R({ verifierKeys: L(undefined, MAX_BOUND_WITNESSES, "remote witness set"), acceptedLoss: R({ reason: "I", heads: L(undefined, MAX_BOUND_WITNESSES, "accepted-loss head set") }) }),
+  WITNESSES_UNBOUND: R({ verifierKeys: L(undefined, MAX_BOUND_WITNESSES, "remote witness set"), acceptedLoss: R({ reason: "IC", heads: L(undefined, MAX_BOUND_WITNESSES, "accepted-loss head set") }) }),
   // ---- format 2 (SPEC §5 types 29–40); format-2 Amounts are strings, so "B" nodes are inert for them
   ATTEMPT_DUTY_POLICY_ACTIVATED: R({ ...ids("actorId", "activationAuthorityId"), descriptor: R({ domain: LIMIT_DOMAIN, ...ids("dutyId", "dutyCreationEventId", "sourceIntentId", "sourceAdmissionEventId", "durableRoleId", "principalId", "acceptedAttesterRoleId") }), ...ADMIN }),
   ATTEMPT_DUTY_DISPOSITION_RECORDED: LIMIT_DUTY_DISPOSITION,
@@ -939,12 +1050,30 @@ const NAMED_LIMITS: Readonly<Record<EventType, Limit>> = Object.freeze({
   COUNTERPARTY_REGISTERED: R({ ...ids("counterpartyId"), keys: L(R(ids("keyId")), 16, "counterparty-key set") }),
   COUNTERPARTY_RETIRED: R(ids("counterpartyId")),
   REQUEST_REFUSED: R({ ...ids("refusalId", "code", "budgetId", "runtimeSessionId", "credentialKeyId"), request: LIMIT_ACTION_REQUEST, connector: R(ids("connectorId", "refusalCode")) }),
+  REFUSALS_RATE_LIMITED: R({ ...ids("actorId", "connectorId", "runtimeSessionId", "credentialKeyId"), batches: L(R(ids("batchId")), 16, "rate-count batch list") }),
+  HISTORY_VERSION_UPGRADED: R(ids("reason")),
+  OVERRIDE_DISPOSITION_RECORDED: R({ ...ids("intentId", "path", "noticeId"), operator: R(ids("osUser", "host")), coveredEventIds: L("I", 64, "covered-event set") }),
+  ADMISSION_LAPSE_RECORDED: R({ ...ids("intentId"), evidenceReference: R(ids("eventId")), lapses: L(R(ids("authorityId", "code"))) }),
+  STORAGE_GENERATION_ADVANCED: R(ids("slot", "reason")),
+  RECORD_RETENTION_POLICY_SET: R({ ...ids("slot", "reason"), custody: R(ids("location")) }),
+  RELAY_POLICY_SET: R(ids("connectorSessionId", "operatorSessionId", "reason")),
+  RELAY_INTENT_RECORDED: R(ids("intentId", "admissionEventId", "target", "runtimeSessionId", "credentialKeyId")),
+  RELAY_RESULT_RECORDED: R(ids("intentId", "runtimeSessionId", "credentialKeyId")),
+  RELAY_COMPENSATION_RECORDED: R(ids("intentId", "reason", "commandId", "runtimeSessionId", "credentialKeyId")),
   EFFECT_RECORDED: R({ ...ids("effectId", "intentId", "metric", "unit", "runtimeSessionId", "credentialKeyId"), measurer: R(ids("id")) }),
   COUNTERPARTY_RECEIPT_RECORDED: R({ ...ids("intentId", "runtimeSessionId", "credentialKeyId"), envelope: R(ids("counterpartyId", "keyId", "logicalId")) }),
   RECONCILIATION_OBSERVED: R({ ...ids("observationId", "reconcilerAgentId", "runtimeSessionId", "credentialKeyId"), source: R(ids("streamId", "eventRef")), call: R({ ...ids("actorId", "action"), unsupplied: L("I") }) }),
 });
+/**
+ * KNOWN-ISSUES 75 (A-28; the coordinator's ruling of 2026-10-24): format-1 input is checked against its closed schema before
+ * the limit preflight, as 1.0.0-rc.1 did, so a field format 1 does not declare is EVENT_DATA_INVALID at any length. Format 2 (the
+ * replay order, SPEC §5) and the legacy format keep the preflight first: there an over-long Identifier is INVALID_INPUT.
+ */
+const schemaBeforeLimits = (v: V): boolean => v.format === TRELLIS_FORMAT;
 const preflight = (v: V, value: unknown, path: string, node: Limit): boolean => {
   if (node === "I") return typeof value !== "string" || utf8Status(value, 256) !== "LIMIT" || failLimit(v, path, "must be an Identifier");
+  // A reason that is an Identifier before version set 2.3 and a comment string in it (notice-catalog ruling 1).
+  if (node === "IC") return v.commentReasons === true || typeof value !== "string" || utf8Status(value, 256) !== "LIMIT" || failLimit(v, path, "must be an Identifier");
   if (node === "B") return typeof value !== "bigint" || (value >= -MAX_BIGINT && value <= MAX_BIGINT) || failLimit(v, path, "exceeds the 256-bit BigInt magnitude bound");
   if ("r" in node) {
     if (!isPlainRecord(value)) return true;
@@ -974,14 +1103,30 @@ const idFields = (v: V, r: Rec, ...keys: string[]): boolean => keys.every((key) 
 const GENESIS_REQUIRED = ["domain", "adapterPolicyHash", "canonicalLineageId", "versions", "policyVersion", "rootRecognitionPolicy", "globalPolicySourceId", "timeSource", "finality"];
 /** The optional genesis keys of format 2 (SPEC §5 row 0); the portable query probe (`queries.ts`) reads the same list. */
 export const FORMAT2_GENESIS_OPTIONAL_KEYS: readonly string[] = Object.freeze(["nextKeyDigests", "capacity", "migratedFrom", "checkpointPolicy", "projection", "ownerPolicy", "sessionTimeHorizonMs"]);
-const genesisKeys = (v: V): readonly [readonly string[], readonly string[]] =>
-  format2(v) ? [[...GENESIS_REQUIRED, "ownerKeys"], FORMAT2_GENESIS_OPTIONAL_KEYS]
+/** SPEC §5.1.1: a 2.1 genesis may also carry `writtenBy`; a 2.0 genesis may not (to it the key is unknown, as before). */
+export const FORMAT2_1_GENESIS_OPTIONAL_KEYS: readonly string[] = Object.freeze([...FORMAT2_GENESIS_OPTIONAL_KEYS, "writtenBy"]);
+/**
+ * The optional keys of a format-2 genesis whose `versions` is `versions`. A genesis that declares the frozen 2.0
+ * query-envelope literal gets the 2.0 list, so a 2.0 genesis carrying `writtenBy` is refused exactly as before (an
+ * unknown key). Any other declaration may carry it: a 2.1 genesis, and a set this release does not know, which is then
+ * UNSUPPORTED_VERSION by its literals (with the "needs a newer release" note) instead of a shape error on `writtenBy`.
+ */
+export const format2GenesisOptionalKeys = (versions: unknown): readonly string[] =>
+  isPlainRecord(versions) && versions.queryEnvelopeVersion === FORMAT2_VERSIONS.queryEnvelopeVersion ? FORMAT2_GENESIS_OPTIONAL_KEYS : FORMAT2_1_GENESIS_OPTIONAL_KEYS;
+/** SPEC §5.1.1 `writtenBy`: `implementation` a lowercase identifier of 1–32 bytes, `release` 1–64 bytes of [0-9A-Za-z.+-]. */
+export const WRITTEN_BY_IMPLEMENTATION = /^[a-z][a-z0-9-]{0,31}$/;
+export const WRITTEN_BY_RELEASE = /^[0-9A-Za-z.+-]{1,64}$/;
+const genesisKeys = (v: V, data: unknown): readonly [readonly string[], readonly string[]] =>
+  format2(v) ? [[...GENESIS_REQUIRED, "ownerKeys"], format2GenesisOptionalKeys(isPlainRecord(data) ? data.versions : undefined)]
     : v.format === TRELLIS_FORMAT ? [[...GENESIS_REQUIRED, "ownerKeys"], ["nextKeyDigests", "capacity", "migratedFrom"]] : [GENESIS_REQUIRED, []];
 const genesisData = (v: V, value: unknown): boolean => {
   const trellis = isTrellis(v.format);
-  const [required, optional] = genesisKeys(v);
+  const [required, optional] = genesisKeys(v, value);
   const r = rec(v, value, P, required, optional);
   if (r === undefined || !domain(v, r.domain, `${P}.domain`) || resolveAdapterPolicy(r.adapterPolicyHash) === undefined ||
+      // SPEC §5.1.1: E7–E9 need a format-2.1 genesis and a 2.1 genesis refuses E4–E6; to every earlier genesis E7–E9 stay
+      // what they were before they existed, an unknown policy hash.
+      !adapterPolicyAllowedForVersionSet(r.adapterPolicyHash, isFormat2_1Versions(r.versions)) ||
       !identifier(v, r.canonicalLineageId, `${P}.canonicalLineageId`) || !versionSet(v, r.versions, `${P}.versions`) ||
       !identifier(v, r.policyVersion, `${P}.policyVersion`) || r.rootRecognitionPolicy !== ROOT_RECOGNITION_POLICY ||
       r.timeSource !== "EVENT_TIMESTAMP" || r.finality !== "LOCAL_ONLY" || !identifier(v, r.globalPolicySourceId, `${P}.globalPolicySourceId`)) return false;
@@ -1008,6 +1153,14 @@ const genesisData = (v: V, value: unknown): boolean => {
   // A-179.1: sessionTimeHorizonMs?: U53 ≥ 1 | null (default null); 0 is EVENT_DATA_INVALID (C4).
   if (r.sessionTimeHorizonMs !== undefined && r.sessionTimeHorizonMs !== null &&
       !(u53(v, r.sessionTimeHorizonMs, `${P}.sessionTimeHorizonMs`) && ((r.sessionTimeHorizonMs as number) >= 1 || fail(v, `${P}.sessionTimeHorizonMs`, "must be at least 1")))) return false;
+  // SPEC §5.1.1: `writtenBy` (in a 2.1 genesis only: the versions are exact here, and genesisKeys refuses it in 2.0) is
+  // what the writer states. A closed record of two bounded strings, so it is safe to print; no reader decides on it.
+  if (r.writtenBy !== undefined) {
+    const w = rec(v, r.writtenBy, `${P}.writtenBy`, ["implementation", "release"]);
+    if (w === undefined) return false;
+    if (!(typeof w.implementation === "string" && WRITTEN_BY_IMPLEMENTATION.test(w.implementation))) return fail(v, `${P}.writtenBy.implementation`, "must be a lowercase identifier of 1 to 32 bytes ([a-z][a-z0-9-]*)");
+    if (!(typeof w.release === "string" && WRITTEN_BY_RELEASE.test(w.release))) return fail(v, `${P}.writtenBy.release`, "must be 1 to 64 bytes of [0-9A-Za-z.+-]");
+  }
   if (r.migratedFrom !== undefined) {
     // Format 2 (SPEC §16.2 step 4): a legacy or format-1 source, with its `versions` block as written.
     const m = format2(v)
@@ -1088,6 +1241,211 @@ const sessionData = (v: V, value: unknown): boolean => {
 };
 // ---------------------------------------------------------------- format-2 data shapes (SPEC §7.3, §9.1, §10, §11, §13)
 
+/**
+ * Version set 2.3: an operator's disposition comment is 1 to 200 Unicode code points (4gf). It is NOT an Identifier: an
+ * Identifier is at most 256 UTF-8 bytes, which 200 characters of ordinary non-Latin text exceed.
+ */
+export const OVERRIDE_REASON_MAX_CHARS = 200;
+/** One line of text: no C0 or C1 control, no DEL, no line or paragraph separator. */
+// 4ge R7 (spec draft 04): also the Unicode Bidi_Control set (U+061C, U+200E/F, U+202A-202E, U+2066-2069); joiners allowed.
+const DISPOSITION_TEXT_FORBIDDEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+/** Whether `value` is a comment string (version set 2.3's disposition-comment rule), without a validator context. */
+export const isCommentString = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && utf8Status(value, 4 * OVERRIDE_REASON_MAX_CHARS) !== "MALFORMED" &&
+  codePointLength(value, OVERRIDE_REASON_MAX_CHARS) <= OVERRIDE_REASON_MAX_CHARS && !DISPOSITION_TEXT_FORBIDDEN.test(value);
+const dispositionText = (v: V, value: unknown, path: string): value is string => {
+  if (typeof value !== "string" || value.length === 0) return fail(v, path, `must be a comment of 1 to ${OVERRIDE_REASON_MAX_CHARS} characters`);
+  if (utf8Status(value, 4 * OVERRIDE_REASON_MAX_CHARS) === "MALFORMED") return fail(v, path, "must be well-formed Unicode");
+  if (codePointLength(value, OVERRIDE_REASON_MAX_CHARS) > OVERRIDE_REASON_MAX_CHARS) return fail(v, path, `must be at most ${OVERRIDE_REASON_MAX_CHARS} characters`);
+  if (DISPOSITION_TEXT_FORBIDDEN.test(value)) return fail(v, path, "must be one line of text without control or direction-changing characters");
+  return true;
+};
+/**
+ * The override paths that write history events, and the event types a disposition of each may cover (part of
+ * `irontrellis-override-disposition/1`). A SAME_APPEND disposition names one of these paths and covers 1 to 64 events of
+ * its types. Every other path id writes no event (read-only, pin and config paths) and covers none. A new
+ * history-writing path needs a new edition of this table.
+ */
+export const OVERRIDE_HISTORY_PATHS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  "init --reuse-existing-key": Object.freeze(["DEPLOYMENT_INITIALIZED"]),
+  "init --no-next-key": Object.freeze(["DEPLOYMENT_INITIALIZED"]),
+  "init --no-require-on-open": Object.freeze(["DEPLOYMENT_INITIALIZED"]),
+  "init --allow-insecure-http": Object.freeze(["DEPLOYMENT_INITIALIZED", "WITNESSES_BOUND"]),
+  "migrate --reuse-existing-key": Object.freeze(["DEPLOYMENT_INITIALIZED"]),
+  "migrate --no-next-key": Object.freeze(["DEPLOYMENT_INITIALIZED"]),
+  "migrate --accept-unpinned-source": Object.freeze(["DEPLOYMENT_INITIALIZED"]),
+  "witness add --allow-insecure-http": Object.freeze(["WITNESSES_BOUND"]),
+  "witness add --allow-offline": Object.freeze(["WITNESSES_BOUND"]),
+  "witness remove --accept-loss": Object.freeze(["WITNESSES_UNBOUND"]),
+  "owner rotate-key --emergency": Object.freeze(["OWNER_KEYS_ROTATED"]),
+  "owner rotate-key --reset-policy": Object.freeze(["OWNER_KEYS_ROTATED"]),
+  "owner commit-next-key --emergency": Object.freeze(["OWNER_KEYS_ROTATED"]),
+  "owner commit-next-key --reset-policy": Object.freeze(["OWNER_KEYS_ROTATED"]),
+  "owner recover": Object.freeze(["OWNER_KEYS_ROTATED"]),
+  "owner recover --emergency": Object.freeze(["OWNER_KEYS_ROTATED"]),
+  "owner recover --reset-policy": Object.freeze(["OWNER_KEYS_ROTATED"]),
+  "counterparty register --allow-key-rebind": Object.freeze(["COUNTERPARTY_REGISTERED"]),
+  "counterparty rotate --allow-key-rebind": Object.freeze(["COUNTERPARTY_RETIRED", "COUNTERPARTY_REGISTERED"]),
+  "anchor --allow-remote": Object.freeze(["ANCHOR_RECORDED"]),
+  "anchor --allow-public-log": Object.freeze(["ANCHOR_RECORDED"]),
+  "hook init --allow run-shell": Object.freeze(["AUTHORITY_GRANTED"]),
+});
+/** How the disposition log's line was signed, as the importer found it (its statement; replay cannot check it). */
+// 4ge R7 (Astra-Sec MEDIUM): UNKNOWN_KEY (a well-formed signature by a key the history does not know) replaces
+// UNVERIFIABLE; a malformed key or signature is refused by the importer, never recorded.
+const LOG_LINE_SIGNATURES: readonly string[] = Object.freeze(["VERIFIED", "UNSIGNED", "UNKNOWN_KEY"]);
+export const OVERRIDE_DISPOSITION_OUTCOMES: readonly string[] = Object.freeze([
+  "done", "failed", "not-applied", "reconciled-done", "reconciled-not-applied", "reconciled-unknown", "unknown-read-only",
+]);
+const INTENT_ID = /^[0-9a-f]{32}$/;
+// Admission-lapse references use a separate shape from generic EVENT evidence.
+const LAPSE_DENIAL_CODES: readonly string[] = Object.freeze([
+  "DOMAIN_MISMATCH", "POLICY_MISMATCH", "INVALID_REQUEST", "INVALID_AMOUNT", "INVALID_DELEGATION", "AGENT_INACTIVE",
+  "SESSION_NOT_FOUND", "SESSION_EXPIRED", "SESSION_CREDENTIAL_REQUIRED", "SESSION_CREDENTIAL_INVALID", "SESSION_FENCED", "STALE_EPOCH",
+  "ROLE_TENURE_NOT_CURRENT", "INTENT_REQUIRED", "INTENT_NOT_DECLARED", "INTENT_MISMATCH", "INTENT_REPLAY", "NONCE_ALREADY_ADMITTED",
+  "PROHIBITED", "REVOKED", "NOT_YET_VALID", "EXPIRED", "MISSING_INTERSECTION", "ACTION_NOT_ALLOWED", "RESOURCE_NOT_ALLOWED",
+  "AMOUNT_REQUIRED", "AMOUNT_EXCEEDED", "CUMULATIVE_AMOUNT_EXCEEDED", "TRANSACTION_COUNT_EXCEEDED", "NO_AUTHORITY",
+  "BUDGET_PER_OPERATION_EXCEEDED", "BUDGET_COUNT_EXCEEDED", "BUDGET_AMOUNT_EXCEEDED", "BUDGET_PERIOD_UNDEFINED", "BUDGET_SET_TOO_LARGE", "AMOUNT_OVERFLOW",
+]);
+/** Shared syntax for the session and owner admission-lapse records. */
+const admissionLapseFields = (v: V, r: Rec): boolean => {
+  const p = `${P}.evidenceReference`;
+  const e = rec(v, r.evidenceReference, p, ["eventId", "type", "position", "recordHash"]);
+  if (e === undefined || !identifier(v, e.eventId, `${p}.eventId`) ||
+      !literal(v, e.type, `${p}.type`, ["TRANSACTION_INTENT_ADMITTED"]) || !u53(v, e.position, `${p}.position`) || !contentHash(v, e.recordHash, `${p}.recordHash`)) return false;
+  if (!Array.isArray(r.lapses) || r.lapses.length === 0) return fail(v, `${P}.lapses`, "must be a nonempty lapse list");
+  let phase = 0, lastId: string | undefined;
+  const pairs = new Set<string>();
+  for (let i = 0; i < r.lapses.length; i += 1) {
+    const path = `${P}.lapses[${i}]`, item = r.lapses[i];
+    if (!isPlainRecord(item)) return fail(v, path, "must be a lapse record");
+    if (item.cause === "REVOKED" || item.cause === "EXPIRED") {
+      const entry = rec(v, item, path, ["cause", "authorityId"]);
+      if (entry === undefined || !identifier(v, entry.authorityId, `${path}.authorityId`)) return false;
+      const id = entry.authorityId as string, pair = `${id}\u0000${String(entry.cause)}`;
+      if (phase !== 0 || (lastId !== undefined && compareProtocolStrings(lastId, id) > 0) || pairs.has(pair)) return fail(v, path, "authority lapses must be ordered and distinct");
+      pairs.add(pair); lastId = id;
+    } else if (item.cause === "FENCED") {
+      if (rec(v, item, path, ["cause"]) === undefined || phase !== 0) return fail(v, path, "FENCED must appear once after authorities");
+      phase = 1;
+    } else if (item.cause === "OTHER") {
+      const entry = rec(v, item, path, ["cause", "code"]);
+      if (entry === undefined || !literal(v, entry.code, `${path}.code`, LAPSE_DENIAL_CODES) || phase === 2) return fail(v, path, "OTHER must appear once last");
+      phase = 2;
+    } else return fail(v, `${path}.cause`, "is not a lapse cause");
+  }
+  return literal(v, r.observation, `${P}.observation`, ["NOT_DISPATCHED_BY_THIS_HOST"]);
+};
+const admissionLapseData = (v: V, value: unknown): boolean => {
+  const r = rec(v, value, P, ["intentId", "evidenceReference", "lapses", "observation"]);
+  return r !== undefined && identifier(v, r.intentId, `${P}.intentId`) && admissionLapseFields(v, r);
+};
+/** Closed schemas for the signed relay policy and rows (format 2.4). */
+const relayPolicyData = (v: V, value: unknown): boolean => {
+  const r = rec(v, value, P, ["connectorSessionId", "operatorSessionId", "reason"]);
+  return r !== undefined && identifier(v, r.connectorSessionId, `${P}.connectorSessionId`) &&
+    (r.operatorSessionId === null || identifier(v, r.operatorSessionId, `${P}.operatorSessionId`)) &&
+    (r.operatorSessionId !== r.connectorSessionId || fail(v, `${P}.operatorSessionId`, "must differ from connectorSessionId")) && identifier(v, r.reason, `${P}.reason`);
+};
+const RELAY_BINDING_KEYS = ["expectedHistoryHead", "runtimeSessionId", "credentialKeyId", "controlEpoch", "relayAuthorization"] as const;
+const relayRowData = (v: V, value: unknown, type: EventType): boolean => {
+  const intent = type === "RELAY_INTENT_RECORDED", result = type === "RELAY_RESULT_RECORDED";
+  const fields = intent ? ["intentId", "admissionEventId", "durableAdmissionHead", "target", "expiresAt", "storageId"]
+    : result ? ["intentId", "seq", "kind", "reportDigest", "statementHead"] : ["intentId", "seq", "kind", "reason"];
+  const r = rec(v, value, P, [...fields, ...RELAY_BINDING_KEYS], intent || result ? [] : ["expiresAt", "commandId"]);
+  if (r === undefined || !identifier(v, r.intentId, `${P}.intentId`) || !sessionBindingFields(v, r, P) ||
+      !historyHead(v, r.expectedHistoryHead, `${P}.expectedHistoryHead`) || !sessionAuthorization(v, r.relayAuthorization, `${P}.relayAuthorization`, false)) return false;
+  if (intent) return identifier(v, r.admissionEventId, `${P}.admissionEventId`) && shortHead(v, r.durableAdmissionHead, `${P}.durableAdmissionHead`) &&
+    identifier(v, r.target, `${P}.target`) && u53(v, r.expiresAt, `${P}.expiresAt`) && contentHash(v, r.storageId, `${P}.storageId`);
+  if (!u53(v, r.seq, `${P}.seq`)) return false;
+  if (result) return literal(v, r.kind, `${P}.kind`, ["ANCHORED"]) && contentHash(v, r.reportDigest, `${P}.reportDigest`) && shortHead(v, r.statementHead, `${P}.statementHead`);
+  if (!literal(v, r.kind, `${P}.kind`, ["EXPIRED", "CANCELLED", "RESCHEDULED", "HELD", "RELEASED"]) || !identifier(v, r.reason, `${P}.reason`)) return false;
+  if (r.kind === "RESCHEDULED" ? !Object.hasOwn(r, "expiresAt") || !u53(v, r.expiresAt, `${P}.expiresAt`) : Object.hasOwn(r, "expiresAt")) return fail(v, `${P}.expiresAt`, "must be present exactly for RESCHEDULED");
+  if (r.kind === "EXPIRED") return !Object.hasOwn(r, "commandId") || fail(v, `${P}.commandId`, "must be absent for EXPIRED");
+  return identifier(v, r.commandId, `${P}.commandId`);
+};
+const identifierOrNull = (v: V, value: unknown, path: string): boolean => value === null || identifier(v, value, path);
+/**
+ * `STORAGE_GENERATION_ADVANCED.data` (version set 2.4, design 02 §2.2): a closed record. The rules that need the history
+ * (the version set, the head before the event, the slot binding, the generation chain, reuse, the id capacity) are replay's.
+ */
+const storageGenerationData = (v: V, value: unknown): boolean => {
+  const r = rec(v, value, P, ["slot", "storageId", "generationId", "previousGenerationId", "recoveryHead", "reason"], ["rebind"]);
+  if (r === undefined || !identifier(v, r.slot, `${P}.slot`) || !contentHash(v, r.storageId, `${P}.storageId`) || !contentHash(v, r.generationId, `${P}.generationId`)) return false;
+  if (r.previousGenerationId !== null && !contentHash(v, r.previousGenerationId, `${P}.previousGenerationId`)) return false;
+  if (r.previousGenerationId === r.generationId) return fail(v, `${P}.generationId`, "must differ from previousGenerationId");
+  if (!historyHead(v, r.recoveryHead, `${P}.recoveryHead`) || !identifier(v, r.reason, `${P}.reason`)) return false;
+  if (Object.hasOwn(r, "rebind")) {
+    const b = rec(v, r.rebind, `${P}.rebind`, ["previousStorageId"]);
+    if (b === undefined || !contentHash(v, b.previousStorageId, `${P}.rebind.previousStorageId`)) return false;
+    if (b.previousStorageId === r.storageId) return fail(v, `${P}.rebind.previousStorageId`, "must differ from storageId");
+  }
+  return true;
+};
+/**
+ * `RECORD_RETENTION_POLICY_SET.data` (version set 2.4, design 02 §3.1): a closed record. `days` and `custody` belong to
+ * PRUNE_AFTER_DAYS only; the minimum period, the custody requirement and the inert-writer rule are replay's and the writer's.
+ */
+const recordRetentionData = (v: V, value: unknown): boolean => {
+  const r = rec(v, value, P, ["slot", "storageId", "policy", "reason"], ["days", "custody"]);
+  if (r === undefined || !identifier(v, r.slot, `${P}.slot`) || !contentHash(v, r.storageId, `${P}.storageId`)) return false;
+  if (!literal(v, r.policy, `${P}.policy`, ["KEEP_ALL", "PRUNE_AFTER_DAYS"]) || !identifier(v, r.reason, `${P}.reason`)) return false;
+  if (r.policy === "KEEP_ALL" && (Object.hasOwn(r, "days") || Object.hasOwn(r, "custody"))) return fail(v, `${P}.policy`, "KEEP_ALL takes no days or custody");
+  if (Object.hasOwn(r, "days") && !u53(v, r.days, `${P}.days`)) return false;
+  if (Object.hasOwn(r, "custody")) {
+    const c = rec(v, r.custody, `${P}.custody`, ["disclosureHash", "location"]);
+    if (c === undefined || !contentHash(v, c.disclosureHash, `${P}.custody.disclosureHash`) || !identifier(v, c.location, `${P}.custody.location`)) return false;
+  }
+  return true;
+};
+/**
+ * `OVERRIDE_DISPOSITION_RECORDED.data` (version set 2.3; HISTORY-FORMAT §1): a closed record. The cross-field rules that
+ * need no state are checked here (SAME_APPEND has outcome "done" and no `log`; LOG_IMPORT has a `log`); the rules that
+ * need the history (the version set, one record per intentId, covered ids at lower positions, `intentAt`) are replay's.
+ */
+const overrideDispositionData = (v: V, value: unknown): boolean => {
+  const r = rec(v, value, P, ["intentId", "path", "noticeId", "noticeSha256", "reason", "operator", "recordedFrom", "coveredEventIds", "outcome", "intentAt"], ["log", "originHistoryId", "historyBinding"]);
+  if (r === undefined) return false;
+  if (typeof r.intentId !== "string" || !INTENT_ID.test(r.intentId)) return fail(v, `${P}.intentId`, "must be 32 lowercase hex digits");
+  if (!idFields(v, r, "path", "noticeId")) return false;
+  if (!contentHash(v, r.noticeSha256, `${P}.noticeSha256`)) return false;
+  if (!dispositionText(v, r.reason, `${P}.reason`)) return false;
+  // The operator is what the machine reported, signed as a statement and labeled UNVERIFIED: not a verified identity.
+  const op = rec(v, r.operator, `${P}.operator`, ["osUser", "uid", "host", "verification"]);
+  if (op === undefined) return false;
+  if (!identifierOrNull(v, op.osUser, `${P}.operator.osUser`) || !u53OrNull(v, op.uid, `${P}.operator.uid`) || !identifierOrNull(v, op.host, `${P}.operator.host`)) return false;
+  if (!literal(v, op.verification, `${P}.operator.verification`, ["UNVERIFIED"])) return false;
+  if (!literal(v, r.recordedFrom, `${P}.recordedFrom`, ["SAME_APPEND", "LOG_IMPORT"])) return false;
+  if (!identifierList(v, r.coveredEventIds, `${P}.coveredEventIds`, { maximum: 64 })) return false;
+  if (!literal(v, r.outcome, `${P}.outcome`, OVERRIDE_DISPOSITION_OUTCOMES)) return false;
+  if (!u53(v, r.intentAt, `${P}.intentAt`)) return false;
+  const covered = r.coveredEventIds as readonly string[], historyPath = Object.hasOwn(OVERRIDE_HISTORY_PATHS, r.path as string);
+  if (!historyPath && covered.length > 0) return fail(v, `${P}.coveredEventIds`, "must be empty: this path writes no history event");
+  if (r.recordedFrom === "SAME_APPEND") {
+    if (!historyPath) return fail(v, `${P}.recordedFrom`, "SAME_APPEND is only for a path that writes history events");
+    if (covered.length === 0) return fail(v, `${P}.coveredEventIds`, "must name the events the override wrote");
+    if (r.outcome !== "done") return fail(v, `${P}.outcome`, "must be \"done\" for a SAME_APPEND disposition");
+    if (r.log !== undefined) return fail(v, `${P}.log`, "must be absent for a SAME_APPEND disposition");
+    for (const k of ["originHistoryId", "historyBinding"]) if (r[k] !== undefined) return fail(v, `${P}.${k}`, "must be absent for a SAME_APPEND disposition");
+    return true;
+  }
+  // 4ge R7 (Astra-Sec HIGH 2; spec draft 04): an import names the history it was made for (replay checks it is THIS one),
+  // and whether the line named it (MATCHES) or the owner confirmed an intent that named none (OWNER_CONFIRMED_UNBOUND).
+  if (!contentHash(v, r.originHistoryId, `${P}.originHistoryId`)) return false;
+  if (!literal(v, r.historyBinding, `${P}.historyBinding`, ["MATCHES", "OWNER_CONFIRMED_UNBOUND"])) return false;
+  // LOG_IMPORT: the owner's signed statement about the imported log bytes, not proof of who acted or that it happened.
+  const log = rec(v, r.log, `${P}.log`, ["seq", "lineSha256", "intentSignature", "outcomeSeq", "outcomeLineSha256", "outcomeSignature", "headSha256"]);
+  if (log === undefined || !u53(v, log.seq, `${P}.log.seq`) || !contentHash(v, log.lineSha256, `${P}.log.lineSha256`) || !literal(v, log.intentSignature, `${P}.log.intentSignature`, LOG_LINE_SIGNATURES) || !contentHash(v, log.headSha256, `${P}.log.headSha256`)) return false;
+  if (log.outcomeSeq === null) {
+    if (log.outcomeLineSha256 !== null || log.outcomeSignature !== null) return fail(v, `${P}.log.outcomeSeq`, "is null, so outcomeLineSha256 and outcomeSignature must be null too");
+    if (!["reconciled-unknown", "unknown-read-only"].includes(r.outcome as string)) return fail(v, `${P}.outcome`, "must be reconciled-unknown or unknown-read-only when the log has no outcome line");
+    return true;
+  }
+  if (!u53(v, log.outcomeSeq, `${P}.log.outcomeSeq`) || !contentHash(v, log.outcomeLineSha256, `${P}.log.outcomeLineSha256`) || !literal(v, log.outcomeSignature, `${P}.log.outcomeSignature`, LOG_LINE_SIGNATURES)) return false;
+  if ((log.outcomeSeq as number) <= (log.seq as number)) return fail(v, `${P}.log.outcomeSeq`, "must come after the intent line");
+  return true;
+};
+
 const amountOrNull = (v: V, value: unknown, path: string): boolean => value === null || amount(v, value, path);
 const u53OrNull = (v: V, value: unknown, path: string): boolean => value === null || u53(v, value, path);
 const identifierListOrNull = (v: V, value: unknown, path: string): boolean => value === null || identifierList(v, value, path, { nonempty: true, maximum: 256 });
@@ -1157,15 +1515,46 @@ const refusalData = (v: V, value: unknown): boolean => {
   const source = value.refusalSource;
   if (source !== "CORE" && source !== "BUDGET" && source !== "CONNECTOR") return fail(v, `${P}.refusalSource`, "must be CORE, BUDGET or CONNECTOR");
   // `budgetId` is present iff BUDGET, `connector` iff CONNECTOR (closed record per source).
-  const r = rec(v, value, P, source === "BUDGET" ? [...base, "budgetId"] : source === "CONNECTOR" ? [...base, "connector"] : base);
+  // 1.0.0-rc.3 (format 2.3): optional host hook fields; replay refuses them below 2.3.
+  const r = rec(v, value, P, source === "BUDGET" ? [...base, "budgetId"] : source === "CONNECTOR" ? [...base, "connector"] : base, ["hookEvent", "hostCallId"]);
   if (r === undefined || !identifier(v, r.refusalId, `${P}.refusalId`) || !actionRequest(v, r.request, `${P}.request`) || !u53(v, r.evaluationTime, `${P}.evaluationTime`) ||
       !historyHead(v, r.expectedHistoryHead, `${P}.expectedHistoryHead`) || !literal(v, r.decision, `${P}.decision`, ["DENY", "INDETERMINATE"]) || !identifier(v, r.code, `${P}.code`) ||
       !sessionBindingFields(v, r, P) || !sessionAuthorization(v, r.refusalAuthorization, `${P}.refusalAuthorization`, false)) return false;
+  if (Object.hasOwn(r, "hookEvent") && !identifier(v, r.hookEvent, `${P}.hookEvent`)) return false;
+  if (Object.hasOwn(r, "hostCallId") && !identifier(v, r.hostCallId, `${P}.hostCallId`)) return false;
   if (source === "BUDGET" && !identifier(v, r.budgetId, `${P}.budgetId`)) return false;
   if (source === "CONNECTOR") {
     const c = rec(v, r.connector, `${P}.connector`, ["connectorId", "refusalCode", "detailDigest"]);
     if (c === undefined || !identifier(v, c.connectorId, `${P}.connector.connectorId`) || !identifier(v, c.refusalCode, `${P}.connector.refusalCode`) || !contentHash(v, c.detailDigest, `${P}.connector.detailDigest`)) return false;
     if (r.code !== "CONNECTOR_REFUSED") return fail(v, `${P}.code`, "must be CONNECTOR_REFUSED for a CONNECTOR refusal");
+  }
+  return true;
+};
+/** At most this many batches in one `REFUSALS_RATE_LIMITED` (a fixed bound per event). */
+export const MAX_RATE_COUNT_BATCHES = 16;
+/** Ruling 4: a batch id is `ratelimit:` + 32 lowercase hex (128 random bits). */
+export const RATE_COUNT_BATCH_ID = /^ratelimit:[0-9a-f]{32}$/;
+/** Format 2.2: a signed count of refusals A-23 did not record one by one (RATE-LIMIT-COUNT-SCOPING-03). */
+const rateCountData = (v: V, value: unknown): boolean => {
+  const base = ["actorId", "signedBy", "batches", "evaluationTime", "expectedHistoryHead", "runtimeSessionId", "credentialKeyId", "controlEpoch", "countAuthorization"];
+  if (!isPlainRecord(value)) return fail(v, P, "must be a plain protocol record");
+  if (value.signedBy !== "SESSION" && value.signedBy !== "CONNECTOR") return fail(v, `${P}.signedBy`, "must be SESSION or CONNECTOR");
+  // `connectorId` is present iff the hook's connector session signs (closed record per signer).
+  // 1.0.0-rc.3 (format 2.3): `cause`; replay requires it at 2.3 and refuses it below.
+  const r = rec(v, value, P, value.signedBy === "CONNECTOR" ? [...base, "connectorId"] : base, ["cause"]);
+  if (r !== undefined && Object.hasOwn(r, "cause") && !literal(v, r.cause, `${P}.cause`, ["RATE_LIMITED", "COALESCED"])) return false;
+  if (r === undefined || !identifier(v, r.actorId, `${P}.actorId`) || !u53(v, r.evaluationTime, `${P}.evaluationTime`) || !historyHead(v, r.expectedHistoryHead, `${P}.expectedHistoryHead`) ||
+      !sessionBindingFields(v, r, P) || !sessionAuthorization(v, r.countAuthorization, `${P}.countAuthorization`, false)) return false;
+  if (r.signedBy === "CONNECTOR" && !identifier(v, r.connectorId, `${P}.connectorId`)) return false;
+  if (!Array.isArray(r.batches) || r.batches.length < 1 || r.batches.length > MAX_RATE_COUNT_BATCHES) return fail(v, `${P}.batches`, `must hold 1 to ${MAX_RATE_COUNT_BATCHES} batches`);
+  for (let index = 0; index < r.batches.length; index += 1) {
+    const p = `${P}.batches[${index}]`;
+    const b = rec(v, r.batches[index], p, ["batchId", "count", "firstAttemptAt", "lastAttemptAt", "merged", "saturated"]);
+    if (b === undefined || !identifier(v, b.batchId, `${p}.batchId`) || !u53(v, b.count, `${p}.count`) || !u53(v, b.firstAttemptAt, `${p}.firstAttemptAt`) || !u53(v, b.lastAttemptAt, `${p}.lastAttemptAt`)) return false;
+    if (!RATE_COUNT_BATCH_ID.test(b.batchId as string)) return fail(v, `${p}.batchId`, "must be ratelimit: followed by 32 lowercase hex digits");
+    if ((b.count as number) < 1) return fail(v, `${p}.count`, "must be at least 1");
+    if (typeof b.merged !== "boolean") return fail(v, `${p}.merged`, "must be a boolean");
+    if (typeof b.saturated !== "boolean") return fail(v, `${p}.saturated`, "must be a boolean");
   }
   return true;
 };
@@ -1384,6 +1773,10 @@ const validateEventData = (v: V, type: EventType, value: unknown): boolean => {
     }
     case "TRANSACTION_OUTCOME_RECORDED": {
       const keys = ["intentId", "status", "attesterId", "evidenceReference", ...lifecycleKeys(v)];
+      if (isPlainRecord(value) && value.status === "NOT_DISPATCHED_AUTHORITY_LAPSED") {
+        const r = rec(v, value, P, [...keys, "lapses", "observation"]);
+        return r !== undefined && lifecycleAuthorization(v, r) && idFields(v, r, "intentId", "attesterId") && admissionLapseFields(v, r);
+      }
       const r = rec(v, value, P, keys, ["noEffect"]);
       if (r !== undefined && !lifecycleAuthorization(v, r)) return false;
       // A non-FAILED outcome may not even mention `noEffect`, so the record is re-closed without it.
@@ -1406,7 +1799,7 @@ const validateEventData = (v: V, type: EventType, value: unknown): boolean => {
     case "OUTCOME_OBSERVATION_RECORDED": {
       const r = rec(v, value, P, ["intentId", "sourceAdmissionEventId", "acknowledgment", "actorId", "administrativeAuthorization"]);
       return r !== undefined && idFields(v, r, "intentId", "sourceAdmissionEventId") && isPlainRecord(r.acknowledgment) &&
-        r.acknowledgment.schemaVersion === REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION && adapterEvidence(v, r.acknowledgment, `${P}.acknowledgment`) &&
+        remoteReportAcknowledgmentLiteral(v, r.acknowledgment.schemaVersion) && adapterEvidence(v, r.acknowledgment, `${P}.acknowledgment`) &&
         idFields(v, r, "actorId") && administrativeAuthorization(v, r.administrativeAuthorization, `${P}.administrativeAuthorization`);
     }
     case "ATTEMPT_DUTY_CREATED": {
@@ -1450,7 +1843,7 @@ const validateEventData = (v: V, type: EventType, value: unknown): boolean => {
       // Pre-rotation: `nextKeyDigests` commits the new epoch to its next keys; `nextKeyAuthorizations` proves possession of the revealed keys.
       // Format 2 (A-91): `ownerPolicy` sets the next epoch's policy; its validity is checked after control authorization and the key test.
       const r = rec(v, value, P, ["ownerKeys"], ["reason", "nextKeyDigests", "nextKeyAuthorizations", ...(format2(v) ? ["ownerPolicy"] : [])]);
-      return r !== undefined && ownerKeys(v, r.ownerKeys, `${P}.ownerKeys`, false) && (r.reason === undefined || identifier(v, r.reason, `${P}.reason`)) &&
+      return r !== undefined && ownerKeys(v, r.ownerKeys, `${P}.ownerKeys`, false) && (r.reason === undefined || (v.commentReasons === true ? dispositionText(v, r.reason, `${P}.reason`) : identifier(v, r.reason, `${P}.reason`))) &&
         (r.nextKeyDigests === undefined || nextKeyDigests(v, r.nextKeyDigests, `${P}.nextKeyDigests`)) &&
         (r.nextKeyAuthorizations === undefined || nextKeyAuthorizations(v, r.nextKeyAuthorizations, `${P}.nextKeyAuthorizations`)) &&
         (r.ownerPolicy === undefined || ownerPolicyShape(v, r.ownerPolicy, `${P}.ownerPolicy`));
@@ -1484,6 +1877,22 @@ const validateEventData = (v: V, type: EventType, value: unknown): boolean => {
     }
     case "COUNTERPARTY_RETIRED": { const r = rec(v, value, P, ["counterpartyId"]); return r !== undefined && idFields(v, r, "counterpartyId"); }
     case "REQUEST_REFUSED": return refusalData(v, value);
+    case "REFUSALS_RATE_LIMITED": return rateCountData(v, value);
+    case "HISTORY_VERSION_UPGRADED": {
+      // `from` is the set the history is at (2.0, 2.1 or 2.2), `to` a later set (2.2 or 2.3); replay checks `from`
+      // against the history. `reason` is identifier-shaped text, as a rotation's.
+      const r = rec(v, value, P, ["from", "to", "reason"]);
+      if (r === undefined || !literal(v, r.from, `${P}.from`, ["2.0", "2.1", "2.2", "2.3"]) || !literal(v, r.to, `${P}.to`, ["2.2", "2.3", "2.4"])) return false;
+      // Version sets are "2.N" with one digit, so string order is version order.
+      if (r.to <= r.from) return fail(v, `${P}.to`, "must be a later version set than from");
+      return identifier(v, r.reason, `${P}.reason`);
+    }
+    case "OVERRIDE_DISPOSITION_RECORDED": return overrideDispositionData(v, value);
+    case "ADMISSION_LAPSE_RECORDED": return admissionLapseData(v, value);
+    case "STORAGE_GENERATION_ADVANCED": return storageGenerationData(v, value);
+    case "RECORD_RETENTION_POLICY_SET": return recordRetentionData(v, value);
+    case "RELAY_POLICY_SET": return relayPolicyData(v, value);
+    case "RELAY_INTENT_RECORDED": case "RELAY_RESULT_RECORDED": case "RELAY_COMPENSATION_RECORDED": return relayRowData(v, value, type);
     case "EFFECT_RECORDED": return effectData(v, value);
     case "RECONCILIATION_OBSERVED": return observationData(v, value);
     case "COUNTERPARTY_RECEIPT_RECORDED": return counterpartyReceiptData(v, value);
@@ -1589,8 +1998,8 @@ export const controlAuthorizationHash = (input: ControlAuthorizationInput, algor
 /** Genesis probe (spec 01 §C.8): closed record with well-formed declared versions, before the exact version comparison. */
 const genesisProbe = (v: V, data: unknown): Readonly<Record<string, string>> | undefined => {
   const path = "$.data";
-  if (!preflight(v, data, path, NAMED_LIMITS.DEPLOYMENT_INITIALIZED)) return undefined;
-  const [required, optional] = genesisKeys(v);
+  if (!schemaBeforeLimits(v) && !preflight(v, data, path, NAMED_LIMITS.DEPLOYMENT_INITIALIZED)) return undefined;
+  const [required, optional] = genesisKeys(v, data);
   const r = rec(v, data, path, required, optional);
   if (r === undefined || !domain(v, r.domain, `${path}.domain`) || !contentHash(v, r.adapterPolicyHash, `${path}.adapterPolicyHash`) ||
       !identifier(v, r.canonicalLineageId, `${path}.canonicalLineageId`) || !declaredVersionSet(v, r.versions, `${path}.versions`) ||
@@ -1599,22 +2008,28 @@ const genesisProbe = (v: V, data: unknown): Readonly<Record<string, string>> | u
       !identifier(v, r.globalPolicySourceId, `${path}.globalPolicySourceId`) ||
       (r.timeSource !== "EVENT_TIMESTAMP" && !fail(v, `${path}.timeSource`, "must equal EVENT_TIMESTAMP")) ||
       (r.finality !== "LOCAL_ONLY" && !fail(v, `${path}.finality`, "must equal LOCAL_ONLY"))) return undefined;
+  if (schemaBeforeLimits(v) && !preflight(v, data, path, NAMED_LIMITS.DEPLOYMENT_INITIALIZED)) return undefined;
   return r.versions;
+};
+/** A refusal reason for a genesis version literal, followed by which release reads that label (format-releases.ts). */
+const withLabel = (reason: string, found: unknown, expected: string | readonly string[]): string => {
+  const sentence = formatLabelMessage(found, expected);
+  return sentence === undefined ? reason : `${reason}; ${sentence}`;
 };
 /** The reducer's genesis-position checks: probe, then schema version, then the remaining version literals. */
 const genesisVersionCheck = (v: V, data: unknown): EventValidation | undefined => {
   const versions = genesisProbe(v, data);
   if (versions === undefined) return schemaFailure(v, "$.data: invalid genesis version probe");
-  const expected = expectedVersionsOf(v.format);
-  if (versions.eventSchemaVersion !== expected.eventSchemaVersion) return invalid("UNSUPPORTED_EVENT_SCHEMA", `$.data.versions.eventSchemaVersion: ${versions.eventSchemaVersion}`);
+  const expected = expectedVersionsOf(v.format, versions);
+  if (versions.eventSchemaVersion !== expected.eventSchemaVersion) return invalid("UNSUPPORTED_EVENT_SCHEMA", withLabel(`$.data.versions.eventSchemaVersion: ${versions.eventSchemaVersion}`, versions.eventSchemaVersion, expected.eventSchemaVersion!));
   for (const [key, value] of Object.entries(expected)) {
-    if (versions[key] !== value) return invalid("UNSUPPORTED_VERSION", `$.data.versions.${key}: ${versions[key]}`);
+    if (versions[key] !== value) return invalid("UNSUPPORTED_VERSION", withLabel(`$.data.versions.${key}: ${versions[key]}`, versions[key], value));
   }
   if (format2(v)) {
     for (const key of Object.keys(versions)) if (!FORMAT2_VERSION_KEYS.includes(key)) return invalid("UNSUPPORTED_VERSION", `$.data.versions.${key}: is not a format-2 version key`);
   }
   if (isTrellis(v.format) && !(SIGNATURE_SCHEMES as readonly string[]).includes(versions.signatureScheme!)) {
-    return invalid("UNSUPPORTED_VERSION", `$.data.versions.signatureScheme: ${versions.signatureScheme}`);
+    return invalid("UNSUPPORTED_VERSION", withLabel(`$.data.versions.signatureScheme: ${versions.signatureScheme}`, versions.signatureScheme, SIGNATURE_SCHEMES));
   }
   return undefined;
 };
@@ -1632,6 +2047,12 @@ export type ValidateEventOptions = Readonly<{
   shadow?: boolean | HistoryFormat;
   /** Format 2: the genesis `migratedFrom.position` (the positional rules of SPEC §8.6 and §16.2 step 2(c)/(d)); absent for a native history. */
   migratedUntil?: number;
+  /**
+   * Format 2, version set 2.3 at this position (notice-catalog ruling 1): `OWNER_KEYS_ROTATED.reason` and
+   * `WITNESSES_UNBOUND.acceptedLoss.reason` follow the comment-string rule (1–200 code points, one line) instead of
+   * the Identifier rule, because one `--reason` is also the disposition comment. Absent or false: the old rule.
+   */
+  commentReasons?: boolean;
 }>;
 /** SPEC §3.1: a key beginning with `$continuity.` anywhere in format-2 `data` is `EVENT_DATA_INVALID` (the marker record is not representable). */
 const reservedKeyPath = (value: unknown, path: string, depth = 0): string | undefined => {
@@ -1662,7 +2083,7 @@ export const validateEvent = (raw: unknown, format: HistoryFormat, position: num
   }
   const source = options?.shadow === true ? LEGACY_FORMAT : options?.shadow === false ? undefined : options?.shadow;
   const v: V = source !== undefined && (format === TRELLIS_FORMAT ? source === LEGACY_FORMAT : format === TRELLIS2_FORMAT && source !== TRELLIS2_FORMAT) ? { format, shadow: source } : { format };
-  if (format === TRELLIS2_FORMAT) { v.position = position; if (options?.migratedUntil !== undefined) v.migratedUntil = options.migratedUntil; }
+  if (format === TRELLIS2_FORMAT) { v.position = position; if (options?.migratedUntil !== undefined) v.migratedUntil = options.migratedUntil; if (options?.commentReasons === true) v.commentReasons = true; }
   const { id, type, timestamp } = raw;
   if (!identifier(v, id, "$.id") || !protocolString(v, type, "$.type") || !u53(v, timestamp, "$.timestamp")) return invalid("INVALID_INPUT", v.problem!);
   v.timestamp = timestamp;
@@ -1689,7 +2110,7 @@ export const validateEvent = (raw: unknown, format: HistoryFormat, position: num
     // A-58.7 (narrows A-31): that is the format-1 engines' store-level code; the format-2 replayer (a history read as format 2,
     // e.g. a store whose lines are `irontrellis-record/2`) keeps SPEC §5's UNSUPPORTED_EVENT_SCHEMA (genesisVersionCheck).
     if (v.format !== TRELLIS2_FORMAT && typeof schemaVersion === "string" && formatOfSchemaVersion(schemaVersion) === undefined) {
-      return invalid("UNSUPPORTED_VERSION", `$.data.versions.eventSchemaVersion: ${schemaVersion} is not an event format this engine implements`);
+      return invalid("UNSUPPORTED_VERSION", withLabel(`$.data.versions.eventSchemaVersion: ${schemaVersion} is not an event format this engine implements`, schemaVersion, [LEGACY_FORMAT, TRELLIS_FORMAT, TRELLIS2_FORMAT]));
     }
     const failure = genesisVersionCheck(v, data);
     if (failure !== undefined) return failure;
@@ -1719,7 +2140,8 @@ export const validateEvent = (raw: unknown, format: HistoryFormat, position: num
     return invalid("EVENT_DATA_INVALID", `$.type: ${type} cannot occur inside a migrated prefix (A-63.1 / A-78.1)`);
   }
   const effect = control ? controlEffect(data as Rec) : data;
-  if (!preflight(v, effect, P, NAMED_LIMITS[type]) || !validateEventData(v, type, effect)) return schemaFailure(v, "$.data: invalid closed event payload");
+  const checked = schemaBeforeLimits(v) ? validateEventData(v, type, effect) && preflight(v, effect, P, NAMED_LIMITS[type]) : preflight(v, effect, P, NAMED_LIMITS[type]) && validateEventData(v, type, effect);
+  if (!checked) return schemaFailure(v, "$.data: invalid closed event payload");
   return { ok: true, event: Object.freeze({ id, type, timestamp, data: data as Readonly<Record<string, unknown>> }) };
 };
 
@@ -1735,7 +2157,8 @@ export const validateGenesis = (data: unknown, format: HistoryFormat, timestamp?
   }
   const failure = genesisVersionCheck(v, captured);
   if (failure !== undefined) return { ok: false, reason: failure.ok ? "" : failure.reason };
-  if (!preflight(v, captured, P, NAMED_LIMITS.DEPLOYMENT_INITIALIZED) || !genesisData(v, captured)) {
+  const checked = schemaBeforeLimits(v) ? genesisData(v, captured) && preflight(v, captured, P, NAMED_LIMITS.DEPLOYMENT_INITIALIZED) : preflight(v, captured, P, NAMED_LIMITS.DEPLOYMENT_INITIALIZED) && genesisData(v, captured);
+  if (!checked) {
     return { ok: false, reason: v.problem ?? "$.data: invalid genesis record" };
   }
   return { ok: true, genesis: captured as GenesisRecord };

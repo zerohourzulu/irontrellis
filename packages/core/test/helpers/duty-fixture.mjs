@@ -10,6 +10,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "../support/tmp.mjs";
 
 const core = await import("../../src/index.ts");
 const { createLocalAttemptOwner, createLocalReviewOwner, createLocalDomain, openLocalExecution, commitTerms, openLocalAttemptRecorder, openLocalDutyPolicy } = core;
@@ -27,14 +28,15 @@ export const KEYS = ["SOURCE_REVIEWED", "HISTORY_REVIEWED", "FINDING_RECORDED", 
 export const checklist = () => Object.fromEntries(KEYS.map((k) => [k, { state: "SATISFIED", reason: "Reviewed; remaining outside uncertainty stated." }]));
 export const unknownOutcome = (input) => { const identity = core.deriveAdapterIdentity(input); return { status: "OUTCOME_UNKNOWN", idempotencyKey: identity.idempotencyKey, submissionFingerprint: identity.submissionFingerprint }; };
 
-export async function fixture(t, { policy = "E5", sign = signHash, workspace, maxEvents } = {}) {
-  const dir = workspace ?? mkdtempSync(join(tmpdir(), "irontrellis-duty-"));
+/** `versionSet: "2.1"` writes the renamed literals (SPEC §5.1.1): E5/E6 become E8/E9 and the remote-report ACK is renamed. */
+export async function fixture(t, { policy = "E5", sign = signHash, workspace, maxEvents, versionSet } = {}) {
+  const dir = workspace ?? tracked(mkdtempSync(join(tmpdir(), "irontrellis-duty-")));
   if (t && workspace === undefined) t.after(() => rmSync(dir, { recursive: true, force: true }));
   let clock = 100, calls = 0;
   const signHashCounted = async (hash) => { calls += 1; return sign(hash); };
   // The deployment's signature scheme is EIP-191 (`versions.signatureScheme`): the admission binding shape follows it, so the
   // reference's EIP-191 session key works unchanged (the owner key is generated under the same suite).
-  const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "owner", controller: "controller", now: () => clock, signatureScheme: "eip191-personal-sign-keccak256", ...(maxEvents === undefined ? {} : { maxEvents }) };
+  const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "owner", controller: "controller", now: () => clock, signatureScheme: "eip191-personal-sign-keccak256", ...(maxEvents === undefined ? {} : { maxEvents }), ...(versionSet === undefined ? {} : { versionSet }) };
   const owner = await (policy === "E6" ? createLocalReviewOwner : createLocalAttemptOwner)(config);
   await owner.createAgent({ id: "worker" });
   await owner.createAgent({ id: "replacement" });
@@ -50,7 +52,7 @@ export async function fixture(t, { policy = "E5", sign = signHash, workspace, ma
   // carry the caller's `sign` (counted), which only the duty-policy operations use.
   const setupOptions = { ...config, session: "session", signHash };
   const options = { ...config, session: "session", signHash: signHashCounted };
-  const hash = policy === "E6" ? core.ADAPTER_POLICY_E6_HASH : core.ADAPTER_POLICY_E5_HASH;
+  const hash = owner.exportHistory()[0].data.adapterPolicyHash;
   const adapter = { adapterProfile: core.approvedAdapterProfileForPolicy(hash, core.REMOTE_SERVICE_REPORT_ADAPTER_ID), submit: async (input) => unknownOutcome(input), reconcile: unknownOutcome };
   // A raw intent id (A-37.2): the fixtures name the job "job" (format 2 would otherwise derive it from the actor and the operation id).
   const op = { id: "job", intentId: "job", action: "inspect", resource: "incident", role: "role", tenure: "tenure", termsCommitment: commitTerms({ case: "synthetic" }) };

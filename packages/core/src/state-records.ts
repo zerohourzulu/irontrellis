@@ -1,3 +1,4 @@
+import { entityFacts } from "./entity-facts.ts";
 /**
  * Format 2 state records, leaves, root and projection (SPEC-IRONTRELLIS-CORE-v2 §7.1–7.2, §12).
  *
@@ -50,11 +51,17 @@
  * | budgets, budgetUsage, counterparties, refusals, effects | budget, budgetUsage, counterparty, refusal, effect (E2)     |
  * | reconciliationObservations, reconciliationCursors, the (streamId, eventRef) index | observation, reconciliation-cursor (A-71) |
  */
-import { canonicalEncode, compareProtocolStrings, wireAmounts } from "./canonical.ts";
+import { EncodingFallback as Fallback, emitInteger, emitRecordString } from "./canonical-utf8.ts";
+export { emitRecordString } from "./canonical-utf8.ts";
+import { entityRuntime } from "./entity-runtime-registry.ts";
+import type { OwnerMemoryLedger } from "./owner-memory-ledger.ts";
+import { dedicatedBuffer, dedicatedDigest } from "./staging-buffer.ts";
+import { canonicalEncode, canonicalQuotedUtf8Length, captureValue, compareProtocolStrings, wireAmounts } from "./canonical.ts";
 import { createHash, hash as oneShotHash } from "node:crypto";
 import { bytesToHex, hashCanonical, hexToBytes } from "./hash.ts";
 import { PROJECTION_VERSION, signedControlEffect } from "./events.ts";
-import { rootOfLeaves, type UndoList } from "./state-roots.ts";
+import { rootOfLeaves, rootOfHashStream, type UndoList } from "./state-roots.ts";
+import { admissionBudgetFactsKey, usageKey } from "./budgets.ts";
 import { CONTROL_EVENT_TYPES, EVENT_TYPE_CODES, SESSION_SIGNED_EVENT_TYPES } from "./types.ts";
 import type { CanonicalEvent, ContentHash, OutcomeRecord, ReplayState, StateRecordEntry, U53 } from "./types.ts";
 import type { MutableReplayState } from "./state.ts";
@@ -66,6 +73,18 @@ export const STATE_RECORD_KINDS = Object.freeze([
   "event", "genesis", "ownerKeyEpoch", "principal", "agent", "role", "tenure", "succession", "session", "authority", "usage", "nonce", "intent",
   "receipt", "obligation", "duty", "anchor", "witnessBinding", "witnessPolicy", "shadow", "budget", "budgetUsage", "counterparty", "refusal", "effect",
   "observation", "reconciliation-cursor",
+  // Format 2.2: one record per counted REFUSALS_RATE_LIMITED batch (only 2.2 histories have any).
+  "rateCountBatch",
+  // The latest HISTORY_VERSION_UPGRADED of an upgraded history (one record, key "level"), so a resumed state keeps it.
+  "historyVersion",
+  // Format 2.3: one record per OVERRIDE_DISPOSITION_RECORDED, keyed by its intentId (only 2.3 histories have any).
+  "overrideDisposition",
+  "admissionLapse",
+  // Version set 2.4 (design 02, appended last so every earlier root is unchanged): one record per storageId, one per storage
+  // slot, one per (storageId, effectivePosition) retention policy (only 2.4 histories have any).
+  "storageGeneration",
+  "storageSlot",
+  "recordRetention", "relayPolicy", "relay",
 ] as const);
 export type StateRecordKind = (typeof STATE_RECORD_KINDS)[number];
 
@@ -94,7 +113,7 @@ const hex = (bytes: Uint8Array): ContentHash => `0x${bytesToHex(bytes)}`;
 // generic encoder validates and charges every string (SPEC §3.1 limits) on every call; the records were validated when
 // their events were, so the leaf computation (≈ recordCount per append, A-4) skips that work. Tested equal in
 // `format2-state.test.mjs` over every record of the test histories.
-class Fallback extends Error {}
+
 const compareKeyStrings = (left: string, right: string): number => {
   const shared = left.length < right.length ? left.length : right.length;
   for (let index = 0; index < shared; index += 1) {
@@ -129,33 +148,94 @@ const fastString = (value: string): string => {
   }
   return `${out}${start < value.length ? value.slice(start) : ""}"`;
 };
-const fastNode = (value: unknown): string => {
+type RecordSink = { literal(text: string): void; quoted(value: string): void; decimal(value: number | bigint): void };
+function visitRecord(value: unknown, sink: RecordSink, validated = false): void {
   switch (typeof value) {
-    case "string": return fastString(value);
-    case "number": if (!Number.isFinite(value) || Object.is(value, -0)) throw new Fallback(); return String(value);
-    case "boolean": return value ? "true" : "false";
+    case "string": sink.quoted(value); return;
+    case "number":
+      if (!Number.isFinite(value) || Object.is(value, -0)) throw new Fallback();
+      sink.decimal(value); return;
+    case "bigint":
+      if (!validated) throw new Fallback();
+      sink.literal('{"$continuity.bigint":"'); sink.decimal(value); sink.literal('"}'); return;
+    case "boolean": sink.literal(value ? "true" : "false"); return;
     case "object": {
-      if (value === null) return "null";
-      if (Array.isArray(value)) { let out = "["; for (let i = 0; i < value.length; i += 1) { if (value[i] === undefined) throw new Fallback(); out += (i === 0 ? "" : ",") + fastNode(value[i]); } return `${out}]`; }
+      if (value === null) { sink.literal("null"); return; }
+      if (Array.isArray(value)) {
+        sink.literal("[");
+        for (let i = 0; i < value.length; i++) {
+          if (i) sink.literal(",");
+          visitRecord(value[i], sink, validated);
+        }
+        sink.literal("]"); return;
+      }
       const proto = Object.getPrototypeOf(value);
       if (proto !== Object.prototype && proto !== null) throw new Fallback();
-      const keys = Object.keys(value).sort(compareKeyStrings);
-      let out = "{", members = 0;
-      for (const key of keys) {
+      sink.literal("{");
+      let members = 0;
+      for (const key of Object.keys(value).sort(compareKeyStrings)) {
         const field = (value as Rec)[key];
         if (field === undefined) continue;
         if (key.startsWith("$continuity.")) throw new Fallback();
-        out += `${members === 0 ? "" : ","}${fastString(key)}:${fastNode(field)}`;
-        members += 1;
+        if (members++) sink.literal(",");
+        sink.quoted(key); sink.literal(":"); visitRecord(field, sink, validated);
       }
-      return `${out}}`;
+      sink.literal("}"); return;
     }
     default: throw new Fallback();
   }
-};
+}
 /** The canonical text of a §7.2 record (fast path; the validating encoder decides anything unusual). */
 export function canonicalRecordText(record: Rec): string {
-  try { return fastNode(record); } catch (error) { if (error instanceof Fallback) return canonicalEncode(record); throw error; }
+  let text = "";
+  try {
+    visitRecord(record, {literal(part) { text += part; }, quoted(value) { text += fastString(value); },
+      decimal(value) { text += String(value); }});
+    return text;
+  } catch (error) {
+    if (!(error instanceof Fallback)) throw error;
+    text = "";
+    return canonicalEncode(record);
+  }
+}
+
+/** Size immutable record data before reserving its destination. The same traversal writes the bytes.
+ * Only decimal formatting constructs temporary text. The caller charges its scope on both passes. */
+export function measuredRecord(record: Rec, decimalScope: (text: string, use: () => void) => void) {
+  let source: unknown = record, validated = false, bytes = 0, decimalBytes = 0;
+  const count = () => { bytes++; };
+  const countLiteral = (text: string) => { bytes += text.length; };
+  const countQuoted = (text: string) => {
+    const length = canonicalQuotedUtf8Length(text);
+    if (length === undefined) throw new Fallback();
+    bytes += length;
+  };
+  function walk(byte?: (octet: number) => void) {
+    const raw = byte === undefined ? countLiteral : (text: string) => emitRecordString(text, false, byte);
+    const quoted = byte === undefined ? countQuoted : (text: string) => emitRecordString(text, true, byte);
+    visitRecord(source, {literal: raw, quoted,
+      decimal(value) {
+        if (typeof value === "bigint" || Number.isSafeInteger(value)) {
+          emitInteger(value, byte ?? count);
+          return;
+        }
+        const text = String(value);
+        decimalBytes = Math.max(decimalBytes, 2 * text.length);
+        decimalScope(text, () => raw(text));
+      }}, validated);
+  }
+  try { walk(); }
+  catch (error) {
+    if (!(error instanceof Fallback)) throw error;
+    source = captureValue(record); validated = true; bytes = 0; walk();
+  }
+  return {bytes, decimalBytes, visit: (byte: (octet: number) => void) => walk(byte)};
+}
+
+/** Measure the canonical bytes without building a staging string on the bounded route. */
+export function canonicalBodyBytes(record: Rec, ledger?: OwnerMemoryLedger): number {
+  if (!ledger?.boundedStaging) return Buffer.byteLength(canonicalRecordText(record));
+  return measuredRecord(record, (text, use) => ledger.withScratch(text, [], use, "staging")).bytes;
 }
 
 /** SPEC §7.1: `leaf = sha256(0x00 ‖ utf8(kind) ‖ 0x00 ‖ utf8(key) ‖ 0x00 ‖ sha256(utf8(canonical(record))))`. */
@@ -163,6 +243,51 @@ export function leafOf(kind: string, key: string, record: Rec): Uint8Array {
   const inner = sha256Once(canonicalRecordText(record));
   const preimage = Buffer.concat([ZERO, UTF8.encode(kind), ZERO, UTF8.encode(key), ZERO, inner]);
   return sha256Once(preimage);
+}
+/** Hash borrowed canonical data in bounded pieces. The digest passed to the consumer
+ * stays charged through validation and publication, including nested leaf checks. */
+export function withRecordLeaf<T>(ledger: OwnerMemoryLedger | undefined, kind: string, key: string, record: Rec,
+    consume: (leaf: Uint8Array, bodyBytes: number) => T): T {
+  if (ledger === undefined) {
+    const text = canonicalRecordText(record);
+    const outer = createHash("sha256").update(ZERO).update(kind).update(ZERO).update(key).update(ZERO);
+    const leaf = outer.update(sha256Once(text)).digest();
+    return consume(leaf, Buffer.byteLength(text));
+  }
+  const inner = createHash("sha256");
+  const cap = ledger.stagingCap;
+  let bodyBytes: number;
+  // When live staging is at most L, the complete UTF-16 text fits under
+  // 3*max(L, bodyBytes), including a record that establishes a larger L.
+  // A detached hash has its own workspace but must never open an event budget.
+  if (ledger.boundedStaging && ledger.currentStagingBytes() <= (cap ?? 0) / 3) {
+    const text = canonicalRecordText(record);
+    bodyBytes = Buffer.byteLength(text);
+    if (cap !== undefined) ledger.noteRecordBody(bodyBytes);
+    ledger.withScratch(text, [], () => inner.update(text), "staging");
+  } else {
+    const body = measuredRecord(record, (text, use) => ledger.withScratch(text, [], use, "staging"));
+    bodyBytes = body.bytes;
+    if (cap !== undefined) ledger.noteRecordBody(bodyBytes);
+    const room = ledger.boundedStaging
+      ? (cap === undefined ? 3 * bodyBytes - ledger.currentStagingBytes() : ledger.stagingRoom()) - body.decimalBytes
+      : 128;
+    const slot = room < 1 && cap !== undefined ? ledger.publicationByte()
+      : dedicatedBuffer(Math.min(4096, bodyBytes, Math.max(1, room)));
+    ledger.withScratch("", [slot], () => {
+      let used = 0;
+      body.visit(byte => {
+        slot[used++] = byte;
+        if (used === slot.length) { inner.update(slot); used = 0; }
+      });
+      if (used) inner.update(slot.subarray(0, used));
+    }, "staging");
+  }
+  const outer = createHash("sha256").update(ZERO).update(kind).update(ZERO).update(key).update(ZERO);
+  const digest = dedicatedDigest(inner);
+  ledger.withScratch("", [digest], () => outer.update(digest), "staging");
+  const leaf = dedicatedDigest(outer);
+  return ledger.withScratch("", [leaf], () => consume(leaf, bodyBytes), "staging");
 }
 /** (kind, key) byte order; equivalent to comparing `kind\u0000key` in UTF-8 byte order (NUL sorts first and kinds carry none). */
 export const compareRecordKeys = (a: string, b: string): number => compareProtocolStrings(a, b);
@@ -226,6 +351,14 @@ export function projectionFields(event: CanonicalEvent): Fields {
     case "EFFECT_RECORDED": return [str(d.measurer?.id), str(d.intentId), str(d.amount)];
     case "COUNTERPARTY_RECEIPT_RECORDED": return [str(d.envelope?.counterpartyId), str(d.intentId), str(d.envelope?.amount)];
     case "RECONCILIATION_OBSERVED": { const call = d.call as Rec | undefined; return [str(d.reconcilerAgentId), str(call?.actorId), str(call?.amount)]; }
+    case "REFUSALS_RATE_LIMITED": return [str(d.actorId), str((d.batches as readonly Rec[] | undefined)?.[0]?.batchId), null];
+    case "HISTORY_VERSION_UPGRADED": return [null, str(d.to), null];
+    case "OVERRIDE_DISPOSITION_RECORDED": return [null, str(d.intentId), null];
+    case "ADMISSION_LAPSE_RECORDED": return [null, str(d.intentId), null];
+    case "STORAGE_GENERATION_ADVANCED": return [null, str(d.storageId), null];
+    case "RECORD_RETENTION_POLICY_SET": return [null, str(d.storageId), null];
+    case "RELAY_POLICY_SET": return [null, str(d.connectorSessionId), null];
+    case "RELAY_INTENT_RECORDED": case "RELAY_RESULT_RECORDED": case "RELAY_COMPENSATION_RECORDED": return [str(d.runtimeSessionId), str(d.intentId), null];
   }
 }
 const be64 = (n: number): Uint8Array => { const out = new Uint8Array(8); new DataView(out.buffer).setBigUint64(0, BigInt(n)); return out; };
@@ -364,7 +497,8 @@ const derive: Readonly<Record<Exclude<StateRecordKind, "event">, Derivation>> = 
     const admission = state.intentAdmissions.get(key), consumption = state.intentConsumptions.get(key), outcomes = state.intentOutcomeStates.get(key);
     const observations = state.outcomeObservations.get(key) ?? [];
     const latest = outcomes === undefined ? undefined : (outcomes.terminal ?? outcomes.latest);
-    const status = latest !== undefined ? latest.status : consumption !== undefined ? "CONSUMED" : admission !== undefined ? "ADMITTED" : "DECLARED";
+    const status = state.admissionLapses.has(key) ? "NOT_DISPATCHED_AUTHORITY_LAPSED"
+      : latest !== undefined ? latest.status : consumption !== undefined ? "CONSUMED" : admission !== undefined ? "ADMITTED" : "DECLARED";
     return {
       intentId: key, status, actorId: d.actorId, action: d.action, resource: d.resource, amount: nullable(d.amount), metric: d.metric ?? "amount",
       counterpartyId: nullable(d.counterpartyId), termsCommitment: nullable(d.termsCommitment), roleId: d.roleId, roleTenureId: d.roleTenureId, nonce: d.nonce,
@@ -428,7 +562,7 @@ const derive: Readonly<Record<Exclude<StateRecordKind, "event">, Derivation>> = 
   },
   shadow: (state) => {
     const hashes = state.shadowHashes;
-    return hashes === undefined ? undefined : { count: hashes.length, root: rootOfLeaves(hashes.map(hexToBytes)) };
+    return hashes === undefined ? undefined : { count: hashes.length, root: rootOfHashStream(hashes) };
   },
   // TODO(E2): the budget, counterparty, refusal and effect records are kept in their own maps by E2's transitions (SPEC §9–§11).
   budget: (state, key) => state.budgets.get(key),
@@ -438,6 +572,15 @@ const derive: Readonly<Record<Exclude<StateRecordKind, "event">, Derivation>> = 
   effect: (state, key) => state.effects.get(key),
   observation: (state, key) => state.reconciliationObservations.get(key),
   "reconciliation-cursor": (state, key) => state.reconciliationCursors.get(key),
+  rateCountBatch: (state, key) => state.rateCountBatches.get(key),
+  historyVersion: (state, key) => (key === "level" ? state.historyVersion : undefined),
+  overrideDisposition: (state, key) => state.overrideDispositions.get(key),
+  admissionLapse: (state, key) => state.admissionLapses.get(key),
+  storageGeneration: (state, key) => state.storageGenerations.get(key),
+  storageSlot: (state, key) => state.storageSlots.get(key),
+  recordRetention: (state, key) => state.recordRetentions.get(key),
+  relayPolicy: (state, key) => key === "level" ? state.relayPolicy : undefined,
+  relay: (state, key) => state.relays.get(key),
 };
 
 /** The §7.2 `event` record of an accepted event (one per position; carries the id index, order and per-position hashes). */
@@ -472,9 +615,14 @@ function touchedByType(state: ReplayState, event: CanonicalEvent, position: numb
     case "TRANSACTION_INTENT_DECLARED": return [["intent", id(d.intentId)], ["nonce", hashCanonical([d.actorId, d.nonce], "sha256")]];
     case "TRANSACTION_INTENT_ADMITTED": {
       const proof = d.authorizationProof as Rec & { controllingAuthorityIds: readonly string[] };
-      return [["intent", id(d.intentId)], ...proof.controllingAuthorityIds.map((authorityId) => ["usage", authorityId] as const), ...[...state.budgetUsage.keys()].map((key) => ["budgetUsage", key] as const)];
+      const privateFacts = entityFacts(state);
+      const facts = privateFacts === undefined ? state.recordRefs.get(admissionBudgetFactsKey(id(d.intentId)))?.entries as readonly (readonly [string, U53 | null])[] | undefined : privateFacts.get(id(d.intentId));
+      const charged = [...(facts ?? [])].filter(([, period]) => period !== null).map(([budgetId, period]) => ["budgetUsage", usageKey(budgetId, period!)] as const);
+      return [["intent", id(d.intentId)], ...proof.controllingAuthorityIds.map((authorityId) => ["usage", authorityId] as const), ...charged];
     }
-    case "TRANSACTION_INTENT_CONSUMED": case "TRANSACTION_OUTCOME_RECORDED": case "OUTCOME_OBSERVATION_RECORDED": return [["intent", id(d.intentId)]];
+    case "TRANSACTION_INTENT_CONSUMED": case "OUTCOME_OBSERVATION_RECORDED": return [["intent", id(d.intentId)]];
+    case "TRANSACTION_OUTCOME_RECORDED": return d.status === "NOT_DISPATCHED_AUTHORITY_LAPSED"
+      ? [["intent", id(d.intentId)], ["admissionLapse", id(d.intentId)]] : [["intent", id(d.intentId)]];
     case "RECEIPT_RECORDED": return [["receipt", id(d.receiptContentHash)]];
     case "OBLIGATION_CREATED": return [["obligation", id(d.record!.obligationId)]];
     case "OBLIGATION_PERFORMANCE_ASSIGNED": case "OBLIGATION_STATUS_RECORDED": return [["obligation", id(d.obligationId)]];
@@ -490,6 +638,15 @@ function touchedByType(state: ReplayState, event: CanonicalEvent, position: numb
     case "STATE_CHECKPOINT": return [];
     case "COUNTERPARTY_REGISTERED": case "COUNTERPARTY_RETIRED": return [["counterparty", id(d.counterpartyId)]];
     case "REQUEST_REFUSED": return [["refusal", id(d.refusalId)]];
+    case "REFUSALS_RATE_LIMITED": return (d.batches as readonly { batchId: string }[]).map((b) => ["rateCountBatch", id(b.batchId)] as const);
+    case "HISTORY_VERSION_UPGRADED": return [["historyVersion", "level"]];
+    case "OVERRIDE_DISPOSITION_RECORDED": return [["overrideDisposition", id(d.intentId)]];
+    case "ADMISSION_LAPSE_RECORDED": return [["intent", id(d.intentId)], ["admissionLapse", id(d.intentId)]];
+    // The event's own position is the effectivePosition of a retention policy record (its key: "<storageId>@<position>").
+    case "STORAGE_GENERATION_ADVANCED": return [["storageGeneration", id(d.storageId)], ["storageSlot", id(d.slot)], ...(d.rebind === undefined ? [] : [["storageGeneration", id((d.rebind as Rec).previousStorageId)] as const])];
+    case "RECORD_RETENTION_POLICY_SET": return [["recordRetention", `${id(d.storageId)}@${position}`]];
+    case "RELAY_POLICY_SET": return [["relayPolicy", "level"]];
+    case "RELAY_INTENT_RECORDED": case "RELAY_RESULT_RECORDED": case "RELAY_COMPENSATION_RECORDED": return [["relay", id(d.intentId)]];
     case "EFFECT_RECORDED": return [["effect", id(d.effectId)]];
     case "COUNTERPARTY_RECEIPT_RECORDED": return [["counterparty", id(d.envelope!.counterpartyId)]];
     case "RECONCILIATION_OBSERVED": {
@@ -527,41 +684,37 @@ export function deriveRecord(state: ReplayState, kind: StateRecordKind, key: str
 
 // ---------------------------------------------------------------- the incremental leaf map
 
-const indexOfKey = (keys: readonly string[], key: string): number => {
-  let low = 0, high = keys.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (compareRecordKeys(keys[mid]!, key) < 0) low = mid + 1; else high = mid;
-  }
-  return low;
-};
 const sameLeaf = (a: Uint8Array, b: Uint8Array): boolean => {
   for (let index = 0; index < 32; index += 1) if (a[index] !== b[index]) return false;
   return true;
 };
-const setRecord = (state: MutableReplayState, kind: string, key: string, record: Rec | undefined, changes: RecordChange[], undo: (readonly [string, StateRecordEntry | undefined])[]): void => {
+const setRecord = (state: MutableReplayState, kind: string, key: string, record: Rec | undefined, changes: RecordChange[], undo: (readonly [string, StateRecordEntry | undefined])[] | undefined): void => {
   const k = recordKey(kind, key);
   const previous = state.stateRecords.get(k);
   if (record === undefined) {
     if (previous === undefined) return;
+    const ordered=state.sortedRecordKeys.has(k),track=state.rootLog.tree!==undefined,at=track?state.sortedRecordKeys.rank(k):0;
     state.stateRecords.delete(k);
-    const at = indexOfKey(state.sortedRecordKeys, k);
-    if (state.sortedRecordKeys[at] === k) { state.sortedRecordKeys.splice(at, 1); state.rootLog.removed(at); }
-    undo.push([k, previous]);
+    if (ordered) { state.sortedRecordKeys.delete(k); if(track)state.rootLog.removed(at); }
+    undo?.push([k, previous]);
     changes.push({ kind, key, record: undefined });
     return;
   }
   const frozen = wireAmounts(record);
-  const entry: StateRecordEntry = Object.freeze({ kind, key, record: frozen, leaf: leafOf(kind, key, frozen) });
-  state.stateRecords.set(k, entry);
+  const ledger = entityRuntime(state)?.eventRecords.ledger;
+  const entry = withRecordLeaf(ledger, kind, key, frozen, leaf => {
+    const value: StateRecordEntry = Object.freeze({kind, key, record: frozen, leaf});
+    state.stateRecords.set(k, value);
+    return value;
+  });
   if (previous === undefined) {
-    const at = indexOfKey(state.sortedRecordKeys, k);
-    state.sortedRecordKeys.splice(at, 0, k);
-    state.rootLog.inserted(at, entry.leaf);
+    const track=state.rootLog.tree!==undefined,at=track?state.sortedRecordKeys.rank(k):0;
+    state.sortedRecordKeys.add(k);
+    if(track)state.rootLog.inserted(at, entry.leaf);
   } else if (state.rootLog.tree !== undefined && !sameLeaf(previous.leaf, entry.leaf)) {
-    state.rootLog.updated(indexOfKey(state.sortedRecordKeys, k), entry.leaf);
+    state.rootLog.updated(state.sortedRecordKeys.rank(k), entry.leaf);
   }
-  undo.push([k, previous]);
+  undo?.push([k, previous]);
   changes.push({ kind, key, record: frozen });
 };
 /** One record an event created, changed or removed (`record` undefined); the store's snapshot journal reads them. */
@@ -572,13 +725,32 @@ export type RecordChange = Readonly<{ kind: string; key: string; record: Rec | u
  * they replaced (`rootAt(position)` is computed on first read, `state-roots.ts`), and append the projection row's head.
  */
 export function applyStateRecords(state: MutableReplayState, event: CanonicalEvent, position: number, eventHash: ContentHash, recordHash: ContentHash): void {
-  const changes: RecordChange[] = [], undo: (readonly [string, StateRecordEntry | undefined])[] = [];
+  const changes: RecordChange[] = [], undo: (readonly [string, StateRecordEntry | undefined])[] | undefined = state.rootLog.retainUndo ? [] : undefined;
   for (const [kind, key] of touchedKeys(state, event, position)) setRecord(state, kind, key, derive[kind](state, key), changes, undo);
   setRecord(state, "event", positionKey(position), eventRecord(event, position, eventHash, recordHash), changes, undo);
   state.lastRecordChanges = changes;
   // rootAt(position) is computed where it is read (state-roots.ts): the undo list lets an earlier position's root be recomputed.
-  state.rootLog.logUndo(position, undo as UndoList);
-  if (state.genesis.projection !== null) state.projectionHeads.push(projectionHeadAfter(state.projectionHeads.at(-1) ?? null, projectionRow(event, position, eventHash)));
+  if(undo!==undefined)state.rootLog.logUndo(position, undo as UndoList);
+  if(state.genesis.projection!==null){
+    const previous=state.projectionHeads.at(-1)??null,ledger=entityRuntime(state)?.eventRecords.ledger;
+    if(!ledger?.stage3A)state.projectionHeads.push(projectionHeadAfter(previous,projectionRow(event,position,eventHash)));
+    else {
+      const [actor,subject,amount]=projectionFields(event);
+      const bytes=dedicatedBuffer(192),row=bytes.subarray(32);
+      const head=ledger.withScratch('',[bytes],()=>{
+        if(previous!==null)bytes.write(previous.slice(2),0,32,'hex');
+        row.writeBigUInt64BE(BigInt(position));row.writeBigUInt64BE(BigInt(event.timestamp),8);
+        row.writeUInt16BE(EVENT_TYPE_CODES.get(event.type)!,16);
+        row.writeUInt16BE(Number(CONTROL_EVENT_TYPES.has(event.type))+2*Number(SESSION_SIGNED_EVENT_TYPES.has(event.type))+4*Number(amount!==null),18);
+        if(actor!==null)row.write(createHash('sha256').update(actor).digest('hex'),20,32,'hex');
+        if(subject!==null)row.write(createHash('sha256').update(subject).digest('hex'),52,32,'hex');
+        if(amount!==null)row.write(BigInt.asUintN(256,BigInt(amount)).toString(16).padStart(64,'0'),84,32,'hex');
+        row.write(eventHash.slice(2),116,32,'hex');
+        return `0x${createHash('sha256').update(PROJECTION_VERSION).update('\0').update(bytes).digest('hex')}` as ContentHash;
+      },'buffers');
+      state.projectionHeads.push(head);
+    }
+  }
 }
 
 /** The §7.2 record set of a format-2 state in (kind, key) order (empty for other formats). */
@@ -627,5 +799,14 @@ export function deriveAllRecords(state: ReplayState): readonly Readonly<{ kind: 
   for (const key of state.effects.keys()) add("effect", key);
   for (const key of state.reconciliationObservations.keys()) add("observation", key);
   for (const key of state.reconciliationCursors.keys()) add("reconciliation-cursor", key);
+  for (const key of state.rateCountBatches.keys()) add("rateCountBatch", key);
+  if (state.historyVersion !== undefined) add("historyVersion", "level");
+  for (const key of state.overrideDispositions.keys()) add("overrideDisposition", key);
+  for (const key of state.admissionLapses.keys()) add("admissionLapse", key);
+  for (const key of state.storageGenerations.keys()) add("storageGeneration", key);
+  for (const key of state.storageSlots.keys()) add("storageSlot", key);
+  for (const key of state.recordRetentions.keys()) add("recordRetention", key);
+  if (state.relayPolicy !== undefined) add("relayPolicy", "level");
+  for (const key of state.relays.keys()) add("relay", key);
   return Object.freeze(out);
 }

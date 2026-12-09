@@ -7,6 +7,7 @@
  */
 import { lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { windowsInoExact } from "@ramex-labs/irontrellis/platform";
 import { check, codeOf, data, durableCreate, exact, hash, id, privateDirectory, readPrivate, same, type Json } from "./data.ts";
 
 export type AccessBinding = Readonly<{ bindingId: string; subject: string; clientId: string }>;
@@ -55,13 +56,13 @@ export function initializeAccessPolicy(input: Readonly<{ directory: string; issu
 
 /** Open existing host-owned policy state. */
 export function openAccessPolicy(input: Readonly<{ directory: string }>): AccessPolicy {
-  const path = privateDirectory(input.directory), stat = lstatSync(path);
+  const path = privateDirectory(input.directory), stat = lstatSync(path, { bigint: true }); // MR-267: exact identity
   const policy = definition(readPrivate(join(path, "policy.json"))), fingerprint = hash(policy);
   const bindings = new Map(policy.bindings.map((b) => [b.bindingId, b]));
   const current = (): void => {
     privateDirectory(path);
-    const now = lstatSync(path);
-    check(now.dev === stat.dev && now.ino === stat.ino, "STORAGE_UNAVAILABLE");
+    const now = lstatSync(path, { bigint: true });
+    check(now.dev === stat.dev && now.ino === stat.ino && windowsInoExact(stat.dev, stat.ino), "STORAGE_UNAVAILABLE");
     check(hash(definition(readPrivate(join(path, "policy.json")))) === fingerprint, "STORAGE_UNAVAILABLE");
   };
   const identity = (raw: unknown): AccessIdentity => {

@@ -42,3 +42,6 @@ Thumbs.db
 packages/reference-0.3/integrations/.core02-reader-check-*/
 # the frozen reference-0.3 oracle ships prebuilt SDK dist/ trees as frozen material (packages/reference-0.3/FREEZE-LIST.txt)
 !/packages/reference-0.3/sdk/**/dist/
+# the old-history corpus keeps the pins and anchor logs older releases wrote, as frozen material (no key files)
+!/conformance/history-corpus/corpus/**/*.jsonl.head
+!/conformance/history-corpus/corpus/**/*.jsonl.anchors

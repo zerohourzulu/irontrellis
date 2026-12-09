@@ -34,11 +34,13 @@ Install: `npm install -g irontrellis@next` (Node 22.18 or later; one runtime dep
 
 ## The history format
 
-`init` writes format 2 (`irontrellis-event/2`), and every write command writes format 2. Each line carries a record hash that chains to the line before it. A **state root** commits to everything the history establishes at a position; signed **checkpoints** and the owner's attestation in the pin file (`<history>.head`) name that root. `status` shows the root, its record count, the projection head and the latest checkpoint; `verify` recomputes the root with a full replay and checks the pin against it.
+`init` writes format 2 (`irontrellis-event/2`), and every write command writes format 2. Each line carries a record hash that chains to the line before it. A **state root** commits to everything the history establishes at a position; signed **checkpoints** and the owner's attestation in the pin file (`<history>.head`) name that root. `status` shows the root, its record count, the [projection](../../docs/GLOSSARY.md) head and the latest checkpoint; `verify` recomputes the root with a full replay and checks the pin against it.
 
-Publishing 1.0.0-rc.2 releases format 2. A history it writes keeps its verdicts: later versions read it exactly as 1.0.0-rc.2 does, or refuse it; rule fixes after 1.0.0-rc.2 come as a new format. Format 2 as released means challenge profile `g3`; the `frozen-r2.3` profile only verifies the frozen conformance vectors.
+`irontrellis status --cache-coverage` separately observes whether the shared local snapshot can resume each current owner key. It can be slow: it performs a full replay and one additional open per key. Results describe observed opens, not future performance or remote witness availability; a key can have a root in history while the shared cache still requires that key to replay.
 
-Older files are read only. A legacy (`continuity-event/0.2`) or format-1 (`irontrellis-event/1`) history answers every question and passes `verify`; every write is refused with `FORMAT_READ_ONLY` and a reason (`LEGACY`, `FORMAT_1`, or `MIGRATED`). Move it to format 2 with `migrate`.
+Format 2 was released with 1.0.0-rc.2. A history 1.0.0-rc.2 writes keeps its verdicts: later versions must read it exactly as 1.0.0-rc.2 does, or refuse it; rule fixes after 1.0.0-rc.2 come as a new format. Format 2 as released means challenge profile `g3` (the structure of what a session key signs); the `frozen-r2.3` profile only verifies the frozen conformance vectors.
+
+Older files are read only. A legacy (`continuity-event/0.2`) or format-1 (`irontrellis-event/1`) history answers `authorize`, `why`, `responsible`, `survives` and `handover` and passes `verify`; every write is refused with `FORMAT_READ_ONLY` and a reason (`LEGACY`, `FORMAT_1`, or `MIGRATED`). Move it to format 2 with `migrate`. If such a file is refused because a line is not as it was written, `irontrellis verify --report-lines` lists every affected line and whether its record hash still matches. It reads the file only and writes nothing.
 
 ## What a command establishes
 
@@ -76,11 +78,15 @@ A file whose pin or anchor log shows removed events is refused by every command 
 
 Every command takes `--history <file>` (or `IRONTRELLIS_HISTORY`), `--json`, `--at <time>`, `--owner <id>`, `--controller <id>` and `--help`. Times are milliseconds, an ISO-8601 date, or a duration from now (`+30m`, `+12h`, `+7d`). `irontrellis <command> --help` lists every option.
 
+Under an owner policy that needs more than one owner signature, an owner write takes `--cosign-dir <dir>` (a private directory the other owners can reach) and `--cosign-timeout <30m|2h|…>` (default 1 h, at most 24 h). The command prints the line each other owner runs, `irontrellis cosign <prepared.json> --key <their owner key file> [--yes]`, and waits for their signatures without locking the history ([docs/OPERATOR.md](../../docs/OPERATOR.md#signing-with-several-owners)).
+
+Every owner write, and every session write above, opens the whole history. When it needs more JavaScript heap than Node allows, the command restarts itself once, in place, with a larger `--max-old-space-size` when it runs on Linux and the machine has the memory, and prints nothing about it; otherwise it is refused with `OWNER_WRITE_HEAP_TOO_SMALL` before anything is written, with the setting to run again with. Your own `--max-old-space-size` (on the command line or in `NODE_OPTIONS`) is kept and turns this off. Sizes and memory: [known issue 111](../../docs/records/KNOWN-ISSUES-r3.md).
+
 | group | commands |
 |---|---|
 | history | `init`, `status`, `verify`, `repin`, `export`, `export verify`, `migrate`, `capacity`, `anchor` |
-| checkpoints | `checkpoint create`, `checkpoint list`, `checkpoint verify` |
-| owner keys | `owner status`, `owner commit-next-key`, `owner rotate-key`, `owner export-key-events` |
+| checkpoints | `checkpoint create`, `checkpoint ensure`, `checkpoint list`, `checkpoint verify`, `checkpoint cosign`, `checkpoint coverage` |
+| owner keys | `owner status`, `owner commit-next-key`, `owner rotate-key`, `owner recover`, `owner export-key-events`, `cosign`, `upgrade` |
 | key custody | `signer test`, `signer ref`, `signer list`, `signer to-ssh`, `doctor` |
 | remote witnesses | `witness add`, `witness status`, `witness sync`, `witness remove` |
 | structure | `agent create`, `agent terminate`, `role create`, `appoint`, `unappoint`, `succession declare`, `succeed`, `session admit`, `epoch advance` |
@@ -89,6 +95,11 @@ Every command takes `--history <file>` (or `IRONTRELLIS_HISTORY`), `--json`, `--
 | counterparties | `counterparty register`, `counterparty rotate`, `counterparty retire`, `counterparty receipts` |
 | investigation duties | `duty describe`, `duty activate`, `duty dispose`, `duty contest`, `duty inspect` |
 | questions | `authorize`, `why`, `responsible`, `survives`, `handover` |
+| briefings | `brief`; on Linux and macOS, `operator-store init` and `operator-store status` |
+
+`irontrellis upgrade --to 2.2|2.3|2.4 [--dry-run] [--yes] [--reason <text>]` upgrades an existing format-2 history to a later version set (the version of the format-2 rules the history follows). New histories default to 2.4. The owner signs the upgrade. It is one-way and is refused during succession. Use `--dry-run` to review the target, then `--yes` to confirm off a terminal. Earlier readers must be upgraded first. [Operator guide](../../docs/OPERATOR.md#upgrading-a-format-2-history)
+
+`irontrellis owner recover --next-key <file> … --new-next-public-key <key> … [--keep-owner-key <keyId>] --dry-run`, then `--yes`, replaces lost or stolen owner keys with the committed next keys, under an owner policy with `recovery`. The dry run is offline: it never contacts a witness, signs or writes, so the real command can still refuse. With remote witnesses and no current owner key, see [docs/OPERATOR.md](../../docs/OPERATOR.md#43-recovering-lost-or-stolen-owner-keys).
 
 ### init
 
@@ -100,6 +111,17 @@ Every command takes `--history <file>` (or `IRONTRELLIS_HISTORY`), `--json`, `--
 - `--signer …` or `--owner-key-ref <file>` keeps the owner key in an ssh-agent, Vault Transit or a command signer.
 
 The printed `historyId` goes into hook and gateway configs, so they refuse any other file. No option creates an older format.
+
+### Briefings
+
+When operators take turns on a history, `irontrellis` tells each one what happened since they last looked ([docs/reference/operator-briefings.md](../../docs/reference/operator-briefings.md)).
+
+- **The first command of a session may print more.** The first `irontrellis` command you run on a history in a new logon session, at a terminal, ends with a short briefing (at most 12 lines) on standard error, after the command's own output. Its standard output and exit code do not change. Without a terminal nothing extra is printed; the briefing is written to `~/.irontrellis/briefings/<history id>.json` instead, at most once every 8 hours for each history, and only when it changed.
+- **`irontrellis brief`** prints the full briefing: what needs attention, what is open, decisions, key rotations, refusals and new known issues. `--ack` marks it as seen, so the next one starts there; `--json` is for scripts; `--no-names` replaces account names with "an operator"; `--known-issues` lists the open known issues of this release (from `known-issues.json` in this package); `--exit-status` exits 0, 10 (open items) or 20 (something needs attention).
+- **Refusals are recorded.** Every refusal except a usage error, `--help` and a confirmation you declined is also written as one line to `~/.irontrellis/operator-records/uid-<n>.jsonl` (0600, in a 0700 folder), so the next briefing shows it. At a terminal, a refusal that could not be written there adds one `note:` line after it; nothing else changes. `~/.irontrellis/operator-state.json` is a small cache you can delete.
+- **`irontrellis operator-store init --shared --group <group>`** (Linux and macOS, as root) makes a store that a group of accounts share; `irontrellis operator-store status` shows what exists.
+
+`IRONTRELLIS_HOME` moves `~/.irontrellis`. Briefings are advisory and not signed: an account can change the records it wrote.
 
 ### Budgets
 
@@ -124,6 +146,12 @@ A `DENY` or `INDETERMINATE` answer is then recorded as a refusal signed by the a
 ### Checkpoints
 
 `checkpoint create` records a signed checkpoint (head, state root, record count, projection head); `list` shows them; `verify` replays from the genesis and checks each one against the recomputed roots.
+
+`checkpoint ensure [--max-distance <n>]` records a signed checkpoint only when one is needed: when the newest signed root that this owner key can resume from is more than `<n>` positions behind the head (default 128; 1 to 255), or when there is no such root. Otherwise it writes nothing and prints `UNCHANGED` with the distance and the root it found. Run it regularly so that a usable root is never far behind the head.
+
+`checkpoint cosign [--position <n>]` lets an open that holds the owner key resume from the snapshot instead of replaying the whole history (format 2). It replays the history in full, computes the head, state root and projection head at the snapshot base (or at `--position`), and has the history's owner key file sign them. The result goes only to the pin cache, `<history>.reader-pins`, which holds at most 128 pins and reports any it drops; the history, `.head` and the anchor log are never written. A key that cannot hold a resume root there is refused before anything is signed. When the history requires a witness check, the command renews it before signing and again after the signer answers, so a slow signer can't outlast it; if the renewal fails, nothing is published (`WITNESS_UNAVAILABLE`). If the history or its snapshot changed while the signer worked, the signature is dropped and nothing is published (`READER_PIN_STATE_CHANGED`); run it again. An open with the owner key uses only that key's qualified pins. An open with no owner key may use a qualified pin from any owner key; the pin is still checked against the keys and policy the history establishes, its signature and the recomputed commitments.
+
+`checkpoint coverage` writes nothing. For each owner key in force, it says whether an open holding that key resumes from the snapshot now, and from which signed root. For that key's cached pins, it lists the positions present in the cache and, of those, the ones usable: checked against a full replay (signature, key, head, time, state root and projection head).
 
 ### Counterparties
 
@@ -173,10 +201,10 @@ Write commands read the owner and domain from the file and retry while another w
 ## Limits
 
 - `--intent` re-checks the recorded runtime signature, which binds the domain at admission. Intents admitted before a migration are answered by the source archive; the migrated copy says so (`MIGRATED_INTENT`).
-- `anchor --kind rekor` has not been run against a live Rekor log; treat its receipts as unverified.
-- `verify` checks the anchors this command records (`anchor --kind local|rekor`) and the anchor logs. It does not verify anchors on a public chain ([known issues 54, 56 and 71](../../docs/records/KNOWN-ISSUES-r2.5.md)); the separate anchoring tools used for the public-chain demonstration records report `TRUSTED_NODE` only, never consensus-verified.
+- `anchor --kind rekor` writes to a Sigstore Rekor v2 (rekor-tiles) log and `anchor verify` checks the receipts against a pinned log key. It was tested against local rekor-tiles servers, and once against Sigstore's staging and production logs (04 November 2026); the tests check those runs' receipts offline. A Rekor anchor shows that the log accepted the head's signed attestation; it shows no time and nothing about the history's content ([docs/reference/anchoring-rekor.md](../../docs/reference/anchoring-rekor.md)).
+- `verify` checks that the heads this command anchors (`anchor --kind local|rekor`) stay a prefix of the history, and checks the local anchor logs. It also checks Rekor receipts offline against the Sigstore trust this release pins (receipts from other logs are reported as not checked; `--log-key` adds a log, and `anchor verify` takes the full set of options). It does not verify anchors on a public chain ([known issues 54, 56 and 71](../../docs/records/KNOWN-ISSUES-r3.md)); the separate anchoring tools used for the public-chain demonstration records report `TRUSTED_NODE` only, never consensus-verified.
 - Remote witnesses hold heads, not state roots. A rollback is detected against the head.
-- Without `--expect-history-id` and `--expect-owner-key`, `verify` confirms the file against itself only: the history id and the first owner keys come from the file. The Python verifier and the programming interface have no such option yet.
+- Without `--expect-history-id` and `--expect-owner-key`, `verify` confirms the file against itself only: the history id and the first owner keys come from the file. The Python verifier has no such option yet; the programming interface takes `expectHistoryId` and `expectOwnerKeys`.
 
 ## Reference
 
@@ -184,4 +212,4 @@ Write commands read the owner and domain from the file and retry while another w
 
 Apache-2.0.
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

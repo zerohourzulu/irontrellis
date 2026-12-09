@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { referenceCore03 } from "./reference.mjs";
 import { loadFactor } from "./helpers/timing.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const { createLocalDomain, createLocalOwner, openLocalOwner } = await import("../src/owner.ts");
@@ -22,7 +23,7 @@ const key = (format) => {
   return { credential: pair.credential, signHash: signHashWith(pair) };
 };
 async function setup(t, format) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-handover-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-handover-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain({ format }), owner: "operations", controller: "operator", now: () => tick, format, [FORMAT1_TEST_TOOLING]: true };
@@ -73,7 +74,7 @@ for (const format of [LEGACY_FORMAT, TRELLIS_FORMAT]) {
     assert.deepEqual(after.openDuties.map((d) => d.assignee), ["bea"]);
     assert.deepEqual(after.sessions.map((s) => s.current), [false]);
     const replacement = openLocalRuntime({ ...options, session: "session:alex", signHash: b.signHash });
-    await assert.rejects(replacement.assign({ id: "assign:42", obligation: duty.id }));
+    await assert.rejects(replacement.assign({ id: "assign:42", obligation: duty.id }), (e) => e.code === "TRANSITION_REJECTED" && e.detail?.code === "POLICY_UNAVAILABLE");
     await owner.grant({ id: "assign", to: "alex", actions: ["ASSIGN_PERFORMANCE"], resources: [duty.id], expiresAt: 180 });
     const assigned = await replacement.assign({ id: "assign:42", obligation: duty.id });
     const completed = readFileSync(config.historyFile);
@@ -153,7 +154,7 @@ for (const format of [LEGACY_FORMAT, TRELLIS_FORMAT]) {
     await sim.run(op);
     await sim.recordReceipt(op);
     const slow = openLocalRuntime({ ...options, signHash: async (hash) => { now(181); return a.signHash(hash); } });
-    await assert.rejects(slow.obligate(duty));
+    await assert.rejects(slow.obligate(duty), (e) => e.code === "TRANSITION_REJECTED" && e.detail?.code === "POLICY_UNAVAILABLE");
     assert.equal(count(owner, "OBLIGATION_CREATED"), 0);
   });
 }

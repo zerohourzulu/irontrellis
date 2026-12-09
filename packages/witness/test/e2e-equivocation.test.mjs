@@ -6,8 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import {
-  checkLog, checkpointOf, cliFor, core, diskHead, freshProcess, gate, historyIdOf, historyLog, ownerOn, restoreFiles, rollbackWith, scratch,
-  snapshotFiles, startProxy, startWitnessServer, witnessHistory, witnessLatest, SIDE_FILES,
+  SIDE_FILES, checkLog, checkpointOf, cliCommittedWithFinding, cliFor, committedWithFinding, core, diskHead, freshProcess, gate, historyIdOf, historyLog, ownerOn, restoreFiles, rollbackWith, scratch, snapshotFiles, startProxy, startWitnessServer, witnessHistory, witnessLatest,
 } from "./e2e-harness.mjs";
 
 const isHeadPost = (request) => request.method === "POST" && /\/v1\/histories\/0x[0-9a-f]{64}\/heads$/.test(request.path);
@@ -42,10 +41,11 @@ test("(3) two divergent copies with the same owner key: EQUIVOCATION evidence, t
     hold.release();
     const refusedB = await writeB;
     proxy.before = undefined;
-    assert.equal(refusedB.code, 1, refusedB.stdout + refusedB.stderr);
-    assert.equal(refusedB.json.error.code, "ROLLBACK_DETECTED");
-    assert.equal(refusedB.json.error.context.reason, "WITNESS_FORK");
+    // CHECKPOINT-OUTCOME-01: B's append committed before its statement was refused, so the refusal is reported as
+    // COMMITTED_WITH_FINDING (exit 4) naming ROLLBACK_DETECTED / WITNESS_FORK, never as plain success or a plain refusal.
+    assert.ok(cliCommittedWithFinding(refusedB, "ROLLBACK_DETECTED", { reason: "WITNESS_FORK" }), refusedB.stdout + refusedB.stderr);
     const bHead = diskHead(b);
+    assert.equal(refusedB.json.error.context.position, bHead.position, "the finding names B's committed event");
     assert.equal(bHead.position, aHead.position, "B appended locally before its statement was refused");
     assert.notEqual(bHead.hash, aHead.hash);
 
@@ -140,9 +140,9 @@ test("(3, C5 race) the file is rolled back between the client's GET and its POST
     hold.release();
     const refused = await racing;
     proxy.before = undefined;
-    assert.equal(refused.code, 1, refused.stdout + refused.stderr);
-    assert.equal(refused.json.error.code, "ROLLBACK_DETECTED");
-    assert.equal(refused.json.error.context.reason, "WITNESS_FORK");
+    // CHECKPOINT-OUTCOME-01: the racing append committed (to the rolled-back copy) before its statement was refused:
+    // COMMITTED_WITH_FINDING (exit 4) naming ROLLBACK_DETECTED / WITNESS_FORK.
+    assert.ok(cliCommittedWithFinding(refused, "ROLLBACK_DETECTED", { reason: "WITNESS_FORK" }), refused.stdout + refused.stderr);
     const info = await witnessHistory(server, id);
     assert.equal(info.equivocations, 1, "the conflicting statement is recorded as evidence");
     assert.deepEqual(info.latest.head, trueHead, "the witness latest is untouched");
@@ -210,7 +210,9 @@ test("M1 (review), real server: the history file is swapped for an owner-signed 
       restoreFiles(history, { "": fork[""], ".head": fork[".head"], ".anchors": fork[".anchors"] });
       return undefined;
     };
-    await assert.rejects(owner.createAgent({ id: "agent:honest" }), rollbackWith("FILE_CHANGED_UNDER_WRITER"));
+    // CHECKPOINT-OUTCOME-01: the honest append committed; the swap is found when its statement is signed, so the write is
+    // reported as COMMITTED_WITH_FINDING naming ROLLBACK_DETECTED / FILE_CHANGED_UNDER_WRITER (nothing is signed for the fork).
+    await assert.rejects(owner.createAgent({ id: "agent:honest" }), committedWithFinding("ROLLBACK_DETECTED", { reason: "FILE_CHANGED_UNDER_WRITER" }));
     assert.equal(swapped, true);
     await assert.rejects(owner.flush(), rollbackWith("FILE_CHANGED_UNDER_WRITER"), "sticky: this handle never signs again");
     owner.close?.();

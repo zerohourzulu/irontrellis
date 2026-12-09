@@ -29,24 +29,48 @@ const lock = `${path}.writer-lock`, inside = `${path}.inside`;
 const sleep = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
 const holderPid = (file) => { try { return JSON.parse(readFileSync(file, "utf8")).pid; } catch { return undefined; } };
-let renamedStale = 0, relinkedStale = 0, displaced = 0, relinked = 0;
+let renamedStale = 0, relinkedStale = 0, displaced = 0, relinked = 0, overtaken = 0;
+// IT_LOCK_TRACE (diagnosis only): one JSON line per event, with a cross-process clock, appended to the named file.
+const TRACE = process.env.IT_LOCK_TRACE;
+let traceRound = -1;
+const trace = (event, extra = {}) => { if (TRACE) fs.appendFileSync(TRACE, JSON.stringify({ t: performance.timeOrigin + performance.now(), w: id, pid: process.pid, round: traceRound, event, ...extra }) + "\n"); };
 const realRename = fs.renameSync, realLink = fs.linkSync;
 fs.renameSync = (from, to) => {
-  realRename(from, to);
+  try { realRename(from, to); } catch (error) { trace("rename-failed", { from: String(from), to: String(to), code: error.code }); throw error; }
+  trace("rename", { from: String(from), to: String(to), holder: holderPid(to) });
   if (String(from) === lock && String(to).includes(".stale-")) {
-    if (holderPid(to) === deadPid) renamedStale += 1; else displaced += 1;
+    // f21 round 4 (U1): on Windows a rename that another reclaimer's rename overtook leaves nothing at `to`; nothing was
+    // displaced then (the other reclaimer moved the file on), so it counts as overtaken, not as a live lock moved aside.
+    if (holderPid(to) === deadPid) renamedStale += 1; else if (existsSync(to)) displaced += 1; else overtaken += 1;
   }
 };
 fs.linkSync = (from, to) => {
   const back = String(to) === lock && String(from).includes(".stale-");
   const pid = back ? holderPid(from) : undefined;
-  realLink(from, to);
+  try { realLink(from, to); } catch (error) { trace("link-failed", { from: String(from), to: String(to), code: error.code }); throw error; }
+  trace("link", { from: String(from), to: String(to), holder: pid });
   if (back && pid === deadPid) relinkedStale += 1;
   else if (back) relinked += 1; // a displaced live lock put back (counted only when the link succeeded)
 };
+// f21 round 4 (U1): a reclaim is the deletion of the planted stale lock, counted where it happens: on Windows two reclaimers'
+// renames of the same file can both succeed (the second moves it on from the first's name), so a rename alone is no count.
+let staleRemoved = 0;
+const countingUnlink = fs.unlinkSync;
+fs.unlinkSync = function (p) { const stale = String(p).includes(".stale-") && holderPid(p) === deadPid; countingUnlink.call(this, p); if (stale) staleRemoved += 1; };
+if (TRACE) {
+  const realOpen = fs.openSync, realUnlink = fs.unlinkSync, realStat = fs.statSync;
+  const watched = (p) => String(p) === lock || String(p).includes(".stale-");
+  fs.openSync = function (p, flags, ...rest) {
+    if (!watched(p)) return realOpen.call(this, p, flags, ...rest);
+    try { const fd = realOpen.call(this, p, flags, ...rest); trace("open", { path: String(p).split(/[\\/]/).pop(), flags: String(flags), fd }); return fd; }
+    catch (error) { trace("open-failed", { path: String(p).split(/[\\/]/).pop(), flags: String(flags), code: error.code }); throw error; }
+  };
+  fs.unlinkSync = function (p) { if (!watched(p)) return realUnlink.call(this, p); try { realUnlink.call(this, p); trace("unlink", { path: String(p).split(/[\\/]/).pop() }); } catch (error) { trace("unlink-failed", { path: String(p).split(/[\\/]/).pop(), code: error.code }); throw error; } };
+  fs.statSync = function (p, ...rest) { if (!watched(p)) return realStat.call(this, p, ...rest); try { const s = realStat.call(this, p, ...rest); trace("stat", { path: String(p).split(/[\\/]/).pop(), ino: String(s?.ino) }); return s; } catch (error) { trace("stat-failed", { path: String(p).split(/[\\/]/).pop(), code: error.code }); throw error; } };
+}
 syncBuiltinESMExports();
 
-const { openHistoryStore } = await import("../src/store.ts");
+const { openHistoryStore, LOCK_PID_NAMESPACE } = await import("../src/store.ts");
 const store = openHistoryStore(path, { now: () => { sleep(Math.floor(Math.random() * 3)); return Date.now(); } });
 
 /** Waits until `file` exists: spins briefly (both workers should leave a barrier together), then polls. */
@@ -60,11 +84,11 @@ const waitFor = (file, what) => {
 const mark = (name) => writeFileSync(join(barrier, name), "");
 const marked = (name) => join(barrier, name);
 
-/** Leaves a lock behind as a crashed writer would (dead pid, two minutes old). The path is free here: the round is over. */
+/** Leaves a lock behind as a crashed writer of this version would (dead pid, this PID namespace, two minutes old). The path is free here: the round is over. */
 const plantStale = () => {
   const fd = openSync(lock, "wx", 0o600);
   const old = Date.now() - 120_000;
-  writeSync(fd, JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: old }));
+  writeSync(fd, JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: old, pidNamespace: LOCK_PID_NAMESPACE }));
   futimesSync(fd, old / 1000, old / 1000);
   closeSync(fd);
 };
@@ -72,14 +96,16 @@ const plantStale = () => {
 const outcomes = [], reclaims = [];
 let violations = 0, lockLost = 0, retryEntered = 0;
 for (let round = 0; round < rounds; round += 1) {
+  traceRound = round;
   mark(`ready-${round}-${id}`);
   waitFor(marked(`ready-${round}-${other}`), `the other worker at round ${round}`);
-  const before = renamedStale - relinkedStale;
+  const before = staleRemoved - relinkedStale;
   let outcome;
   try {
     store.withExclusiveWriter(() => {
       let fd;
-      try { fd = openSync(inside, "wx"); } catch { violations += 1; outcome = "V"; return; }
+      try { fd = openSync(inside, "wx"); } catch { violations += 1; outcome = "V"; trace("inside-violation"); return; }
+      trace("inside", { lock: holderPid(lock) });
       sleep(1);
       mark(`attempted-${round}-${id}`);
       // Hold the lock until the other worker's attempts are over: they must have met this live lock.
@@ -93,25 +119,28 @@ for (let round = 0; round < rounds; round += 1) {
   } catch (error) {
     if (error.code !== "STORE_BUSY") throw error;
     outcome = "B";
+    trace("busy", { stale: error.detail?.stale, holder: error.detail?.holder?.pid, message: String(error.message).slice(0, 160) });
   }
   if (outcome === "B") {
     // One more attempt while the winner is still inside: it must meet the winner's lock again.
     try {
       store.withExclusiveWriter(() => {
         let fd;
-        try { fd = openSync(inside, "wx"); } catch { violations += 1; return; }
+        try { fd = openSync(inside, "wx"); } catch { violations += 1; trace("retry-violation"); return; }
+        trace("retry-entered", { lock: holderPid(lock) });
         closeSync(fd);
         unlinkSync(inside);
         retryEntered += 1;
       });
     } catch (error) {
       if (error.code !== "STORE_BUSY") throw error;
+      trace("retry-busy", { stale: error.detail?.stale, holder: error.detail?.holder?.pid });
     }
   }
   if (outcome !== "W") mark(`attempted-${round}-${id}`);
   outcomes.push(outcome);
-  reclaims.push(renamedStale - relinkedStale - before);
+  reclaims.push(staleRemoved - relinkedStale - before);
   if (outcome === "W") plantStale();
   // The loser waits until the winner has planted the next stale lock (the winner marks ready-(round+1) after planting).
 }
-process.stdout.write(JSON.stringify({ outcomes: outcomes.join(""), reclaims, violations, lockLost, retryEntered, displaced, relinked }));
+process.stdout.write(JSON.stringify({ outcomes: outcomes.join(""), reclaims, violations, lockLost, retryEntered, displaced, relinked, overtaken }));

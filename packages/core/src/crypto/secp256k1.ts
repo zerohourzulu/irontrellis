@@ -29,6 +29,8 @@ const G: Point = { x: GX, y: GY, z: 1n };
 
 // ---------------------------------------------------------------- hex helpers
 
+import {dedicatedBuffer} from '../staging-buffer.ts';
+
 const HEX_BYTES = /^(?:0x)?(?:[0-9a-fA-F]{2})*$/;
 
 /** Lowercase hex without prefix. */
@@ -42,7 +44,11 @@ export function bytesToHex(bytes: Uint8Array): string {
 export function hexToBytes(hex: string): Uint8Array {
   if (!HEX_BYTES.test(hex)) throw new TypeError("expected an even-length hex string");
   // Validated above, so Buffer's lenient decoder cannot silently truncate.
-  return Buffer.from(hex.startsWith("0x") ? hex.slice(2) : hex, "hex");
+  const text=hex.startsWith("0x")?hex.slice(2):hex;
+  const bytes=dedicatedBuffer(text.length/2);
+  // Hex is already validated. Decode each pair directly into the final store.
+  for(let i=0;i<bytes.length;i++)bytes[i]=Number.parseInt(text.slice(i*2,i*2+2),16);
+  return bytes;
 }
 
 function bytesToBigInt(bytes: Uint8Array): bigint {
@@ -51,8 +57,7 @@ function bytesToBigInt(bytes: Uint8Array): bigint {
   return value;
 }
 
-function bigIntTo32Bytes(value: bigint): Uint8Array {
-  const out = new Uint8Array(32);
+function bigIntTo32Bytes(value: bigint, out:Uint8Array=new Uint8Array(32)): Uint8Array {
   let remaining = value;
   for (let i = 31; i >= 0; i -= 1) {
     out[i] = Number(remaining & 0xffn);
@@ -236,8 +241,8 @@ export function publicKeyFromPrivateKey(privateKey: bigint): Uint8Array {
 
 function encodePoint(affine: { x: bigint; y: bigint }): Uint8Array {
   const out = new Uint8Array(64);
-  out.set(bigIntTo32Bytes(affine.x), 0);
-  out.set(bigIntTo32Bytes(affine.y), 32);
+  bigIntTo32Bytes(affine.x,out.subarray(0,32));
+  bigIntTo32Bytes(affine.y,out.subarray(32));
   return out;
 }
 

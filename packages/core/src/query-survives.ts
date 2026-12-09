@@ -6,6 +6,7 @@
 import { canonicalEncode, compareProtocolStrings } from "./canonical.ts";
 import { hashCanonical } from "./hash.ts";
 import { inspectDutyPolicyState } from "./duty-policy.ts";
+import { policyEnablesAttemptDuties, policyEnablesAttemptReviews } from "./adapter-editions.ts";
 import type { AuthorityRecord, CanonicalEvent, ConsequentialBinding, ReplayState, TransactionIntent, ObligationRecord } from "./types.ts";
 import {
   compareQueryEvidence, createComparisonPlan, comparisonPlansDiffer, createEvidenceCache, createProjectionWriter, eventReference,
@@ -18,8 +19,8 @@ type Evidence = QueryEvidenceReference;
 type Data = Readonly<Record<string, unknown>>;
 export const ADAPTER_POLICY_E5_HASH = "0x32c2a5608c7110f1a291517e136cedf62d59a2cb81be1141dd2705bce307ab29";
 export const ADAPTER_POLICY_E6_HASH = "0xa90baac702f22f5a5f71141318a7651c1d963bbbee28138bbea835d942d0114c";
-const isAttemptPolicy = (state: ReplayState): boolean =>
-  state.genesis.adapterPolicyHash === ADAPTER_POLICY_E5_HASH || state.genesis.adapterPolicyHash === ADAPTER_POLICY_E6_HASH;
+/** E8/E9 (format 2.1) are E5/E6 with the renamed remote-report literal. */
+const isAttemptPolicy = (state: ReplayState): boolean => policyEnablesAttemptDuties(state.genesis.adapterPolicyHash);
 
 const NO_POSITIONS: readonly number[] = Object.freeze([]);
 
@@ -185,19 +186,23 @@ const walkSurvives = (state: ReplayState, targetAgentId: string, evaluationTime:
   for (const [intentId, declaration] of state.intentDeclarations) {
     if (declaration.data.actorId !== targetAgentId) continue;
     const latestOutcome = state.intentOutcomeStates.get(intentId)?.latest;
+    // Older external projection fixtures predate admission-lapse records.
+    const admissionLapse = state.admissionLapses?.get(intentId);
     const outcome = latestOutcome?.status, consumption = state.intentConsumptions.get(intentId);
     const evidence = cited(
       index.where("TRANSACTION_INTENT_DECLARED", "intentId", intentId), index.where("TRANSACTION_INTENT_ADMITTED", "intentId", intentId),
-      index.where("TRANSACTION_INTENT_CONSUMED", "intentId", intentId), index.where("TRANSACTION_OUTCOME_RECORDED", "intentId", intentId));
-    if (consumption !== undefined || latestOutcome !== undefined) {
+      index.where("TRANSACTION_INTENT_CONSUMED", "intentId", intentId), index.where("TRANSACTION_OUTCOME_RECORDED", "intentId", intentId),
+      index.where("ADMISSION_LAPSE_RECORDED", "intentId", intentId));
+    if (consumption !== undefined || latestOutcome !== undefined || admissionLapse !== undefined) {
       writer.row("adapterOutcomes", intentId, {
-        intentId, actorId: targetAgentId, adapterProfile: declaration.data.adapterProfile, state: outcome ?? "SUBMITTED",
+        intentId, actorId: targetAgentId, adapterProfile: declaration.data.adapterProfile,
+        state: admissionLapse !== undefined ? "NOT_DISPATCHED_AUTHORITY_LAPSED" : outcome ?? "SUBMITTED",
         ...(consumption === undefined ? {} : { acknowledgment: consumption.acknowledgment }),
         ...(latestOutcome === undefined ? {} : { latestOutcome }),
       }, evidence);
     }
     // Terminal outcomes stay visible above without becoming unresolved intents.
-    if (outcome === "CONFIRMED" || outcome === "FAILED") continue;
+    if (admissionLapse !== undefined || outcome === "CONFIRMED" || outcome === "FAILED") continue;
     const intentState = outcome ?? (consumption !== undefined ? "SUBMITTED" : state.intentAdmissions.has(intentId) ? "ADMITTED" : "DECLARED");
     writer.row("unresolvedIntents", intentId, { intentId, actorId: targetAgentId, nonce: declaration.data.nonce, state: intentState }, evidence);
     includedIntentIds.add(intentId);
@@ -232,7 +237,7 @@ const walkSurvives = (state: ReplayState, targetAgentId: string, evaluationTime:
     const originalActorId = state.intentDeclarations.get(record.sourceIntentId)?.data.actorId;
     if (source === undefined || (originalActorId !== targetAgentId && record.performanceAssigneeId !== targetAgentId &&
         !duty.assignments.some(item => item.fromAgentId === targetAgentId || item.toAgentId === targetAgentId))) continue;
-    const e6 = state.genesis.adapterPolicyHash === ADAPTER_POLICY_E6_HASH;
+    const e6 = policyEnablesAttemptReviews(state.genesis.adapterPolicyHash);
     // SPEC §13.6 (E4), `portable-query-survives.ts:158-169`: a duty with an active policy carries `currentView` in place of `status`,
     // and cites its activation and every disposition and contest.
     const currentView = inspectDutyPolicyState(state, dutyId);

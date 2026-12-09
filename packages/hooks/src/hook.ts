@@ -23,18 +23,21 @@
  * Decisions read the history; nothing here executes anything. A tool decision writes only a refusal (a deny by the
  * grants, an INDETERMINATE the hook refuses, or a call without a current session); an allowed call is not recorded.
  */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import {
-  EngineError, IronTrellisError, LEGACY_FORMAT, MAX_CLOCK_SKEW_MS, TRELLIS_FORMAT, clockAheadOfReader, enforcementWarning, generateKeyPair, jsonStringifyWithBigints, openLocalOwner, readGenesisLine,
-  type AuthorizationDomain, type CanonicalEvent, type HandoverReport, type LocalOwner,
+  EngineError, IronTrellisError, LEGACY_FORMAT, MAX_CLOCK_SKEW_MS, TRELLIS_FORMAT, clockAheadOfReader, effectiveThreshold, generateKeyPair, jsonStringifyWithBigints, readGenesisLine,
+  type CanonicalEvent, type HandoverReport, type LocalOwner,
 } from "@ramex-labs/irontrellis";
+import { openHistoryBoundLocalOwner } from "@ramex-labs/irontrellis/adapter";
 import { HookConfigError, loadConfig, loadConfigFile, type HookConfig } from "./config.ts";
+import { HookError, hookFailureText } from "./failure-text.ts";
 import { mapTool, rendersToolInput, staticCapabilities } from "./policy.ts";
 import { recordToolRefusal } from "./refusals.ts";
-import { canonicalProject, handoversDir, readPrivateJson, removePrivateFile, routeSessionFile, sessionFileName, sessionsDir, withLockFile, writePrivateFile } from "./paths.ts";
-import { hookRoute, pluginEnabled, readRouteSession, writeRouteSession } from "./route.ts";
+import { canonicalProject, handoversDir, readPrivateJson, readPrivateJsonStrict, removePrivateFile, routeSessionFile, sessionFileName, sessionsDir, withLockFile, writePrivateFile } from "./paths.ts";
+import { hookRoute, pluginEnabled, readRouteSessionStrict, writeRouteSession, type RouteSessionRead } from "./route.ts";
 import { protection, type Protection } from "./protect.ts";
+import { agentBriefing, classed, eventKindOf, failureClass, persistDenial, persistFailure, persistToolDecision, type LineContext } from "./operator-lines.ts";
 import type { HookEvent, Protocol, Reply, ToolDecision, Verdict } from "./protocols/types.ts";
 
 /** `via`: "plugin" when the IronTrellis plugin's entry point runs this guard (cli.ts `plugin`), else a settings hook. */
@@ -49,38 +52,20 @@ export const SESSION_KEY_VERSION = "irontrellis-session-key/1";
 // ---------------------------------------------------------------- history access
 
 /**
- * The history's genesis domain when the config does not carry it, as line 0 states it: the owner open that follows
- * replays and verifies the history and refuses a domain that is not its genesis's (PROFILE_MISMATCH), so nothing
- * unverified is acted on (an extra full replay here was the cost of every hook call with such a config).
- */
-const domainOf = (config: HookConfig, genesis: ReturnType<typeof readGenesisLine>): AuthorizationDomain => {
-  if (config.domain !== undefined) return config.domain;
-  const domain = ((genesis?.event as { data?: { domain?: unknown } } | null | undefined)?.data)?.domain;
-  if (genesis === undefined || domain === null || typeof domain !== "object") throw new IronTrellisError("INVALID_HISTORY", false, `history ${config.history} has no events`);
-  return domain as AuthorizationDomain;
-};
-
-/**
  * The owner handle the hook decides and records with. `purpose: "enforce"` (every hook event, `check`, the init
  * verification) applies A-41: a fenced history is refused (`FORMAT_READ_ONLY {reason: MIGRATED}`), a legacy or format-1
  * history needs `enforceFromReadOnlyHistory` in the config (a warning on stderr on every open); `"admin"` (session list
  * and release) only reads and releases keys.
  */
 export function openOwner(config: HookConfig, now: () => number, purpose: "enforce" | "admin" = "enforce", onWarning: (warning: string) => void = (w) => { process.stderr.write(`${w}\n`); }): LocalOwner {
-  if (!existsSync(config.history)) throw new IronTrellisError("READ_UNAVAILABLE", false, `no history at ${config.history} (run: irontrellis-hook init)`);
-  // The hook creates format-2 histories. An older (legacy or format-1, never migrated) file reaches the open below only
-  // with "enforceFromReadOnlyHistory": true in the config (A-85: the opt-in comes from the config only; init never sets
-  // it); the warning above is printed on every such open. A-185.3: the opt-in is read-only, so such a file opens read only
-  // and anything the hook would have to record there (the agent, a session admission) is refused, never done unrecorded
-  // (`readOnlyRefusal`). The format is read from line 0 alone: the open below replays and verifies the history (from its
-  // snapshot in format 2, CHECKPOINT_RESUME with the root recomputed); a separate inspecting open replayed it in full.
-  const genesis = readGenesisLine(config.history);
-  const format = genesis?.format;
-  if (purpose === "enforce") {
-    const warning = enforcementWarning(config.history, format, config.enforceFromReadOnlyHistory);
-    if (warning !== undefined) onWarning(warning);
-  }
-  return openLocalOwner({ historyFile: config.history, domain: domainOf(config, genesis), owner: config.owner, controller: config.controller, now, ...(config.historyId === undefined ? {} : { historyId: config.historyId as `0x${string}` }) });
+  // Core owns the one ordinary resume store and derives an omitted domain only
+  // from its validated data. Format policy and warning still precede key-file
+  // settlement, but neither can turn a line-0 hint into an authoritative error.
+  return openHistoryBoundLocalOwner({ historyFile: config.history, owner: config.owner, controller: config.controller, now,
+    ...(config.domain === undefined ? {} : { domain: config.domain }),
+    ...(config.historyId === undefined ? {} : { historyId: config.historyId as `0x${string}` }),
+    purpose, enforceFromReadOnlyHistory: config.enforceFromReadOnlyHistory, onWarning,
+  });
 }
 
 /**
@@ -92,7 +77,7 @@ export function readOnlyRefusal(config: HookConfig, error: unknown): unknown {
   const reason = (error.detail as { reason?: unknown } | undefined)?.reason;
   if (reason !== "LEGACY" && reason !== "FORMAT_1") return error;
   const kind = reason === "LEGACY" ? "legacy" : "format-1";
-  return new IronTrellisError("FORMAT_READ_ONLY", false, `the history ${config.history} is ${kind} and read-only (SPEC §16.1): enforcement from it is read-only, so this session is not admitted and nothing is recorded; run \`irontrellis migrate\` to write`, { reason });
+  return new IronTrellisError("FORMAT_READ_ONLY", false, `the history ${config.history} is ${kind} and read-only (SPEC §16.1): enforcement from it is read-only, so this session is not admitted and nothing is recorded; run \`irontrellis migrate\` to write`, { reason, scope: "SESSION" });
 }
 
 /**
@@ -145,13 +130,43 @@ export const handoverFile = (config: HookConfig, hostSessionId: string): string 
 
 /** A session key file; `released` once the session ended (the private key is then gone, the record of which session it was stays). */
 export type SessionKeyRecord = Readonly<{ agentId: string; sessionId: string; hostSessionId: string | undefined; path: string; released: boolean }>;
-const readSessionKey = (path: string): SessionKeyRecord | undefined => {
-  const raw = readPrivateJson(path);
+const readSessionKey = (path: string): SessionKeyRecord | undefined => sessionKeyOf(readPrivateJson(path), path);
+/**
+ * MR-479: a session key file read strictly, before SessionStart fences a live session or writes the file: only a missing
+ * file is "no key"; one that cannot be loaded (cannot be examined, opened or read, a link, not a regular file, too large,
+ * not JSON, not a session key record) refuses, named, before anything is fenced, admitted or replaced.
+ */
+const sessionKeyOrRefuse = (path: string): SessionKeyRecord | undefined => {
+  const read = readPrivateJsonStrict(path);
+  if (read.kind === "missing") return undefined;
+  const record = read.kind === "loaded" ? sessionKeyOf(read.value, path) : undefined;
+  if (record !== undefined) return record;
+  throw new HookError(`the session key file ${path} cannot be loaded (${read.kind === "refused" ? read.why : "it is not a session key record"}); nothing was fenced, admitted or replaced: check it, or move it aside, then start the session again`);
+};
+/** MR-479: every session key file of the sessions directory, read strictly (sessionKeyOrRefuse), for the admission's decision. */
+const sessionKeysOrRefuse = (config: HookConfig): readonly SessionKeyRecord[] => {
+  const dir = sessionsDir(config.history);
+  let names: string[];
+  try { names = readdirSync(dir); } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === "ENOENT") return [];
+    throw new HookError(`the sessions folder ${dir} cannot be read (${String(code ?? "unknown")}); nothing was fenced, admitted or replaced: check it, then start the session again`);
+  }
+  const out: SessionKeyRecord[] = [];
+  for (const name of names) {
+    if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
+    const record = sessionKeyOrRefuse(join(dir, name));
+    if (record !== undefined && record.agentId === config.agentId) out.push(record);
+  }
+  return out;
+};
+/** The fields of a session key record, or undefined when `raw` is not one. */
+function sessionKeyOf(raw: unknown, path: string): SessionKeyRecord | undefined {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   if (r.version !== SESSION_KEY_VERSION || typeof r.agentId !== "string" || typeof r.sessionId !== "string") return undefined;
   return { agentId: r.agentId, sessionId: r.sessionId, hostSessionId: typeof r.hostSessionId === "string" ? r.hostSessionId : undefined, path, released: typeof r.privateKey !== "string" };
-};
+}
 
 /**
  * Whether SessionStart admitted this host session for the config's agent and it has not ended (its key file holds a key).
@@ -216,22 +231,36 @@ export async function admitSession(owner: LocalOwner, config: HookConfig, hostSe
   // serialize here: the second one then finds this session admitted with its key and admits nothing.
   return withLockFile(`${sessionKeyFile(config, hostSessionId)}.admit.lock`, () => admitSessionLocked(owner, config, hostSessionId, now), { waitMs: 20_000 });
 }
+/** The hook admits with its one owner key: refuse, before anything is written, a policy that needs more for RUNTIME_SESSION_ADMITTED. */
+function assertSingleSignerAdmission(owner: LocalOwner): void {
+  const policy = owner.ownerKeyStatus().ownerPolicy;
+  const required = policy === null ? 1 : effectiveThreshold(policy, "RUNTIME_SESSION_ADMITTED");
+  if (required < 2) return;
+  throw new IronTrellisError("CONTROL_AUTHORIZATION_INVALID", false,
+    `RUNTIME_SESSION_ADMITTED needs ${required} owner signature(s) under the owner approval policy in force, and the hook signs with one owner key, so it admits no session and fences none; use a policy under which a single owner key can admit sessions`,
+    { required, present: 1 });
+}
 async function admitSessionLocked(owner: LocalOwner, config: HookConfig, hostSessionId: string, now: number): Promise<Admission> {
   const wanted = `session:${hostSessionId}`;
   const keyFile = sessionKeyFile(config, hostSessionId);
+  // MR-479: this host session's key file, read strictly before anything is fenced, admitted or written over.
+  const existing = sessionKeyOrRefuse(keyFile);
   const report = owner.handover(config.agentId, { at: now });
   const live = report.sessions.find((s) => s.current);
   let epoch = currentEpoch(owner.exportHistory(), config.agentId);
   let fenced: string | undefined;
   if (live !== undefined) {
-    const mine = readSessionKey(keyFile);
+    const mine = existing;
     if (mine !== undefined && !mine.released && mine.agentId === config.agentId && mine.sessionId === live.sessionId) {
       return { historySessionId: live.sessionId, admitted: false, fenced: undefined, epoch: live.controlEpoch, keyFile, refused: undefined };
     }
-    const holder = sessionKeys(config).find((k) => k.sessionId === live.sessionId && !k.released);
+    const holder = sessionKeysOrRefuse(config).find((k) => k.sessionId === live.sessionId && !k.released);
     if (holder !== undefined) {
       return { historySessionId: undefined, admitted: false, fenced: undefined, epoch, keyFile: undefined, refused: { liveSession: live.sessionId, expiresAt: live.expiresAt === undefined ? undefined : Number(live.expiresAt) } };
     }
+    // KNOWN-ISSUES 84: a policy can let one owner signature fence (CONTROL_EPOCH_ADVANCED) but need more to admit; check
+    // the admission first, so a refused admission never leaves the agent fenced with no session.
+    assertSingleSignerAdmission(owner);
     await owner.advanceEpoch({ agent: config.agentId, from: epoch, to: epoch + 1 });
     epoch += 1;
     fenced = live.sessionId;
@@ -419,36 +448,37 @@ export function decideTool(owner: LocalOwner, config: HookConfig, event: Extract
   // 1. Protective rules: IronTrellis state and control commands. Not configurable, not affected by failOpen.
   const guard = options.protection !== undefined ? options.protection ?? undefined
     : protection(config, event.toolName, event.toolInput, event.cwd, options.routeProject === undefined ? options.env ?? process.env : { ...(options.env ?? process.env), CLAUDE_PROJECT_DIR: options.routeProject });
-  if (guard !== undefined) return { verdict: "deny", reason: denyText(guard.reason, guard.code) };
+  if (guard !== undefined) return classed({ verdict: "deny", reason: denyText(guard.reason, guard.code) }, { class: "protective", code: guard.code });
   if (event.deferTo !== undefined) return { verdict: "defer", reason: `IronTrellis: ${event.toolName} is checked by the ${event.deferTo} hook` };
   // 2. Session fencing: the session admitted at SessionStart must still be current.
   if (options.checkSession !== false) {
     // A-206.3: on an opted-in legacy or format-1 history no session is ever admitted, so every tool call is denied, and the
     // denial says why (FORMAT_READ_ONLY with the remedy), not only SESSION_NOT_FOUND. Nothing is recorded: the file is read-only.
     const older = readOnlyHistoryKind(config);
-    if (older !== undefined) return { verdict: "deny", reason: denyText(`the history ${config.history} is ${older} and read-only (SPEC §16.1): no session is admitted from it, so every tool call is denied and nothing is recorded; run \`irontrellis migrate\` to write`, "FORMAT_READ_ONLY") };
+    if (older !== undefined) return classed({ verdict: "deny", reason: denyText(`the history ${config.history} is ${older} and read-only (SPEC §16.1): no session is admitted from it, so every tool call is denied and nothing is recorded; run \`irontrellis migrate\` to write`, "FORMAT_READ_ONLY") }, { class: "read-only-history", code: "FORMAT_READ_ONLY", errorReason: older === "legacy" ? "LEGACY" : "FORMAT_1" });
     const status = sessionStatus(owner, config, event.sessionId, now);
     if (!status.ok) {
       // A-38.4: a side-effecting call of an agent without a current session is refused and, when the hook has its own
       // connector session, recorded as a CONNECTOR refusal (the code the grants give, else the session's).
       const mapped = mapTool(config.policy, { project: config.project, cwd: event.cwd, tool: event.toolName, server: event.mcpServer, toolInput: event.toolInput });
       const denial = { verdict: "deny" as const, reason: denyText(status.reason, status.code) };
-      if (mapped.kind !== "side-effect") return denial;
+      const facts = { class: "session" as const, code: status.code };
+      if (mapped.kind !== "side-effect") return classed(denial, facts);
       const e = owner.authorize({ actor: config.agentId, action: mapped.action, resource: mapped.resource }, { at: now }).evidence;
-      return { ...denial, refusal: { action: mapped.action, resource: mapped.resource, code: e.decision === "DENY" ? e.code : status.code, template: mapped.rule.resource, rendersToolInput: rendersToolInput(mapped.rule.resource), withoutSession: true } };
+      return classed({ ...denial, refusal: { action: mapped.action, resource: mapped.resource, code: e.decision === "DENY" ? e.code : status.code, template: mapped.rule.resource, rendersToolInput: rendersToolInput(mapped.rule.resource), withoutSession: true } }, facts);
     }
   }
   // The IronTrellis plugin's own skill (founder's live check 01) only explains a refusal and the handover: it is treated as
   // read-only, by its exact name; any other skill is as the policy says (unmapped by default, so referred to the user).
   if (event.toolName === "Skill" && event.toolInput.skill === OWN_SKILL) return passed(config, "onReadOnly", `IronTrellis: ${OWN_SKILL} is IronTrellis's own skill; not checked`);
   const mapping = mapTool(config.policy, { project: config.project, cwd: event.cwd, tool: event.toolName, server: event.mcpServer, toolInput: event.toolInput });
-  let decision: ToolDecision;
+  let decision: ToolDecision, referred: string | undefined;
   switch (mapping.kind) {
     case "read-only":
       decision = passed(config, "onReadOnly", `IronTrellis: ${event.toolName} is read-only under the policy; not checked`);
       break;
     case "unmapped":
-      decision = { verdict: config.policy.unmapped, reason: `IronTrellis: ${mapping.why}${config.policy.unmapped === "ask" ? "" : "; refused by policy (unmapped: deny)"}` };
+      decision = classed({ verdict: config.policy.unmapped, reason: `IronTrellis: ${mapping.why}${config.policy.unmapped === "ask" ? "" : "; refused by policy (unmapped: deny)"}` }, { class: "unmapped", code: "UNMAPPED" });
       break;
     case "side-effect": {
       const request = { actor: config.agentId, action: mapping.action, resource: mapping.resource };
@@ -456,7 +486,7 @@ export function decideTool(owner: LocalOwner, config: HookConfig, event: Extract
       const e = d.evidence, subject = `${config.agentId} ${mapping.action} on ${mapping.resource}`;
       // A-22.4: a head dated more than 300 s past this host's clock is not decided from (deny).
       if (clockAheadOfReader(d.head, at)) {
-        decision = { verdict: "deny", reason: denyText(`the history's head is dated ${d.head.canonicalTime - at} ms ahead of this host's clock (bound ${MAX_CLOCK_SKEW_MS} ms); check the clocks`, "CLOCK_AHEAD_OF_READER") };
+        decision = classed({ verdict: "deny", reason: denyText(`the history's head is dated ${d.head.canonicalTime - at} ms ahead of this host's clock (bound ${MAX_CLOCK_SKEW_MS} ms); check the clocks`, "CLOCK_AHEAD_OF_READER") }, { class: "reader-clock", code: "CLOCK_AHEAD_OF_READER" });
         break;
       }
       if (e.decision === "ALLOW") {
@@ -464,13 +494,14 @@ export function decideTool(owner: LocalOwner, config: HookConfig, event: Extract
         decision = passed(config, "onAllow", `IronTrellis · ALLOW: ${subject} (authority ${terminal?.authorityId ?? "?"}, root ${e.proof.recognizedRoot.rootAuthorityId}, head ${d.head.position})`);
       } else if (e.decision === "DENY") {
         const failing = e.failures.map((f) => `${f.code}${f.failingAuthorityId === undefined ? "" : ` at ${f.failingAuthorityId}`}`).slice(0, 4);
-        decision = { verdict: "deny", reason: denyText(`${config.agentId} may not ${plainAction(mapping.action, mapping.resource)}`, [e.code, ...failing.filter((f) => f !== e.code), `${mapping.action} on ${mapping.resource}`, `head ${d.head.position}`].join("; ")), refusal: { action: mapping.action, resource: mapping.resource, code: e.code, template: mapping.rule.resource, rendersToolInput: rendersToolInput(mapping.rule.resource) } };
+        decision = classed({ verdict: "deny", reason: denyText(`${config.agentId} may not ${plainAction(mapping.action, mapping.resource)}`, [e.code, ...failing.filter((f) => f !== e.code), `${mapping.action} on ${mapping.resource}`, `head ${d.head.position}`].join("; ")), refusal: { action: mapping.action, resource: mapping.resource, code: e.code, template: mapping.rule.resource, rendersToolInput: rendersToolInput(mapping.rule.resource) } }, { class: "grant", code: e.code });
       } else if (REFERRED_INDETERMINATE.has(e.code)) {
+        referred = e.code;
         decision = { verdict: "ask", reason: `IronTrellis · INDETERMINATE: ${subject} cannot be decided from the history (${e.code})` };
       } else {
         // Refused and recorded, never referred: a person cannot answer for the history.
         const fact = unsettled(e.code, `${config.agentId} may ${plainAction(mapping.action, mapping.resource)}`);
-        decision = { verdict: "deny", reason: denyText(fact, [e.code, "INDETERMINATE", `${mapping.action} on ${mapping.resource}`, `head ${d.head.position}`].join("; ")), refusal: { action: mapping.action, resource: mapping.resource, code: e.code, template: mapping.rule.resource, rendersToolInput: rendersToolInput(mapping.rule.resource) } };
+        decision = classed({ verdict: "deny", reason: denyText(fact, [e.code, "INDETERMINATE", `${mapping.action} on ${mapping.resource}`, `head ${d.head.position}`].join("; ")), refusal: { action: mapping.action, resource: mapping.resource, code: e.code, template: mapping.rule.resource, rendersToolInput: rendersToolInput(mapping.rule.resource) } }, { class: "grant", code: e.code, errorReason: "INDETERMINATE" });
       }
       break;
     }
@@ -478,7 +509,8 @@ export function decideTool(owner: LocalOwner, config: HookConfig, event: Extract
   if (decision.verdict !== "ask") return decision;
   if (event.canAsk) return { verdict: "ask", reason: `${decision.reason}; referred to you` };
   const fallback: Verdict = config.askFallback;
-  return { verdict: fallback, reason: `${decision.reason}; IronTrellis would ask, but this host event cannot, so askFallback "${fallback}" applies` };
+  // P3 "unmapped": a call referred to the user leaves no line; a fallback that denies does (an INDETERMINATE one keeps its code).
+  return classed({ verdict: fallback, reason: `${decision.reason}; IronTrellis would ask, but this host event cannot, so askFallback "${fallback}" applies` }, { class: "unmapped", code: referred ?? "UNMAPPED", errorReason: "ASK_FALLBACK" });
 }
 
 // ---------------------------------------------------------------- handover record
@@ -519,7 +551,8 @@ const historyFinding = (error: unknown): string | undefined => {
   const reason = (error.detail as { reason?: unknown } | null | undefined)?.reason;
   const plain = typeof reason === "string" ? HISTORY_FINDINGS[reason] : undefined;
   if (plain === undefined) return undefined;
-  return `irontrellis-hook: ${error.code} (${String(reason)}): ${plain}. Every tool call is refused until an operator checks the history with irontrellis verify, then restores the latest copy or re-pins it deliberately (verify --accept-rollback). Engine: ${error.message}`;
+  // f22 step 5 (§5): the engine's own message no longer follows ("Engine: …"); hookFailureText adds the code, effect and next step.
+  return `${error.code} (${String(reason)}): ${plain}. Every tool call is refused until an operator checks the history with irontrellis verify, then restores the latest copy or re-pins it deliberately (verify --accept-rollback)`;
 };
 
 /**
@@ -528,16 +561,13 @@ const historyFinding = (error: unknown): string | undefined => {
  * rollback out that cannot be read (the anchor log, the witness state or policy). Like a protective-rule refusal, they
  * are never failed open: failOpen is for unreadable events, missing histories and replay errors.
  */
-const TAMPER_CODES: ReadonlySet<string> = new Set(["ROLLBACK_DETECTED", "WITNESS_SPLIT_VIEW", "WITNESS_UNREADABLE", "ANCHOR_LOG_UNREADABLE", "HISTORY_IDENTITY_MISMATCH", "ATTESTED_STATE_ROOT_MISMATCH"]);
-const tamperFinding = (error: unknown): boolean => (error instanceof IronTrellisError || error instanceof EngineError) && TAMPER_CODES.has(error.code);
+const TAMPER_CODES: ReadonlySet<string> = new Set(["ROLLBACK_DETECTED", "WITNESS_SPLIT_VIEW", "WITNESS_UNREADABLE", "ANCHOR_LOG_UNREADABLE", "HISTORY_IDENTITY_MISMATCH", "ATTESTED_STATE_ROOT_MISMATCH", "ATTESTED_HEAD_COMMITMENT_MISMATCH"]);
+// CHECKPOINT-OUTCOME-01: a write that committed and THEN found a problem (rollback or tamper evidence, an unknown failure) is
+// severe by definition: it never fails open either.
+const tamperFinding = (error: unknown): boolean => (error instanceof IronTrellisError || error instanceof EngineError) && (TAMPER_CODES.has(error.code) || error.code === "COMMITTED_WITH_FINDING");
 
-const describe = (error: unknown): string => {
-  if (error instanceof HookConfigError) return `irontrellis-hook: ${error.message}`;
-  const finding = historyFinding(error);
-  if (finding !== undefined) return finding;
-  if (error instanceof IronTrellisError || error instanceof EngineError) return `irontrellis-hook: ${error.code}${error.message === error.code ? "" : `: ${error.message}`}`;
-  return `irontrellis-hook: ${error instanceof Error ? error.message : String(error)}`;
-};
+// f22 step 5 (G9, §5): the hook's own texts stay; an engine error is named by its code and a plain sentence, never its message.
+const describe = (error: unknown, fields: Readonly<Record<string, string>> = {}): string => hookFailureText(error, historyFinding(error), fields);
 
 /**
  * Best effort: submit queued head statements to the remote witnesses before the
@@ -556,6 +586,50 @@ export async function submitWitnessStatements(owner: LocalOwner): Promise<void> 
 
 /** Whether the config (if any can be loaded) asks for failOpen; a config that cannot be loaded does not. */
 /** An error reply: for a tool event, a refusal, or with failOpen the host's own permissions and a warning; otherwise non-blocking. */
+/**
+ * MR-487 (3), the interim for 1.0.0-rc.3: the hook runs as the account that runs the agent's host. Started BY SUDO as another account
+ * (sudo sets SUDO_UID to the calling account and SUDO_COMMAND to the command it ran; MR-489 item 4: the program it ran is this
+ * launcher, or this process's node with this launcher as its script, by exact path or realpath, never a substring), it is the
+ * separate-account layout this build does not support end to end (the agent's host configuration and "~" would be read as this
+ * account's): every event is refused, and failOpen never applies. A host itself started through sudo (`sudo -u agent -i claude`,
+ * or a host whose arguments mention the hook) is the host's own account, and is not refused.
+ * Limits, named: a sudo launch of a script that then starts this launcher; a node or launcher path holding a space (sudo joins its
+ * arguments with spaces); POSIX only. su and runuser set no SUDO_*: on Linux foreignParent covers them at the per-event entry (cli.ts).
+ */
+export function foreignAccountLaunch(env: Readonly<Record<string, string | undefined>>, launcher: string | undefined = process.argv[1], node: string = process.execPath): HookError | undefined {
+  if (process.platform === "win32") return undefined;
+  const caller = env.SUDO_UID, me = process.getuid?.(), command = env.SUDO_COMMAND;
+  if (caller === undefined || caller === "" || me === undefined || command === undefined || command === "") return undefined;
+  if (/^[0-9]+$/.test(caller) && Number(caller) === me) return undefined;
+  // MR-489 item 4 (Astra at 48a05d7a): never a substring test. sudo ran THIS hook when the program it ran (SUDO_COMMAND's first word)
+  // is this launcher, or is this process's node with this launcher as its script (the second word); each compared by exact path or
+  // realpath. A host started through sudo whose arguments merely mention the hook is the host's own account. Limit, named: sudo
+  // joins its arguments with spaces, so a node or launcher path holding a space is not recognized.
+  const words = command.trim().split(/\s+/);
+  const same = (a: string | undefined, b: string | undefined): boolean => {
+    if (a === undefined || b === undefined || a === "" || b === "") return false;
+    if (a === b) return true;
+    try { return realpathSync(a) === realpathSync(b); } catch { return false; }
+  };
+  if (!(same(words[0], launcher) || (same(words[0], node) && same(words[1], launcher)))) return undefined;
+  return new HookError(`this hook was started through sudo as another account (it runs as uid ${me}; sudo was called by uid ${caller}): running the hook as another account isn't supported in this build`, "HOOK_ACCOUNT_UNSUPPORTED");
+}
+
+/**
+ * MR-487 (3), Linux, the per-event entry only (cli.ts; never the resident daemon, whose parent may be init): the process that
+ * started this hook runs as another account (su, runuser, a sudo the SUDO_* rule does not see: the parent's real uid is not this
+ * process's). Refused, HOOK_ACCOUNT_UNSUPPORTED. A parent this account cannot see (gone, or hidden by hidepid) refuses too. Limits,
+ * named: an intermediate process of the other account between the switch and this hook (a shell) hides it; macOS has no /proc (the
+ * SUDO_* rule only).
+ */
+export function foreignParent(ppid: number = process.ppid, me: number | undefined = process.getuid?.(), platform: string = process.platform, read: (path: string) => string = (path) => readFileSync(path, "utf8")): HookError | undefined {
+  if (platform !== "linux" || me === undefined) return undefined;
+  let uid: number | undefined;
+  try { const m = /^Uid:\s+(\d+)/m.exec(read(`/proc/${ppid}/status`)); uid = m === null ? undefined : Number(m[1]); } catch { uid = undefined; }
+  if (uid === me) return undefined;
+  return new HookError(`this hook's parent process (pid ${ppid}) runs as ${uid === undefined ? "an account this hook cannot see" : `uid ${uid}`}, and the hook as uid ${me}: running the hook as another account isn't supported in this build`, "HOOK_ACCOUNT_UNSUPPORTED");
+}
+
 export const replyFailure = (protocol: Protocol, message: string, toolEvent: boolean, failOpen: boolean): Reply =>
   !toolEvent ? protocol.replyError(message, false) : failOpen ? protocol.replyFailOpen(message) : protocol.replyError(message, true);
 
@@ -568,7 +642,11 @@ export const replyFailure = (protocol: Protocol, message: string, toolEvent: boo
 export function failOpenForRoute(env: HookIo["env"], cwd: string, hostSessionId?: string): boolean {
   try {
     const route = env.CLAUDE_PROJECT_DIR !== undefined && env.CLAUDE_PROJECT_DIR !== "" && isAbsolute(env.CLAUDE_PROJECT_DIR) ? env.CLAUDE_PROJECT_DIR : cwd;
-    const record = hostSessionId === undefined || hostSessionId === "" ? undefined : readRouteSession(env, hostSessionId);
+    // MR-480 (Astra HIGH at ee58edb3): read STRICTLY; a record that could not be loaded never widens to fail-open (false), where a
+    // lenient read fell back to the route's config and could answer its failOpen.
+    const read = hostSessionId === undefined || hostSessionId === "" ? undefined : readRouteSessionStrict(env, hostSessionId);
+    if (read?.kind === "refused") return false;
+    const record = read?.kind === "loaded" ? read.session : undefined;
     // A record counts for the project it was written in (a host session id seen in another project is not this route).
     if (record?.config !== undefined && record.project === canonicalProject(route)) return loadConfigFile(record.config).failOpen;
     return loadConfig(env, route).failOpen;
@@ -581,6 +659,13 @@ export function failOpenFor(env: HookIo["env"], cwd: string, _eventCwd?: string)
 export async function runHook(protocol: Protocol, eventName: string, payload: Readonly<Record<string, unknown>>, io: HookIo): Promise<Reply> {
   let event: HookEvent;
   const isToolEvent = protocol.toolEvents.includes(eventName);
+  // MR-487 (3): started through sudo as another account: refused before anything is read, never failOpen.
+  const foreign = foreignAccountLaunch(io.env);
+  if (foreign !== undefined) {
+    const reply = replyFailure(protocol, hookFailureText(foreign), isToolEvent, false);
+    persistFailure({ operation: eventKindOf(protocol, eventName) }, foreign, failureClass(foreign, false), false);
+    return reply;
+  }
   try {
     event = protocol.parse(eventName, payload);
   } catch (error) {
@@ -589,7 +674,11 @@ export async function runHook(protocol: Protocol, eventName: string, payload: Re
   if (event.kind === "ignored") return protocol.replyIgnored();
   if (event.kind === "malformed") {
     const sessionId = typeof payload.session_id === "string" ? payload.session_id : undefined;
-    return replyFailure(protocol, `irontrellis-hook: refused a malformed ${eventName} event: ${event.note}`, isToolEvent, isToolEvent && failOpenForRoute(io.env, io.cwd, sessionId));
+    const malformed = new HookError(`refused a malformed ${eventName} event: ${event.note}`, "HOOK_INPUT_INVALID"), failOpen = isToolEvent && failOpenForRoute(io.env, io.cwd, sessionId);
+    const reply = replyFailure(protocol, hookFailureText(malformed), isToolEvent, failOpen);
+    // f25 P3: the reply first; then its line, with no configuration (empty scope, no agent).
+    persistFailure({ operation: eventKindOf(protocol, eventName) }, malformed, "malformed-input", failOpen);
+    return reply;
   }
   let config: HookConfig;
   // The route's project (CLAUDE_PROJECT_DIR, which Claude Code sets for hooks) picks the config, not the event's cwd (it follows `cd`).
@@ -597,7 +686,9 @@ export async function runHook(protocol: Protocol, eventName: string, payload: Re
   try {
     config = routeDir !== undefined ? loadConfig(io.env, routeDir) : loadConfig(io.env, io.cwd, event.cwd);
   } catch (error) {
-    return protocol.replyError(describe(error), event.kind === "tool");
+    const reply = protocol.replyError(describe(error), event.kind === "tool");
+    persistFailure({ operation: event.kind }, error, "config-route", false); // f25 P3: before the configuration, no scope and no agent
+    return reply;
   }
   const now = io.now();
   // A-41.2: the opt-in warning goes after the reply's own stderr text (hosts and tests read its first line).
@@ -611,22 +702,45 @@ async function answer(protocol: Protocol, event: Exclude<HookEvent, { kind: "ign
   // opened, so a history that cannot be read (failOpen or not) never lets a protected call through.
   // The route project the protective rules found nothing for: decideTool, given the same project, does not evaluate them again.
   let checkedFor: string | undefined;
+  // f25 P2, P3: every deny and failure reply below leaves one line, written after the reply is built (persist*).
+  const lineContext: LineContext = { operation: event.kind, config, hostSessionId: event.sessionId };
+  // MR-480: the one strict read of this tool event's route record, reused below for decideTool's project (no second, lenient read).
+  let toolRouteRecord: RouteSessionRead | undefined;
   if (event.kind === "tool") {
-    const recorded = readRouteSession(io.env, event.sessionId);
+    // MR-479: read strictly; a record that could not be loaded is refused below (the sticky check cannot be skipped).
+    const routeRecord = readRouteSessionStrict(io.env, event.sessionId);
+    toolRouteRecord = routeRecord;
+    const recorded = routeRecord.kind === "loaded" ? routeRecord.session : undefined;
     const routeProject = io.env.CLAUDE_PROJECT_DIR || recorded?.project || io.cwd;
     try {
       const guard = protection(config, event.toolName, event.toolInput, event.cwd, { ...(io.protectEnv ?? process.env), CLAUDE_PROJECT_DIR: routeProject });
-      if (guard !== undefined) return protocol.replyTool(event, { verdict: "deny", reason: denyText(guard.reason, guard.code) });
+      if (guard !== undefined) {
+        const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(guard.reason, guard.code) });
+        persistDenial(lineContext, { class: "protective", code: guard.code });
+        return reply;
+      }
       checkedFor = routeProject;
     } catch (error) {
-      return protocol.replyTool(event, { verdict: "deny", reason: denyText(`the protective rules could not check this call (${error instanceof Error ? error.message : String(error)})`, "PROTECTION_FAILED") });
+      const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(`the protective rules could not check this call (${error instanceof Error ? error.message : String(error)})`, "PROTECTION_FAILED") });
+      persistDenial(lineContext, { class: "protection-failed", code: "PROTECTION_FAILED" });
+      return reply;
+    }
+    // MR-479 (Astra HIGH at 62a18e8c, named): the route record this session was admitted under could not be loaded (it cannot be
+    // examined, opened or read, or it is not a route session record): this call cannot be checked against the config the
+    // session was admitted under, so it is refused, as on the plugin route (CONFIG_CHANGED, the sticky-config code).
+    if (routeRecord.kind === "refused") {
+      const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(`this session's route record ${routeSessionFile(io.env, event.sessionId)} could not be loaded (${routeRecord.why}): this call cannot be checked against the config the session was admitted under; fix the record or move it aside, or start a new session`, "CONFIG_CHANGED") });
+      persistDenial(lineContext, { class: "config-route", code: "CONFIG_CHANGED" });
+      return reply;
     }
     // A session's config is sticky on the hook route too, as on the plugin route (RA-03): a call under another config than
     // the one the session was admitted with (another IRONTRELLIS_HOOK_CONFIG, a config moved in) is refused.
     // As failOpenForRoute: a record counts for the project it was written in (the same host session id in another project is not this route).
     const here = io.env.CLAUDE_PROJECT_DIR !== undefined && io.env.CLAUDE_PROJECT_DIR !== "" && isAbsolute(io.env.CLAUDE_PROJECT_DIR) ? io.env.CLAUDE_PROJECT_DIR : io.cwd;
     if (recorded?.config !== undefined && recorded.project === canonicalProject(here) && canonicalProject(recorded.config) !== canonicalProject(config.path)) {
-      return protocol.replyTool(event, { verdict: "deny", reason: denyText(`this session was admitted under the config ${recorded.config}, and this call would be decided under ${config.path}; restore it, or end the session, in your own terminal`, "CONFIG_CHANGED") });
+      const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(`this session was admitted under the config ${recorded.config}, and this call would be decided under ${config.path}; restore it, or end the session, in your own terminal`, "CONFIG_CHANGED") });
+      persistDenial(lineContext, { class: "config-route", code: "CONFIG_CHANGED" });
+      return reply;
     }
   }
   try {
@@ -645,6 +759,9 @@ async function answer(protocol: Protocol, event: Exclude<HookEvent, { kind: "ign
         await submitWitnessStatements(owner);
         // Evaluate after the writes: the head has moved past the clock reading taken above.
         const context = openingContext(owner, config, admission, event.sessionId, Math.max(io.now(), now));
+        // f25 section 10 (G1 to G7): the agent's paragraph, after the admission's writes and the witness statements; a refused
+        // admission gets none. Bounded (500 ms) and never thrown: a failure is said in one fixed sentence (G5).
+        const briefing = admission.refused === undefined ? await agentBriefing(owner, config) : undefined;
         // Both routes present (route.ts): said once, at session start, by a settings hook only (never when the plugin itself runs
         // this guard, founder's live check 01). With the verified hook route the plugin steps aside; with another entry both run.
         const both = protocol.id === "claude-code" && io.via !== "plugin" && pluginEnabled(config.project, io.env)
@@ -652,26 +769,42 @@ async function answer(protocol: Protocol, event: Exclude<HookEvent, { kind: "ign
             ? "IronTrellis: the IronTrellis plugin for Claude Code (`irontrellis` in /plugin) is also enabled here; it is stepping aside, and this hook is the one guard (choose one route per project)."
             : "IronTrellis: the IronTrellis plugin for Claude Code (`irontrellis` in /plugin) is also enabled here, and this settings hook is not the entry `irontrellis-hook install claude-code --write` writes, so both run the guard (choose one route per project)."
           : undefined;
-        const warning = [admission.refused === undefined ? undefined : context, both].filter((w): w is string => w !== undefined).join("\n\n");
+        // ROTATED-RESUME-01: an owner key change with nothing signed under the new key since; every hook call replays in full.
+        let rotation: string | undefined;
+        try { const missing = owner.ownerKeyStatus().rotationCheckpointMissing; rotation = missing === undefined ? undefined : `IronTrellis: ROTATION_CHECKPOINT_MISSING: ${missing.message}`; } catch { rotation = undefined; }
         // The route this session is admitted under, for failOpen (failOpenForRoute) and the plugin's sticky check: kept as first recorded.
-        const routeProject = canonicalProject(io.env.CLAUDE_PROJECT_DIR || io.cwd), recorded = readRouteSession(io.env, event.sessionId);
-        if (admission.refused === undefined && (recorded === undefined || recorded.project !== routeProject)) {
+        // MR-479: read strictly. Missing: written as before; loaded: kept (rewritten only for another project, as before); a
+        // record that could not be loaded is never written over: the session start's warning says so, with the next step.
+        const routeProject = canonicalProject(io.env.CLAUDE_PROJECT_DIR || io.cwd), routeRead = readRouteSessionStrict(io.env, event.sessionId);
+        const recorded = routeRead.kind === "loaded" ? routeRead.session : undefined;
+        const routeWarning = routeRead.kind === "refused"
+          ? `IronTrellis: this session's route record ${routeSessionFile(io.env, event.sessionId)} could not be loaded (${routeRead.why}); it was left as it is, and this session's route was not recorded: check it, or move it aside, then start the session again`
+          : undefined;
+        const warning = [admission.refused === undefined ? undefined : context, both, rotation, routeWarning].filter((w): w is string => w !== undefined).join("\n\n");
+        if (admission.refused === undefined && routeRead.kind !== "refused" && (recorded === undefined || recorded.project !== routeProject)) {
           try { writeRouteSession(io.env, event.sessionId, { state: "hook", project: routeProject, config: config.path }, now); } catch { /* failOpen then reads the route's config */ }
         }
-        return protocol.replySessionStart(context, warning === "" ? undefined : warning);
+        const reply = protocol.replySessionStart(briefing === undefined ? context : `${context}\n\n${briefing.paragraph}`, warning === "" ? undefined : warning);
+        briefing?.record(); // G6: one briefing-shown line, once the reply is final
+        return reply;
       }
       case "tool": {
-        const routeProject = io.env.CLAUDE_PROJECT_DIR || readRouteSession(io.env, event.sessionId)?.project || io.cwd;
+        const routeProject = io.env.CLAUDE_PROJECT_DIR || (toolRouteRecord?.kind === "loaded" ? toolRouteRecord.session.project : undefined) || io.cwd;
         // Decide at a reading taken after the history is open (not the larger of it and `now`: a clock that stepped back must
         // still show a head ahead of it, A-22.4). authorizeAtReading mitigates, bounded, a head another copy of the guard moves.
         const decision = decideTool(owner, config, event, io.now(), { routeProject, clock: io.now, ...(checkedFor === routeProject ? { protection: null } : {}), ...(io.protectEnv === undefined ? {} : { env: io.protectEnv }) });
         // A-38: verdict first; a format-2 history records the grant DENY through the agent's session, bounded by
         // recordBudgetMs (spooled past it), and a CONNECTOR refusal through the hook's own session (A-42, A-38.4);
         // nothing is recorded for format 1 or legacy (as in format 1).
+        const recording: { attempted: boolean; result?: unknown; threw?: true; thrown?: unknown; refusalId?: string } = { attempted: decision.refusal !== undefined };
         if (decision.refusal !== undefined) {
-          try { await recordToolRefusal(config, event.sessionId, decision.refusal, io.now, undefined, event.toolUseId); } catch { /* recording is best effort and bounded; the verdict stands */ }
+          const ids: { refusalId?: string } = {};
+          try { recording.result = await recordToolRefusal(config, event.sessionId, decision.refusal, io.now, undefined, event.toolUseId, ids); } catch (error) { recording.threw = true; recording.thrown = error; /* recording is best effort and bounded; the verdict stands */ }
+          if (ids.refusalId !== undefined) recording.refusalId = ids.refusalId;
         }
-        return protocol.replyTool(event, decision);
+        const reply = protocol.replyTool(event, decision);
+        persistToolDecision(lineContext, decision, recording); // f25 P3: the verdict first, the line after
+        return reply;
       }
       case "session-end": {
         if (!agentExists(owner, config.agentId)) return protocol.replySessionEnd(`IronTrellis: agent ${config.agentId} is not in ${config.history}; no handover written`);
@@ -688,6 +821,10 @@ async function answer(protocol: Protocol, event: Exclude<HookEvent, { kind: "ign
     }
   } catch (error) {
     // A tamper finding refuses a tool call even with failOpen (TAMPER_CODES).
-    return replyFailure(protocol, describe(error), event.kind === "tool", !tamperFinding(error) && failOpenForRoute(io.env, io.cwd, event.sessionId));
+    // MR-185/MR-190: the configured history is a named field of the reply, never part of its message.
+    const tamper = tamperFinding(error), failOpen = !tamper && failOpenForRoute(io.env, io.cwd, event.sessionId);
+    const reply = replyFailure(protocol, describe(error, { history: config.history }), event.kind === "tool", failOpen);
+    persistFailure(lineContext, error, failureClass(error, tamper), event.kind === "tool" && failOpen); // f25 P3: a fail-open line when failOpen let the call through
+    return reply;
   }
 }

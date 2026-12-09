@@ -1,8 +1,14 @@
 # IronTrellis managed-agents adapter
 
-IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. This package, `@ramex-labs/irontrellis-managed-agents` 1.0.0-rc.2.3, runs in your backend, where an agent's tool calls arrive: from a hosted ("managed") agent platform, or from the OpenAI Agents SDK or LangGraph through the [agent shims](../agent-shims/README.md). It checks each call against the agent's authority in a format-2 history, admits it in that history before its handler runs, never re-enters the handler for it automatically, and later records what the provider reports happened.
+IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. This package, `@ramex-labs/irontrellis-managed-agents` 1.0.0-rc.3, runs in your backend, where an agent's tool calls arrive: from a hosted ("managed") agent platform, or from the OpenAI Agents SDK or LangGraph through the [agent shims](../agent-shims/README.md). It checks each call against the agent's authority in a format-2 history, admits it in that history before its handler runs, never re-enters the handler for it automatically, and later records what the provider reports happened.
 
-It is a trusted backend adapter over the actual format-2 Core. Your authenticated host fixes the tenant, host, **full workflow**, session and actor; the Core history, domain, controller, session and signer; the mappings and the downstream handlers. Never derive these from model tool arguments.
+It is a trusted backend adapter over the format-2 engine, `@ramex-labs/irontrellis` (called Core below). Your authenticated host fixes:
+
+- the tenant, host, **full workflow**, session and actor;
+- the Core history, domain, controller, session and signer;
+- the mappings and the downstream handlers.
+
+Never derive these from model tool arguments.
 
 ```sh
 npm install @ramex-labs/irontrellis-managed-agents@next
@@ -112,6 +118,10 @@ Only a page whose events are all `ACCEPTED` or `DUPLICATE` advances the cursor, 
 
 Configure a pinned effective-configuration digest, the selected tools, and `assertAlwaysAsk(config, selectedTools)`: a synchronous validator, written against the provider's actual effective-policy schema, that verifies every selected tool is `always_ask`. A matching configuration hash alone does not establish that. Configuration, native authority and host binding are rechecked across awaits. It returns a `user.tool_confirmation` object, with `allow: true` only for ALLOW; it does not send it or bypass the provider.
 
+## Heap and memory
+
+The adapter never changes or checks Node's heap limit and prints nothing about it. `governed` and `createManagedReconciler` open the configured history whole, so on a large history the host program needs a large enough heap: size it by the rule in [known issue 111](../../docs/records/KNOWN-ISSUES-r3.md) and set it for the host program, for example `NODE_OPTIONS=--max-old-space-size=<MiB>` in its environment. A process that runs out of memory part way leaves the history as any crash does: complete records stay valid, and an incomplete last record makes every reader refuse the history until it is repaired by hand.
+
 ## What the tests show, and what they do not
 
 | The local synthetic tests show | They do not show |
@@ -148,4 +158,4 @@ These commands check this package as it ships. They do not test your deployment,
 
 Apache-2.0. The package carries the repository NOTICE, with any required attribution appended.
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

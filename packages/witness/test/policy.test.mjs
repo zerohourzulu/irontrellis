@@ -72,6 +72,9 @@ function pureWitness() {
   };
 }
 const code = (decision) => decision.error?.code;
+// 1.0.0-rc.3 (Astra-Sec task 4, finding 1): a format-2 rotation must name the head it makes after previousHead; these policy
+// cases name that derived head (they used a placeholder before; the witness now refuses a detached head first).
+const derivedHead = (h, event) => { const c = t.recoveryHeadOf(h.at(1), event); return { hash: c.hash, position: c.position }; };
 const principal = (h) => ({ id: "event:principal", type: "PRINCIPAL_CREATED", timestamp: h.next(), data: { principalId: "operations" } });
 const rotation = (h, data, id = "event:rotation") => ({ id, type: "OWNER_KEYS_ROTATED", timestamp: h.next(), data });
 
@@ -86,7 +89,7 @@ test("A-100.2: under M_rot = 2 a 2-of-3 rotation is accepted and a 1-of-3 refuse
   assert.equal(w.head(h.historyId, await h.statement(1, 0, O1)).status, 201);
   const data = { ownerKeys: [pub(O1), pub(O2), pub(O4)], ownerPolicy: policy, reason: "replace owner:3" };
   const single = await h.sign(rotation(h, data), [O1]);
-  const refused = w.keyEvent(h.historyId, { event: single, previousHead: h.at(1), eventHead: { hash: h.heads[1].hash, position: 2 } });
+  const refused = w.keyEvent(h.historyId, { event: single, previousHead: h.at(1), eventHead: derivedHead(h, single) });
   assert.equal(code(refused), "KEY_EVENT_INVALID");
   assert.match(refused.error.message, /needs 2 owner signatures/);
   const pair = await h.sign(rotation(h, data), [O1, O2]);
@@ -113,7 +116,7 @@ test("A-100.2: a recovery rotation is refused under a policy without recovery an
     w.head(h.historyId, await h.statement(1, 0, O1));
     const recover = await h.sign(rotation(h, { ownerKeys: [pub(N1)], nextKeyDigests: [core.ownerKeyDigest(N2)], ownerPolicy: policy }), [N1], [N1]);
     if (expected !== undefined) {
-      const refused = w.keyEvent(h.historyId, { event: recover, previousHead: h.at(1), eventHead: { hash: h.heads[1].hash, position: 2 } });
+      const refused = w.keyEvent(h.historyId, { event: recover, previousHead: h.at(1), eventHead: derivedHead(h, recover) });
       assert.equal(code(refused), expected);
       assert.match(refused.error.message, /not an owner key in force/);
       continue;
@@ -175,7 +178,7 @@ test("A-100.1: a witness that does not know the policy of the epoch in force is 
   record.epochFacts = [{ ...record.epochFacts[0], policyKnown: false }];
   assert.equal(code(w.head(h.historyId, await h.statement(1, 0, O1))), "WITNESS_POLICY_UNKNOWN");
   const event = await h.sign(rotation(h, { ownerKeys: [pub(O1), pub(O2)], ownerPolicy: { threshold: 1 } }), [O1]);
-  assert.equal(code(w.keyEvent(h.historyId, { event, previousHead: h.at(1), eventHead: { hash: h.heads[1].hash, position: 2 } })), "WITNESS_POLICY_UNKNOWN");
+  assert.equal(code(w.keyEvent(h.historyId, { event, previousHead: h.at(1), eventHead: derivedHead(h, event) })), "WITNESS_POLICY_UNKNOWN");
 });
 
 test("G63-X-4 at the witness: T2 needs the canonicalTime of the head before a rotation; without that head the rotation is not judged (KEY_EVENT_HEAD_UNKNOWN), with it a lone LAPSED restorer past the horizon is refused", async () => {
@@ -191,11 +194,11 @@ test("G63-X-4 at the witness: T2 needs the canonicalTime of the head before a ro
   // T2 applies (hc = 1): the timestamp must be the head's (τ = 102) or at most H.
   const renewed = [await statementBody(domain, O1, AT1, 1_500, 5_000, h.historyId), await statementBody(domain, O2, AT2, 1_500, 5_000, h.historyId)];
   const event = await h.sign({ ...rotation(h, { ownerKeys: [pub(O1), pub(O2)], ownerPolicy: { ...policy, attestations: renewed } }), timestamp: 2_000 }, [O1]);
-  const unheld = w.keyEvent(h.historyId, { event, previousHead: h.at(1), eventHead: { hash: h.heads[1].hash, position: 2 } });
+  const unheld = w.keyEvent(h.historyId, { event, previousHead: h.at(1), eventHead: derivedHead(h, event) });
   assert.equal(code(unheld), "KEY_EVENT_HEAD_UNKNOWN");
   assert.match(unheld.error.message, /not judged/);
   w.head(h.historyId, await h.statement(1, 0, O1));
-  const judged = w.keyEvent(h.historyId, { event, previousHead: h.at(1), eventHead: { hash: h.heads[1].hash, position: 2 } });
+  const judged = w.keyEvent(h.historyId, { event, previousHead: h.at(1), eventHead: derivedHead(h, event) });
   assert.equal(code(judged), "KEY_EVENT_INVALID");
   assert.match(judged.error.message, /attestation horizon/);
   // Replay agrees: TRANSITION_INVALID at 2 (T2, after control authorization).
@@ -213,7 +216,7 @@ test("A-131.2 (ce34): the attester clause of A-117.3 stays in acceptSF: the witn
   w.head(h.historyId, await h.statement(0, null, O1));
   w.head(h.historyId, await h.statement(1, 0, O1));
   const event = await h.sign(rotation(h, { ownerKeys: [pub(O1), pub(O2)], nextKeyDigests: [core.ownerKeyDigest(AT1)], ownerPolicy: { threshold: 1 } }), [O1]);
-  const refused = w.keyEvent(h.historyId, { event, previousHead: h.at(1), eventHead: { hash: h.heads[1].hash, position: 2 } });
+  const refused = w.keyEvent(h.historyId, { event, previousHead: h.at(1), eventHead: derivedHead(h, event) });
   assert.equal(code(refused), "KEY_EVENT_INVALID");
   assert.match(refused.error.message, /names attester attester:1/);
   const r = core.replay([...h.events, event]);

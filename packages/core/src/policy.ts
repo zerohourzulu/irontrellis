@@ -4,6 +4,7 @@
  * that policy must allow a new effect. Requests are hashed with keccak-256 so
  * legacy audit trails stay comparable across engines.
  */
+import { h2Await } from "./h2-trace.ts";
 import { hashCanonical } from "./hash.ts";
 import { IronTrellisError, captureData, identifier, record, requireCondition } from "./input.ts";
 import type { AuthorizationDomain, ContentHash } from "./types.ts";
@@ -44,22 +45,26 @@ export function capturePolicy(value: AdditionalPolicy | undefined): AdditionalPo
 async function bounded<T>(work: Promise<T>, controller: AbortController): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
+    return await h2Await("policy/bounded/race", () => Promise.race([
       work,
       new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error("POLICY_TIMEOUT")); }, 5000); }),
-    ]);
+    ]));
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
 }
 
-export async function evaluatePolicy(policy: AdditionalPolicy, fields: Omit<PolicyRequest, "identity" | "requestHash">, now: () => number): Promise<PolicyEvidence> {
+/**
+ * `beforeRecord` (execution.ts) runs synchronously after the evaluation and before the host audit `record` starts: it throws
+ * to refuse (RUNTIME_NOT_CURRENT when the session expired during the evaluation), and then nothing is recorded.
+ */
+export async function evaluatePolicy(policy: AdditionalPolicy, fields: Omit<PolicyRequest, "identity" | "requestHash">, now: () => number, beforeRecord?: () => void): Promise<PolicyEvidence> {
   const body = captureData({ ...fields, identity: policy.identity }) as Omit<PolicyRequest, "requestHash">;
   const request: PolicyRequest = Object.freeze({ ...body, requestHash: hashCanonical(body, "keccak256") });
   let result: PolicyDecision;
   const controller = new AbortController();
   try {
-    const r = record(await bounded(Promise.resolve().then(() => policy.evaluate(request, controller.signal)), controller), ["identity", "requestHash", "decision", "diagnostics"]);
+    const r = record(await h2Await("policy/evaluate", () => bounded(Promise.resolve().then(() => policy.evaluate(request, controller.signal)), controller)), ["identity", "requestHash", "decision", "diagnostics"]);
     requireCondition(r.identity === policy.identity && r.requestHash === request.requestHash && ["ALLOW", "DENY", "ERROR"].includes(r.decision as string));
     requireCondition(Array.isArray(r.diagnostics) && r.diagnostics.length <= 32 && r.diagnostics.every((item) => typeof item === "string" && item.length <= 256));
     result = r as unknown as PolicyDecision;
@@ -68,8 +73,9 @@ export async function evaluatePolicy(policy: AdditionalPolicy, fields: Omit<Poli
     result = Object.freeze({ identity: policy.identity, requestHash: request.requestHash, decision: "ERROR" as const, diagnostics: Object.freeze(["POLICY_UNAVAILABLE_OR_INVALID"]) });
   }
   const evidence: PolicyEvidence = Object.freeze({ request, result, evaluatedAt: now() });
+  beforeRecord?.();
   try {
-    await bounded(Promise.resolve().then(() => policy.record(evidence)), new AbortController());
+    await h2Await("policy/record", () => bounded(Promise.resolve().then(() => policy.record(evidence)), new AbortController()));
   } catch {
     throw new IronTrellisError("POLICY_EVIDENCE_UNAVAILABLE");
   }

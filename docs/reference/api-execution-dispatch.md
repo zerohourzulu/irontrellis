@@ -1,8 +1,8 @@
 # Remote-report dispatch hooks and resumption
 
-*Last reviewed: 14 October 2026.*
+*Last reviewed: 09 December 2026.*
 
-Reference for the [API guide](../API.md) §2. It covers one narrow problem. An operation can be admitted durably, which means IronTrellis has written down that it may happen. Then the process can stop before it calls the outside service, through a crash, a restart or a host that is still waiting for evidence. After that, two mistakes are possible. One is never calling the service, even though the admission said it could be called. The other is calling it twice. The hooks below let a trusted host wait before the call and, after a restart, try an admitted call that never started. They never allow a second attempt. These facts were checked against the engine source (`packages/core/src/execution.ts`, `coordinators.ts`) on the date above.
+Reference for the [API guide](../API.md) §2. It covers one narrow problem. An operation can be admitted durably, which means IronTrellis has written down that it may happen. Then the process can stop before it calls the outside service, through a crash, a restart or a host that is still waiting for evidence. After that, two mistakes are possible. One is never calling the service, even though the admission said it could be called. The other is calling it twice. The hooks below let a trusted host wait before the call and, after a restart, try an admitted call that never started. They never allow a second attempt. The code names on this page were checked against the source (`packages/core/src/execution.ts`, `coordinators.ts`) on the date above.
 
 ## `openLocalExecution` with dispatch hooks
 
@@ -10,7 +10,7 @@ Reference for the [API guide](../API.md) §2. It covers one narrow problem. An o
 
 | Member | Contract |
 |---|---|
-| `beforeInvoke(context)` | Async. Runs after the admission is durable and outside the history writer lock, so stops and power-reducing writes can still land while it waits. It must answer `{ status: "READY" }` before the adapter is called. Any other answer, or a thrown error, leaves the operation undispatched. It cannot confer authority and cannot call the adapter. |
+| `beforeInvoke(context)` | Async. Runs after the admission is durable and outside the history writer lock, so stops and writes that reduce authority can still land while it waits. It must answer `{ status: "READY" }` before the adapter is called. Any other answer, or a thrown error, leaves the operation undispatched. It cannot confer authority and cannot call the adapter. |
 | `noDispatchStart(operationId)` | Synchronous. Must return exactly `true` only when the host has proved that no attempt has started (no attempt-start record exists). Any other value is not proof of absence, and neither is a thrown error. |
 | `resumeUndispatched?` | Optional boolean, on by default when hooks are supplied. `false` keeps the original reconciliation-only behavior for admitted operations. |
 
@@ -34,7 +34,7 @@ Reference for the [API guide](../API.md) §2. It covers one narrow problem. An o
 6. The submission identity is recomputed from the history and must match the caller's.
 7. `noDispatchStart()` must return exactly `true` (otherwise `DISPATCH_STARTED`).
 
-It answers `{ status: "RESUMABLE", capability }` or `{ status: "NOT_RESUMABLE", reason }`, where the reason is `ADMISSION_MISMATCH`, `HISTORY_DIVERGED`, `INTENT_NOT_OPEN`, `ADAPTER_PROFILE_CHANGED`, `DISPATCH_STARTED` or `UNAVAILABLE`. It appends nothing, submits nothing and does not expose a way to build a capability. `admit`, `invoke` and `reconcile` are unchanged. The returned capability still goes through `invoke` and all of its admission checks, and it can be used once.
+It answers `{ status: "RESUMABLE", capability }` or `{ status: "NOT_RESUMABLE", reason }`, where the reason is `ADMISSION_MISMATCH`, `HISTORY_DIVERGED`, `INTENT_NOT_OPEN`, `ADAPTER_PROFILE_CHANGED`, `DISPATCH_STARTED`, `UNAVAILABLE` or `WRITER_BUSY`. `WRITER_BUSY` means another writer held the history's writer lock when the call started: nothing was read or written, and the call can be made again. It appends nothing, submits nothing and does not expose a way to build a capability. `admit`, `invoke` and `reconcile` are unchanged. The returned capability still goes through `invoke` and all of its admission checks, and it can be used once.
 
 ## Checkpoint policy advisory
 
@@ -48,3 +48,59 @@ These packages have their own documentation. The facts below are the boundary th
 
 - **MCP gateway live anchoring.** `createGateway` accepts optional `anchoring` host configuration, which requires `recordCalls: true`. Exactly-once jobs support narrow resumption. Per-call mode gives each call its own operation and has no same-job resumption. CLI and config-file setup do not enable this profile. Only a `HEAD_POSITIONS` resume horizon is implemented. A stop after an attempt has started can yield `OUTCOME_UNKNOWN` with zero calls, and that never makes a retry safe. The tree contains no qualified finality-report producer and sets no live default. Synthetic reports and structural codecs are not consensus evidence, and the diagnostic `verifyAnchor` answers `UNVERIFIED` with `report: null`, which cannot release a wait. Same-owner file permissions are not a sandbox against hostile code running as that owner. Details: [LIVE-ANCHORING](../../packages/mcp-gateway/docs/LIVE-ANCHORING.md).
 - **Anchor outbox** (`@ramex-labs/irontrellis-anchor-outbox`). It reuses the gateway's durable private-file primitives. Its runtime dependencies are Core, the gateway and exactly `viem@2.55.19`. The attempt identity has eight closed fields and a numeric nonce. Its `unsignedTxDigest` covers the whole canonical unsigned legacy transaction, fees included, while the anchor statement's own digest stays independent of fees. A fee change is a new attempt identity, reached only through an explicit clearance and a fresh claim, never automatically. No fee replacement is implemented. The installed-package smoke test contacts no chain and uses no real key. Details: [anchor outbox README](../../packages/anchor-outbox/README.md).
+
+## `openGatewaySharedCore`: the gateway's shared core
+
+Reference for the [API guide](../API.md) §2.
+
+Trusted gateway integrations can import `openGatewaySharedCore(options)` from
+`@ramex-labs/irontrellis/adapter`. It owns one fully replayed format-2 attempt
+history and returns an opaque, frozen host handle. Options and callbacks are
+captured once. The root and `/store` entry points do not export this factory.
+Do not give this handle or its configuration to an agent.
+
+`run(operation, adapter, hooks)` serializes work on the owned store, using the
+constructor's fixed session and signer. `submit` and `noDispatchStart` receive
+fresh, frozen operation facts at the dispatch validation boundary, including
+the admission's prefix hash and only the requested anchor hashes. The optional
+synchronous `hooks.assertCurrent(facts)` gate runs before and after each signature;
+it must return `undefined`. A throwing or asynchronous gate refuses use of the signature.
+It cannot replace the signer or authorize a dispatch by itself. The optional
+`recordVisibleStop`, `recordAmbiguousStop` and `clearRecordedStop` callbacks
+also receive fresh frozen operation facts as their second argument, so trusted
+host plumbing can check its fixed storage binding without re-entering Core
+while the writer lock is held.
+
+An optional trusted `storageBinding: {slot, id?}` is captured at construction.
+Operation projections then include Core's detached storage-generation view for
+that fixed binding: the active slot id, the selected generation record and at
+most 64 retired records for the slot. No caller can select another binding
+through a query or `run`. This view neither publishes a storage pair nor
+permits dispatch: the gateway still checks its configuration, directory and
+pair against the fresh view at the pre-dispatch check. Below version set 2.4 the view remains
+available for inspection and says that no 2.4 generation is established.
+Fully validated operation/status queries also include a detached publication
+check for that generation. The admission scan for this diagnostic runs only
+on those trusted queries; preparatory and pre-dispatch projections omit it. The
+gateway can therefore distinguish unpublished recovery from mismatched storage
+without receiving a callback into Core's live state. Preparatory results still
+cannot establish a trusted refusal or authorize republishing.
+
+`facts()` returns static identity data. `operationFacts`, `historyHashAt`,
+`permission` and `inspectOperationStatus` fully validate trusted reads.
+`inspectOperationLocked` provides only preparatory facts: it does not authorize
+a trusted result. Both inspection methods invoke the same once-captured,
+synchronous, read-only host callback under the history writer lock, returning
+bounded detached data. They can include at most two permission requests in the
+same locked view. Inspection callbacks must not write side files, call an
+upstream or reenter the handle. All cooperating side-file writers must use the
+same history lock.
+
+`recording()` borrows actor and optional connector recorders on this store;
+they have no close method or raw append capability. Auxiliary recording uses
+full validation and can add validation work beyond the checks before dispatch and before recording the outcome.
+`prepareWitness()` uses the same owner. `close()` rejects new work, drains
+admitted work and late recording, then flushes and closes once. No live
+`ReplayState`, store, writer, repin, reopen or signer replacement is exposed.
+This interface alone does not establish that the gateway integration works, or
+that its performance is acceptable.

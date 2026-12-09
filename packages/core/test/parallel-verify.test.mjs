@@ -7,13 +7,15 @@
 //  - verify() on an open handle skips the re-parse only for bytes whose SHA-256 equals what the cached replay
 //    read; any other file is re-parsed or replayed exactly as before.
 import { test } from "node:test";
+import * as seamsLive from "#test-seams";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
-const { openHistoryStore: openHistoryStoreStrict, createHistoryStore: createHistoryStoreStrict, SPECULATIVE_REPLAY_MIN_RECORDS } = await import("../src/store.ts");
+const { openHistoryStore: openHistoryStoreStrict, createHistoryStore: createHistoryStoreStrict, SPECULATIVE_REPLAY_MIN_RECORDS, format1LineV1 } = await import("../src/store.ts");
 // Fixture writes to legacy and format-1 files (SPEC §16.1: those formats open read only by default; format 2 is the wire). These tests cover the earlier store writer, so the fence is off here.
 const openHistoryStore = (path, options = {}) => openHistoryStoreStrict(path, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true, ...options });
 const createHistoryStore = (path, events, options = {}) => createHistoryStoreStrict(path, events, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true, ...options });
@@ -30,7 +32,7 @@ const LINE_VERSION = "irontrellis-portable-file-store/1";
 const COUNT = SPECULATIVE_REPLAY_MIN_RECORDS + 300;
 
 const workspace = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-pv-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-pv-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
@@ -65,12 +67,12 @@ async function resign(events, from, keep = new Set()) {
   }
   return out;
 }
-/** A store file with a valid record chain for whatever `events` are (the replay decides). */
+/** A store file with a valid record chain for whatever `events` are (the replay decides), in the writer's line form (F1C). */
 function write(path, events) {
   let previousHash = null;
   const lines = events.map((event) => {
     const recordHash = hashCanonical({ version: LINE_VERSION, previousHash, event }, "sha256");
-    const line = JSON.stringify({ version: LINE_VERSION, previousHash, event, recordHash });
+    const line = format1LineV1(LINE_VERSION, previousHash, event, recordHash);
     previousHash = recordHash;
     return line;
   });
@@ -81,7 +83,7 @@ const corruptSignature = (event) => ({ ...event, data: { ...event.data, controlA
 
 /** Opens `path` (inspect: no pin needed) with `threads` workers; the outcome as comparable data. */
 async function openWith(path, threads, options = {}) {
-  await pv.setVerifyThreadsForTests(threads, options);
+  await seamsLive.setVerifyThreadsForTests(threads, options);
   try {
     const store = openHistoryStore(path, { inspect: true });
     const state = store.state();
@@ -92,7 +94,7 @@ async function openWith(path, threads, options = {}) {
     return { outcome: { ok: false, code: error.code, message: error.message, detail: error.detail }, stats: pv.speculationStats() };
   }
 }
-test.after(() => pv.setVerifyThreadsForTests(undefined));
+test.after(() => seamsLive.setVerifyThreadsForTests(undefined));
 
 test("speculative replay: a large valid history opens to the same state with the pool as sequentially", async (t) => {
   const path = join(workspace(t), "valid.jsonl");
@@ -183,7 +185,7 @@ test("speculative replay: a pool that stops answering is recovered by the callin
 test("IRONTRELLIS_VERIFY_THREADS sets the pool size (0 turns speculation off), capped at the CPU count; a process default below it", async () => {
   const saved = process.env.IRONTRELLIS_VERIFY_THREADS;
   try {
-    await pv.setVerifyThreadsForTests(undefined);
+    await seamsLive.setVerifyThreadsForTests(undefined);
     // Capped at the number of CPUs (review block 3, L3: more workers than CPUs only cost start-up time and memory).
     const cpus = availableParallelism();
     for (const [value, expected] of [["0", 0], ["1", 1], ["3", Math.min(3, cpus)], ["-1", 0], ["many", 0], ["99", Math.min(16, cpus)], [String(cpus + 1), Math.min(16, cpus)]]) {
@@ -249,7 +251,7 @@ test("speculative replay: caller-supplied replay hooks never see a speculative r
   const { defaultReplayHooks } = await import("../src/replay.ts");
   const path = join(workspace(t), "hooks.jsonl");
   write(path, await build(COUNT));
-  await pv.setVerifyThreadsForTests(2);
+  await seamsLive.setVerifyThreadsForTests(2);
   let calls = 0;
   const hooks = {
     validateIntentAdmissionTransition: (...args) => { calls += 1; return defaultReplayHooks.validateIntentAdmissionTransition(...args); },

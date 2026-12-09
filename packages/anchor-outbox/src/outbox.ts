@@ -8,6 +8,16 @@ import { captureTransaction, restoreTransaction, storedTransaction, unsignedDige
 import { encodeRawStatementCall } from "./call.ts";
 import type { Hex } from "viem";
 import { loadProfile, restoreProfile, type ProfileLoad } from "./profile.ts";
+import { ANCHOR_OUTBOX } from "#test-seams";
+/**
+ * TEST-SEAMS-01 (Astra-Sec 20261109T131736Z, finding 1): a seam is read from the seams object's OWN data property only,
+ * never through its prototype chain, so a polluted `Object.prototype` can never supply a hook, a counter, a connector or a
+ * replacement check. The inert seams are also null-prototype objects; this read holds even for one that is not.
+ */
+function ownSeam<T extends object, K extends keyof T>(seams: T, key: K): T[K] | undefined {
+  const descriptor = Object.getOwnPropertyDescriptor(seams, key);
+  return descriptor !== undefined && Object.hasOwn(descriptor, "value") ? (descriptor.value as T[K]) : undefined;
+}
 import { decodeClearance, observation, type ClearanceObservation } from "./clearance.ts";
 
 export type BoundaryHook = (point: string) => void;
@@ -427,11 +437,12 @@ const factoryToken=Symbol("outbox-factory");
 /** Opens the outbox over a trust root whose `(chain.id, profile id)` is a pair of the A-183.1 class table (T6, A-195.2). */
 export async function openAnchorOutbox(options:OutboxOptions):Promise<AnchorOutbox> { return open(options,false); }
 /**
- * Test fixtures only; not public; no semver promise (CR-A195-01). As `openAnchorOutbox`, but T6 also admits the one synthetic
- * pair of the outbox's own fixtures, `eip155:31337` with `synthetic-local-anchor`; every other pair outside the table is
- * refused here too. Exported from `src/internal.ts`, never from the package's entry points.
+ * Test fixtures only (CR-A195-01): the opener whose T6 also admits the one synthetic pair of the outbox's own fixtures,
+ * `eip155:31337` with `synthetic-local-anchor` (every other pair outside the table is refused here too). TEST-SEAMS-01: it is
+ * handed only to the live `#test-seams` (tests run with --conditions=irontrellis-test); published, the seams are inert and
+ * nothing in the package can reach it.
  */
-export async function openAnchorOutboxInternalForTests(options:OutboxOptions):Promise<AnchorOutbox> { return open(options,true); }
+ownSeam(ANCHOR_OUTBOX, "registerSyntheticOpener")?.((options:OutboxOptions):Promise<AnchorOutbox> => open(options,true));
 async function open(options:OutboxOptions,syntheticTestPair:boolean):Promise<AnchorOutbox> {
   const c=fields(options,["directory","trustRootBytes","adapterIdentity","feePolicy","historySource","observeImmutables","connector","signTransaction","assertCurrent"],["boundaryHook"]);
   need(typeof c.directory==="string"&&typeof c.historySource==="function"&&typeof c.observeImmutables==="function"&&typeof c.signTransaction==="function"&&

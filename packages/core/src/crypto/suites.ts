@@ -19,6 +19,8 @@
  */
 
 import { createPrivateKey, createPublicKey, generateKeyPairSync, createECDH, sign as nodeSign, verify as nodeVerify } from "node:crypto";
+import {dedicatedBuffer} from '../staging-buffer.ts';
+import {withNativeBuffers} from '../native-buffer-owner.ts';
 import type { KeyObject } from "node:crypto";
 import type { ContentHash, HexSignature, SignatureScheme } from "../types.ts";
 import { EngineError } from "../errors.ts";
@@ -72,7 +74,7 @@ export function isContentHash(value: unknown): value is ContentHash {
 
 // ---------------------------------------------------------------- eip191-personal-sign-keccak256
 
-const EIP191_PREFIX = new TextEncoder().encode("\x19Ethereum Signed Message:\n32");
+const EIP191_PREFIX = hexToBytes("19457468657265756d205369676e6564204d6573736167653a0a3332");
 
 /** keccak256(0x19 ‖ "Ethereum Signed Message:\n32" ‖ raw32(hash)); throws on a malformed hash. */
 export function eip191Digest(hash: ContentHash): ContentHash {
@@ -81,10 +83,11 @@ export function eip191Digest(hash: ContentHash): ContentHash {
 }
 
 function eip191DigestBytes(hash: ContentHash): Uint8Array {
-  const preimage = new Uint8Array(EIP191_PREFIX.length + 32);
-  preimage.set(EIP191_PREFIX, 0);
-  preimage.set(hexToBytes(hash), EIP191_PREFIX.length);
-  return keccak256(preimage);
+  const preimage=dedicatedBuffer(EIP191_PREFIX.length+32), digest=hexToBytes(hash);
+  return withNativeBuffers([preimage,EIP191_PREFIX,digest],()=>{
+    preimage.set(EIP191_PREFIX);preimage.set(digest,EIP191_PREFIX.length);
+    return keccak256(preimage);
+  });
 }
 
 /** Exactly the legacy `isSignature65`: lowercase 130 hex, 0 < r < n, 0 < s ≤ (n−1)/2, v ∈ {1b, 1c}. */
@@ -125,10 +128,11 @@ const ED25519_PKCS8_PREFIX = hexToBytes("302e020100300506032b657004220420");
 const ED25519_SPKI_PREFIX = hexToBytes("302a300506032b6570032100");
 
 function ed25519PublicKeyObject(publicKey32: Uint8Array): KeyObject {
-  const der = new Uint8Array(ED25519_SPKI_PREFIX.length + 32);
-  der.set(ED25519_SPKI_PREFIX, 0);
-  der.set(publicKey32, ED25519_SPKI_PREFIX.length);
-  return createPublicKey({ key: Buffer.from(der), format: "der", type: "spki" });
+  const der=dedicatedBuffer(ED25519_SPKI_PREFIX.length+32);
+  return withNativeBuffers([der,ED25519_SPKI_PREFIX,publicKey32],()=>{
+    der.set(ED25519_SPKI_PREFIX);der.set(publicKey32,ED25519_SPKI_PREFIX.length);
+    return createPublicKey({key:der,format:"der",type:"spki"});
+  });
 }
 
 function ed25519PrivateKeyObject(seed32: Uint8Array): KeyObject {

@@ -30,8 +30,8 @@ test("annotations: read-only approvals publish read-only tools; jobs are idempot
   assert.deepEqual(toolAnnotations(undefined, undefined, { idempotent: false }), { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
   assert.deepEqual(toolAnnotations({ title: "Ticket", destructiveHint: false, openWorldHint: false }, { readOnlyHint: true }, { idempotent: false }),
     { title: "Ticket", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
-  assert.throws(() => toolAnnotations({ readOnlyHint: "yes" }, undefined, { idempotent: true }));
-  assert.throws(() => toolAnnotations({ unknown: true }, undefined, { idempotent: true }));
+  assert.throws(() => toolAnnotations({ readOnlyHint: "yes" }, undefined, { idempotent: true }), { code: "INVALID_INPUT" });
+  assert.throws(() => toolAnnotations({ unknown: true }, undefined, { idempotent: true }), { code: "INVALID_INPUT", detail: /unknown field "unknown"/ });
 });
 
 test("the exactly-once catalog carries status and why; the per-call catalog carries why only", async (t) => {

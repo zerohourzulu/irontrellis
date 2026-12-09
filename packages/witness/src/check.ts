@@ -6,7 +6,8 @@
  * `checkpoints.jsonl` against the witness verifier key and the recomputed
  * roots. Read-only: it never truncates or locks anything.
  */
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, readSync } from "node:fs";
+import { isNotRegularFileError, openRegularFileSync } from "@ramex-labs/irontrellis/platform";
 import { join } from "node:path";
 import { MerkleTree, encodeBase64, entryLeafHash, openNote, parseCheckpoint } from "@ramex-labs/irontrellis/transparency";
 import type { WitnessEntry } from "@ramex-labs/irontrellis/transparency";
@@ -24,6 +25,11 @@ export type CheckReport = Readonly<{
   root: string;
   checkpoints: number;
   lastCheckpointSize: number | null;
+  /**
+   * K1 A-1: rotations whose supersede is recorded but not completed (a torn append): the log is valid, the rotation is
+   * NOT complete at this witness until the owner's client re-sends it. Listed here and as warnings, never as problems.
+   */
+  incompleteRotations: readonly Readonly<{ historyId: string; supersededAt: number; stage: "HEAD" | "ROTATED" }>[];
   problems: readonly CheckProblem[];
   warnings: readonly string[];
 }>;
@@ -40,10 +46,11 @@ export function checkLog(dataDir: string, trust: Readonly<{ verifierKey: string;
   const lengths: number[] = [];
   let fd: number | undefined;
   try {
-    fd = openSync(logPath, "r");
-  } catch {
+    fd = openRegularFileSync(logPath); // a FIFO or device there is a problem, never blocked on
+  } catch (error) {
     fd = undefined;
-    warnings.push(`${LOG_FILE} does not exist (an empty log)`);
+    if (isNotRegularFileError(error)) problems.push({ file: LOG_FILE, message: `${logPath} is not a regular file` });
+    else warnings.push(`${LOG_FILE} does not exist (an empty log)`);
   }
   const lookup = (index: number): WitnessEntry => {
     const offset = offsets[index];
@@ -93,8 +100,14 @@ export function checkLog(dataDir: string, trust: Readonly<{ verifierKey: string;
     problems.push({ file: CHECKPOINTS_FILE, line: checkpointLine + 1, message: error instanceof Error ? error.message : String(error) });
   }
   const logComplete = !problems.some((problem) => problem.file === LOG_FILE);
-  let previousSize = -1;
+  let previousSize = -1, previousTime = -1;
+  // 1.0.0-rc.3 (Astra-Sec task 4, finding 3): the outer `time` is not signed; check-log reports one that goes backwards or lies
+  // in the future (it would hide staleness), as a warning: the signed note, size and root are what the audit rests on.
+  const nowMs = Date.now();
   records.forEach((record, index) => {
+    if (record.time < previousTime) warnings.push(`${CHECKPOINTS_FILE} line ${index + 1}: time ${record.time} is before the previous checkpoint's ${previousTime} (unsigned metadata)`);
+    if (record.time > nowMs + 5 * 60_000) warnings.push(`${CHECKPOINTS_FILE} line ${index + 1}: time ${record.time} is in the future (unsigned metadata)`);
+    previousTime = Math.max(previousTime, record.time);
     const line = index + 1;
     const fail = (message: string): void => {
       problems.push({ file: CHECKPOINTS_FILE, line, message });
@@ -119,6 +132,11 @@ export function checkLog(dataDir: string, trust: Readonly<{ verifierKey: string;
     if (encodeBase64(tree.root(size)) !== encodeBase64(root)) fail(`the root of size ${size} does not match the root recomputed from ${LOG_FILE}`);
     return undefined;
   });
+  const incompleteRotations = [...state.histories.values()].filter((history) => history.pendingSupersede !== undefined)
+    .map((history) => Object.freeze({ historyId: history.historyId, supersededAt: history.pendingSupersede!.index, stage: history.pendingSupersede!.stage }));
+  for (const item of incompleteRotations) {
+    warnings.push(`incomplete rotation: history ${item.historyId} has a SUPERSEDED at leaf ${item.supersededAt} whose ${item.stage === "HEAD" ? "head" : "rotation"} is not recorded yet (valid; it completes when the owner's client re-sends the rotation)`);
+  }
   if (records.length === 0) warnings.push(`${CHECKPOINTS_FILE} has no checkpoints`);
   else if ((records.at(-1) as CheckpointRecord).size < tree.size) warnings.push(`the last checkpoint covers ${(records.at(-1) as CheckpointRecord).size} of ${tree.size} entries (the server signs one at start-up)`);
 
@@ -131,6 +149,7 @@ export function checkLog(dataDir: string, trust: Readonly<{ verifierKey: string;
     root: encodeBase64(tree.root()),
     checkpoints: records.length,
     lastCheckpointSize: records.at(-1)?.size ?? null,
+    incompleteRotations: Object.freeze(incompleteRotations),
     problems,
     warnings,
   });

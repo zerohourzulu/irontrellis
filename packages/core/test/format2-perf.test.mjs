@@ -4,10 +4,12 @@
 //  - a large format-2 file replays with its Ed25519 verifications on the verification pool (crypto/parallel-verify.ts),
 //    kept only when every one verified: the same state as sequentially, the same first error when a signature is bad.
 import assert from "node:assert/strict";
+import * as seamsLive from "#test-seams";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { openHistoryStore, SPECULATIVE_REPLAY_MIN_RECORDS } = await import("../src/store.ts");
@@ -48,7 +50,7 @@ test("export view: ends read from the undo lists equal the ends of a replayed pr
 
 /** Opens `path` for inspection with `threads` verification workers; the outcome as comparable data. */
 const openWith = async (path, threads) => {
-  await pv.setVerifyThreadsForTests(threads);
+  await seamsLive.setVerifyThreadsForTests(threads);
   try {
     const store = openHistoryStore(path, { inspect: true });
     const state = store.state();
@@ -59,10 +61,10 @@ const openWith = async (path, threads) => {
     return { outcome: { ok: false, code: error.code, message: error.message, detail: error.detail }, stats: pv.speculationStats() };
   }
 };
-test.after(() => pv.setVerifyThreadsForTests(undefined));
+test.after(() => seamsLive.setVerifyThreadsForTests(undefined));
 
 test("speculative replay, format 2: the pool gives the sequential state, and the sequential first error for a bad signature", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-f2-pv-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-f2-pv-")));
   try {
     const { historyFile } = await buildFormat2History(dir, SPECULATIVE_REPLAY_MIN_RECORDS + 60);
     const sequential = await openWith(historyFile, 0);

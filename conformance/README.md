@@ -37,7 +37,7 @@ The runner, `run.mjs`, knows seven suites. They differ in what they cover and in
 | `v2-owner-policy/` | Owner approval policies and co-signatures | This engine's own answers ([its README](v2-owner-policy/README.md)) | `g3` |
 | `v2-human-attestation/` | The attestation policy for PHL, Proof of Human Lineage | This engine's own answers ([its README](v2-human-attestation/README.md)) | `g3` |
 
-A suite made from this engine's own answers is *engine-derived*. It catches any change in the engine's behaviour, and it lets another implementation compare itself with this one, but it is not an oracle derived from the specification. Each format-2 suite's README says how it was made and what checks it independently. The format-2 specification names `v2-g3` and `v2-regenerated` as part of format 2's definition ([SPEC §19](../docs/spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md#19-versioning)).
+A suite made from this engine's own answers is *engine-derived*. It catches any change in the engine's behavior, and it lets another implementation compare itself with this one, but it is not an oracle derived from the specification. Each format-2 suite's README says how it was made and what checks it independently. The format-2 specification names `v2-g3` and `v2-regenerated` as part of format 2's definition ([SPEC §19](../docs/spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md#19-versioning)).
 
 The counts of the legacy and format-1 suites are generated into the table below by `v1/generate.mjs`. Each format-2 suite's `MANIFEST.json` lists its vectors with their topics and purposes, and the runner prints how many it ran.
 
@@ -119,7 +119,7 @@ An adapter puts an engine behind the runner's line protocol. Three come with the
 | Adapter | Engine | Suites |
 | --- | --- | --- |
 | `adapters/node.mjs` | `@ramex-labs/irontrellis`, this repository's engine | All seven; CI runs each |
-| `adapters/python.py` | The `irontrellis` Python package (`python/`) | Passes legacy and v1. The package doesn't read format 2 |
+| `adapters/python.py` | The `irontrellis` Python package (`python/`) | Passes legacy and v1. On the format-2 suites it answers the owner control plane only (221 of 582 vectors, no mismatch) and reports `UNIMPLEMENTED` for the rest |
 | `adapters/reference-node.mjs` | The frozen Continuity Core 0.2 engine (`packages/reference-0.2`) | Passes legacy. It does not understand format 1 and is expected to fail `v1` |
 
 On 24 October 2026, `adapters/node.mjs` matched every vector of all seven suites, with no mismatch, no error and no vector left unrun.
@@ -141,7 +141,7 @@ sequenceDiagram
     R->>A: close its input and stop it
 ```
 
-The adapter contract is `legacy/ADAPTER.md`: one JSON request per line on stdin, one `{"ok":true,"result":…}` or `{"ok":false,"error":…}` line on stdout, amounts as `{"$continuity.bigint":"…"}`. A `replay` request carries `events` inline; `authorize` and `survives` requests carry the vector's `input` fields plus the referenced history prefix. A line ends at `\n` only, and one trailing `\r` is dropped. U+2028 and U+2029 are ordinary characters inside JSON strings, not line ends, so a runner or an adapter must not split on them. `adapters/node.mjs`, `adapters/reference-node.mjs` and `adapters/python.py` end a line at `\n` only. The frozen `legacy/adapters/node.mjs` alone still reads with `readline`, which also splits there ([known issue 73](../docs/records/KNOWN-ISSUES-r2.5.md)); the legacy vectors contain neither character.
+The adapter contract is `legacy/ADAPTER.md`: one JSON request per line on stdin, one `{"ok":true,"result":…}` or `{"ok":false,"error":…}` line on stdout, amounts as `{"$continuity.bigint":"…"}`. A `replay` request carries `events` inline; `authorize` and `survives` requests carry the vector's `input` fields plus the referenced history prefix. A line ends at `\n` only, and one trailing `\r` is dropped. U+2028 and U+2029 are ordinary characters inside JSON strings, not line ends, so a runner or an adapter must not split on them. `adapters/node.mjs`, `adapters/reference-node.mjs` and `adapters/python.py` end a line at `\n` only. The frozen `legacy/adapters/node.mjs` alone still reads with `readline`, which also splits there ([known issue 73](../docs/records/KNOWN-ISSUES-r3.md)); the legacy vectors contain neither character.
 
 Format 1 extends the protocol in three ways:
 
@@ -162,7 +162,7 @@ Most vector sets here are either frozen or reproduced by a generator, and each o
 | What | Check | Notes |
 | --- | --- | --- |
 | `legacy/`, `v1/`, `inputs-ref/` and `v2/` | `node scripts/check-frozen-vectors.mjs` | Byte for byte against `FROZEN.sha256` here and in `v2/`; part of `pnpm lint` and CI. These files are frozen: restore them, never edit them |
-| `v1/` and the count table above | `node conformance/v1/generate.mjs --check` (`pnpm conformance:check`) | Fails at one vector, `replay/v1/rejects-shortened-migrated-prefix`, an expected failure for a known reason ([known issue 19](../docs/records/KNOWN-ISSUES-r2.5.md)) |
+| `v1/` and the count table above | `pnpm conformance:check` (`node scripts/check-v1-conformance.mjs`) | Passes only when every `v1/` file has its `FROZEN.sha256` hash and edition 2 (`v1-edition2/generate.mjs --check`, version set 2.0) regenerates them. The frozen generator itself is not run: it can no longer run under the current default version set ([known issue 19](../docs/records/KNOWN-ISSUES-r3.md)) |
 | `v2-g3/` | Its generator, run with a build of the previous release candidate's core | See [v2-g3/README.md](v2-g3/README.md) |
 | `v2-regenerated/`, `v2-owner-policy/`, `v2-human-attestation/` | `node conformance/<suite>/generate.mjs --check` | |
 | Every `v2-<name>/` suite | `node scripts/check-suite-index.mjs` | Each suite's `INDEX.sha256` lists every file in it (sha256sum format, sorted by path, itself excluded), so its sha256 pins the whole suite: vectors, expected results, histories and generator. Part of `pnpm lint` and CI. After a deliberate regeneration, run it with `--write` and commit the new index. The frozen `v2/` is pinned by `v2/FROZEN.sha256` |
@@ -181,6 +181,7 @@ Most vector sets here are either frozen or reproduced by a generator, and each o
 | `anchor-statement/`, `anchor-namespace/`, `anchor-descriptor/`, `anchor-attempt/` | Synthetic vectors for anchoring a history on a public chain: the statement, the profile and its namespace, body and artifact descriptors, a publication attempt and its operator clearances | Each is reproduced by its own generator; nothing contacts a chain |
 | `connector/` | The MCP gateway's pre-dispatch anchoring barrier | Its generator runs the gateway's own code |
 | `adapters/` | The three adapters above | `run.mjs` |
+| `history-corpus/` | Real files older versions wrote (Continuity 0.2.2 and 0.3 stores, format-1 and format-2 histories, and the pins, anchor logs, snapshots, witness state, export views and migration fences 1.0.0-rc.2 wrote), with the verdicts the writing release gave | Its own gate, `pnpm check:history-corpus`: every build must read them with the same verdicts ([its README](history-corpus/README.md)) |
 
 ## What a pass shows
 

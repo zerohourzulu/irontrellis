@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  checkLog, checkpointOf, cliFor, core, diskHead, freshProcess, historyIdOf, historyLog, hookRunner, http, ownerOn, restoreFiles, rollbackWith,
+  checkLog, checkpointOf, cliFor, core, diskHead, diskState, freshProcess, historyIdOf, historyLog, hookRunner, http, ownerOn, restoreFiles, rollbackWith,
   scratch, snapshotFiles, startProxy, startWitnessServer, witnessHistory, witnessLatest,
 } from "./e2e-harness.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("@ramex-labs/irontrellis/internal-format1"); // A-185.3 / A-194: older formats are test tooling
@@ -42,7 +42,7 @@ test("(1) the rc.1 residual attack against a real witness: verify, requireOnOpen
     const logBefore = await historyLog(server, id);
 
     // Locally the copy is flawless.
-    await cli.ok(["verify", "--no-remote"]);
+    await cli.ok(["verify", "--no-remote", "--reason", "test: offline verify of the restored copy"]);
     // verify asks the witness: REMOTE_WITNESS_ROLLBACK, non-zero exit.
     const verdict = await cli(["verify"], { json: true });
     assert.equal(verdict.code, 1, verdict.stdout);
@@ -172,7 +172,7 @@ test("H1 (review), real server: the side file raises the quorum and adds an atta
       witnesses: [{ url: "http://127.0.0.1:1", verifierKey: honest.verifierKey, timeoutMs: 1 }, { url: attacker.url, verifierKey: attacker.verifierKey }],
       quorum: 2, mode: "async", maxUnwitnessedEvents: Number.MAX_SAFE_INTEGER, requireOnOpen: false, cacheMs: 60_000,
     }));
-    for (const args of [["verify"], ["verify", "--allow-unreachable-witness"]]) {
+    for (const args of [["verify"], ["verify", "--allow-unreachable-witness", "--reason", "test: the rollback is found even when unreachability is allowed"]]) {
       const verdict = await cli(args, { json: true });
       assert.equal(verdict.code, 1, `${args.join(" ")}: ${verdict.stdout}`);
       assert.ok(verdict.json.failures.some((f) => f.startsWith("REMOTE_WITNESS_ROLLBACK") && f.includes(honest.url)), verdict.stdout);
@@ -374,7 +374,7 @@ test("(10) a witness that refuses the registration later (bound while unreachabl
     const history = space.path("history.jsonl");
     const cli = cliFor(history);
     // A-39.3 made requireOnOpen the init default; this scenario reads with a witness down, so it turns it off.
-    await cli.ok(["init", "--owner", "ops", "--witness", first.url, "--verifier-key", first.verifierKey, "--token", first.token, "--mode", "sync", "--no-require-on-open"]);
+    await cli.ok(["init", "--owner", "ops", "--witness", first.url, "--verifier-key", first.verifierKey, "--token", first.token, "--mode", "sync", "--no-require-on-open", "--reason", "test: this scenario reads with a witness down"]);
     await cli.ok(["agent", "create", "agent:1"]);
     // witness add fails WITHOUT binding anything when the witness answers but refuses (no token) ...
     const size = (await checkpointOf(second)).size;
@@ -394,10 +394,13 @@ test("(10) a witness that refuses the registration later (bound while unreachabl
     assert.equal(offline.code, 1, offline.stdout);
     assert.equal(offline.json.error.code, "WITNESS_UNAVAILABLE");
     assert.equal(diskHead(history).position, eventsBefore, "nothing written");
-    const added = await cli(["witness", "add", proxy.url, "--verifier-key", second.verifierKey, "--allow-offline"], { json: true });
+    const added = await cli(["witness", "add", proxy.url, "--verifier-key", second.verifierKey, "--allow-offline", "--reason", "test: bind a witness that is down"], { json: true });
     assert.equal(added.code, 0, added.stdout + added.stderr);
     assert.equal(added.json.registered, false);
-    assert.equal(diskHead(history).position, eventsBefore + 1, "bound (without a registration receipt)");
+    // 4ge (version set 2.3): the binding, then its "witness add --allow-offline" disposition record in the same append.
+    assert.equal(diskHead(history).position, eventsBefore + 2, "bound (without a registration receipt)");
+    const boundEvents = diskState(history).events;
+    assert.deepEqual([boundEvents.at(-1).type, boundEvents.at(-1).data.path, boundEvents.at(-1).data.coveredEventIds], ["OVERRIDE_DISPOSITION_RECORDED", "witness add --allow-offline", [boundEvents.at(-2).id]]);
     // The witness comes back and refuses the registration: every owner write is refused with WITNESS_REJECTED (sticky),
     // nothing is appended, and witness status shows the state.
     proxy.down = false;
@@ -405,7 +408,7 @@ test("(10) a witness that refuses the registration later (bound while unreachabl
     assert.equal(write.code, 1, write.stdout);
     assert.equal(write.json.error.code, "WITNESS_REJECTED");
     assert.equal(write.json.error.context.reason, "REGISTRATION_REFUSED");
-    assert.equal(diskHead(history).position, eventsBefore + 1);
+    assert.equal(diskHead(history).position, eventsBefore + 2);
     const again = await cli(["agent", "create", "agent:3"], { json: true });
     assert.equal(again.json.error.code, "WITNESS_REJECTED", "sticky");
     const status = await cli(["witness", "status"], { json: true });
@@ -471,7 +474,11 @@ test("a copy restored from BEFORE `irontrellis witness add` (side file deleted) 
     // The hook reads the same variable: a tool call on the restored copy fails closed.
     const payload = JSON.stringify({ session_id: "s-1", transcript_path: `${project}/t.jsonl`, cwd: project, permission_mode: "default", hook_event_name: "PreToolUse",
       tool_name: "Read", tool_input: { file_path: join(project, "README.md") }, tool_use_id: "toolu_1" });
-    const refused = await hookRunner(space.path("state-home"), env)(["claude-code", "PreToolUse"], { cwd: project, stdin: payload });
+    // MR-469: the hook runs in the agent's context, where a policy its own account owns is refused (READER_OWNED). Here the test's
+    // account owns the operator's policy, so the hook child is told (the test-seams-only reader-uid seam) that it runs as another
+    // account, as the agent's would be. A product build ignores the variable (mr469-witness-policy.test.mjs proves it).
+    const asAgent = process.getuid === undefined ? {} : { IRONTRELLIS_TEST_WITNESS_POLICY_READER_UID: String(process.getuid() + 1) };
+    const refused = await hookRunner(space.path("state-home"), { ...env, ...asAgent })(["claude-code", "PreToolUse"], { cwd: project, stdin: payload });
     assert.equal(refused.code, 2, `the hook fails closed: ${refused.stdout}\n${refused.stderr}`);
     assert.match(refused.stderr, /ROLLBACK_DETECTED/);
     // A policy file the agent could have rewritten (group/world-writable) is refused, never ignored (POSIX; on Windows
@@ -517,20 +524,23 @@ test("a real loss (the witness holds a head no surviving copy contains): `irontr
     restoreFiles(history, backup);
     const refused = await cli(["agent", "create", "agent:x"], { json: true });
     assert.equal(refused.json.error.code, "ROLLBACK_DETECTED");
-    const repinned = await cli(["verify", "--accept-rollback"], { json: true });
+    const repinned = await cli(["verify", "--accept-rollback", "--reason", "test: re-pin does not accept a remote finding"], { json: true });
     const stillRefused = await cli(["agent", "create", "agent:x"], { json: true });
     assert.equal(stillRefused.json.error.code, "ROLLBACK_DETECTED", `--accept-rollback does not accept a remote finding (${repinned.code})`);
     const plainRemove = await cli(["witness", "remove", server.url], { json: true });
     assert.equal(plainRemove.json.error.code, "ROLLBACK_DETECTED", "a plain removal is a refused owner write");
+    const headBeforeNoReason = diskHead(history);
     const noReason = await cli(["witness", "remove", server.url, "--accept-loss"], { json: true });
     assert.equal(noReason.code, 1);
-    assert.equal(noReason.json.error.code, "USAGE", "--accept-loss needs --reason");
+    // 4ge: an override without a comment off a terminal is OVERRIDE_REASON_REQUIRED (it was USAGE before), nothing written.
+    assert.equal(noReason.json.error.code, "OVERRIDE_REASON_REQUIRED", "--accept-loss needs --reason");
+    assert.deepEqual(diskHead(history), headBeforeNoReason);
     // Without the owner key nobody can accept it.
     const keyPath = `${history}.owner-key.json`;
     const key = readFileSync(keyPath);
     rmSync(keyPath);
     const keyless = await cli(["witness", "remove", server.url, "--accept-loss", "--reason", "disk lost"], { json: true });
-    assert.equal(keyless.json.error.code, "KEY_UNAVAILABLE", keyless.stdout);
+    assert.equal(keyless.json?.error?.code, "KEY_UNAVAILABLE", `exit ${keyless.code}\nstdout: ${keyless.stdout}\nstderr: ${keyless.stderr}`);
     writeFileSync(keyPath, key, { mode: 0o600 });
     const size = (await checkpointOf(server)).size;
     const accepted = await cli(["witness", "remove", server.url, "--accept-loss", "--reason", "disk lost; restored the backup of 09:00"], { json: true });

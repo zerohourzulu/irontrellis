@@ -2,7 +2,7 @@
 
 To anchor a history on a public chain, IronTrellis (formerly Continuity) publishes an *anchor statement*: a small canonical JSON object, `irontrellis-anchor-statement/1`, that names the history and commits to one head, its state root and the owner's attestation of it (anchoring specification §6). Every implementation must turn the same statement into the same bytes and the same digest, or anchors made by one can't be checked by another.
 
-`vector.json` fixes that for one statement, so that an independent checker can reproduce it. It is an **external** vector, not a Core vector: no replay rule, refusal code or frozen suite depends on it.
+`vector.json` fixes that for one statement, so that a separately written checker can reproduce it. It is an **external** vector, not a Core vector: no replay rule, refusal code or frozen suite depends on it.
 
 ## What it fixes
 

@@ -12,7 +12,9 @@ import type { ContentHash } from "@ramex-labs/irontrellis";
 import { isValidNonce } from "@ramex-labs/irontrellis/transparency";
 import { hashToken, tokenMatches, type WitnessConfig } from "./config.ts";
 import type { WitnessErrorCode } from "./state.ts";
+import { nextStepFor } from "./refusal-steps.ts";
 import type { Logger, Reply, Witness } from "./witness.ts";
+import { HourlyRefusalCounter } from "@ramex-labs/irontrellis/internal-operator";
 
 export const BODY_LIMIT = 64 * 1024;
 export const REGISTER_BODY_LIMIT = 1024 * 1024;
@@ -137,14 +139,17 @@ class Metrics {
     metric("irontrellis_witness_entries", "gauge", "Leaves in the witness log.", [["", stats.entries]]);
     metric("irontrellis_witness_entries_by_kind", "gauge", "Leaves in the witness log by entry kind.", Object.entries(stats.kinds).map(([kind, value]) => [`kind="${kind}"`, value] as const));
     metric("irontrellis_witness_histories", "gauge", "Registered histories.", [["", stats.histories]]);
+    metric("irontrellis_witness_supersedes_pending", "gauge", "Histories with a supersede recorded but not completed (a torn append; it completes when the owner's client re-sends the rotation).", [["", stats.supersedesPending]]);
     metric("irontrellis_witness_equivocating_histories", "gauge", "Histories with at least one recorded equivocation (evidence; the history stays open).", [["", stats.equivocatingHistories]]);
     metric("irontrellis_witness_equivocations_capped_total", "counter", "Conflicting head statements answered EQUIVOCATION from the cap without a new entry (one per position, 64 per history) since start.", [["", stats.cappedEquivocations]]);
     metric("irontrellis_witness_log_bytes", "gauge", "Size of log.jsonl in bytes.", [["", stats.logBytes]]);
     metric("irontrellis_witness_checkpoint_size", "gauge", "Tree size of the latest signed checkpoint.", [["", stats.checkpointSize]]);
-    metric("irontrellis_witness_checkpoint_age_seconds", "gauge", "Seconds since the latest checkpoint was signed.", [["", Math.max(0, (now - stats.checkpointTime) / 1000)]]);
+    // unknown after a restart (the stored time is not signed) until this process issues a checkpoint: no sample is exported
+    const checkpointTime = stats.checkpointTime;
+    metric("irontrellis_witness_checkpoint_age_seconds", "gauge", "Seconds since the latest checkpoint was signed by this process (absent while unknown, after a restart).", checkpointTime === undefined ? [] : [["", Math.max(0, (now - checkpointTime) / 1000)]]);
     metric("irontrellis_witness_appends_total", "counter", "Entries appended since start.", [["", stats.appendCount]]);
     metric("irontrellis_witness_append_seconds_total", "counter", "Time spent appending (write and fsync) since start.", [["", stats.appendSeconds]]);
-    metric("irontrellis_witness_storage_failed", "gauge", "1 when the witness stopped accepting writes after a storage failure.", [["", witness.failure === undefined ? 0 : 1]]);
+    metric("irontrellis_witness_storage_failed", "gauge", "1 when the witness stopped accepting writes after a storage failure or a stored entry that does not validate.", [["", witness.failure === undefined ? 0 : 1]]);
     metric("irontrellis_witness_requests_total", "counter", "HTTP requests by route, method and status.", [...this.requests.entries()].sort());
     metric("irontrellis_witness_rejections_total", "counter", "Error replies by code.", [...this.rejections.entries()].sort().map(([code, value]) => [`code="${code}"`, value] as const));
     metric("irontrellis_witness_request_seconds_total", "counter", "Total request handling time.", [["", this.requestSeconds]]);
@@ -298,6 +303,17 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
   let adminTokenHashes = config.adminTokenHashes;
   let shuttingDown = false;
   const inFlight = new Set<Promise<void>>();
+  // f25 P7: anyone who can reach the port can cause these refusals, so they are counted in memory by code and written as one
+  // refusal-count line per hour in which there were any (at the hour's end, at the next refusal after it, and at close).
+  const refusals = new HourlyRefusalCounter("irontrellis-witness", "irontrellis-witness", witness.dataDir);
+  const countRefusal = (code: string): void => { try { refusals.add(code); } catch { /* P9: the reply is primary */ } };
+  const flushRefusals = (): void => { try { refusals.flush(); } catch { /* P9 */ } };
+  let hourly: ReturnType<typeof setTimeout> | undefined;
+  const armHourly = (): void => {
+    const at = Date.now(), next = Math.floor(at / 3_600_000) * 3_600_000 + 3_600_000;
+    hourly = setTimeout(() => { flushRefusals(); armHourly(); }, next - at + 1_000);
+    hourly.unref();
+  };
 
   const send = (res: ServerResponse, status: number, body: string, type: string, headers: Readonly<Record<string, string>> = {}): void => {
     if (res.headersSent) return;
@@ -309,7 +325,8 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
   };
   const sendJson = (res: ServerResponse, reply: Reply, headers: Readonly<Record<string, string>> = {}): void =>
     send(res, reply.status, `${JSON.stringify(reply.body)}\n`, "application/json; charset=utf-8", headers);
-  const errorOf = (status: number, code: WitnessErrorCode, message: string): Reply => ({ status, body: { error: { code, message } } });
+  // f22 step 5 (G10): every refusal body names its next step (error.nextStep; keys added only).
+  const errorOf = (status: number, code: WitnessErrorCode, message: string): Reply => ({ status, body: { error: { code, message, nextStep: nextStepFor(code) } } });
 
   async function dispatch(req: IncomingMessage, res: ServerResponse, context: { route: string; ip: string; code?: string; bytesIn: number; historyId?: string }): Promise<void> {
     const out = (reply: Reply): void => {
@@ -337,7 +354,7 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
     }
     if (name === "/healthz") {
       const failed = witness.failure !== undefined;
-      out({ status: failed ? 503 : 200, body: { status: failed ? "failed" : "ok", entries: witness.size, checkpointSize: witness.checkpoint.size, checkpointAgeMs: Math.max(0, now() - witness.checkpoint.time) } });
+      out({ status: failed ? 503 : 200, body: { status: failed ? "failed" : "ok", entries: witness.size, checkpointSize: witness.checkpoint.size, checkpointAgeMs: witness.checkpoint.time === undefined ? null : Math.max(0, now() - witness.checkpoint.time) } });
       return;
     }
     if (name === "/metrics") {
@@ -446,6 +463,7 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
     res.on("finish", () => {
       const seconds = (performance.now() - started) / 1000;
       metrics.count(context.route, req.method ?? "", res.statusCode, context.code, seconds);
+      if (res.statusCode >= 400 && context.code !== undefined) countRefusal(context.code);
       logger.info("request", {
         method: req.method, route: context.route, path: (req.url ?? "").split("?")[0], status: res.statusCode, ms: Math.round(seconds * 10_000) / 10,
         ip: context.ip, ...(context.code === undefined ? {} : { code: context.code }), ...(context.historyId === undefined ? {} : { historyId: context.historyId }),
@@ -474,8 +492,9 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
     if (!socket.writable) return;
     const code = (error as NodeJS.ErrnoException).code;
     const status = code === "ERR_HTTP_REQUEST_TIMEOUT" ? 408 : code === "HPE_HEADER_OVERFLOW" ? 431 : 400;
-    const body = `${JSON.stringify({ error: { code: "INVALID_REQUEST", message: status === 408 ? "request timeout" : "malformed request" } })}\n`;
-    socket.end(`HTTP/1.1 ${status} ${status === 408 ? "Request Timeout" : status === 431 ? "Request Header Fields Too Large" : "Bad Request"}\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`);
+    const body = `${JSON.stringify({ error: { code: "INVALID_REQUEST", message: status === 408 ? "request timeout" : "malformed request", nextStep: nextStepFor("INVALID_REQUEST") } })}\n`;
+    socket.end(`HTTP/1.1 ${status} ${status === 408 ? "Request Timeout" : status === 431 ? "Request Header Fields Too Large" : "Bad Request"}\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(body)}\r\ncache-control: no-store\r\nx-content-type-options: nosniff\r\nconnection: close\r\n\r\n${body}`);
+    countRefusal("INVALID_REQUEST");
   });
 
   return Object.freeze({
@@ -484,6 +503,7 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
       server.once("error", reject);
       server.listen(port, host, () => {
         server.off("error", reject);
+        if (hourly === undefined) armHourly();
         resolve(server.address() as AddressInfo);
       });
     }),
@@ -497,6 +517,8 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
       await witness.close();
       server.closeAllConnections();
       await closed;
+      if (hourly !== undefined) clearTimeout(hourly);
+      flushRefusals();
     },
     setAdminTokenHashes: (hashes: readonly string[]): void => {
       adminTokenHashes = hashes;

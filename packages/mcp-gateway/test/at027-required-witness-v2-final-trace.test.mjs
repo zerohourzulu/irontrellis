@@ -1,0 +1,188 @@
+// AT-027(e)/G06: one real public Gateway, required loopback witness, native stdio upstream.
+// Synthetic local anchoring reports; no VM/chain/provider qualification.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { EVENT_TYPE_CODES } from '@ramex-labs/irontrellis';
+import { createGateway } from '@ramex-labs/irontrellis-mcp-gateway';
+import { H2_TRACE, STORE_CUT, h2Trace } from '../../core/test/support/seams-live.mjs';
+import { startFakeWitness } from '../../core/test/helpers/fake-witness.mjs';
+import { relayStorageFixture, relayTitle } from './support/relay-storage-fixture.mjs';
+
+const relayCodes = [50, 51, 52];
+const relayStepName = 'execution/gatewaySharedCoreForStore/relayStep/work:1';
+const finalQueryName = 'gateway/witness-final-query';
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const json = value => JSON.stringify(value, (_key, v) => typeof v === 'bigint' ? `${v}` : v, 2) + '\n';
+
+test('AT-027 G06: required witness relay call has no relay work after V2 or inside final check', { timeout: 90_000 }, async t => {
+  assert.deepEqual(['RELAY_INTENT_RECORDED', 'RELAY_RESULT_RECORDED', 'RELAY_COMPENSATION_RECORDED'].map(type => EVENT_TYPE_CODES.get(type)), relayCodes);
+  assert.equal(import.meta.resolve('@ramex-labs/irontrellis'), new URL('../../core/dist/index.js', import.meta.url).href);
+  assert.equal(import.meta.resolve('@ramex-labs/irontrellis-mcp-gateway'), new URL('../dist/index.js', import.meta.url).href);
+
+  let gateway, witness, fixture;
+  const oldRecord = H2_TRACE.record, oldCut = Object.getOwnPropertyDescriptor(STORE_CUT, 'hook');
+  // Registered before fixture cleanup: close every Gateway while H and witness still exist.
+  t.after(async () => {
+    H2_TRACE.record = oldRecord;
+    if (oldCut === undefined) delete STORE_CUT.hook;
+    else Object.defineProperty(STORE_CUT, 'hook', oldCut);
+    await gateway?.close();
+  });
+  fixture = await relayStorageFixture(t, { label: 'at027-g06-required-witness-v2' });
+  const f = fixture;
+  const output = process.env.AT027_G06_OUTPUT === undefined
+    ? join(f.directory, 'at027-g06-output')
+    : resolve(process.env.AT027_G06_OUTPUT);
+  mkdirSync(output, { recursive: true });
+  const operator = await f.installOperator();
+  await f.owner.setRelayPolicy({ connectorSession: f.connectorSigner.session, operatorSession: operator.session, reason: 'AT027-G06' });
+  witness = await startFakeWitness({ name: 'AT027-G06-required-local-witness' });
+  f.addCleanup(() => witness.close());
+  assert.equal(new URL(witness.url).hostname, '127.0.0.1');
+  const witnessPolicy = { mode: 'sync', requireOnOpen: true, cacheMs: 0 };
+  await f.owner.addWitness({ url: witness.url, verifierKey: witness.verifierKey }, witnessPolicy);
+
+  let phase = 'OPEN', sequence = 0, callResult, firstResult, verdict = 'NOT_COMPLETED', assertions;
+  const trace = [], observerErrors = [], appended = [];
+  const mark = entry => {
+    trace.push({ sequence: ++sequence, phase, witnessRequestCount: witness.state.requests.length, ...entry });
+  };
+  const parseH = () => {
+    const bytes = f.historyBytes();
+    const lines = bytes.toString('utf8').trimEnd().split('\n').filter(Boolean).map(JSON.parse);
+    const rows = lines.map((line, position) => ({ position, eventId: line.event.id,
+      type: line.event.type, projectionTypeCode: EVENT_TYPE_CODES.get(line.event.type), recordHash: line.recordHash }));
+    return { bytes, rows };
+  };
+  const initial = parseH();
+  let seenRows = initial.rows.length;
+  writeFileSync(join(output, 'history-before-gateway.jsonl'), initial.bytes);
+  H2_TRACE.record = entry => {
+    oldRecord(entry);
+    mark({ source: 'H2_TRACE', ...entry });
+    // This existing production await marker immediately encloses actual Core relay work.
+    if (entry.kind === 'AWAIT' && entry.name === relayStepName)
+      mark({ source: 'derived-existing-H2-marker', kind: 'RELAY_STEP_ENTRY', name: relayStepName });
+  };
+  STORE_CUT.hook = name => {
+    try {
+      mark({ source: 'STORE_CUT', kind: 'STORE_CUT', name });
+      if (name !== 'line-appended') return;
+      const snapshot = parseH();
+      const added = snapshot.rows.slice(seenRows);
+      seenRows = snapshot.rows.length;
+      const entry = { source: 'STORE_CUT/physical-H-read', kind: 'HISTORY_APPEND',
+        cut: name, historyBytes: snapshot.bytes.length, historySha256: hash(snapshot.bytes), rows: added };
+      mark(entry);
+      for (const row of added) appended.push({ traceSequence: sequence, phase, ...row });
+    } catch (error) {
+      observerErrors.push({ name, message: String(error?.stack ?? error) });
+    }
+  };
+  h2Trace.length = 0;
+  try {
+    const baselineRequests = witness.state.requests.length;
+    gateway = await createGateway({ ...f.config, local: f.local, connectorSigner: f.connectorSigner,
+      anchoring: f.anchoring, relay: { expiresAfterMs: 60_000 } });
+    mark({ kind: 'TEST_GATEWAY_OPEN', baselineRequests });
+    phase = 'INTENT_CALL'; mark({ kind: 'TEST_RUN_BEGIN' });
+    firstResult = await gateway.run('create_incident_ticket', relayTitle);
+    mark({ kind: 'TEST_RUN_RETURN', result: firstResult });
+    assert.equal(firstResult.status, 'NOT_DISPATCHED', json(firstResult));
+    assert.equal(firstResult.reason, 'DELAYED', json(firstResult));
+    assert.equal(f.countCalls(), 0);
+    assert.equal(existsSync(f.paths().attempt), false);
+    writeFileSync(join(output, 'history-after-intent.jsonl'), f.historyBytes());
+
+    phase = 'OFFLINE_REPORT';
+    const report = f.persist();
+    mark({ kind: 'TEST_OFFLINE_REPORT_PERSISTED', reportDigest: report.reportDigest });
+    writeFileSync(join(output, 'offline-report.json'), report.canonicalText);
+    phase = 'HEALTHY_CALL';
+    const healthyStart = trace.length, healthyWitnessBaseline = witness.state.requests.length;
+    mark({ kind: 'TEST_RUN_BEGIN' });
+    callResult = await gateway.run('create_incident_ticket', relayTitle);
+    mark({ kind: 'TEST_RUN_RETURN', result: callResult });
+    const call = trace.slice(healthyStart);
+    assert.equal(callResult.status, 'RESPONSE_RETAINED', json(callResult));
+    assert.equal(f.countCalls(), 1, 'U1: exactly one native tickets upstream call');
+    assert.equal(existsSync(f.paths().attempt), true, 'the real attempt file exists');
+    assert.equal(existsSync(f.paths().barrier), true, 'the actual barrier exists');
+    assert.ok(witness.state.registrations >= 1, 'required witness registered real signed history');
+    assert.ok(witness.state.statements.length > 0, 'witness received real signed head statements');
+    assert.ok(witness.state.requests.length > healthyWitnessBaseline, 'healthy relay call actually used required witness HTTP');
+    assert.ok(witness.state.requests.some(path => path.startsWith('POST ') && path.endsWith('/heads')));
+    assert.equal(observerErrors.length, 0, json(observerErrors));
+
+    const state = f.state(), rows = parseH().rows;
+    const selectedRelay = state.events.map((event, position) => ({ event, position }))
+      .filter(({ event }) => relayCodes.includes(EVENT_TYPE_CODES.get(event.type)) && event.data.intentId === f.operationId);
+    assert.deepEqual(selectedRelay.map(({ event }) => EVENT_TYPE_CODES.get(event.type)), [50, 51]);
+    for (const { event, position } of selectedRelay) {
+      const observed = appended.filter(row => row.eventId === event.id && row.position === position);
+      assert.equal(observed.length, 1, 'every actual relay append was physically observed exactly once');
+      assert.equal(rows[position].eventId, event.id);
+      assert.equal(observed[0].projectionTypeCode, EVENT_TYPE_CODES.get(event.type));
+    }
+    assert.equal(state.events.filter(event => event.type === 'TRANSACTION_INTENT_CONSUMED' && event.data.intentId === f.operationId).length, 1);
+    const consumed = state.events.find(event => event.type === 'TRANSACTION_INTENT_CONSUMED' && event.data.intentId === f.operationId);
+    assert.ok(appended.some(row => row.eventId === consumed.id), 'physical consumption append observed');
+
+    const v1 = call.filter(entry => entry.kind === 'VALIDATE' && entry.name === 'V1');
+    const v2 = call.filter(entry => entry.kind === 'VALIDATE' && entry.name === 'V2');
+    assert.equal(v1.length, 1); assert.equal(v2.length, 1);
+    assert.ok(call.some(entry => entry.kind === 'RELAY_STEP_ENTRY'), 'actual ANCHORED Core relay step observed before V1/V2');
+    assert.ok(call.some(entry => entry.kind === 'AWAIT' && entry.name === 'gateway/relay-await-003'));
+    const afterV2 = call.filter(entry => entry.sequence >= v2[0].sequence);
+    const forbidden = entries => entries.filter(entry =>
+      entry.kind === 'AWAIT' && /relay/i.test(entry.name ?? '') || entry.kind === 'RELAY_STEP_ENTRY' ||
+      entry.kind === 'HISTORY_APPEND' && entry.rows.some(row => relayCodes.includes(row.projectionTypeCode)));
+    assert.deepEqual(forbidden(afterV2), [], 'no relay await/step/type50-52 append after V2 begins, through public run return');
+    const v2End = call.find(entry => entry.sequence > v2[0].sequence && entry.kind === 'UNLOCK');
+    assert.ok(v2End, 'V2 lock interval has explicit UNLOCK');
+    assert.ok(appended.some(row => row.eventId === consumed.id && row.traceSequence > v2[0].sequence && row.traceSequence < v2End.sequence));
+    assert.ok(call.some(entry => entry.kind === 'OUTCOME_APPEND' && entry.sequence > v2[0].sequence && entry.sequence < v2End.sequence));
+
+    const finalStarts = call.filter(entry => entry.kind === 'AWAIT' && entry.name === finalQueryName);
+    assert.equal(finalStarts.length, 1, 'required witnessed final-query path actually entered');
+    const finalBegin = finalStarts[0];
+    assert.ok(finalBegin.sequence > v2End.sequence);
+    const finalValidation = call.find(entry => entry.sequence > finalBegin.sequence && entry.kind === 'VALIDATE' && entry.name === 'QUERY');
+    assert.ok(finalValidation, 'final witnessed answer used full QUERY validation');
+    const finalEnd = call.find(entry => entry.sequence > finalValidation.sequence && entry.kind === 'UNLOCK');
+    assert.ok(finalEnd, 'final QUERY interval has explicit UNLOCK');
+    const finalInterval = call.filter(entry => entry.sequence >= finalBegin.sequence && entry.sequence <= finalEnd.sequence);
+    assert.deepEqual(forbidden(finalInterval), [], 'no relay await/step/type50-52 append inside final witnessed check');
+    assert.equal(finalInterval.filter(entry => entry.kind === 'HISTORY_APPEND').length, 0, 'final witnessed check is read-only');
+    assert.equal(finalInterval.filter(entry => entry.kind === 'CHEAP_CHECK').length, 0, 'final answer does not use cheap validation');
+    assert.ok(call.at(-1).sequence > finalEnd.sequence && call.at(-1).kind === 'TEST_RUN_RETURN');
+    assertions = {
+      firstResult, callResult, operationId: f.operationId, nativeUpstreamCalls: f.countCalls(),
+      attempt: f.paths().attempt, barrier: f.paths().barrier, witnessPolicy,
+      witnessRegistrations: witness.state.registrations, baselineRequests, healthyWitnessBaseline,
+      finalWitnessRequestCount: witness.state.requests.length,
+      relayTypeCodes: selectedRelay.map(({ event, position }) => ({ type: event.type, projectionTypeCode: EVENT_TYPE_CODES.get(event.type), eventId: event.id, position })),
+      v1Begin: v1[0].sequence, v2Interval: [v2[0].sequence, v2End.sequence],
+      finalCheckInterval: [finalBegin.sequence, finalEnd.sequence], finalQueryValidation: finalValidation.sequence,
+      callReturnSequence: call.at(-1).sequence, afterV2Forbidden: forbidden(afterV2), finalCheckForbidden: forbidden(finalInterval),
+      consumption: { eventId: consumed.id, position: rows.findIndex(row => row.eventId === consumed.id), projectionTypeCode: EVENT_TYPE_CODES.get(consumed.type) },
+      traceDomain: 'HEALTHY_CALL from public Gateway.run entry through its resolved return; V2 interval is VALIDATE V2 through paired next UNLOCK; final check is gateway/witness-final-query entry through full QUERY UNLOCK.',
+      stepOracle: 'RELAY_STEP_ENTRY derives solely from existing actual relayStep/work await marker (execution.ts), not a new production seam.',
+    };
+    verdict = 'PASS';
+  } finally {
+    writeFileSync(join(output, 'ordered-trace.jsonl'), trace.map(entry => JSON.stringify(entry)).join('\n') + '\n');
+    writeFileSync(join(output, 'h2-trace-original.json'), json(h2Trace));
+    writeFileSync(join(output, 'typed-physical-appends.json'), json(appended));
+    writeFileSync(join(output, 'observer-errors.json'), json(observerErrors));
+    writeFileSync(join(output, 'history-final.jsonl'), f.historyBytes());
+    writeFileSync(join(output, 'witness-observation.json'), json({ url: witness.url, verifierKey: witness.verifierKey,
+      policyRequested: witnessPolicy, registrations: witness.state.registrations,
+      requests: witness.state.requests, signedStatements: witness.state.statements }));
+    writeFileSync(join(output, 'ASSERTIONS-01.json'), json({ verdict, assertions, firstResult, callResult,
+      sourcePin: '9ebb6328c2aa0d063a4079ff61b979d68227a2b1', productPin: '8a29fff89085c61671668029f9d9660e3ae06a32' }));
+  }
+});

@@ -20,6 +20,7 @@ import {
 import { dirname, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { captureData } from "@ramex-labs/irontrellis/adapter";
+import { syncDirectorySync } from "@ramex-labs/irontrellis/platform";
 import { parseStrictJson } from "./strict-json.mjs";
 export type Entry = {
   digest: string;
@@ -100,7 +101,7 @@ export class RecoveryJournal {
     this.directory();
     const fd = openSync(
       this.path,
-      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+      constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0), // a FIFO cannot block the open
     );
     let bytes: Buffer;
     try {
@@ -171,12 +172,8 @@ export class RecoveryJournal {
       closeSync(fd);
     }
     renameSync(temp, this.path);
-    const dir = openSync(dirname(this.path), "r");
-    try {
-      fsyncSync(dir);
-    } finally {
-      closeSync(dir);
-    }
+    // The directory sync is skipped on win32, where a directory cannot be opened for fsync (KNOWN-ISSUES 92).
+    syncDirectorySync(dirname(this.path));
   }
   retainSource(digest: string, bytes: Buffer): string {
     this.read();
@@ -200,7 +197,7 @@ export class RecoveryJournal {
     if (existsSync(path)) {
       const fd = openSync(
         path,
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+        constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0), // a FIFO cannot block the open
       );
       try {
         const st = fstatSync(fd);
@@ -228,18 +225,8 @@ export class RecoveryJournal {
         closeSync(fd);
       }
     }
-    const fd = openSync(directory, "r");
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    const parent = openSync(dirname(directory), "r");
-    try {
-      fsyncSync(parent);
-    } finally {
-      closeSync(parent);
-    }
+    syncDirectorySync(directory);
+    syncDirectorySync(dirname(directory));
     return path;
   }
   update<T>(fn: (state: JournalState) => T): T {

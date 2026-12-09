@@ -8,14 +8,16 @@ import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { canonicalEncode } from "@ramex-labs/irontrellis";
 import { setup } from "./fixtures.mjs";
 import { createGateway } from "../dist/gateway.js";
 import { revokeAuthority, snapshotCase, verifySnapshot } from "../dist/operations.js";
 import { startFakeWitness } from "../../core/test/helpers/fake-witness.mjs";
+import { tracked } from "./support/tmp.mjs";
 
 test("the gateway honours the side-file witness policy: it serves a witnessed history and refuses one rolled back behind the witness", async (t) => {
   const w = await startFakeWitness({ name: "gateway-witness" });
-  const root = mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-"));
+  const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-")));
   const gateways = [];
   t.after(async () => { for (const g of gateways) await g.close(); await w.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   const f = await setup(join(root, "case"), { mode: "per-call" });
@@ -40,7 +42,7 @@ test("the gateway honours the side-file witness policy: it serves a witnessed hi
 
 test("exactly-once with requireOnOpen: every run confirms the history with the witness, and the per-call handles start from that answer", async (t) => {
   const w = await startFakeWitness({ name: "gateway-witness-once" });
-  const root = mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-"));
+  const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-")));
   const gateways = [];
   t.after(async () => { for (const g of gateways) await g.close(); await w.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   const f = await setup(join(root, "case"), { mode: "exactly-once" });
@@ -55,7 +57,7 @@ test("exactly-once with requireOnOpen: every run confirms the history with the w
 
 test("a snapshot copies the remote witness side file (policy, remembered checkpoints) and verifies offline even under requireOnOpen", async (t) => {
   const w = await startFakeWitness({ name: "gateway-witness-snapshot" });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-")));
+  const root = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-"))));
   t.after(async () => { await w.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   const f = await setup(join(root, "case"));
   await f.owner.addWitness({ url: w.url, verifierKey: w.verifierKey }, { mode: "sync", quorum: 1, requireOnOpen: false, cacheMs: 0 });
@@ -78,19 +80,23 @@ test("a snapshot copies the remote witness side file (policy, remembered checkpo
   assert.throws(() => verifySnapshot(directory), /SNAPSHOT_MISMATCH/);
   // A copy whose policy asks for a witness check before every read still verifies offline, with the witness down:
   // the snapshot check does not establish currentness, so it neither asks the witnesses nor waits for them.
-  const manifestPath = join(directory, "snapshot.json");
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-  const row = manifest.files.find((file) => file.path === "history.jsonl.witness.json");
+  // Snapshot /2's manifest is canonical JSON lines (header, one line per file, trailer); the row is rewritten and the
+  // trailer recomputed over the new lines, so only the side file's own check is in question.
+  const manifestPath = join(directory, "snapshot.jsonl");
+  const values = readFileSync(manifestPath, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line));
+  const row = values.find((value) => value.path === "history.jsonl.witness.json");
   row.bytes = Buffer.byteLength(requiring);
   row.sha256 = createHash("sha256").update(requiring).digest("hex");
-  writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 });
+  const entries = values.slice(0, -1).map((value) => Buffer.from(`${canonicalEncode(value)}\n`, "utf8"));
+  const trailer = Buffer.from(`${canonicalEncode({ files: entries.length - 1, sha256OfLines: createHash("sha256").update(Buffer.concat(entries)).digest("hex") })}\n`, "utf8");
+  writeFileSync(manifestPath, Buffer.concat([...entries, trailer]), { mode: 0o600 });
   w.down = true;
   assert.equal(verifySnapshot(directory).status, "PRIVATE_SNAPSHOT_VERIFIED");
 });
 
 test("a snapshot never copies a witness registration token: the copied side file's policy has every token removed, the live one keeps it", async (t) => {
   const w = await startFakeWitness({ name: "gateway-witness-token", seed: 31, token: "itw_snapshot-secret" });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-")));
+  const root = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-"))));
   t.after(async () => { await w.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   const f = await setup(join(root, "case"));
   await f.owner.addWitness({ url: w.url, verifierKey: w.verifierKey, token: "itw_snapshot-secret" }, { mode: "sync" });
@@ -124,7 +130,7 @@ test("irontrellis-mcp-ops snapshot and inspect from a fresh process on a require
     child.on("close", (status) => done({ status, stdout, stderr }));
   });
   const w = await startFakeWitness({ name: "gateway-witness-ops" });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-")));
+  const root = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-gateway-witness-"))));
   t.after(async () => { await w.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   const f = await setup(join(root, "case"));
   await f.owner.addWitness({ url: w.url, verifierKey: w.verifierKey }, { mode: "sync", requireOnOpen: true, cacheMs: 0 });

@@ -117,7 +117,7 @@ test("(6) witness down, async mode: writes queue up to maxUnwitnessedEvents then
     const down = await cli(["verify"], { json: true });
     assert.equal(down.code, 1);
     assert.ok(down.json.failures.some((f) => f.startsWith("REMOTE_WITNESS_UNREACHABLE")), down.stdout);
-    await cli.ok(["verify", "--allow-unreachable-witness"]);
+    await cli.ok(["verify", "--allow-unreachable-witness", "--reason", "test: verify while the witness is stopped"]);
     const stillDown = await cli(["witness", "sync"], { json: true });
     assert.equal(stillDown.code, 1);
     assert.equal(stillDown.json.synced, false);

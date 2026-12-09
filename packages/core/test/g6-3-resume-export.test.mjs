@@ -8,12 +8,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { createLocalDomain, createLocalOwner, openLocalOwner, resumeRootFailure, humanAttestationHash, HUMAN_ATTESTATION_VERSION } = core;
 const { keyPairFromPrivateKey } = await import("../src/crypto/suites.ts");
 const { signerFromKeyPair, attestHeadSync } = await import("../src/signer.ts");
-const { openHistoryStore, storeCounters, resetStoreCountersForTests } = await import("../src/store.ts");
+const { openHistoryStore } = await import("../src/store.ts"); const { storeCounters, resetStoreCountersForTests } = await import("#test-seams");
 
 const pair = (keyId, n) => keyPairFromPrivateKey("ed25519", keyId, `0x${n.toString(16).padStart(64, "0")}`);
 const pub = (p) => ({ keyId: p.keyId, scheme: "ed25519", credential: p.credential });
@@ -25,7 +26,7 @@ const statement = (domain, subject, attester, notBefore, expiresAt) => {
 const cosign = async (prepared, ...pairs) => Promise.all(pairs.map((p) => core.authorizeControlEvent(signerFromKeyPair(p), prepared)));
 
 async function owner(t, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g63-resume-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g63-resume-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 1000;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => (tick += 1), signer: signerFromKeyPair(O1), witness: false, ...options };

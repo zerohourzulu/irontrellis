@@ -1,3 +1,6 @@
+import {hashCanonical} from './hash.ts';
+import {EVENT_TYPE_CODES} from './types.ts';
+import {entityRuntime} from './entity-runtime-registry.ts';
 /**
  * Result shaping for the authority engine: evidence references, their exact
  * ordering, failure sorting and the bounded result envelopes (spec 02 §6).
@@ -19,6 +22,7 @@ import type {
 } from "./types.ts";
 import { compareProtocolStrings } from "./canonical.ts";
 import { readonlySet } from "./readonly-collections.ts";
+import { forkArray } from "./fork-array.ts";
 
 export const MAX_RESULT_EVIDENCE = 4096;
 
@@ -119,7 +123,10 @@ export type EvidenceContext = {
    * keeps a per-actor index of lifecycle event positions, grown with the state.
    */
   readonly narrowed: boolean;
-  readonly lifecycleByAgent: Map<string, number[]>;
+  readonly lifecycleByAgent: PositionIndex;
+  /** Positions used by consequential binding evidence, indexed by the selector that can match them. */
+  readonly bindingPositions: PositionIndex;
+  bindingReady: boolean;
 };
 
 export const DECISION_TYPES: ReadonlySet<string> = readonlySet([
@@ -133,20 +140,109 @@ export const DECISION_TYPES: ReadonlySet<string> = readonlySet([
 ]);
 const TENURE_TYPES: ReadonlySet<string> = new Set(["ROLE_CREATED", "AGENT_APPOINTED", "AGENT_UNAPPOINTED", "ROLE_TRANSFERRED"]);
 
+const exportViewStates = new WeakSet<object>();
+/** Export reconstruction uses stand-ins whose bodies must be touched only by actual evidence queries. */
+export const markExportEvidenceState = (state: ReplayState): void => { exportViewStates.add(state); CONTEXTS.delete(state); CONTEXT_PARENTS.delete(state); };
+/** Preserve export policy and record a lazy, engine-created successor link.
+ * Forking itself must not inspect history elements or force any index build. */
+export const inheritExportEvidenceState = (source: ReplayState, fork: ReplayState): void => {
+  if (exportViewStates.has(source)) exportViewStates.add(fork);
+  if (source.events.length === 0) return;
+  CONTEXT_PARENTS.set(fork, { state: source, position: source.head.position, hash: source.head.hash });
+};
+/** A synchronous replay fork has the same unchanged-base lifetime as forkArray.
+ * Values are copied on first access as append overlays; even an evidence query
+ * on a sibling cannot mutate its parent's position lists. */
+type PositionIndex = { get(key: string): number[] | undefined; set(key: string, value: number[]): unknown; clear(): void };
+class ForkPositionIndex implements PositionIndex {
+  readonly #base: PositionIndex;
+  readonly #own = new Map<string, number[]>();
+  #cleared = false;
+  constructor(base: PositionIndex) { this.#base = base; }
+  get(key: string): number[] | undefined {
+    const own = this.#own.get(key);
+    if (own !== undefined || this.#cleared) return own;
+    const base = this.#base.get(key);
+    if (base === undefined) return undefined;
+    const list = forkArray(base);
+    this.#own.set(key, list);
+    return list;
+  }
+  set(key: string, value: number[]): this { this.#own.set(key, value); return this; }
+  clear(): void { this.#cleared = true; this.#own.clear(); }
+}
+type ContextMemo = { ctx: EvidenceContext; position: number; hash: ContentHash };
+const BOUNDED_CONTEXTS = new WeakSet<EvidenceContext>();
+const CONTEXTS = new WeakMap<ReplayState, ContextMemo>();
+const CONTEXT_PARENTS = new WeakMap<ReplayState, Readonly<{ state: ReplayState; position: number; hash: ContentHash }>>();
+const forkEvidenceContext = (parent: EvidenceContext, state: ReplayState): EvidenceContext => { const ctx:EvidenceContext = ({
+  state, refs: [], decisionPositions: forkArray(parent.decisionPositions), decision: parent.decision,
+  narrowed: parent.narrowed,
+  lifecycleByAgent: new ForkPositionIndex(parent.lifecycleByAgent),
+  bindingPositions: new ForkPositionIndex(parent.bindingPositions), bindingReady: parent.bindingReady,
+});if(BOUNDED_CONTEXTS.has(parent)){BOUNDED_CONTEXTS.add(ctx);const backing=BOUNDED_EVENT_BACKINGS.get(parent);if(backing)BOUNDED_EVENT_BACKINGS.set(ctx,backing);}return ctx;};
+/** The evidence cache is independent of the authority-validation cache. Every
+ * request still validates its corpus normally. Only an unchanged committed
+ * prefix is extended; replacement, truncation or disagreement rebuilds it. */
+export function evidenceContextFor(state: ReplayState): EvidenceContext {
+  let memo = CONTEXTS.get(state);
+  const head = state.head;
+  if (memo === undefined) {
+    const parent = CONTEXT_PARENTS.get(state);
+    if (parent !== undefined) {
+      // The existing replay-fork contract requires the source to stay fixed.
+      // If it moved before the first query, rebuild rather than inherit a
+      // newer index into an older successor. No arbitrary-head cache lookup.
+      if (parent.state.head.position === parent.position && parent.state.head.hash === parent.hash &&
+          state.eventHistoryHashes[parent.position] === parent.hash) {
+        const ctx = forkEvidenceContext(evidenceContextFor(parent.state), state);
+        memo = { ctx, position: parent.position, hash: parent.hash };
+        CONTEXTS.set(state, memo);
+      }
+      CONTEXT_PARENTS.delete(state);
+    }
+  }
+  if (memo !== undefined && memo.position <= head.position &&
+      state.eventHistoryHashes.length === state.events.length &&
+      state.eventHistoryHashes[memo.position] === memo.hash &&
+      state.eventHistoryHashes[head.position] === head.hash) {
+    try {
+      for (let p = memo.position + 1; p <= head.position; p += 1) noteEvidenceEvent(memo.ctx, p);
+    } catch (error) {
+      CONTEXTS.delete(state); // A failed body read must not leave a partially extended index.
+      throw error;
+    }
+    memo.position = head.position;
+    memo.hash = head.hash;
+    return memo.ctx;
+  }
+  const ctx = buildEvidenceContext(state);
+  CONTEXTS.set(state, { ctx, position: head.position, hash: head.hash });
+  return ctx;
+}
+
 export function createEvidenceContext(state: ReplayState): EvidenceContext {
+  const memo=CONTEXTS.get(state);
+  return entityRuntime(state)!==undefined||CONTEXT_PARENTS.has(state)||(memo!==undefined&&BOUNDED_CONTEXTS.has(memo.ctx))?evidenceContextFor(state):buildEvidenceContext(state);
+}
+function buildEvidenceContext(state: ReplayState): EvidenceContext {
   const hashes = state.eventHistoryHashes;
   if (hashes.length !== state.events.length || hashes[hashes.length - 1] !== state.head.hash) {
     throw new TypeError("Replay evidence prefix commitments disagree with the authoritative state head.");
   }
+  const positionBacking=entityRuntime(state)?.createEvidencePositionBacking();
   const ctx: EvidenceContext = {
     state,
     refs: [],
-    decisionPositions: [],
+    decisionPositions: positionBacking?.list("decision")??[],
     decision: undefined,
     // Formats 1 and 2 narrow; format 2 keeps the format-1 decision semantics (BUILD §4: answers equal to the format-1 twin).
     narrowed: state.format === "irontrellis-event/1" || state.format === "irontrellis-event/2",
-    lifecycleByAgent: new Map(),
+    lifecycleByAgent: positionBacking?.index("lifecycle")??new Map(),
+    bindingPositions: positionBacking?.index("binding")??new Map(),
+    bindingReady: !exportViewStates.has(state),
   };
+  const runtime=entityRuntime(state);if(runtime!==undefined){BOUNDED_CONTEXTS.add(ctx);BOUNDED_EVENT_BACKINGS.set(ctx,runtime.eventPayloads);}
   for (let i = 0; i < state.events.length; i += 1) noteEvidenceEvent(ctx, i);
   return ctx;
 }
@@ -163,7 +259,60 @@ export function noteEvidenceEvent(ctx: EvidenceContext, position: number): void 
     if (list === undefined) ctx.lifecycleByAgent.set(event.data.agentId, [position]);
     else list.push(position);
   }
+  if (ctx.narrowed && ctx.bindingReady && !(BOUNDED_CONTEXTS.has(ctx) && isIntentEvent(event.type))) indexBindingEvent(ctx.bindingPositions, event, position);
   ctx.decision = undefined;
+}
+
+const ensureBindingIndex = (ctx: EvidenceContext): void => {
+  if (ctx.bindingReady) return;
+  ctx.bindingPositions.clear(); // A failed read must not leave a partially built index on retry.
+  for (let i = 0; i < ctx.state.events.length; i += 1) { const event=ctx.state.events[i] as CanonicalEvent; if (!(BOUNDED_CONTEXTS.has(ctx) && isIntentEvent(event.type))) indexBindingEvent(ctx.bindingPositions, event, i); }
+  ctx.bindingReady = true;
+};
+const selector = (kind: string, ...values: string[]): string => JSON.stringify([kind, ...values]);
+const BOUNDED_EVENT_BACKINGS=new WeakMap<EvidenceContext,NonNullable<ReturnType<typeof entityRuntime>>['eventPayloads']>();
+const isIntentEvent=(type:string)=>type==='TRANSACTION_INTENT_DECLARED'||type==='TRANSACTION_INTENT_ADMITTED';
+/** Bounded selectors derive positions from authenticated records, never retained intent lists. */
+function* bindingCandidates(ctx:EvidenceContext,key:string):IterableIterator<number>{
+  if(!BOUNDED_CONTEXTS.has(ctx)){yield*ctx.bindingPositions.get(key)??[];return;}
+  const [kind,a,b]=JSON.parse(key) as string[];
+  if(kind!=='intent'&&kind!=='intent-nonce'&&kind!=='intent-actor'){yield*ctx.bindingPositions.get(key)??[];return;}
+  const backing=BOUNDED_EVENT_BACKINGS.get(ctx);
+  if(backing===undefined)throw new Error('EVIDENCE_POSITION_BACKING_REQUIRED');
+  const committed=Math.min(backing.table.length,ctx.state.events.length);
+  if(kind==='intent-actor'){
+    const declaration=EVENT_TYPE_CODES.get('TRANSACTION_INTENT_DECLARED'),admission=EVENT_TYPE_CODES.get('TRANSACTION_INTENT_ADMITTED');
+    for(let p=0;p<committed;p++){const type=backing.table.typeCodeAt(p);if(type===declaration||type===admission)yield p;}
+  }else{
+    const id=kind==='intent'?a:ctx.state.nonceRecords.get(hashCanonical([a,b],'sha256'))?.intentId;
+    if(id!==undefined){const record=ctx.state.stateRecords.get('intent\0'+id)?.record;
+      if(record!==undefined)for(const value of [record.declarationPosition,record.admissionPosition])if(typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<ctx.state.events.length)yield value;
+    }
+  }
+  // A fork/provisional suffix can precede its canonical record update. Its own
+  // events remain candidates and the unchanged predicate decides membership.
+  for(let p=committed;p<ctx.state.events.length;p++)if(isIntentEvent(ctx.state.events[p]!.type))yield p;
+}
+
+function indexBindingEvent(index: PositionIndex, event: CanonicalEvent, position: number): void {
+  const keys = new Set<string>();
+  const add = (kind: string, value: unknown): void => { if (typeof value === "string") keys.add(selector(kind, value)); };
+  if (!ACTOR_LIFECYCLE_TYPES.has(event.type) && event.type !== "RUNTIME_SESSION_ADMITTED" && !TENURE_TYPES.has(event.type) && event.type !== "TRANSACTION_INTENT_DECLARED" && event.type !== "TRANSACTION_INTENT_ADMITTED") return;
+  const data = event.data;
+  if (event.type === "AGENT_CREATED" || event.type === "AGENT_TERMINATED") add("agent-lifecycle", data.agentId);
+  if (ACTOR_LIFECYCLE_TYPES.has(event.type) || event.type === "RUNTIME_SESSION_ADMITTED") add("session-agent", data.agentId);
+  if (event.type === "RUNTIME_SESSION_ADMITTED" || event.type === "CONTROL_EPOCH_ADVANCED") add("session-id", data.sessionId);
+  if (TENURE_TYPES.has(event.type)) {
+    add("role", data.roleId);
+    for (const value of [data.roleTenureId, data.fromRoleTenureId, data.toRoleTenureId]) add("tenure", value);
+  }
+  if (event.type === "TRANSACTION_INTENT_DECLARED" || event.type === "TRANSACTION_INTENT_ADMITTED") {
+    const values = intentValues(event);
+    add("intent", values.intentId);
+    add("intent-actor", values.actorId);
+    if (typeof values.actorId === "string" && typeof values.nonce === "string") keys.add(selector("intent-nonce", values.actorId, values.nonce));
+  }
+  for (const key of keys) { const list = index.get(key); if (list === undefined) index.set(key, [position]); else list.push(position); }
 }
 
 export function eventReference(ctx: EvidenceContext, position: number): EvidenceReference {
@@ -172,7 +321,8 @@ export function eventReference(ctx: EvidenceContext, position: number): Evidence
   const event = ctx.state.events[position] as CanonicalEvent;
   const historyHash = ctx.state.eventHistoryHashes[position] as ContentHash;
   const ref: EvidenceReference = Object.freeze({ kind: "EVENT", eventId: event.id, eventType: event.type, position, historyHash });
-  ctx.refs[position] = ref;
+  // Bounded owners reconstruct references on demand; no population-sized object cache.
+  if(!BOUNDED_CONTEXTS.has(ctx))ctx.refs[position] = ref;
   return ref;
 }
 
@@ -202,7 +352,9 @@ export function decisionEvidence(ctx: EvidenceContext): readonly EvidenceReferen
   if (ctx.decision === undefined) {
     const refs = ctx.decisionPositions.map((p) => eventReference(ctx, p));
     refs.push(eventReference(ctx, ctx.state.events.length - 1));
-    ctx.decision = sortedDistinctReferences(refs);
+    const result=sortedDistinctReferences(refs);
+    if(BOUNDED_CONTEXTS.has(ctx))return result;
+    ctx.decision = result;
   }
   return ctx.decision;
 }
@@ -214,8 +366,28 @@ export const decisionEvidenceLength = (ctx: EvidenceContext): number =>
 const isAgentLifecycle = (e: CanonicalEvent, actorId: string): boolean =>
   (e.type === "AGENT_CREATED" || e.type === "AGENT_TERMINATED") && e.data.agentId === actorId;
 
-export const agentLifecycleEvidence = (ctx: EvidenceContext, actorId: string): readonly EvidenceReference[] =>
-  evidenceWhere(ctx, (e) => isAgentLifecycle(e, actorId));
+/** Select candidates from the append-maintained index, then apply the original predicate and ordering. */
+function indexedEvidence(ctx: EvidenceContext, keys: readonly string[], predicate: (event: CanonicalEvent) => boolean, limit?: number): readonly EvidenceReference[] {
+  if (!ctx.narrowed) return evidenceWhere(ctx, predicate);
+  ensureBindingIndex(ctx);
+  const positions = new Set<number>();
+  const refs: EvidenceReference[] = [];
+  for (const key of keys) for (const position of bindingCandidates(ctx,key)) {
+    if (positions.has(position)) continue;
+    positions.add(position);
+    if (predicate(ctx.state.events[position] as CanonicalEvent)) {
+      refs.push(eventReference(ctx, position));
+      // Only callers that immediately apply boundedResult pass a limit. More than the limit always collapses.
+      if (limit !== undefined && refs.length > limit) return Object.freeze(refs);
+    }
+  }
+  const head = ctx.state.events.length - 1;
+  refs.push(eventReference(ctx, head));
+  return sortedDistinctReferences(refs);
+}
+
+export const agentLifecycleEvidence = (ctx: EvidenceContext, actorId: string, limit?: number): readonly EvidenceReference[] =>
+  indexedEvidence(ctx, [selector("agent-lifecycle", actorId)], (e) => isAgentLifecycle(e, actorId), limit);
 
 type EventPredicate = (event: CanonicalEvent) => boolean;
 
@@ -227,11 +399,11 @@ const tenureLifecyclePredicate = (roleId: string, tenureId: string): EventPredic
   TENURE_TYPES.has(e.type) &&
   (e.data.roleId === roleId || e.data.roleTenureId === tenureId || e.data.fromRoleTenureId === tenureId || e.data.toRoleTenureId === tenureId);
 
-export const sessionLifecycleEvidence = (ctx: EvidenceContext, actorId: string, sessionId: string): readonly EvidenceReference[] =>
-  evidenceWhere(ctx, sessionLifecyclePredicate(actorId, sessionId));
+export const sessionLifecycleEvidence = (ctx: EvidenceContext, actorId: string, sessionId: string, limit?: number): readonly EvidenceReference[] =>
+  indexedEvidence(ctx, [selector("session-agent", actorId), selector("session-id", sessionId)], sessionLifecyclePredicate(actorId, sessionId), limit);
 
-export const tenureLifecycleEvidence = (ctx: EvidenceContext, roleId: string, tenureId: string): readonly EvidenceReference[] =>
-  evidenceWhere(ctx, tenureLifecyclePredicate(roleId, tenureId));
+export const tenureLifecycleEvidence = (ctx: EvidenceContext, roleId: string, tenureId: string, limit?: number): readonly EvidenceReference[] =>
+  indexedEvidence(ctx, [selector("role", roleId), selector("tenure", tenureId)], tenureLifecyclePredicate(roleId, tenureId), limit);
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -255,7 +427,9 @@ export const intentDecisionEvidence = (
   actorId: string,
   intentId?: string,
   nonce?: string,
-): readonly EvidenceReference[] => evidenceWhere(ctx, intentDecisionPredicate(actorId, intentId, nonce));
+  limit?: number,
+): readonly EvidenceReference[] => indexedEvidence(ctx, [intentId === undefined ? selector("intent-actor", actorId) : selector("intent", intentId),
+  ...(nonce === undefined ? [] : [selector("intent-nonce", actorId, nonce)])], intentDecisionPredicate(actorId, intentId, nonce), limit);
 
 /** The consequential control tuple whose session, tenure and intent evidence a narrowed decision cites. */
 export type EvidenceBinding = Readonly<{ runtimeSessionId: string; roleId: string; roleTenureId: string; intentId?: string; nonce?: string }>;
@@ -274,21 +448,45 @@ export function narrowedDecisionEvidence(
   actorId: string,
   authorityPositions: readonly number[],
   binding?: EvidenceBinding,
+  limit?: number,
 ): readonly EvidenceReference[] {
-  const refs: EvidenceReference[] = [eventReference(ctx, 0)];
-  for (const p of ctx.lifecycleByAgent.get(actorId) ?? []) refs.push(eventReference(ctx, p));
-  for (const p of authorityPositions) refs.push(eventReference(ctx, p));
+  const refs: EvidenceReference[] = [];
+  const seen = new Set<number>();
+  const add = (p: number): boolean => {
+    if (seen.has(p)) return false;
+    seen.add(p); refs.push(eventReference(ctx, p));
+    return limit !== undefined && refs.length > limit;
+  };
+  if (add(0)) return Object.freeze(refs);
+  for (const p of ctx.lifecycleByAgent.get(actorId) ?? []) if (add(p)) return Object.freeze(refs);
+  for (const p of authorityPositions) if (add(p)) return Object.freeze(refs);
   if (binding !== undefined) {
+    if (ctx.narrowed) ensureBindingIndex(ctx);
     const session = sessionLifecyclePredicate(actorId, binding.runtimeSessionId);
     const tenure = tenureLifecyclePredicate(binding.roleId, binding.roleTenureId);
     const intent = intentDecisionPredicate(actorId, binding.intentId, binding.nonce);
+    const keys = [selector("session-agent", actorId), selector("session-id", binding.runtimeSessionId), selector("role", binding.roleId), selector("tenure", binding.roleTenureId),
+      binding.intentId === undefined ? selector("intent-actor", actorId) : selector("intent", binding.intentId),
+      ...(binding.nonce === undefined ? [] : [selector("intent-nonce", actorId, binding.nonce)])];
     const events = ctx.state.events;
-    for (let i = 0; i < events.length; i += 1) {
+    const consider = (i: number): boolean => {
+      if (seen.has(i)) return false;
       const e = events[i] as CanonicalEvent;
-      if (session(e) || tenure(e) || intent(e)) refs.push(eventReference(ctx, i));
+      return (session(e) || tenure(e) || intent(e)) && add(i);
+    };
+    if (ctx.narrowed) {
+      const considered = new Set<number>();
+      for (const key of keys) for (const i of bindingCandidates(ctx,key)) {
+        if (considered.has(i)) continue;
+        considered.add(i);
+        if (consider(i)) return Object.freeze(refs);
+      }
+    } else {
+      // Legacy callers have no selector index; retain the original full scan.
+      for (let i = 0; i < events.length; i += 1) if (consider(i)) return Object.freeze(refs);
     }
   }
-  refs.push(eventReference(ctx, ctx.state.events.length - 1));
+  add(ctx.state.events.length - 1);
   return sortedDistinctReferences(refs);
 }
 

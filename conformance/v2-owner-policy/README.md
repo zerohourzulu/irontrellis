@@ -2,7 +2,7 @@
 
 An IronTrellis (formerly Continuity) history is controlled by its owner keys. An *owner approval policy* says how many of those keys must sign each kind of control event: for example, two of three for most events, and a different count for some types. Co-signatures carry the extra approvals. These vectors test owner approval policies and co-signatures in format 2 (Core specification §6.5).
 
-`generate.mjs` builds every history from fixed keys and replays it with this engine (`packages/core/dist`), so the expected results are this engine's own answers. They are not the acceptance test: the specification defines the owner-policy group by the cases that its own generator and an independent checker produce from its text (§6.5.9). Until they publish it, this suite records what the engine does, so that a reviewer can compare.
+`generate.mjs` builds every history from fixed keys and replays it with this engine (`packages/core/dist`), so the expected results are this engine's own answers. They are not the acceptance test: the specification defines the owner-policy group by the cases that its own generator and a separately written checker produce from its text (§6.5.9). Until they publish it, this suite records what the engine does, so that a reviewer can compare.
 
 The specification places the group under `conformance/v2/owner-policy/`. It lives here instead because `conformance/v2` is byte-frozen. The runner loads any `conformance/v2-<name>/` directory.
 
@@ -13,10 +13,10 @@ pnpm --filter @ramex-labs/irontrellis build
 node conformance/run.mjs --suite v2-owner-policy --adapter conformance/adapters/node.mjs
 node conformance/v2-owner-policy/generate.mjs            # write vectors.json, MANIFEST.json, histories/
 node conformance/v2-owner-policy/generate.mjs --check    # exit 1 when a fresh generation differs
-node conformance/v2-owner-policy/compare-checker.mjs <checker pin file> …   # replay an independent checker's pins here
+node conformance/v2-owner-policy/compare-checker.mjs <checker pin file> …   # replay a separately written checker's pins here
 ```
 
-The generator also asserts each expected outcome, so a change in the engine stops the generation instead of silently moving a vector. `compare-checker.mjs` replays the pin files an independent checker built for itself, and prints a verdict for each pin: `AGREE`, or the kind of difference (`RETIRED`, `SUPERSEDED`, `HELD` or `DIFFER`).
+The generator also asserts each expected outcome, so a change in the engine stops the generation instead of silently moving a vector. `compare-checker.mjs` replays the pin files a separately written checker built for itself, and prints a verdict for each pin: `AGREE`, or the kind of difference (`RETIRED`, `SUPERSEDED`, `HELD` or `DIFFER`).
 
 ## What is covered
 

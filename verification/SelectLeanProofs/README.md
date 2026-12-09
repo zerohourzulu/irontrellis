@@ -15,7 +15,7 @@ Every theorem here is about a **model** of the rules, written in Lean, and not a
 | Owner keys and attestation | Accepted control events use distinct keys and credentials and meet the required quorum. A valid attestation is bound to its audience, subject, attester, validity period and place in the history. | `IronTrellis.I06_distinct`, `IronTrellis.I07_quorum`, `IronTrellis.I18_attestation_binding` |
 | Spending accounting | With a fixed registry, the accounting preserves the cap-safety property it starts with and rebuilds both usage ledgers exactly from the accepted events, revocations included. | `Faithful.aggregate_with_revocations` |
 | Committees | In the stated committee profile, the committee's credential cannot authorize anything alone and does not count toward a key rotation; under an attested policy, classifying a key as a human's requires a valid attestation. | `Committee.human_requires_statement`, `Committee.committee_never_alone`, `Committee.committee_never_counts_rotation` |
-| Blockchain anchoring | Under its stated premises, the anchor checker refuses a history that forks from the one it has seen and a head that moves backward. Runs from an empty start only ever accept histories that extend one another. | `Anchor.fork_refused`, `Anchor.rollback_refused`, `Anchor.no_fork_after_run` |
+| Chain anchoring | Under its stated premises, the anchor checker refuses a history that forks from the one it has seen and a head that moves backward. Runs from an empty start only ever accept histories that extend one another. | `Anchor.fork_refused`, `Anchor.rollback_refused`, `Anchor.no_fork_after_run` |
 
 Each theorem has exact premises; read them in the source before relying on a sentence in this table.
 

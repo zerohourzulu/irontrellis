@@ -1,0 +1,54 @@
+[
+  {
+    "writer": "IronTrellis rc.1 original",
+    "archive": "IronTrellis-1.0.0-rc.1/IronTrellis-1.0.0-rc.1-source.zip",
+    "archiveSha256": "613ba8f5500cfd2e02dc41337208e63724d4798d1325e82f96c790675d6843cf",
+    "member": "irontrellis/conformance/v1/histories/authority-v1.jsonl",
+    "sourceManifest": "irontrellis/conformance/v1/MANIFEST.json",
+    "sourceManifestSha256": "ed9e0ca87f0a94ad8380a6b329bfa751a5169fdb05fb98acbe2e8b97e1046ff2",
+    "file": "conformance/history-corpus/corpus/irontrellis-1.0.0-rc.1-original/authority-v1.jsonl",
+    "sha256": "cfe45616ac718d169cf12a1781f7871fdc6dfbd17bbbf1d49d31b61662e06f0b",
+    "head": {
+      "hash": "0xe61a2200aa98cb5ffde3d6b7cc4fc9e41971161fa27aa2857e731eb0771bc94f",
+      "position": 53,
+      "canonicalTime": 145
+    }
+  },
+  {
+    "writer": "IronTrellis rc.1 final",
+    "archive": "IronTrellis-1.0.0-rc.1-final/IronTrellis-1.0.0-rc.1-source.zip",
+    "archiveSha256": "2742ae5df988c9f022232f2212cb116322a9a3f6fb1195a13ede39d916f9ed78",
+    "member": "irontrellis-1.0.0-rc.1/conformance/v1/histories/authority-v1.jsonl",
+    "sourceManifest": "irontrellis-1.0.0-rc.1/conformance/v1/MANIFEST.json",
+    "sourceManifestSha256": "5700e4b916c8c3705421ca7de016ab7a779bdf16402294261ef8dc5c2404f695",
+    "file": "conformance/v1/histories/authority-v1.jsonl",
+    "sha256": "be174efb1e742ac2955916b97a6fde6a5f0aab32ecce0911fdccb7f3969d3a90",
+    "head": {
+      "hash": "0x7d598415801df95d77d11c51e020cb46160d56578e466d1746add19a0a4c1dc9",
+      "position": 53,
+      "canonicalTime": 145
+    }
+  },
+  {
+    "writer": "Continuity 0.2.2",
+    "file": "packages/reference-0.2/tests/fixtures/original-core/cases/core02-packet-r1/history.jsonl",
+    "sha256": "9b957d203fb93b3acdf3638b3435c995e361c81208f3f06115ceaea4061e0371",
+    "source": "packages/reference-0.2/tests/fixtures/original-core/cases/core02-packet-r1/export/summary.json",
+    "head": {
+      "canonicalTime": 25,
+      "hash": "0x926212fcc391169c5934cecca2f546a759335451ff1837a148ac9e62de264725",
+      "position": 25
+    }
+  },
+  {
+    "writer": "Continuity 0.3.0-preview.10.2",
+    "file": "conformance/history-corpus/corpus/continuity-0.3.0-preview.10.2/e6/portable.jsonl",
+    "sha256": "bf405f920a893504f49e286883ca50a73b75c4d4f3112a544139147860e0fd5c",
+    "source": "conformance/history-corpus/corpus/continuity-0.3.0-preview.10.2/e6/plan.json",
+    "head": {
+      "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+      "position": 14,
+      "canonicalTime": 100
+    }
+  }
+]

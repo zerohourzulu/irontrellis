@@ -6,17 +6,18 @@ import {generateKeyPair,signHashWith} from '@ramex-labs/irontrellis';
 import {createLocalAttemptOwner,createLocalDomain} from '@ramex-labs/irontrellis/local';
 import * as core from '@ramex-labs/irontrellis/adapter';
 import * as remote from '../index.mjs';
+import { tracked } from "./support/tmp.mjs";
 
 export const code=expected=>error=>error.code===expected||error.message===expected;
 let historyNumber=0;
-export async function setup(t,{tools=remote.REFERENCE_TOOLS,hooks,historyName,headAuthenticationPolicy='COORDINATOR_AUTHENTICATED',serviceId:configuredServiceId,registryAccount='synthetic',destinationFactory=remote.createCooperativeDestination,destinationConfig={}}={}){
-  const dir=realpathSync(mkdtempSync(join(tmpdir(),'irontrellis-cooperative-'))),directory=join(dir,'destination');mkdirSync(directory,{mode:0o700});
+export async function setup(t,{versionSet,createOwner=createLocalAttemptOwner,tools=remote.REFERENCE_TOOLS,hooks,historyName,headAuthenticationPolicy='COORDINATOR_AUTHENTICATED',serviceId:configuredServiceId,registryAccount='synthetic',destinationFactory=remote.createCooperativeDestination,destinationConfig={}}={}){
+  const dir=realpathSync(tracked(mkdtempSync(join(tmpdir(),'irontrellis-cooperative-')))),directory=join(dir,'destination');mkdirSync(directory,{mode:0o700});
   const coordinator=generateKeyPairSync('ed25519'),provider=generateKeyPairSync('ed25519');
   const serviceId=configuredServiceId??('destination:'+randomUUID());let clock=100;
   const registry=remote.createToolRegistry({serviceId,account:registryAccount,tools}),account=generateKeyPair('ed25519','key:bea');
   const local={historyFile:join(dir,'history.jsonl'),domain:createLocalDomain(),owner:'operations',controller:'operator',now:()=>clock,
-    session:'session:bea',signHash:signHashWith(account),witness:false};
-  const owner=await createLocalAttemptOwner(local);
+    session:'session:bea',signHash:signHashWith(account),witness:false,...(versionSet===undefined?{}:{versionSet})};
+  const owner=await createOwner(local);
   await owner.createAgent({id:'bea'});await owner.createRole({id:'operator'});
   await owner.appoint({agent:'bea',role:'operator',tenure:'shift:1',number:1});
   await owner.admitRuntime({agent:'bea',session:local.session,epoch:1,key:'key:bea',credential:account.credential,expiresAt:1000});
@@ -33,7 +34,7 @@ export async function setup(t,{tools=remote.REFERENCE_TOOLS,hooks,historyName,he
   const wire=(input=request)=>registry.capture({intentId:input.operationId,businessKey:input.businessKey,tool:input.tool,arguments:input.arguments,contractId:registry.contractId}).wire;
   async function admitOnly(input=request){
     const selected=registry.capture(wire(input));
-    const adapter={adapterProfile:core.approvedAdapterProfileForPolicy(core.ADAPTER_POLICY_E5_HASH,core.REMOTE_SERVICE_REPORT_ADAPTER_ID),
+    const adapter={adapterProfile:core.approvedAdapterProfileForPolicy(store.state().genesis.adapterPolicyHash,core.REMOTE_SERVICE_REPORT_ADAPTER_ID),
       submit(submission){const i=core.deriveAdapterIdentity(submission);return {status:'OUTCOME_UNKNOWN',idempotencyKey:i.idempotencyKey,submissionFingerprint:i.submissionFingerprint}},
       reconcile(){throw Error('No test redelivery');}};
     await core.openLocalExecution(local,adapter,'REMOTE_REPORT').run({id:input.operationId,intentId:input.operationId,action:selected.action,resource:selected.resource,role:'operator',tenure:'shift:1',termsCommitment:selected.termsCommitment,...selected.quantities});
@@ -42,7 +43,7 @@ export async function setup(t,{tools=remote.REFERENCE_TOOLS,hooks,historyName,he
   t.after(async()=>{
     executor.close();store.close();await destination.close();
     if(process.env.IRONTRELLIS_TEST_HISTORY_DIR){const output=resolve(process.env.IRONTRELLIS_TEST_HISTORY_DIR);mkdirSync(output,{recursive:true});copyFileSync(local.historyFile,join(output,(historyName??t.name.replace(/[^a-zA-Z0-9]+/g,'-'))+'.jsonl'));}
-    rmSync(dir,{recursive:true,force:true});
+    if(process.env.IRONTRELLIS_RETAIN_TEST_FIXTURES!=='1')rmSync(dir,{recursive:true,force:true});
   });
   return {dir,directory,coordinator,provider,serviceId,registry,local,owner,executor,request,wire,admitOnly,destinationOptions,store,historyId,
     get destination(){return destination},get client(){return client},setTime(value){clock=value},

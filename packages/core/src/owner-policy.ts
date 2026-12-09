@@ -306,6 +306,16 @@ const entries = <T>(map: Readonly<Record<string, T>> | undefined): readonly (rea
  * non-`AGENT` credentials; (11, A-116.2) only `LOW_TYPES` values may be below `threshold`. Rule 2 (the floor of 1) is
  * the C4 range.
  */
+/**
+ * f22 MR-190: the closed detail of an A-91.2 rule 1 failure (a threshold above the keys' distinct credentials), so an output
+ * step can say it without ownerPolicyFailure's message. undefined for every other rule.
+ */
+export function ownerPolicyExcess(policy: OwnerPolicy, keys: readonly OwnerKey[]): Readonly<{ reason: "POLICY_EXCEEDS_CREDENTIALS"; field: string; value: number; credentials: number }> | undefined {
+  const n = new Set(keys.map(credentialId)).size;
+  if (policy.threshold > n) return Object.freeze({ reason: "POLICY_EXCEEDS_CREDENTIALS", field: "threshold", value: policy.threshold, credentials: n });
+  for (const [type, value] of entries(policy.byType)) if (value > n) return Object.freeze({ reason: "POLICY_EXCEEDS_CREDENTIALS", field: `byType.${type}`, value, credentials: n });
+  return undefined;
+}
 export function ownerPolicyFailure(policy: OwnerPolicy, keys: readonly OwnerKey[], options: Readonly<{ migrated?: boolean; setting?: PolicySetting }> = {}): string | undefined {
   const credentials = keys.map(credentialId);
   const n = new Set(credentials).size;

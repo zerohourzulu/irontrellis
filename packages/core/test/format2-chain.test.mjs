@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const core = await import("../src/index.ts");
@@ -41,7 +42,7 @@ test("format 2: the record chain reproduces every recordHash of the architect's 
   assert.equal(preimage.length, 93);
   assert.equal(`0x${createHash("sha256").update(preimage).digest("hex")}`, lines[0].recordHash);
   // There is no empty-history hash in format 2.
-  assert.throws(() => core.hashEventHistory([], core.TRELLIS2_FORMAT));
+  assert.throws(() => core.hashEventHistory([], core.TRELLIS2_FORMAT), { name: "CanonicalError", message: /no empty-history hash/ });
   assert.deepEqual(core.hashEventHistoryPrefixes(EVENTS, core.TRELLIS2_FORMAT), lines.map((line) => line.recordHash));
 });
 
@@ -58,7 +59,7 @@ test("format 2: replay heads are recordHash(p), eventHistoryHashes[0] is the his
 });
 
 test("format 2 store: the architect's file opens read-only, a store written here re-chains, and lines are plain JSON", () => {
-  const dir = mkdtempSync(join(tmpdir(), "itc-f2-chain-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "itc-f2-chain-")));
   try {
     const copy = join(dir, "architect.jsonl");
     writeFileSync(copy, JSONL);
@@ -103,7 +104,7 @@ test("format 2 store: the architect's file opens read-only, a store written here
 });
 
 test("format 2: legacy and format-1 files are read-only writers under the SPEC §16.1 fence (FORMAT_READ_ONLY)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "itc-f2-fence-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "itc-f2-fence-")));
   try {
     const v1 = vector("replay/v2/still-reads-format-1-history").events;
     const legacy = vector("replay/v2/still-reads-legacy-history").events;

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { prEffective, controlThreshold, effectiveThreshold, ownerPolicyFailure, PR_TYPES, LOW_TYPES } = await import("../src/owner-policy.ts");
@@ -105,7 +106,7 @@ test("A-91.2 rules 10 and 11 (A-106.3, A-106.2): EVENT_DATA_INVALID at the setti
 // ---------------------------------------------------------------- the writer: `required` and the single-signer pre-check follow M_eff
 
 test("writer: under {threshold 2, byType.BUDGET_UPDATED 1} a lowering update is signed alone; a raise needs the co-signature (required 2)", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g62-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g62-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 1000;
   const handle = await core.createLocalOwner({ historyFile: join(dir, "history.jsonl"), domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: () => (tick += 1), signer: signerFromKeyPair(O1), witness: false, coOwnerKeys: [pub(O2), pub(O3)] });
@@ -126,7 +127,7 @@ test("writer: under {threshold 2, byType.BUDGET_UPDATED 1} a lowering update is 
 });
 
 test("creation: the hint for a policy the creation cannot satisfy no longer suggests a lowered byType (rule 11)", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g62-create-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g62-create-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const config = { historyFile: join(dir, "h.jsonl"), domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: () => 1000, signer: signerFromKeyPair(O1), witness: false, coOwnerKeys: [pub(O2)], ownerPolicy: { threshold: 2 } };
   await assert.rejects(core.createLocalOwner(config), (e) => e.code === "INVALID_INPUT" && e.detail.reason === "POLICY_UNSATISFIABLE_AT_CREATION" && !/byType/.test(e.message));

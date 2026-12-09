@@ -22,7 +22,7 @@ from .owner_keys import (
 )
 from .replay import REPLAY_VERSION, ReplayResult, ReplayState, apply_event, detect_format, replay, replay_from, replay_portable
 from .store import HistoryRejected, StoredHistory, StoreError, load_events, read_history, read_history_text, replay_history, replay_history_bytes
-from .survives import QUERY_VERSION, SurvivesResult, derive_survives, survives_portable
+from .survives import QUERY_VERSION, QUERY_VERSION_2, SurvivesResult, derive_survives, survives_portable
 from .transparency import (
     NoteError, open_note, parse_checkpoint, parse_verifier_key, verify_consistency, verify_inclusion, verify_signed_head_statement, verify_witness_receipt,
 )
@@ -38,7 +38,7 @@ __all__ = [
     "verify_rotation_event",
     "REPLAY_VERSION", "ReplayResult", "ReplayState", "apply_event", "detect_format", "replay", "replay_from", "replay_portable",
     "HistoryRejected", "StoredHistory", "StoreError", "load_events", "read_history", "read_history_text", "replay_history", "replay_history_bytes",
-    "QUERY_VERSION", "SurvivesResult", "derive_survives", "survives_portable",
+    "QUERY_VERSION", "QUERY_VERSION_2", "SurvivesResult", "derive_survives", "survives_portable",
     "NoteError", "open_note", "parse_checkpoint", "parse_verifier_key", "verify_consistency", "verify_inclusion", "verify_signed_head_statement",
     "verify_witness_receipt",
 ]

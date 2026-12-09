@@ -32,7 +32,18 @@ const {
   keyPairFromPrivateKey, signHashWith, migrateHistory, openHistoryStore, replay, authorizePortable, survivesPortable, publicQueryDisclosure,
 } = core;
 // The TEST-ONLY capacity hook is not on a public subpath (step 5b review); the generator loads its module file.
-const { setCapacityLimitsForTests } = await import(join(ROOT, 'packages/core/dist/capacity.js'));
+const { setCapacityLimitsForTests } = await import(join(ROOT, 'packages/core/test/support/seams-live.mjs'));
+// TEST-SEAMS-01 commit 2 (RULING-EVERYEVENTS-01; the Coordinator's ruling (a), 9 Nov 2026): the committed vectors are frozen,
+// written by the writer before 1.0.0-rc.3. Two test-only switches reproduce it: KEY_CHANGE.skip (no checkpoint after an owner
+// key change; reported CHECKPOINT_SUPPRESSED {TEST_TOOLING}) and CHECKPOINT_PLACEMENT.legacy ("legacy writer placement
+// (pre-rc.3); not a current writer requirement"). They exist only in the live test seams; a published build has neither.
+{
+  const seams = await import(join(ROOT, 'packages/core/test/support/seams-live.mjs'));
+  const live = await import(join(ROOT, 'packages/core/dist/format1-tooling.js'));
+  if (typeof live.FORMAT1_TEST_TOOLING !== 'symbol') throw new Error('the regenerated suite needs the live test seams: run it with node scripts/with-test-seams.mjs (--conditions=irontrellis-test)');
+  seams.KEY_CHANGE.skip = true;
+  seams.CHECKPOINT_PLACEMENT.legacy = true;
+}
 
 if (core.challengeProfile() !== 'g3') throw new Error(`the regenerated suite is signed under profile g3; this process runs ${core.challengeProfile()} (unset IRONTRELLIS_CHALLENGE_PROFILE)`);
 
@@ -100,7 +111,9 @@ function scripted(name, extra = {}) {
   const historyFile = join(WORK, `${name}.jsonl`);
   const config = {
     historyFile, domain: DOMAIN, owner: 'operations', controller: 'operator', now: () => clock.t, ids: () => `${name}:${(counter += 1)}`,
-    signer: ownerSigner, nextSigner, witness: false, refusalPolicy: { coalesceMs: 0, maxPerMinute: 1_000_000 }, ...extra,
+    signer: ownerSigner, nextSigner, witness: false, refusalPolicy: { coalesceMs: 0, maxPerMinute: 1_000_000 },
+    // The writer's default is version set 2.1 (SPEC §5.1.1); this suite's tree is the 2.0 one, so it names 2.0.
+    versionSet: '2.0', ...extra,
   };
   if (config.nextKey === false) delete config.nextSigner;
   const session = (sessionId, pair, more = {}) => ({ ...config, session: sessionId, signHash: signHashWith(pair), ...more });
@@ -370,8 +383,8 @@ async function migrateTwin(name, sourceEvents, options = {}) {
   mkdirSync(dir, { recursive: true });
   const source = join(dir, 'source.jsonl'), target = join(dir, 'target.jsonl');
   if (options.copyFrom !== undefined) copyFileSync(options.copyFrom, source);
-  else strictStore.createHistoryStore(source, core.jsonParseWithBigints(JSON.stringify(sourceEvents)), { readOnlyFormats: false }).close?.();
-  const result = await migrateHistory({ source, target, now: () => 5000, signer: migrationOwner, nextKey: false, migrationId: MIGRATION_ID, ...(options.acceptUnpinnedSource ? { acceptUnpinnedSource: true } : {}),
+  else internalFormat1.createHistoryStoreInternal(source, core.jsonParseWithBigints(JSON.stringify(sourceEvents)), { readOnlyFormats: false }).close?.();
+  const result = await migrateHistory({ versionSet: '2.0', source, target, now: () => 5000, signer: migrationOwner, nextKey: false, migrationId: MIGRATION_ID, ...(options.acceptUnpinnedSource ? { acceptUnpinnedSource: true } : {}),
     ...(options.sessionTimeHorizonMs === undefined ? {} : { sessionTimeHorizonMs: options.sessionTimeHorizonMs }) });
   const events = save(name, readStore(target), target);
   return { result, events, sourceLines: readFileSync(source, 'utf8'), marker: readFileSync(strictStore.migratedMarkerPathFor(source), 'utf8') };
@@ -1150,7 +1163,7 @@ section('read-only');
     const pinOf = (path) => { const pin = JSON.parse(readFileSync(path, 'utf8')); return `${JSON.stringify({ ...pin, pinnedAt: pin.canonicalTime })}\n`; };
     const files = (path) => ({ lines: readFileSync(path, 'utf8'), ...(existsSync(`${path}.head`) ? { pin: pinOf(`${path}.head`) } : {}) });
     const source = files(h.historyFile), target = join(WORK, `${name}-2.jsonl`);
-    await migrateHistory({ source: h.historyFile, target, now: () => 5000, signer: migrationOwner, nextKey: false, migrationId: MIGRATION_ID });
+    await migrateHistory({ versionSet: '2.0', source: h.historyFile, target, now: () => 5000, signer: migrationOwner, nextKey: false, migrationId: MIGRATION_ID });
     return { source, fenced: { ...source, marker: readFileSync(strictStore.migratedMarkerPathFor(h.historyFile), 'utf8') }, target: files(target) };
   };
   const legacy = await earlier('read-only-legacy', core.LEGACY_FORMAT), format1 = await earlier('read-only-format1', core.TRELLIS_FORMAT);
@@ -1656,8 +1669,8 @@ section('migration');
   const dir = join(WORK, 'migrate-a149');
   mkdirSync(dir, { recursive: true });
   const source = join(dir, 'source.jsonl'), target = join(dir, 'target.jsonl');
-  strictStore.createHistoryStore(source, core.jsonParseWithBigints(JSON.stringify([...sourceEvents, oldSession])), { readOnlyFormats: false }).close?.();
-  const migrated = await migrateHistory({ source, target, now: () => 5000, signer: migrationOwner, nextKey: false, migrationId: MIGRATION_ID, acceptUnpinnedSource: true });
+  internalFormat1.createHistoryStoreInternal(source, core.jsonParseWithBigints(JSON.stringify([...sourceEvents, oldSession])), { readOnlyFormats: false }).close?.();
+  const migrated = await migrateHistory({ versionSet: '2.0', source, target, now: () => 5000, signer: migrationOwner, nextKey: false, migrationId: MIGRATION_ID, acceptUnpinnedSource: true });
   if (JSON.stringify(migrated.sessionsWithoutExpiry) !== '["session:old"]') throw new Error(`A-149: expected session:old without expiry, got ${JSON.stringify(migrated.sessionsWithoutExpiry)}`);
   const clock = { t: 5000 };
   let counter = 0;

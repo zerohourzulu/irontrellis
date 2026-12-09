@@ -14,7 +14,7 @@ const { canonicalEncode, hashCanonical, replay, withProspectiveEvent, deriveAllR
 const { openLocalDutyPolicy, openLocalAttemptRecorder, openLocalRuntime, openLocalOwner, capacityOf } = core;
 const { DUTY_POLICY_RULES, DUTY_POLICY_RULES_HASH, DUTY_POLICY_RULES_HASH_ALGORITHM, dutyPolicyRulesHashIsPinned, DUTY_POLICY_VERSION, publicQueryDisclosure, DUTY_QUERY_FIELD_PATHS, QUERY_ANSWER_FIELD_PATHS } = core;
 const { fixture, dutyFixture, dispositionFixture, signHash, digest, DIGEST, KEYS, checklist } = await import("./helpers/duty-fixture.mjs");
-const { setCapacityLimitsForTests } = await import("../src/capacity.ts");
+const { setCapacityLimitsForTests } = await import("#test-seams");
 
 const code = (value) => (e) => e.code === value || e.detail?.code === value;
 const equal = (a, b, message) => assert.equal(canonicalEncode(a), canonicalEncode(b), message);
@@ -147,9 +147,9 @@ test("activation: the host API refuses executable selection input and a duty-les
   const f = await fixture(t, { policy: "E5" });
   const x = await dutyFixture(t);
   let reads = 0;
-  assert.throws(() => x.duties.describe({ duty: "duty", get incidentSourceDigest() { reads++; return digest; }, attesterRole: "role" }));
+  assert.throws(() => x.duties.describe({ duty: "duty", get incidentSourceDigest() { reads++; return digest; }, attesterRole: "role" }), code("INVALID_INPUT"));
   assert.equal(reads, 0);
-  await assert.rejects(x.duties.activate({ ...x.input, unexpected: undefined })); assert.equal(x.calls, 0);
+  await assert.rejects(x.duties.activate({ ...x.input, unexpected: undefined }), code("INVALID_INPUT")); assert.equal(x.calls, 0);
   assert.throws(() => openLocalDutyPolicy(f.options).describe({ duty: "missing", incidentSourceDigest: digest, attesterRole: "role" }), code("TRANSITION_REJECTED"));
   assert.throws(() => x.duties.inspect("missing"), code("TRANSITION_REJECTED"));
   assert.equal(openLocalOwner(x.config).inspectDutyPolicy({ dutyId: "duty" }), null);
@@ -174,8 +174,8 @@ test("activation requires the exact live dedicated grant before requesting a sig
       assert.equal(f.state().attemptDutyPolicies.size, 0);
     });
   }
-  await t.test("revoked", async (t) => { const f = await dutyFixture(t); await f.grant(); await f.owner.revoke("activation"); await assert.rejects(f.duties.activate(f.input)); assert.equal(f.calls, 0); });
-  await t.test("wrong-selected-grant", async (t) => { const f = await dutyFixture(t); await f.grant(); await assert.rejects(f.duties.activate({ ...f.input, activationAuthority: "record" })); assert.equal(f.calls, 0); });
+  await t.test("revoked", async (t) => { const f = await dutyFixture(t); await f.grant(); await f.owner.revoke("activation"); await assert.rejects(f.duties.activate(f.input), code("INVALID_TRANSITION")); assert.equal(f.calls, 0); });
+  await t.test("wrong-selected-grant", async (t) => { const f = await dutyFixture(t); await f.grant(); await assert.rejects(f.duties.activate({ ...f.input, activationAuthority: "record" }), code("INVALID_TRANSITION")); assert.equal(f.calls, 0); });
 });
 
 test("activation: descriptor source facts and the fixed rule identity cannot be substituted", async (t) => {
@@ -188,7 +188,7 @@ test("activation: descriptor source facts and the fixed rule identity cannot be 
       else d[key] = "other";
       // Even an exact grant for the forged descriptor cannot alter source facts or fixed semantics.
       await f.grant({ resources: [`duty-policy:${hashCanonical(d, "sha256")}`] });
-      await assert.rejects(f.duties.activate({ ...f.input, descriptor: d })); assert.equal(f.calls, 0);
+      await assert.rejects(f.duties.activate({ ...f.input, descriptor: d }), code("INVALID_TRANSITION")); assert.equal(f.calls, 0);
     });
   }
 });
@@ -230,7 +230,7 @@ test("activation: a wrong principal, a delegated root, a prohibition, an interse
         await f.owner.grant({ id: "activation", to: "worker", ...base });
         await f.owner.prohibit({ id: "prohibition", global: true, subject: "worker", actions: base.actions, resources: base.resources });
       }
-      await assert.rejects(f.duties.activate(f.input)); assert.equal(f.calls, 0);
+      await assert.rejects(f.duties.activate(f.input), code(kind === "wrong-principal" || kind === "delegated" ? "INVALID_TRANSITION" : "POLICY_UNAVAILABLE")); assert.equal(f.calls, 0);
       assert.equal(f.state().attemptDutyPolicies.size, 0);
     });
   }
@@ -243,20 +243,20 @@ test("activation: a retired runtime, a changed role tenure and an owner-string s
       if (kind === "epoch") await f.owner.advanceEpoch({ agent: "worker", from: 1, to: 2 });
       if (kind === "tenure") await f.owner.succeed({ id: "replace", rule: "succession", fromAgent: "worker", fromTenure: "tenure", toAgent: "replacement", toTenure: "tenure:2", role: "role", number: 2 });
       if (kind === "owner") assert.throws(() => openLocalDutyPolicy({ ...f.options, owner: "foreign" }), code("PROFILE_MISMATCH"));
-      else await assert.rejects(f.duties.activate(f.input));
+      else await assert.rejects(f.duties.activate(f.input), code(kind === "epoch" ? "SESSION_INVALID" : "INVALID_TRANSITION"));
       assert.equal(f.calls, 0);
     });
   }
 });
 
 test("activation: post-sign checks allow forward time, reject expiry and regression, and preserve the original signed timestamp", async (t) => {
-  for (const [name, at, success] of [["forward", 101, true], ["grant-expiry", 1000, false], ["session-expiry", 10000, false], ["regression", 99, false]]) {
+  for (const [name, at, success, refusal] of [["forward", 101, true], ["grant-expiry", 1000, false, "INVALID_TRANSITION"], ["session-expiry", 10000, false, "SESSION_INVALID"], ["regression", 99, false, "CLOCK_INVALID"]]) {
     await t.test(name, async (t) => {
       let f;
       f = await dutyFixture(t, { sign: async (h) => { f.setTime(at); return signHash(h); } });
       await f.grant({ expiresAt: name === "session-expiry" ? 20000 : 1000 });
       if (success) { await f.duties.activate(f.input); assert.equal(f.events.at(-1).timestamp, 100); }
-      else { const before = f.events; await assert.rejects(f.duties.activate(f.input)); equal(f.events, before); }
+      else { const before = f.events; await assert.rejects(f.duties.activate(f.input), code(refusal)); equal(f.events, before); }
       assert.equal(f.calls, 1);
     });
   }
@@ -276,9 +276,9 @@ test("activation: a concurrent append during signing conflicts; request mutation
 });
 
 test("activation: a failed signer, an invalid signature, and raw duty events cannot append; replay refuses a second activation and a forged one", async (t) => {
-  for (const signer of [async () => { throw new Error("offline"); }, async () => `0x${"0".repeat(130)}`]) {
+  for (const [signer, refusal] of [[async () => { throw new Error("offline"); }, "SIGNER_FAILED"], [async () => `0x${"0".repeat(130)}`, "SIGNED_EVENT_REJECTED"]]) {
     const f = await dutyFixture(t, { sign: signer }); await f.grant();
-    const before = f.events; await assert.rejects(f.duties.activate(f.input)); equal(f.events, before);
+    const before = f.events; await assert.rejects(f.duties.activate(f.input), code(refusal)); equal(f.events, before);
   }
   const f = await dutyFixture(t); await f.grant(); await f.duties.activate(f.input);
   const state = f.state(), activation = f.events.at(-1);
@@ -289,7 +289,7 @@ test("activation: a failed signer, an invalid signature, and raw duty events can
     assert.equal(withProspectiveEvent(state, { id: `future:${type}`, type, timestamp: 100, data: { dutyId: "duty" } }).code, "EVENT_DATA_INVALID");
   }
   // The one-signature producers refuse a finding shape (prepareAdministrativeEventState); the duty quota is recorded in the replay.
-  assert.throws(() => core.prepareAdministrativeEventState(state, { expectedDomain: f.config.domain, expectedHistoryHead: state.head, runtimeSessionId: "session", transition: { id: "future", type: "ATTEMPT_DUTY_DISPOSITION_RECORDED", timestamp: 100, data: { dutyId: "duty", actorId: "worker" } } }));
+  assert.throws(() => core.prepareAdministrativeEventState(state, { expectedDomain: f.config.domain, expectedHistoryHead: state.head, runtimeSessionId: "session", transition: { id: "future", type: "ATTEMPT_DUTY_DISPOSITION_RECORDED", timestamp: 100, data: { dutyId: "duty", actorId: "worker" } } }), code("INVALID_TRANSITION"));
   assert.equal(capacityOf(state).dutyReserved, 6);
   assert.equal(replay(f.events).status, "ACCEPTED");
 });
@@ -374,7 +374,7 @@ test("disposition: missing material can escalate but cannot complete; syntax and
       if (kind === "wrong-digest") v.reportDigest.algorithm = "sha512";
       if (kind === "completed-with-next-step") v.nextStep = "not allowed";
       const before = y.events;
-      await assert.rejects(y.duties.dispose(v)); assert.deepEqual(y.calls, []); equal(y.events, before);
+      await assert.rejects(y.duties.dispose(v), code(["undefined", "absent-report", "wrong-digest"].includes(kind) ? "INVALID_INPUT" : "INVALID_TRANSITION")); assert.deepEqual(y.calls, []); equal(y.events, before);
     });
   }
 });
@@ -387,7 +387,7 @@ test("disposition: attestation and disposition authority are independently neces
     });
   }
   const x = await dispositionFixture(t);
-  await assert.rejects(x.duties.dispose({ ...x.input, attestationAuthority: "disposition", dispositionAuthority: "finding" })); assert.deepEqual(x.calls, []);
+  await assert.rejects(x.duties.dispose({ ...x.input, attestationAuthority: "disposition", dispositionAuthority: "finding" }), code("INVALID_TRANSITION")); assert.deepEqual(x.calls, []);
 });
 
 test("T6: exact retries report the current view after contests and retirement, never sign again; a different repeat is OPERATION_CONFLICT", async (t) => {
@@ -503,7 +503,7 @@ test("T6: fresh eligibility refuses when the attester session expires between th
 
 test("disposition: a bad first signature never calls the second signer, and a failed second signer never appends", async (t) => {
   const x = await dispositionFixture(t);
-  await assert.rejects(x.make(async () => `0x${"0".repeat(130)}`).dispose(x.input)); assert.deepEqual(x.calls, ["finding"]);
+  await assert.rejects(x.make(async () => `0x${"0".repeat(130)}`).dispose(x.input), code("INVALID_SIGNATURE")); assert.deepEqual(x.calls, ["finding"]);
   const y = await dispositionFixture(t), before = y.events;
   await assert.rejects(y.make(undefined, async () => { throw new Error("offline"); }).dispose(y.input), code("SIGNER_FAILED")); equal(y.events, before);
   const z = await dispositionFixture(t);
@@ -522,14 +522,14 @@ test("disposition: a distinct internal attester needs its own current role, runt
   await x.owner.grant({ id: "finding", to: "reviewer", actions: ["ATTEST_DUTY_FINDING"], resources: [resource], expiresAt: 1000 });
   await x.owner.grant({ id: "disposition", to: "worker", actions: ["RECORD_DUTY_DISPOSITION"], resources: [resource], expiresAt: 1000 });
   const input = { id: "complete", duty: "duty", disposition: "COMPLETED_UNDER_POLICY", checklist: checklist(), reportDigest: DIGEST("b"), nextStep: null, attestationAuthority: "finding", dispositionAuthority: "disposition" };
-  await assert.rejects(x.duties.dispose(input), "the worker is not the attester role's occupant");
+  await assert.rejects(x.duties.dispose(input), (e) => e.code === "TRANSITION_REJECTED" && e.detail?.code === "INVALID_TRANSITION", "the worker is not the attester role's occupant");
   const duties = openLocalDutyPolicy(x.options, { session: "review-session", signHash: signHashSecond });
   const result = await duties.dispose(input);
   assert.equal(result.view.dutyDisposition, "COMPLETED_UNDER_POLICY");
   const event = x.events.at(-1);
   assert.equal(event.data.actorId, "worker"); assert.equal(event.data.finding.challenge.attesterId, "reviewer"); assert.equal(event.data.finding.challenge.runtimeSessionId, "review-session");
   const changed = openLocalDutyPolicy({ ...x.options, signHash: async (hash) => { x.setTime(1000); return signHash(hash); } }, { session: "review-session", signHash: signHashSecond });
-  await assert.rejects(changed.dispose({ ...input, id: "expired-reviewer" }));
+  await assert.rejects(changed.dispose({ ...input, id: "expired-reviewer" }), code("TRANSITION_REJECTED"));
 });
 
 test("disposition: captured caller input cannot change between signatures; a copied finding cannot target another event; patched challenges are refused by replay", async (t) => {
@@ -578,7 +578,7 @@ test("view: role replacement alone keeps a completion historical; explicit A →
   for (const [id, action] of [["new-finding", "ATTEST_DUTY_FINDING"], ["new-disposition", "RECORD_DUTY_DISPOSITION"]]) await x.owner.grant({ id, to: "replacement", actions: [action], resources: [x.resource], expiresAt: 1000 });
   await x.owner.grant({ id: "assign-new", to: "replacement", actions: ["ASSIGN_ATTEMPT_DUTY"], resources: ["job"], expiresAt: 1000 });
   const replacementOptions = { ...x.f.options, session: "replacement-session", signHash: signHashSecond };
-  await assert.rejects(openLocalDutyPolicy(replacementOptions).dispose({ ...x.input, id: "without-assignment", attestationAuthority: "new-finding", dispositionAuthority: "new-disposition" }), "the replacement is not the assignee yet");
+  await assert.rejects(openLocalDutyPolicy(replacementOptions).dispose({ ...x.input, id: "without-assignment", attestationAuthority: "new-finding", dispositionAuthority: "new-disposition" }), (e) => e.code === "TRANSITION_REJECTED" && e.detail?.code === "INVALID_TRANSITION", "the replacement is not the assignee yet");
   await openLocalAttemptRecorder(replacementOptions).assignDuty({ id: "to-replacement", duty: "duty" });
   assert.equal(x.duties.inspect("duty").policy.dutyDisposition, "NEEDS_REVIEW");
   assert.equal(x.duties.inspect("duty").policy.currentAssigneeId, "replacement");
@@ -601,7 +601,7 @@ test("disposition: a maximal escaped checklist is within the format-2 bounds (th
   const y = await dispositionFixture(t), over = structuredClone(y.input);
   over.checklist.SOURCE_REVIEWED.reason = "\\".repeat(257);
   const before = y.events;
-  await assert.rejects(y.duties.dispose(over)); assert.deepEqual(y.calls, []); equal(y.events, before);
+  await assert.rejects(y.duties.dispose(over), code("INVALID_TRANSITION")); assert.deepEqual(y.calls, []); equal(y.events, before);
 });
 
 test("B12: the one-signature route refuses finding events with DUTY_WRITER_REQUIRED before its callback", async (t) => {

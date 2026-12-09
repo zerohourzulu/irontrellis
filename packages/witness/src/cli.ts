@@ -11,18 +11,22 @@
  * Every command takes `--json`. `serve` logs one JSON object per line to
  * stderr (access log lines carry no bodies).
  */
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { parseVerifierKey } from "@ramex-labs/irontrellis/transparency";
-import { ownerOnlyModeEnforced } from "@ramex-labs/irontrellis/platform";
+import { ownerOnlyModeEnforced, readInputFileSync, resolveInputPath } from "@ramex-labs/irontrellis/platform";
 import { checkLog, type CheckReport } from "./check.ts";
 import {
-  ConfigError, configText, hashToken, initDataDir, isValidOrigin, loadConfig, loadWitnessKey, newAdminToken, parseListen, writePrivateFile, type WitnessConfig,
+  ConfigError, configText, hashToken, initDataDir, isValidOrigin, isValidWitnessName, loadConfig, loadWitnessKey, newAdminToken, parseListen, writePrivateFile, type WitnessConfig,
 } from "./config.ts";
 import { CONFIG_FILE, DataError, KEY_FILE } from "./log.ts";
+import { WITNESS_COMMAND_ROWS, WITNESS_READ_ONLY, WITNESS_WRITE_ERRNO } from "./refusal-steps.ts";
+import { refusalShape } from "./refusal-shape.ts";
 import { createWitnessServer, type WitnessServer } from "./server.ts";
 import { Witness, type Logger } from "./witness.ts";
+import { causeToken } from "./cause-token.ts";
+import { recordRefusal } from "@ramex-labs/irontrellis/internal-operator";
 
 export const VERSION: string = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 export const SOFTWARE = `irontrellis-witness ${VERSION}`;
@@ -136,7 +140,11 @@ the token hashes are reloaded by --reload-interval.
 
 function cmdInit(parsed: Parsed, io: Io): number {
   const dataDir = dataDirOf(parsed);
-  const result = initDataDir(dataDir, requireFlag(parsed, "name"), flag(parsed, "origin"));
+  // A bad flag value is a usage error (exit 2, like every other; K1 #22), checked before anything is created.
+  const name = requireFlag(parsed, "name"), origin = flag(parsed, "origin");
+  if (!isValidWitnessName(name)) throw new UsageError("--name must be 1..128 of letters, digits and ._:/-, starting with a letter or digit (it names the checkpoint key)");
+  if (origin !== undefined && !isValidOrigin(origin)) throw new UsageError("--origin must be one printable ASCII line");
+  const result = initDataDir(dataDir, name, origin);
   if (parsed.flags.has("json")) {
     io.out(json({ dataDir: result.dataDir, name: result.name, origin: result.origin, verifierKey: result.verifierKey, keyFile: result.keyPath, configFile: result.configPath }));
     return 0;
@@ -232,9 +240,9 @@ export async function importKeyEvents(options: Readonly<{ dataDir: string; confi
   const key = loadWitnessKey(join(dataDir, KEY_FILE));
   if (key.name !== config.name) throw new ConfigError(`the config names the witness ${JSON.stringify(config.name)} but the key is ${JSON.stringify(key.name)}`);
   const bundles = options.files.map((file) => {
-    const path = resolve(file);
+    const path = resolveInputPath(file);
     let value: unknown;
-    try { value = JSON.parse(readFileSync(path, "utf8")); } catch (error) { throw new UsageError(`${path} is not a readable JSON bundle: ${error instanceof Error ? error.message : String(error)}`); }
+    try { value = JSON.parse(readInputFileSync(path).toString("utf8")); /* named by the operator: may be a pipe */ } catch (error) { if ((error as { code?: unknown } | null)?.code === "INPUT_TOO_LARGE") throw error; throw new UsageError(`${path} is not a readable JSON bundle: ${causeToken(error)}`); }
     return { file: path, value };
   });
   const witness = await Witness.open({
@@ -377,6 +385,8 @@ async function cmdServe(parsed: Parsed): Promise<number | undefined> {
   const configPath = configPathOf(parsed, dataDir);
   const logger = jsonLogger();
   const listen = flag(parsed, "listen");
+  // f22 step 6 (MR-193): parseListen's own ConfigError text is this command's (authored in config.ts); anything else gives its closed cause.
+  if (listen !== undefined) { try { parseListen(listen); } catch (error) { throw new UsageError(`--listen ${error instanceof ConfigError ? error.message : causeToken(error)}`); } }
   const reloadText = flag(parsed, "reload-interval");
   const reloadSeconds = reloadText === undefined ? defaultReloadIntervalMs() / 1000 : Number(reloadText);
   if (!Number.isFinite(reloadSeconds) || reloadSeconds < 0 || reloadSeconds > 86_400 || (reloadText !== undefined && !/^[0-9]+(\.[0-9]+)?$/.test(reloadText))) {
@@ -443,11 +453,74 @@ export async function main(argv: readonly string[], io: Io = processIo()): Promi
         throw new UsageError(`unknown command ${JSON.stringify(command)}`);
     }
   } catch (error) {
-    const usage = error instanceof UsageError;
-    const known = usage || error instanceof ConfigError || error instanceof DataError;
-    const message = known ? (error as Error).message : `unexpected error: ${error instanceof Error ? error.message : String(error)}`;
-    if (asJson) io.out(json({ error: { code: usage ? "USAGE" : error instanceof DataError ? "DATA" : error instanceof ConfigError ? "CONFIG" : "INTERNAL", message } }));
-    else io.err(`irontrellis-witness: ${message}\n${usage ? "Run irontrellis-witness --help for usage.\n" : ""}`);
-    return usage ? 2 : 1;
+    const data = flag(parsed, "data");
+    return writeWitnessError(error, asJson, io, command, data === undefined ? {} : { dataDir: data });
   }
+}
+
+const ownCode = (error: unknown): unknown => {
+  if (error === null || typeof error !== "object") return undefined;
+  const d = Object.getOwnPropertyDescriptor(error, "code");
+  return d !== undefined && Object.hasOwn(d, "value") ? d.value : undefined;
+};
+
+/**
+ * The command's output for a failure, returning the exit code (f22 step 1: moved out of main, so a test runs the same
+ * code). f22 step 5 (G10; LAYER-DESIGN-02 §4, §5, §7; MR-175): a closed code for every class (USAGE, INPUT_TOO_LARGE,
+ * CONFIG, DATA; a system file error is FILE_UNAVAILABLE with its errno as errorReason; an IronTrellis library refusal keeps
+ * its own code; anything else is INTERNAL), a next step and an effect sentence. The command's own texts stay; a library
+ * or runtime message never leaves. --json keeps error.code and error.message and adds errorReason, nextStep and outcome.
+ */
+/** The byte limit an INPUT_TOO_LARGE error carries (its own data property), or undefined. */
+const ownLimit = (error: unknown): number | undefined => {
+  const d = error !== null && typeof error === "object" ? Object.getOwnPropertyDescriptor(error, "limit") : undefined;
+  return d !== undefined && Object.hasOwn(d, "value") && Number.isSafeInteger(d.value) ? d.value as number : undefined;
+};
+/** f25: the witness data folder the refused command named (P10: recorded only when it exists). */
+export type WitnessRefusalScope = Readonly<{ dataDir?: string }>;
+export function writeWitnessError(error: unknown, asJson: boolean, io: Pick<Io, "out" | "err">, command?: string, scope: WitnessRefusalScope = {}): number {
+  const usage = error instanceof UsageError;
+  const raw = ownCode(error);
+  // An input named on the command line that was a pipe past its cap (readInputFileSync): its own code, exit 1.
+  const tooLarge = raw === "INPUT_TOO_LARGE";
+  const known = usage || tooLarge || error instanceof ConfigError || error instanceof DataError;
+  // §7 through the Route D copy of Core's refusal-shape.ts (MR-190).
+  const errno = known ? undefined : refusalShape.fileErrno(error)?.errno;
+  const library = !known && errno === undefined && error instanceof Error && typeof raw === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(raw) && !raw.startsWith("ERR_") ? raw : undefined;
+  const code = usage ? "USAGE" : tooLarge ? "INPUT_TOO_LARGE" : error instanceof DataError ? "DATA" : error instanceof ConfigError ? "CONFIG"
+    : errno !== undefined ? "FILE_UNAVAILABLE" : library ?? "INTERNAL";
+  const row = WITNESS_COMMAND_ROWS[code] ?? WITNESS_COMMAND_ROWS.REFUSED!;
+  // A library refusal names its own closed subreason (detail.reason); an unexpected error whose message is only a code token
+  // names that token. Never their text.
+  const detail = (error as { detail?: unknown } | null)?.detail;
+  const libraryReason = library !== undefined && detail !== null && typeof detail === "object" ? (Object.getOwnPropertyDescriptor(detail, "reason")?.value as unknown) : undefined;
+  const reasonToken = typeof libraryReason === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(libraryReason) ? libraryReason
+    : code === "INTERNAL" && error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message : undefined;
+  const errorReason = errno ?? reasonToken;
+  // What a library refusal says about the write it stopped (LAYER-DESIGN-02 §3): recorded, possibly written, or nothing.
+  const effect = library !== undefined && ["WRITTEN_UNATTESTED", "COMMITTED_WITH_FINDING", "DISPOSITION_NOT_RECORDED", "WRITTEN_PENDING"].includes(library) ? "recorded"
+    : library !== undefined && (library === "WRITE_UNCONFIRMED" || (error as { mayHaveCommitted?: unknown }).mayHaveCommitted === true) ? "possible"
+    // M3 (the MR-183 rule): a raw file error is "possible" on a command that writes (or one not named), unless a no-write test
+    // lists it (none does), and a write-class errno on every command.
+    : code === "FILE_UNAVAILABLE" && ((typeof raw === "string" && WITNESS_WRITE_ERRNO.has(raw)) || command === undefined || !WITNESS_READ_ONLY.has(command)) ? "possible"
+    : row.effect;
+  // f22 step 6: INPUT_TOO_LARGE is the platform's own text (it names the path): a fixed sentence stands instead.
+  const limit = tooLarge ? ownLimit(error) : undefined;
+  const message = tooLarge ? `an input named on the command line gave more than ${limit ?? "its limit of"} bytes; a pipe or device is read up to that many bytes: pass a regular file instead`
+    : known ? (error as Error).message
+    : errno !== undefined ? "a file the command needs cannot be used"
+      : library !== undefined ? "the IronTrellis library refused the input"
+        : "unexpected error: the command stopped on an internal error; its details are not shown";
+  const outcome = effect === "recorded" ? "The change was recorded." : effect === "possible" ? "Some files may have been written; check the witness data directory." : "Nothing was changed.";
+  const stated = effect === "none" && /\bnothing (was|is) [a-z]+/i.test(message);
+  const stop = /[.!?]$/.test(message) ? "" : ".", tag = errorReason === undefined ? code : `${code} ${errorReason}`;
+  if (asJson) io.out(json({ error: { code, message, ...(errorReason === undefined ? {} : { errorReason }), nextStep: row.nextStep, outcome } }));
+  else io.err(`irontrellis-witness: ${message}${stop} [${tag}]${stated ? "" : ` ${outcome}`}\n${usage ? "Run irontrellis-witness --help for usage.\n" : `Next: ${row.nextStep}\n`}`);
+  // f25 P2: one operator-record line per refusal, after it is written: its code, closed subreason and effect, the command, and
+  // the data folder only when one exists there (P10). USAGE is not persisted (P4). It never throws and changes no byte.
+  try {
+    recordRefusal({ surface: "irontrellis-witness", operation: command ?? "unknown", code, ...(errorReason === undefined ? {} : { errorReason }), effect,
+      ...(scope.dataDir === undefined ? {} : { service: "irontrellis-witness", dataDir: scope.dataDir }) });
+  } catch { /* P9: the refusal is primary */ }
+  return usage ? 2 : 1;
 }

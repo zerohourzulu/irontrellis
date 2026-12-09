@@ -76,7 +76,7 @@ A refused tool call starts "IronTrellis · DENY:", then the plain fact and, in p
 
 ## Limits
 
-- Protective-rule refusals, such as an attempt to edit your Claude Code settings, are not recorded in 1.0.0-rc.2: the guard decides them before it opens the history, so Claude Code shows the refusal but the history holds no record of it. Refusals by the grants are recorded, bounded and best effort (see the hooks README).
+- Protective-rule refusals, such as an attempt to edit your Claude Code settings, are not recorded in this release: the guard decides them before it opens the history, so Claude Code shows the refusal but the history holds no record of it. Refusals by the grants are recorded, bounded and best effort (see the hooks README).
 - A refusal the guard records is signed with a session key, not the owner key. It carries no owner attestation, and no remote witness covers it, until the owner's next write, such as the admission of the next session.
 - The guard needs the single owner key beside the history (the key file, or a reference to the signer that holds it) to admit each new session. It cannot collect co-signatures, so it can't yet be used with an owner approval policy that needs two or more signatures, or with an owner key kept offline.
 - If the node, the launcher or the guard's built code (`dist/`) is deleted, or the guard crashes, both routes refuse tool calls; the other events only warn.

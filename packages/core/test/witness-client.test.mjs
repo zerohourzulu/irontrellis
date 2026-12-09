@@ -8,6 +8,7 @@ import { copyFileSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFakeWitness } from "./helpers/fake-witness.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const client = await import("../src/witness-client.ts");
@@ -28,7 +29,7 @@ const { remoteWitness, normalizeWitnessPolicy, memoryCheckpointTracker, witnesse
 const { signStatement } = sessionModule;
 
 /** A fresh format-1 history (no witness) with `events` agents, its owner signer and a reader for its state. */
-async function history(events = 3, directory = mkdtempSync(join(tmpdir(), "wclient-"))) {
+async function history(events = 3, directory = tracked(mkdtempSync(join(tmpdir(), "wclient-")))) {
   const historyFile = join(directory, "history.jsonl");
   let clock = 1_000;
   const owner = await createLocalOwner({ historyFile, domain: createLocalDomain(), owner: "owner", controller: "controller", now: () => (clock += 1), witness: false });
@@ -85,7 +86,7 @@ test("STALE_PREVIOUS and EQUIVOCATION come back as answers; an equivocation is e
   await c.register(s1.events[0]);
   assert.equal((await c.submit(await signStatement(h.signer, s1, null))).kind, "ACCEPTED");
   // A diverged copy at the same position, signed by the same owner key.
-  const copy = mkdtempSync(join(tmpdir(), "wclient-copy-"));
+  const copy = tracked(mkdtempSync(join(tmpdir(), "wclient-copy-")));
   for (const suffix of ["", ".head", ".owner-key.json"]) copyFileSync(`${h.historyFile}${suffix}`, join(copy, `history.jsonl${suffix}`));
   await h.owner.createAgent({ id: "agent:a" });
   const { openLocalOwner } = await import("../src/owner.ts");

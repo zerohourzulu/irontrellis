@@ -563,6 +563,9 @@ export function renderOwnerStatus(s: Style, out: Lines, path: string, st: OwnerK
     ["next-key file", st.nextKeyFile === null ? (st.commitment === null ? "none" : "not on this host") : `${st.nextKeyFile.path} · ${NEXT_KEY_STATE[st.nextKeyFile.state] ?? st.nextKeyFile.state}${st.nextKeyFile.keyId === undefined ? "" : ` (${st.nextKeyFile.keyId})`}`],
   ];
   if (st.ownerPolicy !== null) pairs.push(["approval policy", `${JSON.stringify(st.ownerPolicy)} · ${plural(st.policyRotations, "policy rotation")}`]);
+  if (st.lastRecovery !== null) {
+    pairs.push(["last recovery", `position ${st.lastRecovery.position} (${st.lastRecovery.eventId}) · revealed ${st.lastRecovery.revealed.join(", ")} · dropped ${st.lastRecovery.droppedCommitments.length === 0 ? "none" : plural(st.lastRecovery.droppedCommitments.length, "committed key")}`]);
+  }
   if (st.pending.length > 0) pairs.push(["pending", st.pending.join(", ")]);
   out.add(`OWNER KEYS  ${st.commitment === null ? "no next-key commitment" : st.nextKeyOnHost ? "next key on this host" : "pre-rotation in place"}`);
   out.add(...rows(s, pairs));

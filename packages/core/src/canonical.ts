@@ -90,6 +90,12 @@ function scanUtf8(value: string, maximum: number): number {
   return bytes + extra;
 }
 
+/** The quoted canonical UTF-8 length of an already bounded string, including escapes. */
+export function canonicalQuotedUtf8Length(value: string): number | undefined {
+  const bytes = scanUtf8(value, Number.MAX_SAFE_INTEGER);
+  return bytes < 0 ? undefined : bytes + 2;
+}
+
 function stringError(problem: number, maximum: number, location: string): CanonicalError {
   return problem === LONE_SURROGATE
     ? new CanonicalError(`Canonical string at ${location} is not well-formed Unicode.`, location)
@@ -142,7 +148,7 @@ function utf8Length(value: string, maximum: number): number | undefined {
  * Surrogates (astral code points) must sort after U+E000..U+FFFF, so the two
  * ranges are swapped before comparing when either unit lies in them.
  */
-function compareWellFormed(left: string, right: string): number {
+export function compareWellFormed(left: string, right: string): number {
   const shared = left.length < right.length ? left.length : right.length;
   for (let index = 0; index < shared; index += 1) {
     let a = left.charCodeAt(index);
@@ -173,18 +179,40 @@ type Context = {
   readonly maxBytes: number;
   readonly maxDepth: number;
   /** Keys / indices from the root to the node being processed; formatted only on error. */
-  readonly path: (string | number)[];
+  readonly path: Stack<string | number>;
   /** Containers currently being walked (cycle detection; bounded by maxDepth). */
-  readonly active: object[];
+  readonly active: Stack<object>;
+};
+
+/**
+ * The walker's work stacks (Astra-Sec B3-ARRAY-GUARD-01, -02). A stack is not an array: its entries live on an ordinary
+ * object with a null prototype, its depth in an own `length` counter. A push or pop writes an own slot or the counter,
+ * which consults nothing inherited, so neither a Proxy above Array.prototype nor an index planted on Array.prototype is
+ * reached, whenever it was planted (before the call, or mid-call by an own accessor of the input). No topology is read
+ * or kept for the stacks.
+ */
+type Stack<T> = { readonly items: Record<number, T>; length: number };
+const workStack = <T>(): Stack<T> => ({ items: { __proto__: null } as unknown as Record<number, T>, length: 0 });
+const pushOn = <T>(stack: Stack<T>, value: T): void => { stack.items[stack.length] = value; stack.length += 1; };
+const popOff = (stack: Stack<unknown>): void => { stack.length -= 1; };
+const holds = (stack: Stack<unknown>, value: unknown): boolean => { for (let i = 0; i < stack.length; i += 1) if (stack.items[i] === value) return true; return false; };
+/**
+ * Writes a copy's array entry. The topology is read at this write, with no input read between the check and the write
+ * (B3-ARRAY-GUARD-02: an accessor read earlier in this call may have changed it); off the standard chain, or with the
+ * index planted on Array.prototype, the entry is defined instead.
+ */
+const putEntry = (copy: unknown[], index: number, value: unknown): void => {
+  if (Object.getPrototypeOf(Array.prototype) === Object.prototype && !(index in Array.prototype)) copy[index] = value;
+  else Object.defineProperty(copy, index, { value, enumerable: true, writable: true, configurable: true });
 };
 
 function createContext(maxBytes: number, maxDepth: number): Context {
-  return { bytes: 0, maxBytes, maxDepth, path: [], active: [] };
+  return { bytes: 0, maxBytes, maxDepth, path: workStack(), active: workStack() };
 }
 
 function locationOf(context: Context): string {
   let text = "$";
-  for (const segment of context.path) text += typeof segment === "number" ? `[${segment}]` : `.${segment}`;
+  for (let i = 0; i < context.path.length; i += 1) { const segment = context.path.items[i]!; text += typeof segment === "number" ? `[${segment}]` : `.${segment}`; }
   return text;
 }
 
@@ -216,6 +244,16 @@ function decimalLength(value: number): number {
     digits += 1;
   }
   return digits;
+}
+
+function bigintDecimalLength(value: bigint): number {
+  let magnitude = value < 0n ? -value : value;
+  let length = value < 0n ? 2 : 1;
+  while (magnitude >= 10n) {
+    magnitude /= 10n;
+    length++;
+  }
+  return length;
 }
 
 // ---------------------------------------------------------------- scalar checks
@@ -402,87 +440,93 @@ function cycleError(context: Context): CanonicalError {
 
 // ---------------------------------------------------------------- encoder
 
-function encodeNode(value: unknown, context: Context): string {
+/** Receives validated canonical tokens synchronously. String and integer arguments
+ * are borrowed scalar values. A consumer can emit UTF-8 without building JSON text. */
+export type CanonicalSink = {
+  literal(text: string): void;
+  quoted(text: string, escaped: boolean, bytesWithoutQuotes: number): void;
+  integer(value: number | bigint): void;
+};
+
+function encodeNode(value: unknown, context: Context, sink: CanonicalSink): void {
   switch (typeof value) {
     case "string": {
       const bytes = checkString(value, context);
       charge(context, bytes + 2);
-      return scan.escape ? escapeString(value) : `"${value}"`;
+      sink.quoted(value, scan.escape, bytes);
+      return;
     }
-    case "number": {
+    case "number":
       checkNumber(value, context);
-      const text = String(value);
-      charge(context, text.length);
-      return text;
-    }
+      charge(context, decimalLength(value));
+      sink.integer(value);
+      return;
     case "boolean":
       charge(context, value ? 4 : 5);
-      return value ? "true" : "false";
-    case "bigint": {
+      sink.literal(value ? "true" : "false");
+      return;
+    case "bigint":
       checkBigInt(value, context);
-      const text = `${MARKER_PREFIX_TEXT}${value.toString()}"}`;
-      charge(context, text.length);
-      return text;
-    }
+      charge(context, MARKER_PREFIX_TEXT.length + 2 + bigintDecimalLength(value));
+      sink.literal(MARKER_PREFIX_TEXT); sink.integer(value); sink.literal('"}');
+      return;
     case "object": {
-      if (value === null) {
-        charge(context, 4);
-        return "null";
-      }
-      if (context.active.includes(value)) throw cycleError(context);
-      return Array.isArray(value) ? encodeArray(value, context) : encodeRecord(value, context);
+      if (value === null) { charge(context, 4); sink.literal("null"); return; }
+      if (holds(context.active, value)) throw cycleError(context);
+      if (Array.isArray(value)) encodeArray(value, context, sink);
+      else encodeRecord(value, context, sink);
+      return;
     }
-    default:
-      throw unsupported(value, context);
+    default: throw unsupported(value, context);
   }
 }
 
-function encodeArray(value: readonly unknown[], context: Context): string {
+function encodeArray(value: readonly unknown[], context: Context, sink: CanonicalSink): void {
   const length = checkArray(value, context);
   charge(context, length === 0 ? 2 : length + 1);
-  context.active.push(value);
-  let out = "[";
-  for (let index = 0; index < length; index += 1) {
+  pushOn(context.active, value);
+  sink.literal("[");
+  for (let index = 0; index < length; index++) {
     const entry = value[index];
     if (entry === undefined) throw undefinedEntry(index, context);
-    context.path.push(index);
-    const text = encodeNode(entry, context);
-    context.path.pop();
-    out += index === 0 ? text : `,${text}`;
+    if (index) sink.literal(",");
+    pushOn(context.path, index);
+    encodeNode(entry, context, sink);
+    popOff(context.path);
   }
-  context.active.pop();
-  return `${out}]`;
+  popOff(context.active);
+  sink.literal("]");
 }
 
-function encodeRecord(value: object, context: Context): string {
+function encodeRecord(value: object, context: Context, sink: CanonicalSink): void {
   const keys = recordKeys(value, context);
   if (keys === null) {
-    const decimal = parseMarker((value as Record<string, unknown>)[BIGINT_MARKER_KEY], context);
-    const text = `${MARKER_PREFIX_TEXT}${decimal.toString()}"}`;
-    charge(context, text.length);
-    return text;
+    const spelling = (value as Record<string, unknown>)[BIGINT_MARKER_KEY];
+    parseMarker(spelling, context);
+    const digits = spelling as string;
+    charge(context, MARKER_PREFIX_TEXT.length + 2 + digits.length);
+    sink.literal(MARKER_PREFIX_TEXT); sink.literal(digits); sink.literal('"}');
+    return;
   }
   charge(context, 2);
-  context.active.push(value);
-  let out = "{";
+  pushOn(context.active, value);
+  sink.literal("{");
   let members = 0;
-  for (let index = 0; index < keys.length; index += 1) {
+  for (let index = 0; index < keys.length; index++) {
     const key = keys[index] as string;
-    // The key must be a ProtocolString even when its value is undefined (and omitted).
     const info = keyInfo(key, context);
-    const keyBytes = info >>> 1;
     const field = (value as Record<string, unknown>)[key];
     if (field === undefined) continue;
-    const keyText = (info & 1) === 1 ? escapeString(key) : `"${key}"`;
-    charge(context, keyBytes + (members === 0 ? 3 : 4));
-    context.path.push(key);
-    const text = encodeNode(field, context);
-    context.path.pop();
-    out += members === 0 ? `${keyText}:${text}` : `,${keyText}:${text}`;
-    members += 1;
+    charge(context, (info >>> 1) + (members === 0 ? 3 : 4));
+    if (members++) sink.literal(",");
+    sink.quoted(key, (info & 1) !== 0, info >>> 1);
+    sink.literal(":");
+    pushOn(context.path, key);
+    encodeNode(field, context, sink);
+    popOff(context.path);
   }
-  context.active.pop();
-  return `${out}}`;
+  popOff(context.active);
+  sink.literal("}");
 }
 
 export type CanonicalEncodeOptions = Readonly<{
@@ -510,11 +554,23 @@ function depthOf(maxDepth: number | undefined): number {
 
 /** Exact `continuity-canonical/0.2` text (no whitespace, no trailing newline). Throws CanonicalError. */
 export function canonicalEncode(value: unknown, options?: CanonicalEncodeOptions): string {
+  let text = "";
+  visitCanonical(value, {
+    literal(part) { text += part; },
+    quoted(part, escaped) { text += escaped ? escapeString(part) : `"${part}"`; },
+    integer(n) { text += String(n); },
+  }, options);
+  return text;
+}
+
+/** Validate in canonical order and deliver the same bytes as canonicalEncode. */
+export function visitCanonical(value: unknown, sink: CanonicalSink, options?: CanonicalEncodeOptions): number {
   const context = createContext(budgetOf(options?.maxTotalBytes), LIMITS.maxDepth);
   const ancestors = options?.ancestorDepth ?? 0;
   // Ancestor containers count against the depth but are not on the cycle stack.
-  for (let index = 0; index < ancestors; index += 1) context.active.push(context);
-  return encodeNode(value, context);
+  for (let index = 0; index < ancestors; index += 1) pushOn(context.active, context);
+  encodeNode(value, context, sink);
+  return context.bytes;
 }
 
 // ---------------------------------------------------------------- capture
@@ -533,14 +589,14 @@ function captureNode(value: unknown, context: Context): unknown {
       return value;
     case "bigint":
       checkBigInt(value, context);
-      charge(context, MARKER_PREFIX_TEXT.length + 2 + value.toString().length);
+      charge(context, MARKER_PREFIX_TEXT.length + 2 + bigintDecimalLength(value));
       return value;
     case "object": {
       if (value === null) {
         charge(context, 4);
         return null;
       }
-      if (context.active.includes(value)) throw cycleError(context);
+      if (holds(context.active, value)) throw cycleError(context);
       return Array.isArray(value) ? captureArray(value, context) : captureRecord(value, context);
     }
     default:
@@ -548,31 +604,51 @@ function captureNode(value: unknown, context: Context): unknown {
   }
 }
 
+/**
+ * Whether assigning `key` on a fresh copy whose prototype is `proto` creates an own data field and runs no code (Astra-Sec
+ * B3-ARRAY-GUARD-01): a null prototype; Object.prototype (its own prototype is immutably null); or Array.prototype while its
+ * prototype is still Object.prototype. The topology is read with Object.getPrototypeOf only, which runs no trap on these
+ * ordinary objects; only then may `in` look, and only along that standard chain. Anything else (a Proxy or other object
+ * placed above Array.prototype) is never touched by `in` or by assignment: the field is defined instead.
+ */
+function assignable(proto: object | null, key: string | number): boolean {
+  if (proto === null) return true;
+  if (proto === Object.prototype) return !(key in Object.prototype);
+  if (proto === Array.prototype) return Object.getPrototypeOf(Array.prototype) === Object.prototype && !(key in Array.prototype);
+  return false;
+}
+function defineField(target: object, key: string | number, value: unknown): void {
+  if (assignable(Object.getPrototypeOf(target), key)) (target as Record<string | number, unknown>)[key] = value;
+  else Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 function captureArray(value: readonly unknown[], context: Context): readonly unknown[] {
   const length = checkArray(value, context);
   charge(context, length === 0 ? 2 : length + 1);
-  context.active.push(value);
+  pushOn(context.active, value);
   const copy: unknown[] = new Array(length);
   for (let index = 0; index < length; index += 1) {
     const entry = value[index];
     if (entry === undefined) throw undefinedEntry(index, context);
-    context.path.push(index);
-    copy[index] = captureNode(entry, context);
-    context.path.pop();
+    pushOn(context.path, index);
+    const captured = captureNode(entry, context);
+    popOff(context.path);
+    putEntry(copy, index, captured);
   }
-  context.active.pop();
+  popOff(context.active);
   return Object.freeze(copy);
 }
 
 function captureRecord(value: object, context: Context): unknown {
   const keys = recordKeys(value, context);
   if (keys === null) {
-    const decimal = parseMarker((value as Record<string, unknown>)[BIGINT_MARKER_KEY], context);
-    charge(context, MARKER_PREFIX_TEXT.length + 2 + decimal.toString().length);
+    const spelling = (value as Record<string, unknown>)[BIGINT_MARKER_KEY];
+    const decimal = parseMarker(spelling, context);
+    charge(context, MARKER_PREFIX_TEXT.length + 2 + (spelling as string).length);
     return decimal;
   }
   charge(context, 2);
-  context.active.push(value);
+  pushOn(context.active, value);
   const copy: Record<string, unknown> = {};
   let members = 0;
   for (let index = 0; index < keys.length; index += 1) {
@@ -581,15 +657,15 @@ function captureRecord(value: object, context: Context): unknown {
     const field = (value as Record<string, unknown>)[key];
     if (field === undefined) continue;
     charge(context, keyBytes + (members === 0 ? 3 : 4));
-    context.path.push(key);
+    pushOn(context.path, key);
     const captured = captureNode(field, context);
-    context.path.pop();
-    // An own "__proto__" key is an ordinary field, so it must be defined, not assigned.
-    if (key === "__proto__") Object.defineProperty(copy, key, { value: captured, enumerable: true, writable: true, configurable: true });
-    else copy[key] = captured;
+    popOff(context.path);
+    // Checked at this write (an accessor read earlier may have added a setter to Object.prototype); `in` on
+    // Object.prototype reaches no trap, since its prototype is immutably null.
+    if (!(key in Object.prototype)) copy[key] = captured; else defineField(copy, key, captured);
     members += 1;
   }
-  context.active.pop();
+  popOff(context.active);
   return Object.freeze(copy);
 }
 
@@ -604,6 +680,23 @@ export type CaptureOptions = Readonly<{ maxDepth?: number; maxTotalBytes?: numbe
 export function captureValue(value: unknown, options?: CaptureOptions): unknown {
   const context = createContext(budgetOf(options?.maxTotalBytes), depthOf(options?.maxDepth));
   return captureNode(value, context);
+}
+
+/**
+ * KNOWN-ISSUES 82: captures a list member by member. The list is checked as `captureValue` checks one (dense, no symbol
+ * or expando key), but against `maxMembers` (none when undefined) instead of `LIMITS.maxListMembers`; each member is
+ * captured with `captureValue` and `options`, so it keeps every canonical limit and its own byte budget. The copy is frozen.
+ */
+export function captureEach(value: unknown, maxMembers: number | undefined, options?: CaptureOptions): readonly unknown[] {
+  if (!Array.isArray(value)) throw new CanonicalError("Canonical value at $ is not a list.", "$");
+  const length = checkDenseArray(value, "$", maxMembers);
+  const copy: unknown[] = new Array(length);
+  for (let index = 0; index < length; index += 1) {
+    const entry: unknown = value[index];
+    if (entry === undefined) throw new CanonicalError(`Canonical array entry at $[${index}] is undefined.`, `$[${index}]`);
+    putEntry(copy, index, captureValue(entry, options));
+  }
+  return Object.freeze(copy);
 }
 
 // ---------------------------------------------------------------- predicates
@@ -678,7 +771,10 @@ export function wireAmounts<T>(value: T): T {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return Object.freeze(value.map(wireAmounts)) as unknown as T;
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value as object)) out[key] = wireAmounts((value as Record<string, unknown>)[key]);
+  for (const key of Object.keys(value as object)) {
+    const v = wireAmounts((value as Record<string, unknown>)[key]);
+    defineField(out, key, v);
+  }
   return Object.freeze(out) as unknown as T;
 }
 
@@ -748,25 +844,34 @@ const isContainer = (value: unknown): value is object => value !== null && typeo
  * reads iteratively. Depth is left to `captureValue` / `canonicalEncode`.
  */
 export function jsonParseWithBigints(text: string): unknown {
-  const root: unknown = JSON.parse(text);
+  return reviveBigintMarkers(JSON.parse(text));
+}
+
+/**
+ * The marker decoding of `jsonParseWithBigints` on a value `JSON.parse` already returned (F1C: the store reads a
+ * history's first line once, and decodes the markers of that same value). Decodes in place; returns the root.
+ */
+export function reviveBigintMarkers(root: unknown): unknown {
   if (!isContainer(root)) return root;
   if (!Array.isArray(root)) {
     const marker = markerValue(root);
     if (marker !== undefined) return marker;
   }
-  const stack: [Record<string, unknown> | unknown[], string | number][] = [];
+  // A work stack as above (B3-ARRAY-GUARD-02): its writes consult nothing inherited.
+  const stack = workStack<[Record<string, unknown> | unknown[], string | number]>();
   const pushChildren = (node: object): void => {
     if (Array.isArray(node)) {
-      for (let index = node.length - 1; index >= 0; index -= 1) if (isContainer(node[index])) stack.push([node, index]);
+      for (let index = node.length - 1; index >= 0; index -= 1) if (isContainer(node[index])) pushOn(stack, [node, index]);
       return;
     }
     const record = node as Record<string, unknown>;
     const keys = Object.keys(record);
-    for (let index = keys.length - 1; index >= 0; index -= 1) if (isContainer(record[keys[index]!])) stack.push([record, keys[index]!]);
+    for (let index = keys.length - 1; index >= 0; index -= 1) if (isContainer(record[keys[index]!])) pushOn(stack, [record, keys[index]!]);
   };
   pushChildren(root);
   while (stack.length > 0) {
-    const [parent, key] = stack.pop()!;
+    const top = stack.items[stack.length - 1]!, parent = top[0], key = top[1];
+    popOff(stack);
     const value = (parent as Record<string | number, unknown>)[key] as object;
     if (!Array.isArray(value)) {
       const marker = markerValue(value);
@@ -777,6 +882,49 @@ export function jsonParseWithBigints(text: string): unknown {
       }
     }
     pushChildren(value);
+  }
+  return root;
+}
+
+/** Private inspect decoder: same JSON grammar/marker validation and preorder as above.
+ * Keep one cursor per active container, not a tuple for every queued sibling.
+ * JSON.parse's complete raw document and each active object's own-key list remain.
+ * No depth/size acceptance rule, streaming-JSON claim, or public parser change.
+ */
+export function jsonParseWithBigintsCursor(text: string): unknown {
+  const root: unknown = JSON.parse(text);
+  if (!isContainer(root)) return root;
+  if (!Array.isArray(root)) {
+    const marker = markerValue(root);
+    if (marker !== undefined) return marker;
+  }
+  type Cursor = { node: object; keys: string[] | undefined; at: number };
+  const stack = workStack<Cursor>();
+  const enter = (node: object): void => {
+    pushOn(stack, { node, keys: Array.isArray(node) ? undefined : Object.keys(node), at: 0 });
+  };
+  enter(root);
+  while (stack.length > 0) {
+    const frame = stack.items[stack.length - 1]!;
+    const length = frame.keys === undefined ? (frame.node as unknown[]).length : frame.keys.length;
+    if (frame.at >= length) {
+      delete stack.items[stack.length - 1];
+      popOff(stack);
+      continue;
+    }
+    const key = frame.keys === undefined ? frame.at++ : frame.keys[frame.at++]!;
+    const parent = frame.node as Record<string | number, unknown>;
+    const value = parent[key];
+    if (!isContainer(value)) continue;
+    if (!Array.isArray(value)) {
+      const marker = markerValue(value);
+      if (marker !== undefined) {
+        if (key === "__proto__") Object.defineProperty(parent, key, { value: marker, writable: true, enumerable: true, configurable: true });
+        else parent[key] = marker;
+        continue;
+      }
+    }
+    enter(value);
   }
   return root;
 }

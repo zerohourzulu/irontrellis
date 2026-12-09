@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-witness",
-  "version": "1.0.0-rc.2.3",
+  "version": "1.0.0-rc.3",
   "description": "IronTrellis witness server: a small self-hostable HTTP service that records owner-signed head statements in an append-only RFC 6962 Merkle log and returns signed receipts, so a history cannot be rolled back unnoticed. Agents change. The structure holds.",
   "license": "Apache-2.0",
   "type": "module",
@@ -15,7 +15,7 @@
   "files": ["dist", "bin", "README.md", "LICENSE", "NOTICE"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test --experimental-strip-types \"test/**/*.test.mjs\"",
+    "test": "node ../../scripts/with-test-seams.mjs --test --experimental-strip-types \"test/**/*.test.mjs\"",
     "lint": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

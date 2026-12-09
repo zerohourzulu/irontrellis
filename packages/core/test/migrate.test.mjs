@@ -27,7 +27,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-const { migrateHistory } = await import("../src/migrate.ts");
+// 4ge R9 (S1): migrations that use an override record its disposition, as a real caller does (see the helper).
+const { migrateRecorded: migrateHistory } = await import("./helpers/migrate-recorded.mjs");
 const { createLocalDomain, createLocalOwner, openLocalOwner, verifyHistory } = await import("../src/owner.ts");
 const { createHistoryStore: createHistoryStoreStrict, openHistoryStore: openHistoryStoreStrict } = await import("../src/store.ts");
 // Fixture writes to legacy and format-1 files (SPEC §16.1: those formats open read only by default; format 2 is the wire). These tests cover the earlier store writer, so the fence is off here.
@@ -41,6 +42,8 @@ const { invertTranscription } = await import("../src/transcription.ts");
 
 import { fixturesRoot as FIXTURES } from "./reference.mjs";
 import { assertDecisionParity } from "./decision-parity.mjs";
+import { tracked } from "./support/tmp.mjs";
+const WIN_SKIP_SYMLINK = process.platform === "win32" && "creates a symbolic link; on Windows that needs administrator rights or developer mode";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 const revive = (_k, v) => (v !== null && typeof v === "object" && typeof v["$continuity.bigint"] === "string" ? BigInt(v["$continuity.bigint"]) : v);
 const load = (name) => JSON.parse(readFileSync(`${FIXTURES}${name}`, "utf8"), revive);
@@ -139,7 +142,7 @@ async function migrateAndCompare(t, source, dir) {
 }
 
 test("mandate fixture: a control-only legacy history migrates verbatim and answers identically", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-migrate-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-migrate-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, "mandate.jsonl");
   createHistoryStore(source, load("mandate-history.json"));
@@ -155,11 +158,11 @@ test("mandate fixture: a control-only legacy history migrates verbatim and answe
   await assert.rejects(migrateHistory({ source: freshCopy(source, "mandate-2"), target: join(dir, "stray.jsonl"), now: () => 1 }), (e) => e.code === "HISTORY_EXISTS");
 });
 
-test("A-184.1: the marker names its target relative to the source's directory; paths reached through a symlinked directory compare after canonicalising", async (t) => {
+test("A-184.1: the marker names its target relative to the source's directory; paths reached through a symlinked directory compare after canonicalising", { skip: WIN_SKIP_SYMLINK }, async (t) => {
   const { mkdirSync, realpathSync, symlinkSync } = await import("node:fs");
   const { migrationStatus } = await import("../src/migrate.ts");
   const { readMigratedMarker } = await import("../src/store.ts");
-  const root = mkdtempSync(join(tmpdir(), "irontrellis-migrate-link-"));
+  const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-migrate-link-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const real = join(root, "real"), link = join(root, "link");
   mkdirSync(join(real, "out"), { recursive: true });
@@ -190,7 +193,7 @@ test("A-184.1: the marker names its target relative to the source's directory; p
 });
 
 test("SDK legacy history: agents, roles, grants, delegations, prohibitions, revocations, sessions, succession and termination migrate; the target is a working owner history", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-migrate-sdk-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-migrate-sdk-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { generateKeyPair } = await import("../src/crypto/suites.ts");
   let tick = 100;
@@ -235,7 +238,7 @@ test("SDK legacy history: agents, roles, grants, delegations, prohibitions, revo
 
 for (const fixture of ["handover-history.json", "handover-denied-history.json", "mandate-history.json"]) {
   test(`${fixture}: runtime-signed lifecycle events re-record verbatim against the legacy shadow`, async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), "irontrellis-migrate-lifecycle-"));
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-migrate-lifecycle-")));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const source = join(dir, "source.jsonl");
     createHistoryStore(source, load(fixture));
@@ -250,7 +253,7 @@ for (const fixture of ["handover-history.json", "handover-denied-history.json", 
 }
 
 test("the jsonl fixture migrates up to its first runtime-signed event: a control-only prefix is a faithful migration", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-migrate-prefix-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-migrate-prefix-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const events = openHistoryStore(`${FIXTURES}handover-history.jsonl`).readAll();
   const cut = events.findIndex((e) => e.type === "TRANSACTION_INTENT_ADMITTED");
@@ -263,7 +266,7 @@ test("the jsonl fixture migrates up to its first runtime-signed event: a control
 });
 
 test("a format-2 source or a missing source is refused", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-migrate-bad-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-migrate-bad-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const trellis = await createLocalOwner({ historyFile: join(dir, "t.jsonl"), domain: createLocalDomain(), owner: "o", controller: "c", now: () => 1 });
   await trellis.createAgent({ id: "a" });
@@ -273,7 +276,7 @@ test("a format-2 source or a missing source is refused", async (t) => {
 });
 
 test("L5: a legacy source without a matching pin is refused unless the caller opts in; an existing target key is refused", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-migrate-pin-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-migrate-pin-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { referenceCore02 } = await import("./reference.mjs");
   const { PortableFileEventStore } = await referenceCore02("indexer/portable-file-event-store.ts");
@@ -296,7 +299,8 @@ test("L5: a legacy source without a matching pin is refused unless the caller op
   await assert.rejects(migrateHistory({ source: ahead, target: join(dir, "c.jsonl"), now: () => 5000 }), (e) => refused("SOURCE_PIN_MISMATCH")(e) && e.detail.pinnedHeadStatus === "AHEAD");
   // Explicit opt-in migrates the unpinned source.
   const result = await migrateHistory({ source: unpinned, target: join(dir, "d.jsonl"), now: () => 5000, acceptUnpinnedSource: true });
-  assert.equal(result.eventCount, history.length);
+  // 4ge R9: acceptUnpinnedSource is an override, so the 2.3 target ends with its disposition record.
+  assert.equal(result.eventCount, history.length + 1);
   assert.equal(verifyHistory(join(dir, "d.jsonl")).ok, true);
   // A key file already at the target is not adopted silently (L2).
   const { createOwnerKeyFile } = await import("../src/signer.ts");

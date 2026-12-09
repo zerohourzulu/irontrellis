@@ -130,7 +130,7 @@ test("rejects exactly what the reference rejects", () => {
     nest(33, (v) => [v]), nest(33, (v) => ({ a: v })), nest(32, (v) => ({ a: v, e: {} })), nest(32, (v) => [v, []]),
   ];
   for (const value of rejected) {
-    assert.throws(() => reference.canonicalEncode(value), undefined, "reference should reject");
+    assert.throws(() => reference.canonicalEncode(value), TypeError, "reference should reject");
     assert.throws(() => canonicalEncode(value), CanonicalError);
     assert.throws(() => captureValue(value), CanonicalError);
   }
@@ -180,7 +180,7 @@ test("depth: ancestorDepth option and captureValue maxDepth", () => {
   // An event inside the history wrapper: data sits at depth 4, so 28 more levels fit.
   const event = (levels) => ({ id: "e", type: "T", timestamp: 0, data: { a: nest(levels) } });
   assert.equal(typeof reference.canonicalEncode(["continuity-event-history/0.2", [event(28)]]), "string");
-  assert.throws(() => reference.canonicalEncode(["continuity-event-history/0.2", [event(29)]]));
+  assert.throws(() => reference.canonicalEncode(["continuity-event-history/0.2", [event(29)]]), { name: "TypeError", message: /exceeds nesting depth 32/ });
   assert.equal(typeof canonicalEncode(event(28), { ancestorDepth: 2 }), "string");
   assert.throws(() => canonicalEncode(event(29), { ancestorDepth: 2 }), CanonicalError);
   assert.equal(typeof canonicalEncode(event(30)), "string", "a bare event allows 30 levels under data");

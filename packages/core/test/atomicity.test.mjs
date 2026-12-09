@@ -4,6 +4,7 @@
 // shared maps; an event failing its transition too still reports the transition's code. Then the genesis whose shadow does
 // not open, and a generic check over the rejection vectors: the state dump (every map, the shadow, rootAt(head)) is the
 // same before and after each rejected event, and a prospective check never writes to its base.
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,9 +16,9 @@ const { FORMAT2_VERSIONS, TRELLIS2_FORMAT, TRELLIS_FORMAT, LEGACY_FORMAT } = awa
 const { keyPairFromPrivateKey } = await import("../src/crypto/suites.ts");
 const { signerFromKeyPair, signControlEvent, attestHead } = await import("../src/signer.ts");
 const { HistoryHasher } = await import("../src/hash.ts");
-const { setCapacityLimitsForTests } = await import("../src/capacity.ts");
+const { setCapacityLimitsForTests } = await import("#test-seams");
 
-const CONFORMANCE = new URL("../../../conformance/", import.meta.url).pathname;
+const CONFORMANCE = fileURLToPath(new URL("../../../conformance/", import.meta.url));
 const read = (path) => JSON.parse(readFileSync(join(CONFORMANCE, path), "utf8"));
 const TEMPLATE = read("v2-regenerated/histories/migrated-format1-v2.json")[0];
 const signer = signerFromKeyPair(keyPairFromPrivateKey("ed25519", "owner:atomicity", `0x${"5a".repeat(32)}`));

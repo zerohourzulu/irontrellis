@@ -3,11 +3,13 @@
 // malformed signature, silence, a FIDO key), and command-signer scripts. Imported by the core, CLI, hooks and witness
 // suites by relative path. Not a test file.
 import { spawn, spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "../support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { createPrivateKey, sign as nodeSign } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "../support/tmp.mjs";
 
 export const SSH_AGENT = "/usr/bin/ssh-agent", SSH_ADD = "/usr/bin/ssh-add", SSH_KEYGEN = "/usr/bin/ssh-keygen";
 export const haveOpenSsh = [SSH_AGENT, SSH_ADD, SSH_KEYGEN].every((bin) => existsSync(bin));
@@ -35,9 +37,9 @@ export function scratchDir(t, prefix = "itc-") {
   const fits = (base) => Buffer.byteLength(join(base, `${prefix}XXXXXX`, "x".repeat(SOCKET_NAME_RESERVE))) <= SOCKET_PATH_MAX;
   let dir;
   if (process.platform !== "win32" && !fits(tmpdir())) {
-    try { dir = mkdtempSync(join("/tmp", prefix)); } catch { /* not writable here: keep tmpdir() */ }
+    try { dir = tracked(mkdtempSync(join("/tmp", prefix))); } catch { /* not writable here: keep tmpdir() */ }
   }
-  dir ??= mkdtempSync(join(tmpdir(), prefix));
+  dir ??= tracked(mkdtempSync(join(tmpdir(), prefix)));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -66,7 +68,7 @@ export async function startSshAgent(t, dir) {
   if (exited) throw new Error("ssh-agent exited at start");
   const env = { ...process.env, SSH_AUTH_SOCK: socket, SSH_ASKPASS: "/nonexistent", SSH_ASKPASS_REQUIRE: "never", DISPLAY: "" };
   const ssh = (args) => {
-    const result = spawnSync(SSH_ADD, args, { encoding: "utf8", env });
+    const result = spawnSyncBounded(SSH_ADD, args, { encoding: "utf8", env }, 60_000);
     if (result.status !== 0) throw new Error(`ssh-add ${args.join(" ")} failed: ${result.stderr}`);
     return result.stdout;
   };
@@ -86,14 +88,19 @@ const str = (b) => { const x = typeof b === "string" ? Buffer.from(b) : Buffer.f
 const frame = (type, body) => Buffer.concat([u32(body.length + 1), Buffer.from([type]), body]);
 export const ed25519Blob = (publicKey32) => Buffer.concat([str("ssh-ed25519"), str(publicKey32)]);
 
+/** Where a test's local server listens: a Unix socket in `dir`, or on Windows (no socket files there; an agent is a named
+ * pipe) a pipe named after `dir` and `name` (f21 round 3). */
+export const localSocketPath = (dir, name) => process.platform === "win32" ? `\\\\.\\pipe\\it-${dir.replace(/[^A-Za-z0-9]/g, "").slice(-40)}-${name}` : join(dir, name);
+
 /**
  * A fake ssh-agent on a Unix socket holding `keys` ({ seed: Buffer(32), publicKey: Buffer(32), type? }). `behaviour`:
  * "ok" (real signatures), "wrong-signature" (a valid signature by another key), "flipped" (one bit off), "malformed"
  * (a 10-byte signature), "rsa-type" (the signature labelled rsa-sha2-512), "silent" (never answers a sign request),
- * "refuse" (SSH_AGENT_FAILURE). `requests` records every sign request's data.
+ * "refuse" (SSH_AGENT_FAILURE). `requests` records every sign request's data. `signatureType` (MR-496): the algorithm name the
+ * sign answer carries, in place of the behaviour's ("ssh-ed25519", or "rsa-sha2-512" for "rsa-type").
  */
-export async function startFakeAgent(t, dir, { keys = [], behaviour = "ok", name = "fake.sock" } = {}) {
-  const socket = join(dir, name);
+export async function startFakeAgent(t, dir, { keys = [], behaviour = "ok", name = "fake.sock", signatureType } = {}) {
+  const socket = localSocketPath(dir, name);
   const requests = [];
   const other = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 7)]), format: "der", type: "pkcs8" });
   const privateOf = (seed) => createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" });
@@ -120,7 +127,7 @@ export async function startFakeAgent(t, dir, { keys = [], behaviour = "ok", name
           let signature = nodeSign(null, data, behaviour === "wrong-signature" ? other : privateOf(key.seed));
           if (behaviour === "flipped") { signature = Buffer.from(signature); signature[5] ^= 1; }
           if (behaviour === "malformed") signature = signature.subarray(0, 10);
-          const type = behaviour === "rsa-type" ? "rsa-sha2-512" : "ssh-ed25519";
+          const type = signatureType ?? (behaviour === "rsa-type" ? "rsa-sha2-512" : "ssh-ed25519");
           connection.write(frame(14, str(Buffer.concat([str(type), str(signature)]))));
         } else connection.write(frame(5, Buffer.alloc(0)));
       }
@@ -144,7 +151,7 @@ export function fakeKey(generateKeyPair, keyId = "owner:1") {
  * answers), "exit" (status 3 with a message on stderr), "garbage" (not JSON), "wrong" (a signature by another key),
  * "key-unavailable" (the protocol's KEY_UNAVAILABLE answer), "env" (prints the environment it got on stderr and signs).
  */
-export function commandSignerScript(dir, seedHex, mode = "ok", name = `signer-${mode}.mjs`, { logFile } = {}) {
+export function commandSignerScript(dir, seedHex, mode = "ok", name = `signer-${mode}.mjs`, { logFile, requestLog } = {}) {
   const file = join(dir, name);
   writeFileSync(file, `#!${process.execPath}
 import { createPrivateKey, sign } from "node:crypto";
@@ -153,6 +160,7 @@ const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 ${logFile === undefined ? "" : `appendFileSync(${JSON.stringify(logFile)}, request.purpose + "\\n");`}
+${requestLog === undefined ? "" : `appendFileSync(${JSON.stringify(requestLog)}, JSON.stringify({ purpose: request.purpose, message: request.message }) + "\\n");`}
 const mode = ${JSON.stringify(mode)};
 if (request.version !== "irontrellis-sign-request/1") { process.stderr.write("bad version"); process.exit(4); }
 if (mode === "env") process.stderr.write("ENV " + JSON.stringify(Object.keys(process.env).sort()) + " PURPOSE " + request.purpose + "\\n");

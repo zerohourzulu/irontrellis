@@ -5,7 +5,7 @@ export type ImmutableRead = Readonly<{destination:string;namespaceId:string;publ
 export type ProfileLoad = Readonly<{selected:SelectedProfile;rootBytes:Buffer;observationBytes:Buffer;observationDigest:string}>;
 /**
  * A-195.2: the one pair outside the A-183.1 table that the outbox's own test fixtures may load, and only through
- * `openAnchorOutboxInternalForTests` (conformance/anchor-attempt is a synthetic local profile; its vectors stay byte-unchanged).
+ * the test-only synthetic-pair opener (`#test-seams`, TEST-SEAMS-01) (conformance/anchor-attempt is a synthetic local profile; its vectors stay byte-unchanged).
  */
 export const SYNTHETIC_TEST_PAIR = Object.freeze({chainId:"eip155:31337",profileId:"synthetic-local-anchor"});
 /** T6 (A-195.2): `(manifest.chain.id, manifest.id)` is a pair of Core's class table, checked before the instance read. */

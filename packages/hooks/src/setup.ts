@@ -3,8 +3,12 @@
  * settings). Both are operator commands run by a person, never by the host.
  */
 import { rendersToolInput } from "./policy.ts";
+import { HookError } from "./hook-error.ts";
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { replaceFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
+import { heapRefusal } from "@ramex-labs/irontrellis/internal-memory/heap-start";
+import { initHistoryPath } from "./state-paths.ts";
 import { basename, dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { homedir, hostname } from "node:os";
 import {
@@ -13,10 +17,11 @@ import {
 import { CONFIG_FILE, CONFIG_VERSION, loadConfigFile, validateConfig, type HookConfig } from "./config.ts";
 
 import { ensureAgent, openOwner, releaseSessionKey, sessionKeys } from "./hook.ts";
-import { CONNECTOR_KEY_VERSION, DEFAULT_HISTORY_NAME, RUNTIME_PIN_NAME, canonicalProject, readRegularFile, connectorKeyFile, defaultStateDir, ensurePrivateDir, ownerKeyPath, readPrivateJson, writePrivateFile } from "./paths.ts";
-import { claudeSettingsFiles, EARLIER_HOOK_WRAPPERS, HOOK_PATH_UNSAFE, HOOK_WRAPPER, hookEntryProgram, onPath, OWN_LAUNCHER, shellWords } from "./protect.ts";
+import { CONNECTOR_KEY_VERSION, RUNTIME_PIN_NAME, canonicalProject, readRegularFile, connectorKeyFile, ensurePrivateDir, ownerKeyPath, readPrivateJsonStrict, writePrivateFile, openNewFileAtName } from "./paths.ts";
+import { claudeSettingsFiles, EARLIER_HOOK_WRAPPERS, HOOK_WRAPPERS, hookEntryProgram, hookInterpreterRefusal, hookPathRefusal, onPath, OWN_LAUNCHER, shellQuote, shellWords, type HookCheck } from "./protect.ts";
 import type { InstallEntry, Protocol } from "./protocols/types.ts";
-import { pluginEnabled } from "./route.ts";
+import { hooksSwitch, pluginEnabled, readSettingsStrict } from "./route.ts";
+import { causeToken } from "./cause-token.ts";
 
 /** The longest resource a grant may name (A-89.2, the core's validation). */
 const MAX_RESOURCE_CHARS = 128;
@@ -98,8 +103,9 @@ export const sameUserWarning = (ownerKey: string, stateDir: string): string => [
   "(a shell command, a script it wrote earlier) can read the key and record grants the owner never made, and the",
   "history would verify clean. IronTrellis refuses tool calls that reference its state or run its control commands,",
   "but that is a tripwire, not a boundary. Under this layout any run-shell grant is equivalent to owner authority.",
-  `For a real boundary, run the hook as a separate OS user that alone owns ${stateDir} (mode 0700),`,
-  "or keep the owner key in a KMS/HSM signer (core `signer` option) that the agent's user cannot use.",
+  "For a real boundary, keep the owner key in a signer that asks a person to approve each signature",
+  "(docs/reference/custody-signers.md §4: ssh-add -c, or a hardware key with a touch policy); on a host with no person",
+  `to approve, such a signer refuses every request. Keep ${stateDir} private (mode 0700).`,
 ].join("\n");
 
 /** The signer that holds the owner key when `<history>.owner-key.json` is a key reference, else `undefined`. Never throws. */
@@ -109,22 +115,53 @@ const heldBy = (ownerKey: string): string | undefined => {
 
 const isInside = (parent: string, child: string): boolean => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
 
+/**
+ * MR-477: whether something is at `path` (links followed, as existsSync). Only ENOENT means absent (and ENOTDIR: a
+ * component of the path is not a folder, so nothing can be there); any other error (EPERM, EACCES, a raw UNKNOWN)
+ * refuses, named, before anything is written: a name that cannot be examined is not "absent".
+ */
+function presentOrRefuse(path: string, what: string): boolean {
+  try { statSync(path); return true; } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return !absentAtName(path, what);
+    throw new HookError(`${what} ${path} cannot be examined (${String(code ?? "unknown")}); nothing was written`);
+  }
+}
+/**
+ * MR-483: stat follows links, so its ENOENT can mean "a link whose target is missing", which is something at the name:
+ * written over, the link would be lost. Absent only when lstat finds nothing either (ENOENT, or ENOTDIR: a component is
+ * not a folder); a dangling link refuses, named; a name lstat cannot examine refuses too; one there by now is present.
+ */
+function absentAtName(path: string, what: string): boolean {
+  let st;
+  try { st = lstatSync(path); } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return true;
+    throw new HookError(`${what} ${path} cannot be examined (${String(code ?? "unknown")}); nothing was written`);
+  }
+  if (st.isSymbolicLink()) throw new HookError(`${what} ${path} is a symbolic link whose target is missing; nothing was written: fix the link or remove it, then run the command again`);
+  return false;
+}
+
 /** The outermost directory on the way from `project` to `dir` that does not exist yet (inside the project only). */
 const firstMissingInside = (project: string, dir: string): string | undefined => {
   if (!isInside(project, dir) || dir === project) return undefined;
   let missing: string | undefined;
-  for (let d = dir; d !== project && isInside(project, d); d = dirname(d)) if (!existsSync(d)) missing = d;
+  for (let d = dir; d !== project && isInside(project, d); d = dirname(d)) if (!presentOrRefuse(d, "the state directory's folder")) missing = d;
   return missing;
 };
+
+/** The history init uses (state-paths.ts, where the start step's plan reads it too; AS-2), exported here as before. */
+export { initHistoryPath };
 
 /** Create (or reuse) the history, the agent and the role, write the config, and optionally grant the first actions. */
 export async function init(options: InitOptions): Promise<InitResult> {
   const project = canonicalProject(options.project);
   const configFile = resolve(project, CONFIG_FILE);
-  if (existsSync(configFile) && !options.force) throw new Error(`${configFile} exists (use --force to rewrite it)`);
+  if (presentOrRefuse(configFile, "the config") && !options.force) throw new HookError(`${configFile} exists (use --force to rewrite it)`);
   const shellGrant = options.allow.filter((a) => SHELL_ACTIONS.includes(a));
   const defaultLayout = options.history === undefined;
-  const historyPath = defaultLayout ? join(defaultStateDir(project, options.stateHome), DEFAULT_HISTORY_NAME) : resolve(project, options.history!);
+  const historyPath = initHistoryPath(options);
   const stateDir = dirname(historyPath);
   const ownerKey = ownerKeyPath(historyPath);
   const held = heldBy(ownerKey);
@@ -134,14 +171,14 @@ export async function init(options: InitOptions): Promise<InitResult> {
     ? "Same OS user: the agent runs as you, so it could read the owner key; here IronTrellis is a tripwire, not a boundary."
     : `The owner key is held by ${held}: anything running as you can ask it to sign, unless each use needs your approval.`];
   if (shellGrant.length > 0 && !options.acceptSameUserRisk) {
-    throw new Error(`refusing --allow ${shellGrant.join(",")}: on the same OS user a run-shell grant is equivalent to owner authority (the agent's shell can read ${ownerKey}). ` +
-      "Pass --i-understand-same-user-risk to grant it anyway, or run the hook as a separate OS user (see README, Limitations).");
+    throw new HookError(`refusing --allow ${shellGrant.join(",")}: on the same OS user a run-shell grant is equivalent to owner authority (the agent's shell can read ${ownerKey}). ` +
+      "Pass --i-understand-same-user-risk to grant it anyway, or keep the owner key in a signer that asks a person to approve each signature (docs/reference/custody-signers.md §4).");
   }
   // A grant's resource is at most 128 characters (A-89.2): refuse before anything is written, not after the history exists.
   const resource = `repo:${project}`;
   // The core also bounds an Identifier at 256 UTF-8 bytes, which a path of multi-byte characters reaches first.
   if (options.allow.length > 0 && ([...resource].length > MAX_RESOURCE_CHARS || Buffer.byteLength(resource, "utf8") > MAX_RESOURCE_BYTES)) {
-    throw new Error(`refusing --allow: the grant's resource ${resource} is ${[...resource].length} characters (${Buffer.byteLength(resource, "utf8")} bytes in UTF-8), more than the ${MAX_RESOURCE_CHARS} characters or ${MAX_RESOURCE_BYTES} bytes a resource may have; ` +
+    throw new HookError(`refusing --allow: the grant's resource ${resource} is ${[...resource].length} characters (${Buffer.byteLength(resource, "utf8")} bytes in UTF-8), more than the ${MAX_RESOURCE_CHARS} characters or ${MAX_RESOURCE_BYTES} bytes a resource may have; ` +
       "run init without --allow and grant on a shorter resource with `irontrellis grant`, or move the project to a shorter path");
   }
   const steps: string[] = [];
@@ -152,29 +189,33 @@ export async function init(options: InitOptions): Promise<InitResult> {
   let ownerId: string;
   let controllerId: string;
   const agentId = options.agentId ?? options.protocol.id;
-  if (existsSync(historyPath)) {
+  if (presentOrRefuse(historyPath, "the history")) {
     // The config must name the owner (and the agent's controller) the history records, or every hook call fails.
-    if (!existsSync(ownerKey)) throw new Error(`the owner key for ${historyPath} is not at ${ownerKey}; the hook needs it to create the agent and admit sessions`);
+    if (!existsSync(ownerKey)) throw new HookError(`the owner key for ${historyPath} is not at ${ownerKey}; the hook needs it to create the agent and admit sessions`);
+    // SPEC-HEAP-SELF-RAISE-05 (A, table 2.1 row 7): the early refusal before init's first whole-history open, before anything
+    // is written; core's one message, word for word, as an Error whose code is OWNER_WRITE_HEAP_TOO_SMALL.
+    const refusal = heapRefusal(historyPath, "irontrellis-hook init");
+    if (refusal !== undefined) throw new HookError(refusal.message, refusal.code);
     const store = openHistoryStore(historyPath);
-    if (store.format === undefined) throw new Error(`history ${historyPath} has no events`);
+    if (store.format === undefined) throw new HookError(`history ${historyPath} has no events`);
     const state = store.state();
     domain = state.genesis.domain;
     const principal = state.events.find((e) => e.type === "PRINCIPAL_CREATED");
-    if (principal === undefined) throw new Error(`history ${historyPath} records no owner (no PRINCIPAL_CREATED event)`);
+    if (principal === undefined) throw new HookError(`history ${historyPath} records no owner (no PRINCIPAL_CREATED event)`);
     const recordedOwner = String(principal.data.principalId);
-    if (options.owner !== undefined && options.owner !== recordedOwner) throw new Error(`--owner ${options.owner} does not match the owner recorded in ${historyPath} (${recordedOwner})`);
+    if (options.owner !== undefined && options.owner !== recordedOwner) throw new HookError(`--owner ${options.owner} does not match the owner recorded in ${historyPath} (${recordedOwner})`);
     ownerId = recordedOwner;
     const agentEvent = state.events.find((e) => e.type === "AGENT_CREATED" && e.data.agentId === agentId);
     const recordedController = agentEvent === undefined ? undefined : String(agentEvent.data.controllerId);
     if (options.controller !== undefined && recordedController !== undefined && options.controller !== recordedController) {
-      throw new Error(`--controller ${options.controller} does not match the controller recorded for ${agentId} in ${historyPath} (${recordedController})`);
+      throw new HookError(`--controller ${options.controller} does not match the controller recorded for ${agentId} in ${historyPath} (${recordedController})`);
     }
     controllerId = options.controller ?? recordedController ?? "controller:irontrellis-hook";
     // SPEC §16.1, A-85: the hook writes format 2 only; a legacy, format-1 or fenced history is migrated first (init never
     // sets "enforceFromReadOnlyHistory": an operator who keeps enforcing from an older file sets it by hand).
     const readOnly = store.readOnlyReason();
     if (readOnly !== undefined) {
-      throw new Error(readOnly === "MIGRATED"
+      throw new HookError(readOnly === "MIGRATED"
         ? `history ${historyPath} was migrated to format 2 and is kept read only; run init with --history <the migration target>`
         : `history ${historyPath} is a ${readOnly === "LEGACY" ? "legacy" : "format-1"} history, which this release reads but does not write: migrate it (irontrellis migrate ${historyPath} <target.jsonl>) and run init with --history <target.jsonl>`);
     }
@@ -193,7 +234,8 @@ export async function init(options: InitOptions): Promise<InitResult> {
     if (missing !== undefined) {
       // A project-local state directory must never be committed (it holds private keys).
       const gitignore = join(missing, ".gitignore");
-      writeFileSync(gitignore, "# IronTrellis state: history, owner key, session keys. Never commit.\n*\n", { flag: "wx" });
+      const ignoreFd = openNewFileAtName(gitignore, 0o666); // MR-483: the file at the name, never through a link
+      try { writeAllSync(ignoreFd, "# IronTrellis state: history, owner key, session keys. Never commit.\n*\n"); } finally { closeSync(ignoreFd); }
       gitignores.push(gitignore);
       steps.push(`${gitignore} written (the directory holds private keys)`);
     }
@@ -238,7 +280,11 @@ export async function init(options: InitOptions): Promise<InitResult> {
   }
   // Verify before reporting success: the config, read back from disk, opens the history as the hook will.
   verifyConfig(config);
-  writeFileSync(configFile, `${JSON.stringify(raw, null, 2)}\n`);
+  // Temp + rename: a FIFO or device left at the path (with --force) is replaced, never opened and written into.
+  const configTemporary = `${configFile}.irontrellis-${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
+  const configFd = openNewFileAtName(configTemporary, 0o666); // MR-483: the file at the name, never through a link
+  try { writeAllSync(configFd, `${JSON.stringify(raw, null, 2)}\n`); fsyncSync(configFd); } finally { closeSync(configFd); }
+  try { replaceFileSync(configTemporary, configFile); } catch (error) { try { unlinkSync(configTemporary); } catch { /* gone */ } throw error; }
   const written = loadConfigFile(configFile);
   const head = verifyConfig(written);
   steps.push(`config ${configFile} written and verified (owner ${written.owner}, agent ${written.agentId}, controller ${written.controller}, head ${head})`);
@@ -248,7 +294,15 @@ export async function init(options: InitOptions): Promise<InitResult> {
     let off: string | undefined;
     for (const file of codexConfigFiles(project, process.env)) {
       let text: string;
-      try { text = readRegularFile(file, 1_048_576); } catch { continue; }
+      try { text = readRegularFile(file, 1_048_576); } catch (error) {
+        // MR-481: only a missing config is passed over; one that cannot be read may turn Codex's hooks off: said, not skipped.
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code === "ENOENT" || code === "ENOTDIR") continue;
+        const why = typeof code === "string" ? code : "it cannot be read";
+        warnings.push(`WARNING: ${file} could not be loaded (${why}): IronTrellis cannot tell whether Codex runs hooks here ([features] hooks). Check it in your own terminal.`);
+        notes.push(`${show(file)} could not be loaded (${why}), so IronTrellis cannot tell whether Codex runs hooks here.`);
+        continue;
+      }
       const setting = codexHooksSetting(text);
       if (setting !== undefined) off = setting ? undefined : file;
     }
@@ -260,9 +314,15 @@ export async function init(options: InitOptions): Promise<InitResult> {
   if (options.protocol.id === "claude-code") {
     // Settings that would switch the guard off or run code beside it, found before the guard protects them: the user's to check.
     for (const file of claudeSettingsFiles(project, process.env)) {
-      let doc: unknown;
-      try { doc = JSON.parse(readRegularFile(file)); } catch { continue; }
-      if (!isRecord(doc)) continue;
+      const read = readSettingsStrict(file);
+      if (read.kind === "unloadable") {
+        // MR-480: one that cannot be loaded may switch every hook off: said, not passed over.
+        warnings.push(`WARNING: ${file} could not be loaded (${read.why}): IronTrellis cannot tell whether it switches every hook off ("disableAllHooks") or gives the hooks environment variables. Check it in your own terminal.`);
+        notes.push(`${show(file)} could not be loaded (${read.why}), so IronTrellis cannot tell whether Claude Code runs hooks here.`);
+        continue;
+      }
+      if (read.kind === "missing") continue;
+      const doc = read.doc;
       const env = isRecord(doc.env) ? Object.keys(doc.env).filter((k) => /^(PATH$|NODE_|IRONTRELLIS_|CLAUDE_CONFIG_DIR$|DYLD_|LD_PRELOAD$|LD_LIBRARY_PATH$|LD_AUDIT$)/.test(k)) : [];
       if (doc.disableAllHooks === true) {
         warnings.push(`WARNING: ${file} sets "disableAllHooks": true: Claude Code runs no hooks there, so IronTrellis does not guard this project. Check it in your own terminal.`);
@@ -291,16 +351,56 @@ export function stableNode(env: Readonly<Record<string, string | undefined>> = p
   try { if (named !== undefined && realpathSync(named) === exec) return named; } catch { /* fall through */ }
   return process.execPath;
 }
-/** The command `install claude-code --write` writes by default: `/bin/sh -c '<HOOK_WRAPPER>' <node> <this package's launcher>` (no PATH lookup). */
-export const hookCommand = (env: Readonly<Record<string, string | undefined>> = process.env): string => {
+/**
+ * Refuse a node or launcher a hook entry may not name (protect.ts hookPathRefusal): a shell character on every platform, and
+ * on win32 (MR-439 item 4) a UNC path, a launcher outside the account's own profile (MR-440 item 2: the node may be outside
+ * it), or a junction or symbolic link on the way, each with its own code; MR-448: a path whose reads fail, and a node that is
+ * not the Node.js running install (protect.ts hookInterpreterRefusal, the rule route and doctor share). `check` is for tests.
+ */
+export function checkHookPaths(node: string, launcher: string, check: HookCheck = {}): void {
+  const refusal = hookInterpreterRefusal(node, check.fs, check.running) ?? hookPathRefusal(launcher, check.profile, check.fs);
+  if (refusal === undefined) return;
+  const entry = `cannot write a hook entry for ${JSON.stringify(node)} ${JSON.stringify(launcher)}`;
+  if (refusal.code === "HOOK_PATH_UNC") throw new HookError(`${entry}: ${refusal.text}; pass --command`, "HOOK_PATH_UNC");
+  if (refusal.code === "HOOK_PATH_OUTSIDE_PROFILE") throw new HookError(`${entry}: ${refusal.text}; pass --command`, "HOOK_PATH_OUTSIDE_PROFILE");
+  if (refusal.code === "HOOK_PATH_LINKED") throw new HookError(`${entry}: ${refusal.text}; pass --command`, "HOOK_PATH_LINKED");
+  if (refusal.code === "HOOK_PATH_UNREADABLE") throw new HookError(`${entry}: ${refusal.text}; pass --command`, "HOOK_PATH_UNREADABLE");
+  if (refusal.code === "HOOK_PATH_UNRESOLVED") throw new HookError(`${entry}: ${refusal.text}; pass --command`, "HOOK_PATH_UNRESOLVED");
+  if (refusal.code === "HOOK_NODE_OTHER_FILE") throw new HookError(`${entry}: ${refusal.text}; pass --command`, "HOOK_NODE_OTHER_FILE");
+  if (refusal.code === "HOOK_NODE_OTHER_PATH") throw new HookError(`${entry}: ${refusal.text}; pass --command`, "HOOK_NODE_OTHER_PATH");
+  throw new HookError(`${entry}: a path with shell characters ($, quotes, ;, |, …); pass --command`);
+}
+/**
+ * The command `install <agent> --write` writes by default: `/bin/sh -c '<the host's wrapper>' <node> <this package's launcher>`
+ * (no PATH lookup; HOOK_WRAPPERS). Codex and Cursor on Windows keep `irontrellis-hook` (cli.ts): there is no /bin/sh.
+ * Claude Code on Windows gets the exec form instead (hookExecArgv).
+ */
+export const hookCommand = (env: Readonly<Record<string, string | undefined>> = process.env, agent = "claude-code"): string => {
   const node = stableNode(env), launcher = realpathSync(OWN_LAUNCHER);
-  if (HOOK_PATH_UNSAFE.test(node) || HOOK_PATH_UNSAFE.test(launcher)) throw new Error(`cannot write a hook entry for ${JSON.stringify(node)} ${JSON.stringify(launcher)}: a path with shell characters ($, quotes, ;, |, …); pass --command`);
-  return hookEntryProgram(node, launcher);
+  checkHookPaths(node, launcher);
+  const wrapper = HOOK_WRAPPERS[agent];
+  if (wrapper === undefined) throw new HookError(`no hook entry for agent ${JSON.stringify(agent)}`);
+  return hookEntryProgram(node, launcher, wrapper);
+};
+/**
+ * Claude Code on Windows (MR-439 item 4): the program and first argument of the exec-form entry install writes,
+ * `{ "command": <node>, "args": [<launcher>, "claude-code", <Event>] }`. Claude Code spawns that with no shell ("Exec form
+ * runs when args is present ... There is no shell", https://code.claude.com/docs/en/hooks, Exec form and shell form), where a
+ * shell-form entry would run in Git Bash, or in PowerShell when Git Bash is not installed. Checked as hookCommand's paths are;
+ * the node is the PATH entry when it passes, else this node's real path.
+ */
+export const hookExecArgv = (env: Readonly<Record<string, string | undefined>> = process.env, check: HookCheck = {}): readonly [string, string] => {
+  const launcher = realpathSync(OWN_LAUNCHER), named = stableNode(env);
+  let real: string | undefined;
+  try { real = realpathSync.native(process.execPath); } catch { real = undefined; }
+  const node = real !== undefined && real !== named && hookInterpreterRefusal(named, check.fs, check.running) !== undefined && hookInterpreterRefusal(real, check.fs, check.running) === undefined ? real : named;
+  checkHookPaths(node, launcher, check);
+  return Object.freeze([node, launcher] as const);
 };
 /** Write the plugin's runtime pin (`<state home>/plugin-runtime`: the node, then the launcher's realpath; 0600). */
 export function pinRuntime(stateHome: string, env: Readonly<Record<string, string | undefined>> = process.env): Readonly<{ file: string; node: string; launcher: string }> {
   const node = stableNode(env), launcher = realpathSync(OWN_LAUNCHER), file = join(stateHome, RUNTIME_PIN_NAME);
-  if (/[\n\r]/.test(node + launcher)) throw new Error(`cannot pin a node or launcher path with a line break (${JSON.stringify(node)}, ${JSON.stringify(launcher)})`);
+  if (/[\n\r]/.test(node + launcher)) throw new HookError(`cannot pin a node or launcher path with a line break (${JSON.stringify(node)}, ${JSON.stringify(launcher)})`);
   ensurePrivateDir(stateHome);
   writePrivateFile(file, `${node}\n${launcher}\n`);
   return { file, node, launcher };
@@ -312,7 +412,7 @@ function verifyConfig(config: HookConfig): number {
   const report = owner.handover(config.agentId);
   const events = owner.exportHistory();
   const agent = events.find((e) => e.type === "AGENT_CREATED" && e.data.agentId === config.agentId);
-  if (agent !== undefined && String(agent.data.controllerId) !== config.controller) throw new Error(`config check failed: ${config.agentId} is controlled by ${String(agent.data.controllerId)}, not ${config.controller}`);
+  if (agent !== undefined && String(agent.data.controllerId) !== config.controller) throw new HookError(`config check failed: ${config.agentId} is controlled by ${String(agent.data.controllerId)}, not ${config.controller}`);
   return report.head.position;
 }
 
@@ -339,8 +439,16 @@ export async function ensureConnector(owner: LocalOwner, config: HookConfig, now
     await owner.createAgent({ id: agentId });
     steps.push(`connector agent ${agentId} created (it signs CONNECTOR refusals only)`);
   }
-  const held = readPrivateJson(keyFile) as Record<string, unknown> | null;
-  if (held !== null && typeof held === "object" && held.version === CONNECTOR_KEY_VERSION && held.agentId === agentId && typeof held.sessionId === "string") {
+  // MR-479: the key file is read strictly. Only a missing one is made anew; one that cannot be loaded (cannot be examined,
+  // opened or read, a link, not a regular file, too large, not JSON, or not this agent's connector key record) refuses
+  // before a session is admitted or the file is replaced: it may hold the key of a connector session the history admits.
+  const read = readPrivateJsonStrict(keyFile);
+  const held = read.kind === "loaded" ? read.value as Record<string, unknown> | null : undefined;
+  const why = read.kind === "refused" ? read.why
+    : read.kind === "loaded" && (held === null || typeof held !== "object" || Array.isArray(held) || held.version !== CONNECTOR_KEY_VERSION || held.agentId !== agentId || typeof held.sessionId !== "string")
+      ? "it is not this agent's connector key record" : undefined;
+  if (why !== undefined) throw new HookError(`the connector key file ${keyFile} cannot be loaded (${why}); nothing was admitted or replaced: check it, or move it aside so init makes a new connector session, then run init again`);
+  if (held !== undefined && held !== null && typeof held === "object" && held.version === CONNECTOR_KEY_VERSION && held.agentId === agentId && typeof held.sessionId === "string") {
     const session = owner.runtimeSession(held.sessionId);
     if (session !== null && session.controlEpoch === session.agentControlEpoch && !session.agentTerminated && (session.expiresAt === undefined || now < session.expiresAt)) return steps;
   }
@@ -393,6 +501,8 @@ const canonical = (value: unknown): string => {
   return JSON.stringify(value);
 };
 const unquote = (token: string): string => token.replace(/^["']+|["']+$/g, "");
+/** A node interpreter by name or path (`node`, `node.exe`). */
+const isNode = (w: string): boolean => /^node(\.exe)?$/i.test(w.split(/[\\/]/).pop() ?? "");
 /** `irontrellis-hook` as a program: by name or path, with a Windows or script suffix. */
 const isHookProgram = (token: string): boolean => /^irontrellis-hook(\.cmd|\.ps1|\.js|\.mjs|\.exe)?$/i.test(unquote(token).split(/[\\/]/).pop() ?? "");
 /** For the look-alike net: quotes, backslashes, carets and backticks removed, lower case. */
@@ -410,11 +520,10 @@ const isCatchAll = (group: Record<string, unknown>): boolean => group.matcher ==
  * not: keeping or dropping it is the operator's call, so such an entry is refused unless it is given as `--command`.
  */
 const isPlainHookProgram = (program: string): boolean => {
-  // The forms install writes, any node (a node upgrade must not make an entry foreign): `/bin/sh -c '<HOOK_WRAPPER>' <node>
+  // The forms install writes, any node (a node upgrade must not make an entry foreign): `/bin/sh -c '<a HOOK_WRAPPERS wrapper>' <node>
   // <launcher>` now, and `<node> <launcher>` (3e3cf1d).
   const quoted = shellWords(program);
-  const isNode = (w: string): boolean => /^node(\.exe)?$/i.test(w.split(/[\\/]/).pop() ?? "");
-  if (quoted.length === 5 && quoted[0] === "/bin/sh" && quoted[1] === "-c" && [HOOK_WRAPPER, ...EARLIER_HOOK_WRAPPERS].includes(quoted[2]!) && isNode(quoted[3]!) && isHookProgram(quoted[4]!)) return true;
+  if (quoted.length === 5 && quoted[0] === "/bin/sh" && quoted[1] === "-c" && [...Object.values(HOOK_WRAPPERS), ...EARLIER_HOOK_WRAPPERS].includes(quoted[2]!) && isNode(quoted[3]!) && isHookProgram(quoted[4]!)) return true;
   if (quoted.length === 2 && isNode(quoted[0]!) && isHookProgram(quoted[1]!)) return true;
   const tokens = program.split(/\s+/);
   if (tokens.length === 1) return isHookProgram(tokens[0]!);
@@ -444,6 +553,11 @@ type Verdict = "ours" | "foreign" | Readonly<{ ambiguous: string }>;
  * (any case, quotes and escapes removed) or ends with the ` <agent> <event>` tail is ambiguous (refused with a hint).
  */
 const classify = (handler: unknown, agent: string, event: string, options: PlanOptions): Verdict => {
+  // MR-439 item 4: Claude Code's exec form on win32, `{ command: <node>, args: [<launcher>, <agent>, <event>] }` (any node).
+  if (process.platform === "win32" && isRecord(handler) && Array.isArray(handler.args)) {
+    const argv: unknown[] = [handler.command, ...handler.args];
+    if (argv.length === 4 && argv.every((w) => typeof w === "string") && argv[2] === agent && argv[3] === event && isNode(argv[0] as string) && isHookProgram(argv[1] as string)) return "ours";
+  }
   const text = isRecord(handler) && typeof handler.command === "string" ? handler.command.trim() : undefined;
   const tail = ` ${agent} ${event}`;
   if (text !== undefined && text.endsWith(tail)) {
@@ -460,7 +574,10 @@ const classify = (handler: unknown, agent: string, event: string, options: PlanO
 const entryIdentity = (entry: InstallEntry): { agent: string; command: string } => {
   const hooks = entry.content.hooks as Record<string, readonly unknown[]>;
   const [event, entries] = Object.entries(hooks)[0]!;
-  const text = (handlersOf(entries[0])[0] as { command: string }).command;
+  const handler = handlersOf(entries[0])[0] as { command: string; args?: readonly string[] };
+  // The exec form (MR-439 item 4): its program and arguments, spelled as a shell command.
+  if (handler.args !== undefined) return { agent: handler.args[handler.args.length - 2]!, command: [handler.command, ...handler.args.slice(0, -2)].map(shellQuote).join(" ") };
+  const text = handler.command;
   const words = text.slice(0, -(event.length + 1)).trimEnd();
   const agent = words.slice(words.lastIndexOf(" ") + 1);
   return { agent, command: words.slice(0, words.length - agent.length).trimEnd() };
@@ -475,7 +592,7 @@ const entryIdentity = (entry: InstallEntry): { agent: string; command: string } 
  * it cannot merge safely: not an object, `hooks` or an event list of the wrong type, or an ambiguous handler.
  */
 export function planSettings(existing: unknown, entry: InstallEntry, file = entry.path, options: PlanOptions = {}): SettingsPlan {
-  if (existing !== undefined && !isRecord(existing)) throw new Error(`${file} is not a JSON object; refusing to overwrite it (fix or move it aside, then install again)`);
+  if (existing !== undefined && !isRecord(existing)) throw new HookError(`${file} is not a JSON object; refusing to overwrite it (fix or move it aside, then install again)`);
   const identity = entryIdentity(entry), agent = identity.agent;
   const opts: PlanOptions = { command: options.command ?? identity.command, ...(options.replaceCommand === undefined ? {} : { replaceCommand: options.replaceCommand }) };
   const base: Record<string, unknown> = { ...(existing ?? {}) };
@@ -485,11 +602,11 @@ export function planSettings(existing: unknown, entry: InstallEntry, file = entr
       if (base[key] === undefined) { base[key] = value; changes.push({ kind: "setting", path: key, after: value }); }
       continue;
     }
-    if (base.hooks !== undefined && !isRecord(base.hooks)) throw new Error(`${file}: "hooks" is not an object; refusing to overwrite it`);
+    if (base.hooks !== undefined && !isRecord(base.hooks)) throw new HookError(`${file}: "hooks" is not an object; refusing to overwrite it`);
     const hooks: Record<string, unknown> = { ...((base.hooks as Record<string, unknown> | undefined) ?? {}) };
     for (const [event, ourEntries] of Object.entries(value as Record<string, readonly unknown[]>)) {
       const path = `hooks.${event}`;
-      if (hooks[event] !== undefined && !Array.isArray(hooks[event])) throw new Error(`${file}: "${path}" is not a list; refusing to overwrite it`);
+      if (hooks[event] !== undefined && !Array.isArray(hooks[event])) throw new HookError(`${file}: "${path}" is not a list; refusing to overwrite it`);
       const ourHandler = handlersOf(ourEntries[0])[0] as Record<string, unknown>;
       const current: unknown[] = [...((hooks[event] as unknown[] | undefined) ?? [])];
       // Locate our handlers: [entry index, handler index or -1 for a Cursor-style handler entry].
@@ -505,7 +622,7 @@ export function planSettings(existing: unknown, entry: InstallEntry, file = entr
           e.hooks.forEach((h, j) => {
             if (!check(h, "")) return;
             if (!isCatchAll(e)) {
-              throw new Error(`${file}: ${path} has IronTrellis's hook under matcher ${JSON.stringify(e.matcher)}, so it would run only for those tools; refusing to count it as installed or to change the file (remove that entry or its matcher group by hand, then install again): ${JSON.stringify(h)}`);
+              throw new HookError(`${file}: ${path} has IronTrellis's hook under matcher ${JSON.stringify(e.matcher)}, so it would run only for those tools; refusing to count it as installed or to change the file (remove that entry or its matcher group by hand, then install again): ${JSON.stringify(h)}`);
             }
             found.push([i, j]);
           });
@@ -543,7 +660,7 @@ export function planSettings(existing: unknown, entry: InstallEntry, file = entr
 }
 
 const ambiguous = (file: string, path: string, handler: unknown, why: string): Error =>
-  new Error(`${file}: ${path} has an entry install cannot classify: ${JSON.stringify(handler)}; ${why}. Refusing to change the file: edit or remove that entry by hand, then install again`);
+  new HookError(`${file}: ${path} has an entry install cannot classify: ${JSON.stringify(handler)}; ${why}. Refusing to change the file: edit or remove that entry by hand, then install again`);
 
 /** Merge our entries into an existing settings document (see `planSettings`); returns the merged document. */
 export function mergeSettings(existing: unknown, entry: InstallEntry, options: PlanOptions = {}): Record<string, unknown> {
@@ -610,22 +727,27 @@ export type InstallResult = Readonly<{
   settings: Record<string, unknown>;
   snippet: InstallEntry;
 }>;
-export type InstallOptions = Readonly<{ replaceCommand?: string; allowDisabled?: boolean }>;
+export type InstallOptions = Readonly<{
+  replaceCommand?: string; allowDisabled?: boolean;
+  /** Claude Code on Windows (MR-439 item 4): write the exec form with this program and first argument (hookExecArgv). */
+  exec?: readonly string[];
+}>;
 
 /** The file's indentation (first indented line), so a rewrite keeps its style; 2 spaces for a new file. */
 const indentOf = (text: string): string | number => /\n([ \t]+)\S/.exec(text)?.[1] ?? 2;
 
 /** Settings files that switch every hook off (Claude Code `disableAllHooks`), this one or a local override beside it. */
-function disabledBy(protocol: Protocol, file: string, settings: unknown): string[] {
-  const found: string[] = [];
-  if (isRecord(settings) && settings.disableAllHooks === true) found.push(file);
-  if (protocol.id === "claude-code") {
-    const local = join(dirname(file), "settings.local.json");
-    if (existsSync(local)) {
-      try { const doc: unknown = JSON.parse(readRegularFile(local)); if (isRecord(doc) && doc.disableAllHooks === true) found.push(local); } catch { /* not ours to judge */ }
-    }
-  }
-  return found;
+function disabledBy(protocol: Protocol, project: string, file: string, settings: unknown): { disabled: string[]; unknown: string[] } {
+  if (protocol.id !== "claude-code") return { disabled: isRecord(settings) && settings.disableAllHooks === true ? [file] : [], unknown: [] };
+  // The file being installed into, read but not a JSON object: install refuses it itself (planSettings), with its own text.
+  if (settings !== undefined && !isRecord(settings)) return { disabled: [], unknown: [] };
+  // MR-481: Claude Code's EFFECTIVE switch, as the statusline reads it (route.ts hooksSwitch: user, then project, then local; a
+  // later file overrides). Off names the file that decides; a settings file that cannot be loaded (and no later file sets it) is
+  // unknown, never passed over (MR-480).
+  const sw = hooksSwitch(project, process.env);
+  if (sw.state === "off") return { disabled: [sw.file ?? file], unknown: [] };
+  if (sw.state === "unknown") return { disabled: [], unknown: [`${sw.file} could not be loaded (${sw.why})`] };
+  return { disabled: [], unknown: [] };
 }
 
 /**
@@ -639,11 +761,11 @@ export function writeSettingsAtomically(file: string, text: string, expected: st
   mkdirSync(dir, { recursive: true });
   const mode = expected === undefined ? 0o644 : statSync(target).mode & 0o7777;
   const temporary = join(dir, `.${basename(target)}.irontrellis-${process.pid}-${randomBytes(4).toString("hex")}.tmp`);
-  const fd = openSync(temporary, "wx", mode);
+  const fd = openNewFileAtName(temporary, mode); // MR-483: the file at the name, never through a link
   try {
-    try { writeSync(fd, text); fchmodSync(fd, mode); fsyncSync(fd); } finally { closeSync(fd); }
-    const now = existsSync(target) ? readRegularFile(target) : undefined;
-    if (now !== expected) throw new Error(`${file} changed while install was running (another program wrote it); nothing was written: run install again`);
+    try { writeAllSync(fd, text); fchmodSync(fd, mode); fsyncSync(fd); } finally { closeSync(fd); }
+    const now = presentOrRefuse(target, "the settings file") ? readRegularFile(target) : undefined;
+    if (now !== expected) throw new HookError(`${file} changed while install was running (another program wrote it); nothing was written: run install again`);
     renameSync(temporary, target);
   } catch (error) {
     try { unlinkSync(temporary); } catch { /* already renamed or gone */ }
@@ -661,20 +783,25 @@ export function writeSettingsAtomically(file: string, text: string, expected: st
  * rewritten (idempotent, byte for byte); a changed one is replaced atomically.
  */
 export function install(protocol: Protocol, project: string, command: string, write: boolean, options: InstallOptions = {}): InstallResult {
-  const snippet = protocol.install(command);
+  const snippet = protocol.install(command, options.exec);
   const file = resolve(project, snippet.path);
   let existing: unknown, text: string | undefined;
-  if (existsSync(file)) {
+  if (presentOrRefuse(file, "the settings file")) {
     text = readRegularFile(file);
     try { existing = JSON.parse(text); } catch (error) {
-      throw new Error(`${file} is not valid JSON (${error instanceof Error ? error.message : String(error)}); refusing to overwrite it: fix it or move it aside, then install again`);
+      throw new HookError(`${file} is not valid JSON (${causeToken(error)}); refusing to overwrite it: fix it or move it aside, then install again`);
     }
   }
   const warnings: string[] = [];
-  const disabled = disabledBy(protocol, file, existing);
+  const { disabled, unknown } = disabledBy(protocol, project, file, existing);
   if (disabled.length > 0) {
     const note = `WARNING: "disableAllHooks": true in ${disabled.join(" and ")}: the host runs NO hooks, so IronTrellis would not guard anything`;
-    if (options.allowDisabled !== true) throw new Error(`${note}; refusing to report the hooks as installed (remove the setting, or pass --allow-disabled to install anyway)`);
+    if (options.allowDisabled !== true) throw new HookError(`${note}; refusing to report the hooks as installed (remove the setting, or pass --allow-disabled to install anyway)`);
+    warnings.push(note);
+  }
+  if (unknown.length > 0) {
+    const note = `WARNING: ${unknown.join(" and ")}: IronTrellis cannot tell whether the host runs hooks ("disableAllHooks"), so it may guard nothing`;
+    if (options.allowDisabled !== true) throw new HookError(`${note}; refusing to report the hooks as installed (fix the file or move it aside, or pass --allow-disabled to install anyway)`);
     warnings.push(note);
   }
   // Both install routes (route.ts): with the IronTrellis plugin for Claude Code enabled, the plugin steps aside once these entries
@@ -685,7 +812,7 @@ export function install(protocol: Protocol, project: string, command: string, wr
   const plan = planSettings(existing, snippet, file, { command, ...(options.replaceCommand === undefined ? {} : { replaceCommand: options.replaceCommand }) });
   if (plan.changed && text !== undefined) {
     const lossy = lossyNumber(text);
-    if (lossy !== undefined) throw new Error(`${file} holds the number ${lossy.literal}, which JSON cannot write back exactly (it would become ${lossy.rewritten}); refusing to rewrite the file: write that value as a string or add the hooks by hand`);
+    if (lossy !== undefined) throw new HookError(`${file} holds the number ${lossy.literal}, which JSON cannot write back exactly (it would become ${lossy.rewritten}); refusing to rewrite the file: write that value as a string or add the hooks by hand`);
   }
   const after = `${JSON.stringify(plan.settings, null, text === undefined ? 2 : indentOf(text))}${text === undefined || text.endsWith("\n") ? "\n" : ""}`;
   const diff = plan.changed ? unifiedDiff(text ?? "", after, snippet.path) : "";
@@ -699,7 +826,7 @@ export function install(protocol: Protocol, project: string, command: string, wr
 
 /** Human lines for `install`'s changes. */
 export function describeChanges(changes: readonly InstallChange[]): string[] {
-  const cmd = (h: unknown): string => (isRecord(h) ? `${String(h.command)}${h.timeout === undefined ? "" : ` (timeout ${String(h.timeout)})`}${h.failClosed === true ? " failClosed" : ""}${typeof h.onFailure === "string" ? ` onFailure ${h.onFailure}` : ""}` : JSON.stringify(h));
+  const cmd = (h: unknown): string => (isRecord(h) ? `${String(h.command)}${Array.isArray(h.args) ? ` ${h.args.map((a) => shellQuote(String(a))).join(" ")}` : ""}${h.timeout === undefined ? "" : ` (timeout ${String(h.timeout)})`}${h.failClosed === true ? " failClosed" : ""}${typeof h.onFailure === "string" ? ` onFailure ${h.onFailure}` : ""}` : JSON.stringify(h));
   return changes.map((c) => {
     switch (c.kind) {
       case "added": return `  + ${c.path}: ${cmd(c.after)}`;

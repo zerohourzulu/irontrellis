@@ -7,18 +7,19 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const core = await import("../src/index.ts");
 const { createLocalDomain, createLocalOwner, openLocalSimulation, commitTerms, capacityLimits, replay, capacityOf } = core;
-const { setCapacityLimitsForTests } = await import("../src/capacity.ts"); // a test hook; not on a public subpath (step 5b review)
+const { setCapacityLimitsForTests } = await import("#test-seams"); // a test hook; not on a public subpath (step 5b review)
 const { generateKeyPair, signHashWith } = await import("../src/crypto/suites.ts");
 const { openHistoryStore } = await import("../src/store.ts");
 const { TRELLIS_FORMAT } = await import("../src/events.ts");
 
 const code = (value) => (e) => e.code === value;
 async function setup(t, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-f2-capacity-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-f2-capacity-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, ...options };
@@ -50,6 +51,11 @@ test("format 2 maxEvents: control events are always admitted; a new declaration 
   assert.equal(after.canDeclareJob, false); // a job needs 12 free slots
   // A second job cannot start (◇ growth: 11 + 9 + 11 > 21); control events still can (format 2 rule); the first job's receipt still fits.
   await assert.rejects(f.runtime.run(f.op("op:2")), code("CAPACITY_CONTROL_ONLY"));
+  // CAP-REASON-01: the reason names the events, the reserved slots and the declared jobs that fill the budget, and the next step.
+  const full = await f.runtime.run(f.op("op:2")).then(() => assert.fail("op:2 was admitted"), (e) => e);
+  assert.equal(full.code, "CAPACITY_CONTROL_ONLY");
+  assert.deepEqual([after.eventCount, after.lifecycleReserved, after.dutyReserved, after.declaredJobs], [10, 9, 0, 1]);
+  assert.equal(full.message, "history is full: 10 events plus 9 slots reserved for the lifecycle records of 1 declared job leave no room for this event under the declared maxEvents (21); only control events and lifecycle records of declared jobs are admitted. Start a new history for new work, or declare a larger maxEvents (or none) when you create the next one.");
   for (let i = 0; i < 12; i += 1) await f.owner.createAgent({ id: `agent:${i}` });
   assert.equal(f.owner.capacity().mode, "CONTROL_ONLY");
   assert.ok(f.owner.exportHistory().length > 21, "control events passed the declared budget");
@@ -78,7 +84,7 @@ test("CAPACITY_CONTROL_ONLY is reported with the replay code when the declaratio
 test("declared maxStateRecords: at the cap every ◇/▲ event is CAPACITY_EXCEEDED while control events are admitted", async (t) => {
   const f = await setup(t);
   const records = f.owner.stateRoot().recordCount;
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-f2-capacity-msr-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-f2-capacity-msr-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   // A-3 step 3 (judged after the event, R(p) > maxStateRecords): with the cap at the setup's records + 2 the declaration
   // itself (three records) is refused; at + 3 it fits exactly and the admission (more records) is refused.
@@ -161,7 +167,7 @@ test("the hard limits and the control-event reserve, in records and in bytes (te
 });
 
 test("format 1 keeps rc.1's capacity: the replay step does not apply, control events are refused at maxEvents by the API", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-f2-capacity-f1-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-f2-capacity-f1-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const owner = await createLocalOwner({ historyFile: join(dir, "h.jsonl"), domain: createLocalDomain({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true }), owner: "o", controller: "c", now: () => 1, format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true, maxEvents: 4 });
   await owner.createAgent({ id: "a" });

@@ -7,14 +7,15 @@ import {fileURLToPath} from 'node:url';
 import {canonicalEncode} from '@ramex-labs/irontrellis';
 import {parseTransaction,keccak256,serializeTransaction} from 'viem';
 import {encodeRawStatementCall,createObservedConnector} from '../src/index.ts';
-import {openAnchorOutboxInternalForTests as openAnchorOutbox} from '../src/internal.ts'; // CR-A195-01
+import '../src/index.ts'; import {openAnchorOutboxInternalForTests as openAnchorOutbox} from '#test-seams'; // CR-A195-01 (TEST-SEAMS-01: test-only)
 import {verifySigned} from '../src/transaction.ts';
 import {bindObservedTransaction} from '../src/reconciliation.ts';
+import { tracked } from "./support/tmp.mjs";
 const HERE=dirname(fileURLToPath(import.meta.url)),ROOT=resolve(HERE,'../../..');
 const f=JSON.parse(readFileSync(resolve(ROOT,'conformance/anchor-attempt/vector.json'),'utf8')),canonical=v=>Buffer.from(canonicalEncode(v));
 const history=JSON.parse(readFileSync(resolve(ROOT,f.provenance.history),'utf8'));
 const tx={...f.transaction,gas:BigInt(f.transaction.gas),gasPrice:BigInt(f.transaction.gasPrice),value:BigInt(f.transaction.value)};
-const d=mkdtempSync(join(realpathSync(tmpdir()),'irontrellis-synthetic-connector-'));chmodSync(d,0o700);
+const d=tracked(mkdtempSync(join(realpathSync(tmpdir()),'irontrellis-synthetic-connector-')));chmodSync(d,0o700);
 const o=await openAnchorOutbox({directory:d,trustRootBytes:canonical(f.trustRoot),adapterIdentity:f.identity.adapterIdentity,feePolicy:'synthetic-fixed; no replacement',
  historySource:()=>history,observeImmutables:async()=>canonical({destination:f.trustRoot.destination,namespaceId:f.trustRoot.namespaceId,publisher:f.trustRoot.manifest.publisher,chainId:f.trustRoot.manifest.chain.id}),
  connector:{encodeStatementCall:encodeRawStatementCall,submitOnce:async()=>{},reconcile:async()=>{},reconcileClearance:async()=>{}},
@@ -44,19 +45,19 @@ test('prepare raw ABI discloses fee policy; actual Core diagnostic cannot dispat
  assert.deepEqual(prepared.transaction,tx);assert.equal(prepared.replacementAllowed,false);
  const result=o.verifyAnchor({statementDigest:f.identity.statementDigest});assert.equal(result.prefixReplayVerified,true);
  assert.equal(result.reportProduced,false);assert.equal(result.l1FinalityVerified,false);assert.equal(result.mode,'UNVERIFIED');assert.equal(result.dispatchAllowed,false);
- assert.throws(()=>o.verifyAnchor({statementDigest:f.identity.statementDigest,finalityVerified:true}));
+ assert.throws(()=>o.verifyAnchor({statementDigest:f.identity.statementDigest,finalityVerified:true}),e=>e.code==='INVALID_INPUT');
 });
 test('integrated new raw-anchor signed submission uses exactly one actual viem request',async()=>{
  const s=setup(),result=await s.connector.submitOnce(submission);assert.equal(s.counts.fetch,1);assert.equal(result.status,'UNKNOWN');assert.equal(result.dispatchAllowed,false);
 });
 for(const [field,value] of [['attemptId','0x'+'ff'.repeat(32)],['statementDigest','0x'+'ff'.repeat(32)],['transactionHash','0x'+'ff'.repeat(32)],['publisher','0x'+'ff'.repeat(20)],['nonce',1],['signedTransaction',f.signedSubstitutions.data]])
  test('submit joins reserved signed bytes before request '+field,async()=>{
-  const s=setup();await assert.rejects(()=>s.connector.submitOnce({...submission,[field]:value}));assert.equal(s.counts.fetch,0);
+  const s=setup();await assert.rejects(()=>s.connector.submitOnce({...submission,[field]:value}),e=>e.code==='SUBMISSION_INVALID');assert.equal(s.counts.fetch,0);
  });
 test('closed submission rejects callback and caller-auth assertions',async()=>{
  const s=setup();let invoked=0;const x={...submission};Object.defineProperty(x,'nonce',{enumerable:true,get(){invoked++;return 0;}});
- await assert.rejects(()=>s.connector.submitOnce(x));assert.equal(invoked,0);assert.equal(s.counts.fetch,0);
- await assert.rejects(()=>s.connector.submitOnce({...submission,authenticated:true}));assert.equal(s.counts.fetch,0);
+ await assert.rejects(()=>s.connector.submitOnce(x),e=>e.code==='INVALID_INPUT');assert.equal(invoked,0);assert.equal(s.counts.fetch,0);
+ await assert.rejects(()=>s.connector.submitOnce({...submission,authenticated:true}),e=>e.code==='INVALID_INPUT');assert.equal(s.counts.fetch,0);
 });
 for(const field of Object.keys(f.signedSubstitutions))test('real signer validation rejects substituted '+field,async()=>{
  await assert.rejects(()=>verifySigned(tx,f.signedSubstitutions[field]),e=>e.code==='SIGNER_RESULT_INVALID');
@@ -64,7 +65,7 @@ for(const field of Object.keys(f.signedSubstitutions))test('real signer validati
 test('real low-s/canonical signature gate',async()=>{
  const sig=parseTransaction(f.signedTransaction),order=0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
  const highS=serializeTransaction(tx,{v:sig.v===BigInt(tx.chainId)*2n+35n?sig.v+1n:sig.v-1n,r:sig.r,s:('0x'+(order-BigInt(sig.s)).toString(16).padStart(64,'0'))});
- await assert.rejects(()=>verifySigned(tx,highS));await assert.rejects(()=>verifySigned(tx,f.signedTransaction+'00'));
+ await assert.rejects(()=>verifySigned(tx,highS),e=>e.code==='SIGNER_RESULT_INVALID');await assert.rejects(()=>verifySigned(tx,f.signedTransaction+'00'),e=>e.code==='SIGNER_RESULT_INVALID');
 });
 test('full matching RPC bytes and receipt is an unqualified included observation',async()=>{
  const s=setup(),r=await s.connector.reconcile(submission);assert.equal(r.status,'INCLUDED_SUCCESS');assert.equal(r.mode,'UNVERIFIED');assert.equal(r.dispatchAllowed,false);
@@ -97,7 +98,7 @@ test('clearance read uses retained raw custody and separate L1 level',async()=>{
 });
 test('clearance consumed nonce without raw custody refuses byte equality',async()=>{
  const s=setup();await assert.rejects(()=>s.connector.reconcileClearance({namespaceId:p.trustRoot.namespaceId,publisher:p.publisher,nonce:0,
-  attemptId:f.attemptId,transactionHash:null,signedTransaction:null,statementDigest:f.identity.statementDigest,destination:p.destination}));
+  attemptId:f.attemptId,transactionHash:null,signedTransaction:null,statementDigest:f.identity.statementDigest,destination:p.destination}),e=>e.code==='READ_BYTE_BINDING_UNAVAILABLE');
  assert.equal(s.counts.fetch,0);
 });
 test('direct rich binder refuses getters and proxies without executing them',()=>{
@@ -110,13 +111,13 @@ test('connector diagnostic profile equality path cannot return a qualified repor
  const s=setup(),r=s.connector.verifyAnchor({statementBytes:canonical(f.statement)});
  assert.equal(r.report,null);assert.equal(r.mode,'UNVERIFIED');assert.equal(r.dispatchAllowed,false);assert.equal(r.prefixReplayVerified,false);
  assert.equal(r.transactionSenderAuthenticated,false);assert.deepEqual([s.counts.fetch,s.counts.tx,s.counts.receipt],[0,0,0]);
- assert.throws(()=>s.connector.verifyAnchor({statementBytes:canonical(f.statement),verified:true}));
+ assert.throws(()=>s.connector.verifyAnchor({statementBytes:canonical(f.statement),verified:true}),e=>e.code==='INVALID_INPUT');
 });
 test('transport type checks refuse coercion and getter callbacks before request',async()=>{
  const {createSingleHttpSender}=await import('../src/index.ts');let calls=0;
  const endpoint={toString(){calls++;return 'http://127.0.0.1/';}};
- assert.throws(()=>createSingleHttpSender({endpoint,fetchFn:async()=>{calls++;}}));assert.equal(calls,0);
+ assert.throws(()=>createSingleHttpSender({endpoint,fetchFn:async()=>{calls++;}}),e=>e.code==='TRANSPORT_CONFIG_INVALID');assert.equal(calls,0);
  const sender=createSingleHttpSender({endpoint:'http://127.0.0.1/',fetchFn:async()=>{calls++;throw Error('UNEXPECTED');}});
  const x={signedTransaction:f.signedTransaction};Object.defineProperty(x,'transactionHash',{enumerable:true,get(){calls++;return f.transactionHash;}});
- await assert.rejects(()=>sender.submitOnce(x));assert.equal(calls,0);
+ await assert.rejects(()=>sender.submitOnce(x),e=>e.code==='INVALID_INPUT');assert.equal(calls,0);
 });

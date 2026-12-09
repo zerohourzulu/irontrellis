@@ -183,3 +183,71 @@ def sign(seed: bytes, message: bytes) -> bytes:
     k = int.from_bytes(hashlib.sha512(r_encoded + public_key + message).digest(), "little") % L
     s = (r + k * scalar) % L
     return r_encoded + s.to_bytes(32, "little")
+
+
+# ---------------------------------------------------------------- format 2 (SPEC-IRONTRELLIS-CORE-v2 §3.3, §6.3; A-32)
+
+
+def _is_identity(point: tuple[int, int, int, int]) -> bool:
+    x, y, z, _ = point
+    return x % Q == 0 and (y - z) % Q == 0
+
+
+def _canonical_encoding(data: bytes) -> bool:
+    """A-32.1: ``y < p`` and no sign bit for ``x = 0`` (``y`` in {1, p − 1})."""
+    if len(data) != 32:
+        return False
+    y = int.from_bytes(data, "little") & ((1 << 255) - 1)
+    if y >= Q:
+        return False
+    return not (data[31] & 0x80 and y in (1, Q - 1))
+
+
+_KEY_CHECKS: dict[bytes, str] = {}
+
+
+def key_check(raw: bytes) -> str:
+    """A-32.2: ``OK``, ``NON_CANONICAL``, ``NOT_A_POINT``, ``SMALL_ORDER`` or ``NOT_IN_PRIME_SUBGROUP`` for a declared key."""
+    known = _KEY_CHECKS.get(raw)
+    if known is not None:
+        return known
+    if not _canonical_encoding(raw):
+        result = "NON_CANONICAL"
+    else:
+        point = _decode(raw)
+        if point is None:
+            result = "NOT_A_POINT"
+        elif _is_identity(_double(_double(_double(point)))):
+            result = "SMALL_ORDER"
+        elif not _is_identity(_multiply_any(point, L)):
+            result = "NOT_IN_PRIME_SUBGROUP"
+        else:
+            result = "OK"
+    if len(_KEY_CHECKS) >= 8192:
+        _KEY_CHECKS.pop(next(iter(_KEY_CHECKS)))
+    _KEY_CHECKS[raw] = result
+    return result
+
+
+def _multiply_any(point: tuple[int, int, int, int], scalar: int) -> tuple[int, int, int, int]:
+    """Double-and-add for any scalar width (``_multiply`` reads 256 bits only)."""
+    result, addend = _IDENTITY, point
+    while scalar > 0:
+        if scalar & 1:
+            result = _add(result, addend)
+        addend = _double(addend)
+        scalar >>= 1
+    return result
+
+
+def verify_strict(public_key: bytes, message: bytes, signature: bytes) -> bool:
+    """The format-2 profile (A-32.1): ``S < L``, canonical ``R`` and ``A``, ``A`` not of small order, then the exact
+    cofactorless equation (both verifiers below are cofactorless). Never raises."""
+    if len(signature) != 64 or len(public_key) != 32:
+        return False
+    if int.from_bytes(signature[32:], "little") >= L or not _canonical_encoding(signature[:32]) or not _canonical_encoding(public_key):
+        return False
+    point = _decode(public_key)
+    if point is None or _is_identity(_double(_double(_double(point)))):
+        return False
+    return verify(public_key, message, signature)

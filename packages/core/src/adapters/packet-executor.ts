@@ -15,11 +15,13 @@ import {
 import type { AdapterIdentityResult } from "../admission.ts";
 import { admittedSubmissionIdentity, type AdapterSubmissionResult, type AdmittedSubmissionFields, type AdmittedTransactionSubmission } from "../coordinators.ts";
 import type { AdapterProfile, AuthorizationDomain, AuthorizationProof, ContentHash } from "../types.ts";
+import { knownFormatLabel } from "../format-releases.ts";
+import { openNewFileAtName, windowsInoExact } from "../platform.ts";
 
 const VERSION = "0.2";
-const ATTEMPT = `continuity-local-packet-attempt/${VERSION}`;
-const MANIFEST = `continuity-local-packet-manifest/${VERSION}`;
-const ACK = `continuity-local-packet-ack/${VERSION}`;
+const ATTEMPT = knownFormatLabel(`continuity-local-packet-attempt/${VERSION}`);
+const MANIFEST = knownFormatLabel(`continuity-local-packet-manifest/${VERSION}`);
+const ACK = knownFormatLabel(`continuity-local-packet-ack/${VERSION}`);
 const NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -73,12 +75,13 @@ function entries(path: string, maximum: number): string[] {
 }
 function readRegular(path: string, maximum: number): Buffer {
   directory(dirname(path));
-  const before = lstatSync(path);
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > maximum) fail("Expected bounded regular non-linked file");
+  // MR-267: bigint stats, so the identity checks compare exact file ids (a Windows id exceeds 2^53)
+  const before = lstatSync(path, { bigint: true });
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maximum)) fail("Expected bounded regular non-linked file");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== before.dev || opened.ino !== before.ino || opened.size > maximum) fail("File identity changed");
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.nlink !== 1n || opened.dev !== before.dev || opened.ino !== before.ino || !windowsInoExact(opened.dev, opened.ino) || opened.size > BigInt(maximum)) fail("File identity changed");
     const buffer = Buffer.alloc(maximum + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -86,9 +89,9 @@ function readRegular(path: string, maximum: number): Buffer {
       if (count === 0) break;
       length += count;
     }
-    const after = fstatSync(fd), named = lstatSync(path);
-    if (length > maximum || length !== opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs ||
-        after.nlink !== 1 || named.isSymbolicLink() || named.dev !== opened.dev || named.ino !== opened.ino) fail("File changed during bounded read");
+    const after = fstatSync(fd, { bigint: true }), named = lstatSync(path, { bigint: true });
+    if (length > maximum || BigInt(length) !== opened.size || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs ||
+        after.nlink !== 1n || named.isSymbolicLink() || named.dev !== opened.dev || named.ino !== opened.ino) fail("File changed during bounded read");
     return buffer.subarray(0, length);
   } finally { closeSync(fd); }
 }
@@ -125,7 +128,7 @@ function syncDirectory(path: string): void {
 }
 function writeExclusive(path: string, bytes: Buffer): void {
   directory(dirname(path));
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  const fd = openNewFileAtName(path, 0o600, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW); // MR-483: the name is the new file
   try { writeFileSync(fd, bytes); fsyncSync(fd); } finally { closeSync(fd); }
   syncDirectory(dirname(path));
 }

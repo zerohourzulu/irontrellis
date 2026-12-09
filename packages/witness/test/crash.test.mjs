@@ -140,3 +140,4 @@ test("SIGKILL during a burst of appends: the restarted log is consistent with ev
     cleanup();
   }
 });
+// UNFINISHED(U-0031): Check that a new private file is the file at its name in the witness, managed-agents and gateway packages (Windows) (docs/records/UNFINISHED.md).

@@ -26,6 +26,7 @@ const credentialOf = (keys, keyId) => (Array.isArray(keys) ? keys.find((k) => k 
  * the prefix cannot be hashed.
  */
 export async function resignFrom(events, from, registry) {
+  if (core.detectFormat(events) === core.TRELLIS2_FORMAT) return resignFrom2(events, from, registry);
   if (core.detectFormat(events) !== core.TRELLIS_FORMAT) return events;
   const domain = events[0]?.data?.domain;
   const hasher = new core.HistoryHasher(core.TRELLIS_FORMAT);
@@ -68,15 +69,80 @@ export async function resignFrom(events, from, registry) {
   return events;
 }
 
+/**
+ * Format 2 (SPEC §6.1): re-signs, in place, every control event at index >= `from` over the `/2` challenge (its
+ * `previousHead` is the record-chain head before it): `controlAuthorization`, each `additionalControlAuthorizations`
+ * co-signature (the same challenge) and a rotation's `nextKeyAuthorizations`, wherever the registry holds the key the
+ * entry names (the key in force for that id, tracked through the genesis and every rotation; recovery keys revealed by
+ * the rotation itself too). Events stay plain JSON: format-2 Amounts are strings, so nothing is revived.
+ */
+async function resignFrom2(events, from, registry) {
+  const domain = events[0]?.data?.domain;
+  const chain = new core.RecordChain();
+  let keys = [];
+  let previous = null;
+  const signerFor = (keyList, keyId) => {
+    const credential = credentialOf(keyList, keyId);
+    const signer = typeof credential === 'string' ? registry.get(credential.toLowerCase()) : undefined;
+    return signer !== undefined && signer.keyId === keyId ? signer : undefined;
+  };
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i];
+    if (event === null || typeof event !== 'object') return events;
+    if (i === 0 && Array.isArray(event.data?.ownerKeys)) keys = event.data.ownerKeys;
+    const data = event.data;
+    const authorization = data?.controlAuthorization;
+    if (i >= from && i > 0 && isObject(data) && isObject(authorization) && typeof authorization.keyId === 'string') {
+      try {
+        const challenge = core.controlAuthorizationHash({
+          domain, eventId: event.id, eventType: event.type, timestamp: event.timestamp, previousHead: previous, effectHash: core.controlEffectHash(event, 'sha256'),
+        }, 'sha256');
+        const revealed = event.type === 'OWNER_KEYS_ROTATED' && Array.isArray(data.ownerKeys) ? data.ownerKeys : [];
+        const sign = async (keyId) => (signerFor(keys, keyId) ?? signerFor(revealed, keyId))?.signHash(challenge);
+        const signature = await sign(authorization.keyId);
+        const next = { ...data };
+        if (signature !== undefined) next.controlAuthorization = { ...authorization, signature };
+        if (Array.isArray(data.additionalControlAuthorizations)) {
+          next.additionalControlAuthorizations = await Promise.all(data.additionalControlAuthorizations.map(async (entry) => {
+            const cosignature = isObject(entry) && typeof entry.keyId === 'string' ? await sign(entry.keyId) : undefined;
+            return cosignature === undefined ? entry : { ...entry, signature: cosignature };
+          }));
+        }
+        if (Array.isArray(data.nextKeyAuthorizations)) {
+          next.nextKeyAuthorizations = await Promise.all(data.nextKeyAuthorizations.map(async (proof) => {
+            const proofSigner = isObject(proof) ? signerFor(revealed, proof.keyId) : undefined;
+            return proofSigner === undefined ? proof : { ...proof, signature: await proofSigner.signHash(challenge) };
+          }));
+        }
+        events[i] = { ...event, data: next };
+      } catch { /* unsignable (not canonical, bad domain): leave it for the engine to reject */ }
+    }
+    try {
+      previous = { hash: chain.push(events[i]), position: i };
+    } catch {
+      return events;
+    }
+    if (events[i]?.type === 'OWNER_KEYS_ROTATED' && Array.isArray(events[i].data?.ownerKeys)) keys = events[i].data.ownerKeys;
+  }
+  return events;
+}
+
 // Mutated events can be any JSON value; strict-mode assignment to a primitive's property throws.
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** The owner-signed control event templates of the seeds, by format, for the generation mutator. */
+/** The format of each template's history (the generator prefers templates of the mutated history's format). */
+const TEMPLATE_FORMAT = new WeakMap();
+/** The owner-signed control event templates of the seeds (formats 1 and 2), for the generation mutator. */
 export function controlTemplates(histories) {
   const templates = [];
   for (const { events } of histories) {
-    if (core.detectFormat(events) !== core.TRELLIS_FORMAT) continue;
-    for (const event of events.slice(1)) if (event?.data?.controlAuthorization) templates.push(event);
+    const format = core.detectFormat(events);
+    if (format !== core.TRELLIS_FORMAT && format !== core.TRELLIS2_FORMAT) continue;
+    for (const event of events.slice(1)) {
+      if (!event?.data?.controlAuthorization) continue;
+      TEMPLATE_FORMAT.set(event, format);
+      templates.push(event);
+    }
   }
   return templates;
 }
@@ -120,7 +186,9 @@ export async function mutateHistory(rng, base, { dict, donors, templates, regist
     }
     case 'generate': {
       if (templates.length === 0) break;
-      const template = clone(rng.pick(templates));
+      const format = core.detectFormat(events);
+      const pool = templates.filter((candidate) => TEMPLATE_FORMAT.get(candidate) === format);
+      const template = clone(rng.pick(pool.length && rng.chance(0.9) ? pool : templates));
       template.id = rng.chance(0.8) ? `fuzz:${rng.hex(6)}` : (events[j]?.id ?? template.id);
       template.timestamp = events[Math.min(i, n) - 1]?.timestamp ?? template.timestamp;
       const generated = rng.chance(0.6) ? mutateValue(rng, template, dict, 2) : template;
@@ -134,7 +202,7 @@ export async function mutateHistory(rng, base, { dict, donors, templates, regist
       const candidates = events.map((e, k) => [e, k]).filter(([e]) => ['OWNER_KEYS_ROTATED', 'DEPLOYMENT_INITIALIZED'].includes(e?.type));
       if (candidates.length === 0) break;
       const [event, k] = rng.pick(candidates);
-      const field = rng.pick(['ownerKeys', 'nextKeyDigests', 'nextKeyAuthorizations', 'reason']);
+      const field = rng.pick(['ownerKeys', 'nextKeyDigests', 'nextKeyAuthorizations', 'reason', 'ownerPolicy', 'additionalControlAuthorizations']);
       const data = isObject(event.data) ? event.data : {};
       if (Array.isArray(data[field]) && data[field].length && rng.chance(0.4)) data[field] = rng.chance(0.5) ? data[field].slice(1) : [...data[field], clone(data[field][0])];
       else if (data[field] !== undefined && rng.chance(0.3)) delete data[field];

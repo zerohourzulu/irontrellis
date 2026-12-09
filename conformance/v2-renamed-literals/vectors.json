@@ -1,0 +1,2477 @@
+[
+ {
+  "id": "replay/v2rl/accepts-2-1-owner-history",
+  "kind": "replay",
+  "topic": "writer-output",
+  "purpose": "A 2.1 owner history: the genesis declares irontrellis-query-envelope/2 (every other version literal as in format 2) under E1.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "history": {
+   "ref": "plain-v2-1",
+   "eventCount": 6
+  },
+  "expect": {
+   "status": "ACCEPTED",
+   "head": {
+    "hash": "0x5704643696c4b29334b2f25b5ca143da79e56b3b7d01a7f871e0202f464805d7",
+    "position": 5,
+    "canonicalTime": 101
+   },
+   "code": null,
+   "stateRoot": "0x09150146b0b07645add1361a827330d9a194e10453875867775d58a1b8fc7774",
+   "projectionHead": "0x8a3fe5d67d8c4f9acdfdc62220fb296c097f06efeaa4ed2e90e7061bc1fbe896"
+  }
+ },
+ {
+  "id": "replay/v2rl/accepts-e8-attempt-history-with-renamed-ack",
+  "kind": "replay",
+  "topic": "writer-output",
+  "purpose": "A 2.1 attempt history under E8 (E5 with the renamed remote-report descriptor): the admission names the renamed profile tuple and the observation carries irontrellis-remote-service-report-ack/1.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "history": {
+   "ref": "attempt-e8-v2-1",
+   "eventCount": 11
+  },
+  "expect": {
+   "status": "ACCEPTED",
+   "head": {
+    "hash": "0x8aa6528f8fbcabb8154b80cf7212f5edaf2b936de1369d3abbae647bd5f64dea",
+    "position": 10,
+    "canonicalTime": 102
+   },
+   "code": null,
+   "stateRoot": "0x9d3ecb5e952c84dc486794c04477b4534d77dee665519bddd0c2aaf40da57e0f",
+   "projectionHead": "0x5b3ef3fa97501aa3187df9ba99f7254a37ea71159b1fae9879cfd92bdb892796"
+  }
+ },
+ {
+  "id": "replay/v2rl/accepts-2-1-genesis-under-e2",
+  "kind": "replay",
+  "topic": "version-set",
+  "purpose": "E1–E3 carry no remote-report profile, so a 2.1 genesis may select them.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x22eb40a92e50c998e007f67f0af0bc584e25f4b21c9bd802cbebe5981828810e",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "ACCEPTED",
+   "head": {
+    "hash": "0xf3624a5e2db120b6dc526433e3c9c84f184f1c173fe3572a2a5cdec7f94a862e",
+    "position": 0,
+    "canonicalTime": 100
+   },
+   "code": null,
+   "stateRoot": "0x522ca26cc994ca1485cdc2b41660143a311d4f414fa96f62f7c8b5fd0fb7f7ea",
+   "projectionHead": "0x89b9ca88e92808f15958d51caf67d9c8859dbe4a6bda1d8b4afbbe11e273ded6"
+  }
+ },
+ {
+  "id": "replay/v2rl/accepts-2-1-genesis-under-e9",
+  "kind": "replay",
+  "topic": "version-set",
+  "purpose": "E9 is E6 with the renamed remote-report descriptor.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0xfd6954be0a1b1b28380ec0e305032522640e365b3332d3ffdf3f1d7cb8265512",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "ACCEPTED",
+   "head": {
+    "hash": "0x96dc50bd589bb543aade530dd171398eebdbc4f70ee72122834b10d3737f0ecf",
+    "position": 0,
+    "canonicalTime": 100
+   },
+   "code": null,
+   "stateRoot": "0x086751e2f3cf52fd2e4610384a9ef031c2bb5bfdfb4927c628601ccca5f1247e",
+   "projectionHead": "0xc13d4c306e22b187d32c4878d8f14e58a36cee468952221f5ab9b5e3d289c370"
+  }
+ },
+ {
+  "id": "replay/v2rl/accepts-2-0-genesis-unchanged",
+  "kind": "replay",
+  "topic": "version-set",
+  "purpose": "The frozen format-2 set (continuity-query-envelope/0.2) is still accepted beside 2.1.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "ACCEPTED",
+   "head": {
+    "hash": "0x4c8ffa6d894d6946bb7f5ed1fc154798eeae14ee7aebf797ca85fc7319a27e8d",
+    "position": 0,
+    "canonicalTime": 100
+   },
+   "code": null,
+   "stateRoot": "0x142ab68c1c6c6badf2a509d26c661679add43a53b29acdfedabc371ea3aa5d18",
+   "projectionHead": "0xb681ceff99c96a61cee22bd134fa52175898f3ce32e1fa469713cc714d32b783"
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-unknown-query-envelope-literal",
+  "kind": "replay",
+  "topic": "version-set",
+  "purpose": "A queryEnvelopeVersion naming neither set is UNSUPPORTED_VERSION, as before; with writtenBy too (a later set may carry it), never a shape error on writtenBy.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/3",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "UNSUPPORTED_VERSION",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "UNSUPPORTED_VERSION",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-2-1-literal-with-format-1-receipt-literal",
+  "kind": "replay",
+  "topic": "version-set",
+  "purpose": "The 2.1 set is exact: only queryEnvelopeVersion differs from format 2.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/1",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "UNSUPPORTED_VERSION",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "UNSUPPORTED_VERSION",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-2-1-genesis-under-e4",
+  "kind": "replay",
+  "topic": "edition-binding",
+  "purpose": "A 2.1 genesis may not select E4: its remote-report descriptor names the original ACK literal.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0xe332eb30cd57a0106582649f124d33d17272096cd42b96d9155b53594a3894a5",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-2-1-genesis-under-e5",
+  "kind": "replay",
+  "topic": "edition-binding",
+  "purpose": "A 2.1 genesis may not select E5: its remote-report descriptor names the original ACK literal.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x32c2a5608c7110f1a291517e136cedf62d59a2cb81be1141dd2705bce307ab29",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-2-1-genesis-under-e6",
+  "kind": "replay",
+  "topic": "edition-binding",
+  "purpose": "A 2.1 genesis may not select E6: its remote-report descriptor names the original ACK literal.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0xa90baac702f22f5a5f71141318a7651c1d963bbbee28138bbea835d942d0114c",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-2-0-genesis-under-e7",
+  "kind": "replay",
+  "topic": "edition-binding",
+  "purpose": "A 2.0 genesis may not select E7: to every earlier genesis it is an unknown policy hash, as before it existed.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x0495d47d6cf21aea0cd4a051fc388ec11bfdf7bff86a368d0e7a9333bcba0719",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-2-0-genesis-under-e8",
+  "kind": "replay",
+  "topic": "edition-binding",
+  "purpose": "A 2.0 genesis may not select E8: to every earlier genesis it is an unknown policy hash, as before it existed.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x7a165597cc5407639793633575814fc1f5d3b7e8c4e071af8f814258709f517d",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-2-0-genesis-under-e9",
+  "kind": "replay",
+  "topic": "edition-binding",
+  "purpose": "A 2.0 genesis may not select E9: to every earlier genesis it is an unknown policy hash, as before it existed.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0xfd6954be0a1b1b28380ec0e305032522640e365b3332d3ffdf3f1d7cb8265512",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-former-ack-literal-under-e8",
+  "kind": "replay",
+  "topic": "edition-binding",
+  "purpose": "Under E8 an observation ACK carrying continuity-remote-service-report-ack/1 does not match its descriptor (schema stage).",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:attempt:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x7a165597cc5407639793633575814fc1f5d3b7e8c4e071af8f814258709f517d",
+     "canonicalLineageId": "lineage:attempt:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:attempt:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   },
+   {
+    "id": "event:attempt:4",
+    "type": "PRINCIPAL_CREATED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x96c40d3c654bc8dc94fdba0b17d761c86fadad56cee23e0a0076510dc957e72099ff1db9c229a07000eca4b9bfb64085faee780d7dbd9900add1542e7ffac20f"
+     },
+     "principalId": "operations"
+    }
+   },
+   {
+    "id": "event:attempt:5",
+    "type": "AGENT_CREATED",
+    "timestamp": 100,
+    "data": {
+     "agentId": "worker",
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0xd37fed96be02450c2af8276c5dd58d361655f86dff0858c03b02957d30111822f291c388d1a8afbd921cd60c0398c8f03207860c1116ff91dfc7985fb6be3e0c"
+     },
+     "controllerId": "operator",
+     "initialControlEpoch": 1,
+     "principalId": "operations"
+    }
+   },
+   {
+    "id": "event:attempt:6",
+    "type": "ROLE_CREATED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x0ddf094aa69eea121d519d9b4f41bff4e67234c6ccbaa66dd7b1e7faa5b261d8c51aed65263db5408167bde0ccb420055bd09a5cd252caa17f1c5edc22e23d01"
+     },
+     "exclusive": true,
+     "principalId": "operations",
+     "roleId": "desk"
+    }
+   },
+   {
+    "id": "event:attempt:7",
+    "type": "AGENT_APPOINTED",
+    "timestamp": 100,
+    "data": {
+     "agentId": "worker",
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x1ed55ad8c3167263974cd049475acb0a4fe6f48403f27053292b9366719d7a298c5898bd08e30116f941cf0f752e65768ad439f4ad1acaf1cf182b365f829e0c"
+     },
+     "principalId": "operations",
+     "roleId": "desk",
+     "roleTenureId": "desk:1",
+     "tenureNumber": 1
+    }
+   },
+   {
+    "id": "event:attempt:8",
+    "type": "RUNTIME_SESSION_ADMITTED",
+    "timestamp": 100,
+    "data": {
+     "agentId": "worker",
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0xf295fa11a15e1494d0e014cc2914d3bddb4815a052dd3fd2bef0fef99f5f234455a0f1d31fad0507f55e46aa6b8b3e94dc9e946e693abe54cf9a1ff172a25701"
+     },
+     "controlEpoch": 1,
+     "controllerId": "operator",
+     "credentialKeyId": "key:worker",
+     "credentialPublicKey": "0xfa397b632aa96441d0281b8b52b81bd1ae7249aba1188a9f34923298119d9a45",
+     "credentialScheme": "ed25519",
+     "expiresAt": 100000,
+     "sessionId": "session:worker"
+    }
+   },
+   {
+    "id": "event:attempt:9",
+    "type": "AUTHORITY_GRANTED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x244ed6d9e526f1a8fe4058d26c9df1cfcd1d389f6f11129ff1d38a08a6d18b15ee9fe7fa364106101c0f4f4a5ed8d3a46ec9bea84c9f24c632b706a609a4a503"
+     },
+     "grant": {
+      "authorityId": "work",
+      "constraints": {
+       "actions": [
+        "inspect"
+       ],
+       "expiresAt": 100000,
+       "maxDelegationDepth": 0,
+       "maxTransactions": 1,
+       "quantitative": false,
+       "requiredIntersectionIds": [],
+       "resources": [
+        "incident"
+       ]
+      },
+      "granteeId": "worker",
+      "grantorId": "operations",
+      "independent": true,
+      "kind": "PERMISSION",
+      "rootAuthorityId": "work"
+     }
+    }
+   },
+   {
+    "id": "event:attempt:10",
+    "type": "AUTHORITY_GRANTED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x35cd5a1700c6d16be5b76f48c3019c78693aa9039458e4b3bb123b68c7c2aa473480424e5844e237b2f59fb58fd278e2285a44042f891446442f36a5bcffe80a"
+     },
+     "grant": {
+      "authorityId": "record",
+      "constraints": {
+       "actions": [
+        "OBSERVE_OUTCOME",
+        "CREATE_ATTEMPT_DUTY",
+        "ASSIGN_ATTEMPT_DUTY"
+       ],
+       "expiresAt": 100000,
+       "maxDelegationDepth": 0,
+       "quantitative": false,
+       "requiredIntersectionIds": [],
+       "resources": [
+        "incident",
+        "job"
+       ]
+      },
+      "granteeId": "worker",
+      "grantorId": "operations",
+      "independent": true,
+      "kind": "PERMISSION",
+      "rootAuthorityId": "record"
+     }
+    }
+   },
+   {
+    "id": "operation:0xce04d5136277279a15c3e0690614155e5bdbe49fb3f365fc6c99c9d377b01352",
+    "type": "TRANSACTION_INTENT_DECLARED",
+    "timestamp": 101,
+    "data": {
+     "action": "inspect",
+     "actorId": "worker",
+     "adapterProfile": {
+      "descriptorHash": "0x2893bd9b00b3d565ddd1d2944506a46ed553daa87a5ef973a37ddc6670534af1",
+      "profileId": "adapter:remote-service-report",
+      "profileVersion": "1"
+     },
+     "declarationAuthorization": {
+      "controlEpoch": 1,
+      "credentialKeyId": "key:worker",
+      "hash": "0xe776dd91174ca29f89f89f574914e1a5b9f3a99a419e453d6dfbd033fcac64b5",
+      "runtimeSessionId": "session:worker",
+      "signature": "0xa7eb62db982092b353e3a11a1b50abf1de3220c7aed822edb29e3f7b633b305b5a02f645bb6434898132452f97ea252f2e9fe8fa0ea4b652d79aa55bb1c2000b"
+     },
+     "intentId": "job",
+     "nonce": "operation:job",
+     "resource": "incident",
+     "roleId": "desk",
+     "roleTenureId": "desk:1",
+     "termsCommitment": "0xa948cf70de9b7fed6bb6a8d90ce3d7352d1bcd958e92746fa6ca299e8c029acc"
+    }
+   },
+   {
+    "id": "admission:0x5c936ed6b6ef7f960d2d16b1f1098a69ad3f33ff305a93ff4aefce6198eb22aa",
+    "type": "TRANSACTION_INTENT_ADMITTED",
+    "timestamp": 101,
+    "data": {
+     "authorizationProof": {
+      "authorityEvidence": [
+       {
+        "authorityId": "work",
+        "grantEventId": "event:attempt:9",
+        "grantEventPosition": 6
+       }
+      ],
+      "checkedProhibitionIds": [],
+      "consequential": true,
+      "controlEpoch": 1,
+      "controllingAuthorityIds": [
+       "work"
+      ],
+      "credentialKeyId": "key:worker",
+      "domain": {
+       "deploymentId": "irontrellis-conformance-v2-renamed",
+       "protocol": "irontrellis",
+       "version": "2"
+      },
+      "effectiveConstraints": {
+       "actions": [
+        "inspect"
+       ],
+       "expiresAt": 100000,
+       "maxDelegationDepth": 0,
+       "maxTransactions": 1,
+       "quantitative": false,
+       "requiredIntersectionIds": [],
+       "resources": [
+        "incident"
+       ]
+      },
+      "evaluationTime": 101,
+      "historyHead": {
+       "canonicalTime": 101,
+       "hash": "0x57f2f19281672e96a0b7e34af8dbf08362b606ce0d270a737c124597bf71cb70",
+       "position": 8
+      },
+      "intentId": "job",
+      "intersections": [],
+      "nonce": "operation:job",
+      "permissionPath": [
+       {
+        "authorityId": "work",
+        "constraints": {
+         "actions": [
+          "inspect"
+         ],
+         "expiresAt": 100000,
+         "maxDelegationDepth": 0,
+         "maxTransactions": 1,
+         "quantitative": false,
+         "requiredIntersectionIds": [],
+         "resources": [
+          "incident"
+         ]
+        },
+        "granteeId": "worker",
+        "grantorId": "operations",
+        "independent": true,
+        "kind": "PERMISSION",
+        "rootAuthorityId": "work"
+       }
+      ],
+      "policyVersion": "irontrellis-local-owner/2",
+      "proofVersion": "irontrellis-authorization-proof/2",
+      "recognizedRoot": {
+       "principalId": "operations",
+       "principalRecognitionEventId": "event:attempt:4",
+       "rootAuthorityId": "work",
+       "rootGrantEventId": "event:attempt:9"
+      },
+      "request": {
+       "action": "inspect",
+       "actorId": "worker",
+       "claimedAt": 101,
+       "resource": "incident",
+       "termsCommitment": "0xa948cf70de9b7fed6bb6a8d90ce3d7352d1bcd958e92746fa6ca299e8c029acc"
+      },
+      "roleId": "desk",
+      "roleTenureId": "desk:1",
+      "rootRecognitionPolicy": "declared-principal-root/0.2",
+      "runtimeSessionId": "session:worker",
+      "usageSnapshot": [
+       {
+        "admittedCumulativeAmount": "0",
+        "admittedTransactionCount": 0,
+        "authorityId": "work"
+       }
+      ]
+     },
+     "evaluationTime": 101,
+     "expectedHistoryHead": {
+      "canonicalTime": 101,
+      "hash": "0x57f2f19281672e96a0b7e34af8dbf08362b606ce0d270a737c124597bf71cb70",
+      "position": 8
+     },
+     "intentId": "job",
+     "runtimeAuthorizationHash": "0x682a1e18fdecf419b4281b68192d6ed37818f56b81dd36f270481595ef2fd29f",
+     "runtimeSignature": "0x35abeac75f1c823a037933d5c9fa43e828d2b3623a4b1f6b5873e1dd31a3d3654f80a944b3404c95664b7c93cdf971d985c58c1b4b933d12f1b876bac9c72003"
+    }
+   },
+   {
+    "id": "attempt-observation:report",
+    "type": "OUTCOME_OBSERVATION_RECORDED",
+    "timestamp": 102,
+    "data": {
+     "acknowledgment": {
+      "adapterProfile": {
+       "descriptorHash": "0x2893bd9b00b3d565ddd1d2944506a46ed553daa87a5ef973a37ddc6670534af1",
+       "profileId": "adapter:remote-service-report",
+       "profileVersion": "1"
+      },
+      "admissionHead": {
+       "canonicalTime": 101,
+       "hash": "0xb1f7d7cd628ccd32b6b5412432ca9c2d4ea765ff53f39aa88a4f00c4e707a967",
+       "position": 9
+      },
+      "domain": {
+       "deploymentId": "irontrellis-conformance-v2-renamed",
+       "protocol": "irontrellis",
+       "version": "2"
+      },
+      "idempotencyKey": "0xa990ce09515c58618ef9f763e476f91bebf21543837f9d22b388f0d504a60aa2",
+      "intentId": "job",
+      "kind": "ACKNOWLEDGMENT",
+      "result": {
+       "kind": "REMOTE_SERVICE_REPORTED",
+       "reportDigest": {
+        "algorithm": "sha256",
+        "value": "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+       }
+      },
+      "schemaVersion": "continuity-remote-service-report-ack/1",
+      "submissionFingerprint": "0x4690c3d75e8604011b45664332ceb08f3b30d061c48673a4ce7838efa96197e5"
+     },
+     "actorId": "worker",
+     "administrativeAuthorization": {
+      "authorityProof": {
+       "authorityEvidence": [
+        {
+         "authorityId": "record",
+         "grantEventId": "event:attempt:10",
+         "grantEventPosition": 7
+        }
+       ],
+       "checkedProhibitionIds": [],
+       "consequential": false,
+       "controllingAuthorityIds": [
+        "record"
+       ],
+       "domain": {
+        "deploymentId": "irontrellis-conformance-v2-renamed",
+        "protocol": "irontrellis",
+        "version": "2"
+       },
+       "effectiveConstraints": {
+        "actions": [
+         "ASSIGN_ATTEMPT_DUTY",
+         "CREATE_ATTEMPT_DUTY",
+         "OBSERVE_OUTCOME"
+        ],
+        "expiresAt": 100000,
+        "maxDelegationDepth": 0,
+        "quantitative": false,
+        "requiredIntersectionIds": [],
+        "resources": [
+         "incident",
+         "job"
+        ]
+       },
+       "evaluationTime": 102,
+       "historyHead": {
+        "canonicalTime": 101,
+        "hash": "0xb1f7d7cd628ccd32b6b5412432ca9c2d4ea765ff53f39aa88a4f00c4e707a967",
+        "position": 9
+       },
+       "intersections": [],
+       "permissionPath": [
+        {
+         "authorityId": "record",
+         "constraints": {
+          "actions": [
+           "ASSIGN_ATTEMPT_DUTY",
+           "CREATE_ATTEMPT_DUTY",
+           "OBSERVE_OUTCOME"
+          ],
+          "expiresAt": 100000,
+          "maxDelegationDepth": 0,
+          "quantitative": false,
+          "requiredIntersectionIds": [],
+          "resources": [
+           "incident",
+           "job"
+          ]
+         },
+         "granteeId": "worker",
+         "grantorId": "operations",
+         "independent": true,
+         "kind": "PERMISSION",
+         "rootAuthorityId": "record"
+        }
+       ],
+       "policyVersion": "irontrellis-local-owner/2",
+       "proofVersion": "irontrellis-authorization-proof/2",
+       "recognizedRoot": {
+        "principalId": "operations",
+        "principalRecognitionEventId": "event:attempt:4",
+        "rootAuthorityId": "record",
+        "rootGrantEventId": "event:attempt:10"
+       },
+       "request": {
+        "action": "OBSERVE_OUTCOME",
+        "actorId": "worker",
+        "claimedAt": 102,
+        "resource": "job",
+        "termsCommitment": "0xa948cf70de9b7fed6bb6a8d90ce3d7352d1bcd958e92746fa6ca299e8c029acc"
+       },
+       "rootRecognitionPolicy": "declared-principal-root/0.2",
+       "usageSnapshot": []
+      },
+      "challenge": {
+       "authoritative": true,
+       "authorityProofHash": "0x1b6d346bada283a2662400b996722b3d7f10ebba81f598323e8881b9133ed41c",
+       "consequential": true,
+       "controlEpoch": 1,
+       "credentialKeyId": "key:worker",
+       "domain": {
+        "deploymentId": "irontrellis-conformance-v2-renamed",
+        "protocol": "irontrellis",
+        "version": "2"
+       },
+       "evaluationTime": 102,
+       "eventHistoryHash": "0xb1f7d7cd628ccd32b6b5412432ca9c2d4ea765ff53f39aa88a4f00c4e707a967",
+       "eventHistoryPosition": 9,
+       "policyVersion": "irontrellis-local-owner/2",
+       "request": {
+        "action": "OBSERVE_OUTCOME",
+        "actorId": "worker",
+        "claimedAt": 102,
+        "resource": "job",
+        "termsCommitment": "0xa948cf70de9b7fed6bb6a8d90ce3d7352d1bcd958e92746fa6ca299e8c029acc"
+       },
+       "roleId": "desk",
+       "roleTenureId": "desk:1",
+       "rootRecognitionPolicy": "declared-principal-root/0.2",
+       "runtimeSessionId": "session:worker",
+       "transitionEffectHash": "0xd300610758bd608a008979b2339d05249e88b9c7aa0de6740a24159d13487275",
+       "transitionEventId": "attempt-observation:report",
+       "transitionEventType": "OUTCOME_OBSERVATION_RECORDED",
+       "version": "irontrellis-administrative-authorization/2"
+      },
+      "runtimeSignature": "0x8e3a73f8c7948449499d66b7b64862384882b42b1c9b50645bb0463a5a47a367a419ee60448742d9c318fc191e6b9807041defc6e2c8ee6af5100408bea58a04"
+     },
+     "intentId": "job",
+     "sourceAdmissionEventId": "admission:0x5c936ed6b6ef7f960d2d16b1f1098a69ad3f33ff305a93ff4aefce6198eb22aa"
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 10
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-original-remote-report-tuple-under-e8",
+  "kind": "replay",
+  "topic": "edition-binding",
+  "purpose": "A shape-consistent original ACK (original tuple, original literal) is not the ACK the E8 admission identity prescribes.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:attempt:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x7a165597cc5407639793633575814fc1f5d3b7e8c4e071af8f814258709f517d",
+     "canonicalLineageId": "lineage:attempt:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:attempt:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   },
+   {
+    "id": "event:attempt:4",
+    "type": "PRINCIPAL_CREATED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x96c40d3c654bc8dc94fdba0b17d761c86fadad56cee23e0a0076510dc957e72099ff1db9c229a07000eca4b9bfb64085faee780d7dbd9900add1542e7ffac20f"
+     },
+     "principalId": "operations"
+    }
+   },
+   {
+    "id": "event:attempt:5",
+    "type": "AGENT_CREATED",
+    "timestamp": 100,
+    "data": {
+     "agentId": "worker",
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0xd37fed96be02450c2af8276c5dd58d361655f86dff0858c03b02957d30111822f291c388d1a8afbd921cd60c0398c8f03207860c1116ff91dfc7985fb6be3e0c"
+     },
+     "controllerId": "operator",
+     "initialControlEpoch": 1,
+     "principalId": "operations"
+    }
+   },
+   {
+    "id": "event:attempt:6",
+    "type": "ROLE_CREATED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x0ddf094aa69eea121d519d9b4f41bff4e67234c6ccbaa66dd7b1e7faa5b261d8c51aed65263db5408167bde0ccb420055bd09a5cd252caa17f1c5edc22e23d01"
+     },
+     "exclusive": true,
+     "principalId": "operations",
+     "roleId": "desk"
+    }
+   },
+   {
+    "id": "event:attempt:7",
+    "type": "AGENT_APPOINTED",
+    "timestamp": 100,
+    "data": {
+     "agentId": "worker",
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x1ed55ad8c3167263974cd049475acb0a4fe6f48403f27053292b9366719d7a298c5898bd08e30116f941cf0f752e65768ad439f4ad1acaf1cf182b365f829e0c"
+     },
+     "principalId": "operations",
+     "roleId": "desk",
+     "roleTenureId": "desk:1",
+     "tenureNumber": 1
+    }
+   },
+   {
+    "id": "event:attempt:8",
+    "type": "RUNTIME_SESSION_ADMITTED",
+    "timestamp": 100,
+    "data": {
+     "agentId": "worker",
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0xf295fa11a15e1494d0e014cc2914d3bddb4815a052dd3fd2bef0fef99f5f234455a0f1d31fad0507f55e46aa6b8b3e94dc9e946e693abe54cf9a1ff172a25701"
+     },
+     "controlEpoch": 1,
+     "controllerId": "operator",
+     "credentialKeyId": "key:worker",
+     "credentialPublicKey": "0xfa397b632aa96441d0281b8b52b81bd1ae7249aba1188a9f34923298119d9a45",
+     "credentialScheme": "ed25519",
+     "expiresAt": 100000,
+     "sessionId": "session:worker"
+    }
+   },
+   {
+    "id": "event:attempt:9",
+    "type": "AUTHORITY_GRANTED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x244ed6d9e526f1a8fe4058d26c9df1cfcd1d389f6f11129ff1d38a08a6d18b15ee9fe7fa364106101c0f4f4a5ed8d3a46ec9bea84c9f24c632b706a609a4a503"
+     },
+     "grant": {
+      "authorityId": "work",
+      "constraints": {
+       "actions": [
+        "inspect"
+       ],
+       "expiresAt": 100000,
+       "maxDelegationDepth": 0,
+       "maxTransactions": 1,
+       "quantitative": false,
+       "requiredIntersectionIds": [],
+       "resources": [
+        "incident"
+       ]
+      },
+      "granteeId": "worker",
+      "grantorId": "operations",
+      "independent": true,
+      "kind": "PERMISSION",
+      "rootAuthorityId": "work"
+     }
+    }
+   },
+   {
+    "id": "event:attempt:10",
+    "type": "AUTHORITY_GRANTED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0x35cd5a1700c6d16be5b76f48c3019c78693aa9039458e4b3bb123b68c7c2aa473480424e5844e237b2f59fb58fd278e2285a44042f891446442f36a5bcffe80a"
+     },
+     "grant": {
+      "authorityId": "record",
+      "constraints": {
+       "actions": [
+        "OBSERVE_OUTCOME",
+        "CREATE_ATTEMPT_DUTY",
+        "ASSIGN_ATTEMPT_DUTY"
+       ],
+       "expiresAt": 100000,
+       "maxDelegationDepth": 0,
+       "quantitative": false,
+       "requiredIntersectionIds": [],
+       "resources": [
+        "incident",
+        "job"
+       ]
+      },
+      "granteeId": "worker",
+      "grantorId": "operations",
+      "independent": true,
+      "kind": "PERMISSION",
+      "rootAuthorityId": "record"
+     }
+    }
+   },
+   {
+    "id": "operation:0xce04d5136277279a15c3e0690614155e5bdbe49fb3f365fc6c99c9d377b01352",
+    "type": "TRANSACTION_INTENT_DECLARED",
+    "timestamp": 101,
+    "data": {
+     "action": "inspect",
+     "actorId": "worker",
+     "adapterProfile": {
+      "descriptorHash": "0x2893bd9b00b3d565ddd1d2944506a46ed553daa87a5ef973a37ddc6670534af1",
+      "profileId": "adapter:remote-service-report",
+      "profileVersion": "1"
+     },
+     "declarationAuthorization": {
+      "controlEpoch": 1,
+      "credentialKeyId": "key:worker",
+      "hash": "0xe776dd91174ca29f89f89f574914e1a5b9f3a99a419e453d6dfbd033fcac64b5",
+      "runtimeSessionId": "session:worker",
+      "signature": "0xa7eb62db982092b353e3a11a1b50abf1de3220c7aed822edb29e3f7b633b305b5a02f645bb6434898132452f97ea252f2e9fe8fa0ea4b652d79aa55bb1c2000b"
+     },
+     "intentId": "job",
+     "nonce": "operation:job",
+     "resource": "incident",
+     "roleId": "desk",
+     "roleTenureId": "desk:1",
+     "termsCommitment": "0xa948cf70de9b7fed6bb6a8d90ce3d7352d1bcd958e92746fa6ca299e8c029acc"
+    }
+   },
+   {
+    "id": "admission:0x5c936ed6b6ef7f960d2d16b1f1098a69ad3f33ff305a93ff4aefce6198eb22aa",
+    "type": "TRANSACTION_INTENT_ADMITTED",
+    "timestamp": 101,
+    "data": {
+     "authorizationProof": {
+      "authorityEvidence": [
+       {
+        "authorityId": "work",
+        "grantEventId": "event:attempt:9",
+        "grantEventPosition": 6
+       }
+      ],
+      "checkedProhibitionIds": [],
+      "consequential": true,
+      "controlEpoch": 1,
+      "controllingAuthorityIds": [
+       "work"
+      ],
+      "credentialKeyId": "key:worker",
+      "domain": {
+       "deploymentId": "irontrellis-conformance-v2-renamed",
+       "protocol": "irontrellis",
+       "version": "2"
+      },
+      "effectiveConstraints": {
+       "actions": [
+        "inspect"
+       ],
+       "expiresAt": 100000,
+       "maxDelegationDepth": 0,
+       "maxTransactions": 1,
+       "quantitative": false,
+       "requiredIntersectionIds": [],
+       "resources": [
+        "incident"
+       ]
+      },
+      "evaluationTime": 101,
+      "historyHead": {
+       "canonicalTime": 101,
+       "hash": "0x57f2f19281672e96a0b7e34af8dbf08362b606ce0d270a737c124597bf71cb70",
+       "position": 8
+      },
+      "intentId": "job",
+      "intersections": [],
+      "nonce": "operation:job",
+      "permissionPath": [
+       {
+        "authorityId": "work",
+        "constraints": {
+         "actions": [
+          "inspect"
+         ],
+         "expiresAt": 100000,
+         "maxDelegationDepth": 0,
+         "maxTransactions": 1,
+         "quantitative": false,
+         "requiredIntersectionIds": [],
+         "resources": [
+          "incident"
+         ]
+        },
+        "granteeId": "worker",
+        "grantorId": "operations",
+        "independent": true,
+        "kind": "PERMISSION",
+        "rootAuthorityId": "work"
+       }
+      ],
+      "policyVersion": "irontrellis-local-owner/2",
+      "proofVersion": "irontrellis-authorization-proof/2",
+      "recognizedRoot": {
+       "principalId": "operations",
+       "principalRecognitionEventId": "event:attempt:4",
+       "rootAuthorityId": "work",
+       "rootGrantEventId": "event:attempt:9"
+      },
+      "request": {
+       "action": "inspect",
+       "actorId": "worker",
+       "claimedAt": 101,
+       "resource": "incident",
+       "termsCommitment": "0xa948cf70de9b7fed6bb6a8d90ce3d7352d1bcd958e92746fa6ca299e8c029acc"
+      },
+      "roleId": "desk",
+      "roleTenureId": "desk:1",
+      "rootRecognitionPolicy": "declared-principal-root/0.2",
+      "runtimeSessionId": "session:worker",
+      "usageSnapshot": [
+       {
+        "admittedCumulativeAmount": "0",
+        "admittedTransactionCount": 0,
+        "authorityId": "work"
+       }
+      ]
+     },
+     "evaluationTime": 101,
+     "expectedHistoryHead": {
+      "canonicalTime": 101,
+      "hash": "0x57f2f19281672e96a0b7e34af8dbf08362b606ce0d270a737c124597bf71cb70",
+      "position": 8
+     },
+     "intentId": "job",
+     "runtimeAuthorizationHash": "0x682a1e18fdecf419b4281b68192d6ed37818f56b81dd36f270481595ef2fd29f",
+     "runtimeSignature": "0x35abeac75f1c823a037933d5c9fa43e828d2b3623a4b1f6b5873e1dd31a3d3654f80a944b3404c95664b7c93cdf971d985c58c1b4b933d12f1b876bac9c72003"
+    }
+   },
+   {
+    "id": "attempt-observation:report",
+    "type": "OUTCOME_OBSERVATION_RECORDED",
+    "timestamp": 102,
+    "data": {
+     "acknowledgment": {
+      "adapterProfile": {
+       "profileId": "adapter:remote-service-report",
+       "profileVersion": "1",
+       "descriptorHash": "0xa86975f20bd2cac74ab19ccfed948a18c8c85c05407ca925dc685ac4b5d460c0"
+      },
+      "admissionHead": {
+       "canonicalTime": 101,
+       "hash": "0xb1f7d7cd628ccd32b6b5412432ca9c2d4ea765ff53f39aa88a4f00c4e707a967",
+       "position": 9
+      },
+      "domain": {
+       "deploymentId": "irontrellis-conformance-v2-renamed",
+       "protocol": "irontrellis",
+       "version": "2"
+      },
+      "idempotencyKey": "0xa990ce09515c58618ef9f763e476f91bebf21543837f9d22b388f0d504a60aa2",
+      "intentId": "job",
+      "kind": "ACKNOWLEDGMENT",
+      "result": {
+       "kind": "REMOTE_SERVICE_REPORTED",
+       "reportDigest": {
+        "algorithm": "sha256",
+        "value": "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+       }
+      },
+      "schemaVersion": "continuity-remote-service-report-ack/1",
+      "submissionFingerprint": "0x4690c3d75e8604011b45664332ceb08f3b30d061c48673a4ce7838efa96197e5"
+     },
+     "actorId": "worker",
+     "administrativeAuthorization": {
+      "authorityProof": {
+       "authorityEvidence": [
+        {
+         "authorityId": "record",
+         "grantEventId": "event:attempt:10",
+         "grantEventPosition": 7
+        }
+       ],
+       "checkedProhibitionIds": [],
+       "consequential": false,
+       "controllingAuthorityIds": [
+        "record"
+       ],
+       "domain": {
+        "deploymentId": "irontrellis-conformance-v2-renamed",
+        "protocol": "irontrellis",
+        "version": "2"
+       },
+       "effectiveConstraints": {
+        "actions": [
+         "ASSIGN_ATTEMPT_DUTY",
+         "CREATE_ATTEMPT_DUTY",
+         "OBSERVE_OUTCOME"
+        ],
+        "expiresAt": 100000,
+        "maxDelegationDepth": 0,
+        "quantitative": false,
+        "requiredIntersectionIds": [],
+        "resources": [
+         "incident",
+         "job"
+        ]
+       },
+       "evaluationTime": 102,
+       "historyHead": {
+        "canonicalTime": 101,
+        "hash": "0xb1f7d7cd628ccd32b6b5412432ca9c2d4ea765ff53f39aa88a4f00c4e707a967",
+        "position": 9
+       },
+       "intersections": [],
+       "permissionPath": [
+        {
+         "authorityId": "record",
+         "constraints": {
+          "actions": [
+           "ASSIGN_ATTEMPT_DUTY",
+           "CREATE_ATTEMPT_DUTY",
+           "OBSERVE_OUTCOME"
+          ],
+          "expiresAt": 100000,
+          "maxDelegationDepth": 0,
+          "quantitative": false,
+          "requiredIntersectionIds": [],
+          "resources": [
+           "incident",
+           "job"
+          ]
+         },
+         "granteeId": "worker",
+         "grantorId": "operations",
+         "independent": true,
+         "kind": "PERMISSION",
+         "rootAuthorityId": "record"
+        }
+       ],
+       "policyVersion": "irontrellis-local-owner/2",
+       "proofVersion": "irontrellis-authorization-proof/2",
+       "recognizedRoot": {
+        "principalId": "operations",
+        "principalRecognitionEventId": "event:attempt:4",
+        "rootAuthorityId": "record",
+        "rootGrantEventId": "event:attempt:10"
+       },
+       "request": {
+        "action": "OBSERVE_OUTCOME",
+        "actorId": "worker",
+        "claimedAt": 102,
+        "resource": "job",
+        "termsCommitment": "0xa948cf70de9b7fed6bb6a8d90ce3d7352d1bcd958e92746fa6ca299e8c029acc"
+       },
+       "rootRecognitionPolicy": "declared-principal-root/0.2",
+       "usageSnapshot": []
+      },
+      "challenge": {
+       "authoritative": true,
+       "authorityProofHash": "0x1b6d346bada283a2662400b996722b3d7f10ebba81f598323e8881b9133ed41c",
+       "consequential": true,
+       "controlEpoch": 1,
+       "credentialKeyId": "key:worker",
+       "domain": {
+        "deploymentId": "irontrellis-conformance-v2-renamed",
+        "protocol": "irontrellis",
+        "version": "2"
+       },
+       "evaluationTime": 102,
+       "eventHistoryHash": "0xb1f7d7cd628ccd32b6b5412432ca9c2d4ea765ff53f39aa88a4f00c4e707a967",
+       "eventHistoryPosition": 9,
+       "policyVersion": "irontrellis-local-owner/2",
+       "request": {
+        "action": "OBSERVE_OUTCOME",
+        "actorId": "worker",
+        "claimedAt": 102,
+        "resource": "job",
+        "termsCommitment": "0xa948cf70de9b7fed6bb6a8d90ce3d7352d1bcd958e92746fa6ca299e8c029acc"
+       },
+       "roleId": "desk",
+       "roleTenureId": "desk:1",
+       "rootRecognitionPolicy": "declared-principal-root/0.2",
+       "runtimeSessionId": "session:worker",
+       "transitionEffectHash": "0xd300610758bd608a008979b2339d05249e88b9c7aa0de6740a24159d13487275",
+       "transitionEventId": "attempt-observation:report",
+       "transitionEventType": "OUTCOME_OBSERVATION_RECORDED",
+       "version": "irontrellis-administrative-authorization/2"
+      },
+      "runtimeSignature": "0x8e3a73f8c7948449499d66b7b64862384882b42b1c9b50645bb0463a5a47a367a419ee60448742d9c318fc191e6b9807041defc6e2c8ee6af5100408bea58a04"
+     },
+     "intentId": "job",
+     "sourceAdmissionEventId": "admission:0x5c936ed6b6ef7f960d2d16b1f1098a69ad3f33ff305a93ff4aefce6198eb22aa"
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "TRANSITION_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "TRANSITION_INVALID",
+   "position": 10
+  }
+ },
+ {
+  "id": "replay/v2rl/accepts-2-1-genesis-without-written-by",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy is optional: a 2.1 genesis without it is accepted.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "ACCEPTED",
+   "head": {
+    "hash": "0xa040d2fb240b22248aeddf32015d75efcb7c68c598220c5ba37f15dc9eca0987",
+    "position": 0,
+    "canonicalTime": 100
+   },
+   "code": null,
+   "stateRoot": "0x109d76bd15507f9efd97019666733bd11e9c9078112dddcb93be30671685e506",
+   "projectionHead": "0xec94eb59b7abde74df4931e3ff9f8d5ad2d9d07b33db6bc4677a6f1adf7ce9cd"
+  }
+ },
+ {
+  "id": "replay/v2rl/accepts-2-1-genesis-with-another-written-by",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "Any well-formed writtenBy is accepted; no reader decides on it.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "another-writer",
+      "release": "9.9.9-beta.1+build.7"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "ACCEPTED",
+   "head": {
+    "hash": "0x5be7113c1d66492ccdd56a2cc1f5801882b35da8b48f8ea54b3e174936cfcff3",
+    "position": 0,
+    "canonicalTime": 100
+   },
+   "code": null,
+   "stateRoot": "0xecd56747278a79f13c21fe69a9c261d82a1c014f0892bec0f04a18eaf0a27cbe",
+   "projectionHead": "0x1813e30c29f2fc9006974f1fface63579d035fbdda4f1ae881e530650afd6b95"
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-2-0-genesis-with-written-by",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "A 2.0 genesis with writtenBy is refused as before the field existed (an unknown genesis key).",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-written-by-extra-key",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy with a third key (it carries no host, user or path information) is EVENT_DATA_INVALID.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "conformance",
+      "host": "build-01"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-written-by-missing-release",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy with a missing release is EVENT_DATA_INVALID.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-written-by-uppercase-implementation",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy with an implementation outside [a-z][a-z0-9-]* is EVENT_DATA_INVALID.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "IronTrellis",
+      "release": "1.0.0"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-written-by-long-implementation",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy with an implementation over 32 bytes is EVENT_DATA_INVALID.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "release": "1.0.0"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-written-by-empty-release",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy with an empty release is EVENT_DATA_INVALID.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": ""
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-written-by-release-with-space",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy with a release with a space is EVENT_DATA_INVALID.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "1.0 rc"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-written-by-long-release",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy with a release over 64 bytes is EVENT_DATA_INVALID.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": {
+      "implementation": "irontrellis",
+      "release": "11111111111111111111111111111111111111111111111111111111111111111"
+     }
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ },
+ {
+  "id": "replay/v2rl/rejects-written-by-not-a-record",
+  "kind": "replay",
+  "topic": "written-by",
+  "purpose": "writtenBy with a string instead of the record is EVENT_DATA_INVALID.",
+  "input": {
+   "operationVersion": "continuity-replay/0.2"
+  },
+  "events": [
+   {
+    "id": "event:plain:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:plain:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v2-renamed",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:plain:2",
+     "ownerKeys": [
+      {
+       "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+       "keyId": "owner:1",
+       "scheme": "ed25519"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/2",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+      "authorizationProofVersion": "irontrellis-authorization-proof/2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+      "eventSchemaVersion": "irontrellis-event/2",
+      "historyHashAlgorithm": "sha256",
+      "projectionVersion": "irontrellis-projection/2",
+      "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+      "receiptSchemaVersion": "irontrellis-receipt/2",
+      "recordChainVersion": "irontrellis-record/2",
+      "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+      "signatureScheme": "ed25519",
+      "stateDerivationVersion": "irontrellis-state/2"
+     },
+     "writtenBy": "irontrellis 1.0.0"
+    }
+   }
+  ],
+  "expect": {
+   "status": "REJECTED",
+   "head": null,
+   "code": "EVENT_DATA_INVALID",
+   "stateRoot": null,
+   "projectionHead": null
+  },
+  "rejection": {
+   "code": "EVENT_DATA_INVALID",
+   "position": 0
+  }
+ }
+]

@@ -5,12 +5,13 @@
  * signer key string (`PRIVATE+KEY+<name>+<hash>+<base64>`).
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { encodeBase64, generateNoteKey, isValidNoteKeyName, LATEST_NOTE_VERSION, parseSignerKey, verifierKey as verifierKeyOf } from "@ramex-labs/irontrellis/transparency";
 import type { NoteSigner } from "@ramex-labs/irontrellis/transparency";
-import { ownerOnlyModeEnforced, replaceFileSync } from "@ramex-labs/irontrellis/platform";
+import { ownerOnlyModeEnforced, readRegularFileSync, replaceFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
 import { CONFIG_FILE, fsyncDir, KEY_FILE } from "./log.ts";
+import { causeToken } from "./cause-token.ts";
 
 export const KEY_FILE_VERSION = "irontrellis-witness-key/1";
 export const DEFAULT_LISTEN = "127.0.0.1:8411";
@@ -121,9 +122,9 @@ export function normalizeConfig(value: unknown): WitnessConfig {
 export function loadConfig(path: string): WitnessConfig {
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    text = readRegularFileSync(path, "utf8");
   } catch (error) {
-    throw new ConfigError(`cannot read the config ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new ConfigError(`cannot read the config ${path}: ${causeToken(error)}`);
   }
   let value: unknown;
   try {
@@ -134,16 +135,19 @@ export function loadConfig(path: string): WitnessConfig {
   try {
     return normalizeConfig(value);
   } catch (error) {
-    throw new ConfigError(`${path}: ${error instanceof Error ? error.message : String(error)}`);
+    // f22 step 6 (MR-193): normalizeConfig's own ConfigError text is this command's (authored above); anything else gives its closed cause.
+    throw new ConfigError(`${path}: ${error instanceof ConfigError ? error.message : causeToken(error)}`);
   }
 }
 
 /** Writes a file atomically (temp file, fsync, rename, fsync dir) with mode 0600 (on Windows the rename retries sharing violations, and the mode is the ACL's business). */
 export function writePrivateFile(path: string, text: string, exclusive = false): void {
-  const temp = exclusive ? path : `${path}.tmp-${process.pid}`;
-  const fd = openSync(temp, exclusive ? "wx" : "w", 0o600);
+  // The temp is created exclusively too, under a name nobody can predict: a FIFO, symlink or file already at a temp name
+  // fails with EEXIST instead of being waited on or written through.
+  const temp = exclusive ? path : `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+  const fd = openSync(temp, "wx", 0o600);
   try {
-    writeSync(fd, text);
+    writeAllSync(fd, text);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -170,9 +174,9 @@ export function assertPrivate(path: string, what: string): void {
 export function loadWitnessKey(path: string): WitnessKey {
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(path, "utf8"));
+    value = JSON.parse(readRegularFileSync(path, "utf8"));
   } catch (error) {
-    throw new ConfigError(`cannot read the witness key ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new ConfigError(`cannot read the witness key ${path}: ${causeToken(error)}`);
   }
   assertPrivate(path, "the witness key");
   if (!isRecord(value) || value.version !== KEY_FILE_VERSION || typeof value.name !== "string" || typeof value.privateKey !== "string" || typeof value.publicKey !== "string") {
@@ -182,7 +186,7 @@ export function loadWitnessKey(path: string): WitnessKey {
   try {
     signer = parseSignerKey(value.privateKey);
   } catch (error) {
-    throw new ConfigError(`${path}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new ConfigError(`${path}: ${causeToken(error)}`);
   }
   if (signer.name !== value.name || encodeBase64(signer.publicKey) !== value.publicKey) throw new ConfigError(`${path}: the name or public key does not match the private key`);
   return Object.freeze({ name: signer.name, signer, verifierKey: verifierKeyOf(signer.name, signer.publicKey) });

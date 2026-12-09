@@ -7,14 +7,30 @@
  * by init, docs/API.md §2) signs CONNECTOR refusals only: a rule rendering tool input (A-42), and a refused call of an
  * agent whose session is not current (A-38.4). Without that session nothing is recorded for those. Format 1 and legacy
  * histories have no refusal records: nothing is recorded, as with format 1 before.
+ *
+ * The write bound across hook processes (the Coordinator's ruling 20261122T092627Z item 6; Astra-Sec 20261122T085224Z
+ * section 4). A hook runs one process per tool call, so a bucket of its own process would start full every time: both
+ * handles here are opened with `refusalLimiter: "history"`, and A-23's rate limit takes its tokens from the history's
+ * bucket file (Core refusal-counts.ts: checked before signing, the token taken in the refusal's own locked append,
+ * `takeRefusalTokenLocked`): however many hook processes an actor
+ * starts in a minute, at most `maxPerMinute` of its refusals are recorded (coalescing, 60 s on the same key, as before).
+ * A refused decision (RATE_LIMITED) writes neither the history nor the bucket file. Its count is signed (one
+ * REFUSALS_RATE_LIMITED, by the session or the connector that recorded) only beside a refusal recorded in the same
+ * process, in what is left of the budget; after any other answer the count is only made durable in the pending file
+ * (Core's flush with deadline 0: one batch line, no claim, no signature), so N refused processes never sign N count events.
+ * A rate-limited hook process makes one durable append to the pending-count file, bounded in size; this is not a general
+ * write-rate bound (the Coordinator's ruling 20261122T170927Z G3). A refusal append that loses to a head move
+ * (HISTORY_CONFLICT: another process appended first) re-snapshots and retries within what is left of the same
+ * recordBudgetMs, its token taken under the lock each time (G5); a call still conflicting when the budget is spent is
+ * lost: incomplete refusal evidence, neither recorded nor counted as rate-limited. A-42: the rendered request goes to the side log only for a refusal that was recorded, through
+ * Core's custody helper (`appendSideLogLine`, the gateway's). The verdict and its reason never depend on any of this.
  */
 import {
   boundedRefusal, codePointLength, derivedId, hashCanonical, drainRefusalSpool, keyPairFromPrivateKey, openHistoryStore, openLocalRuntime, pendingRotationPathFor, REFUSAL_POLICY_DEFAULTS,
-  REFUSAL_SPOOL_VERSION, refusalSpoolPathFor, signHashWith, type AuthorizationDomain, type RefusalResult, type SignatureScheme,
+  countIfRateLimited, rateCountsWaiting, REFUSAL_SPOOL_VERSION, refusalSpoolPathFor, signHashWith, type AuthorizationDomain, type RefusalResult, type SignatureScheme,
 } from "@ramex-labs/irontrellis";
-import { appendFileSync, existsSync } from "node:fs";
-
-const appendPrivateLine = (path: string, value: unknown): void => appendFileSync(path, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+import { existsSync, statSync } from "node:fs";
+import { appendSideLogLine } from "@ramex-labs/irontrellis/platform";
 import type { HookConfig } from "./config.ts";
 import { sessionKeyFile } from "./hook.ts";
 import { CONNECTOR_KEY_VERSION, connectorKeyFile, readPrivateJson } from "./paths.ts";
@@ -34,6 +50,7 @@ function connectorRuntime(config: HookConfig, domain: AuthorizationDomain, now: 
   const runtime = openLocalRuntime({
     historyFile: config.history, domain, owner: config.owner, controller: config.controller, now,
     session: key.sessionId, signHash: signHashWith(pair), refusalPolicy: { ...REFUSAL_POLICY_DEFAULTS, recordBudgetMs: budgetMs }, witness: false,
+    refusalLimiter: "history",
   });
   return { runtime, connectorId: config.connector.agentId };
 }
@@ -44,6 +61,45 @@ const notRecordedWhilePending = (error: unknown): RefusalResult => {
   if (rotationPendingRefusal(error)) return Object.freeze({ recorded: false as const, reason: "ROTATION_PENDING" });
   throw error;
 };
+/**
+ * Flushes `actorId`'s rate-limit counts through `runtime` (never throws: what is not written stays pending). With
+ * no budget left the running batch is only made durable, so this short-lived process leaves no claim behind. Callers
+ * pass a budget only beside a refusal recorded in this process (the count events stay bounded by the recorded refusals).
+ * A rate-limited hook process makes one durable append to the pending-count file, bounded in size; this is not a general
+ * write-rate bound.
+ */
+async function flushCounts(history: string, actorId: string, runtime: Readonly<{ flushRateCounts: (actorId: string, options?: Readonly<{ deadlineMs?: number }>) => Promise<unknown> }>, deadlineMs: number): Promise<void> {
+  if (!rateCountsWaiting(history, actorId)) return;
+  try { await runtime.flushRateCounts(actorId, { deadlineMs }); } catch { /* kept pending */ }
+}
+/** G5: the store refused the append because the history moved after this writer's snapshot (another process appended first). */
+const historyConflict = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { code?: unknown }).code === "HISTORY_CONFLICT";
+/**
+ * G5 (the Coordinator's ruling 20261122T170927Z): `write` again, from a fresh snapshot, while it loses to another writer
+ * (HISTORY_CONFLICT: the head moved after this writer's snapshot, or another writer held the history's writer lock at the
+ * append) and `left()` still has time; each attempt takes its token under the append's lock, as the first. Between
+ * attempts it waits a little (2, 4, 8, 16, then 32 ms, plus up to 3 ms of jitter, never past what is left), so processes
+ * started at once take turns instead of colliding again. Once the budget is gone (before a wait or after it) no further
+ * write is started and the HISTORY_CONFLICT stands (the call is lost: incomplete refusal evidence, never counted as
+ * rate-limited). `sleep` is the wait (a timer; a test passes its own clock: packages/hooks/test/write-bound.test.mjs).
+ * Exported for that test only; the package exports recordToolRefusal (index.ts).
+ */
+export async function retryingConflicts(write: () => Promise<RefusalResult>, left: () => number,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))): Promise<RefusalResult> {
+  for (let delay = 2; ; delay = Math.min(delay * 2, 32)) {
+    try { return await write(); } catch (error) {
+      if (!historyConflict(error) || left() <= 0) throw error;
+      // Not unref'd (the default timer): the process stays for the retry (bounded by the budget), as it does for a write
+      // still running.
+      const rest = left(), wait = Math.min(rest, delay + Math.floor(Math.random() * 4));
+      await sleep(wait);
+      // The wait used up what was left: no write is started with no time left (Astra-Sec 20261122T212820Z, G5). MR-474: decided
+      // by the wait itself (it was planned to the end of the budget), not only by a clock read after it (a timer can fire
+      // before the clock reaches its time).
+      if (wait >= rest || left() <= 0) throw error;
+    }
+  }
+}
 const withinBudget = (attempt: Promise<RefusalResult>, budgetMs: number): Promise<RefusalResult> => {
   attempt.catch(() => undefined);
   return Promise.race([attempt, new Promise<RefusalResult>((resolve) => setTimeout(() => resolve(Object.freeze({ recorded: false as const, reason: "RECORD_DEADLINE" })), budgetMs).unref())]);
@@ -52,10 +108,15 @@ const withinBudget = (attempt: Promise<RefusalResult>, budgetMs: number): Promis
  * A-42: a rule whose resource template renders tool input is recorded as a CONNECTOR refusal through the hook's own
  * session: `request.resource` is the template as configured (unrendered, ≤ 128 characters: code points, A-89.2), `connector.refusalCode` the
  * code derived on the rendered request, `connector.detailDigest` the sha256 of the canonical rendered request, which goes
- * only to the local side log (`<history>.refusals.rendered.log`, deletable), never into the history.
+ * only to the local side log (`<history>.refusals.rendered.log`, deletable), never into the history, and only once the
+ * refusal is recorded (a COALESCED, RATE_LIMITED or failed answer appends nothing; a record landing after the budget still
+ * gets its line while the process lives), only to a private file (Core's `appendSideLogLine`; refused, the refusal stays
+ * recorded by its digest with no local line, and the hook's answer is the same).
  */
 export async function recordToolRefusal(config: HookConfig, hostSessionId: string, request: ToolRefusal, now: () => number,
-  budgetMs: number = REFUSAL_POLICY_DEFAULTS.recordBudgetMs, toolUseId: string | undefined = undefined): Promise<RefusalResult | undefined> {
+  budgetMs: number = REFUSAL_POLICY_DEFAULTS.recordBudgetMs, toolUseId: string | undefined = undefined,
+  /** f25 P3: filled in with the refusal id this call records or spools, for the operator-record line of a refusal the history did not record. */
+  ids: { refusalId?: string } = {}): Promise<RefusalResult | undefined> {
   const store = openHistoryStore(config.history, { inspect: true, witness: false });
   const format = store.format, state = format === "irontrellis-event/2" ? store.state() : undefined;
   store.close();
@@ -66,7 +127,15 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
   // head, and an append on top of its previous head would fork that witness: nothing is appended until an owner process
   // resolves it. A session refusal is spooled (recorded, decided again, by a later drain); a CONNECTOR refusal, which is
   // never spooled, is not recorded.
-  const rotationPending = existsSync(pendingRotationPathFor(config.history));
+  // MR-477: only ENOENT (and ENOTDIR: a component of the path is not a folder, so no record can be there) means no
+  // prepared rotation; a record that cannot be examined (EPERM, EACCES, a raw UNKNOWN) is taken as pending, so nothing is
+  // appended (ROTATION_PENDING, as for a record that is there): it is never read as "none".
+  const rotationPending = ((path: string): boolean => {
+    try { statSync(path); return true; } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      return code !== "ENOENT" && code !== "ENOTDIR";
+    }
+  })(pendingRotationPathFor(config.history));
   // One record per denied call: with the host's tool-call id the refusal id is derived from it, so a second copy of the guard
   // deciding the same call (the plugin and the settings hook, or the hook installed twice) finds it recorded (idempotent by id).
   const refusalIdOf = (actor: string): string => derivedId("refusal", actor, toolUseId === undefined ? undefined : `tool:${hostSessionId}:${toolUseId}`);
@@ -76,16 +145,33 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
     const own = connectorRuntime(config, domain, now, budgetMs);
     if (own === undefined || request.code === undefined) return undefined;
     const attemptedAt = now(), refusalId = refusalIdOf(own.connectorId);
+    ids.refusalId = refusalId;
     const rendered = { actorId: config.agentId, action: request.action, resource: request.resource, claimedAt: attemptedAt };
     const detailDigest = hashCanonical(rendered, "sha256");
     let resource = request.resource;
     if (request.rendersToolInput === true) {
       if (request.template === undefined || codePointLength(request.template, 128) > 128) return undefined;
       resource = request.template;
-      try { appendPrivateLine(`${config.history}.refusals.rendered.log`, { refusalId, detailDigest, rendered }); } catch { return Object.freeze({ recorded: false as const, reason: "RECORD_DEADLINE" }); }
     }
-    return withinBudget(own.runtime.recordRefusal({ refusalId, request: { actorId: config.agentId, action: request.action, resource, claimedAt: attemptedAt },
-      connector: { connectorId: own.connectorId, refusalCode: request.code, detailDigest } }).catch(notRecordedWhilePending), budgetMs);
+    const started = performance.now(), left = (): number => Math.max(0, budgetMs - (performance.now() - started));
+    const refusalCode = request.code;
+    const write = retryingConflicts(() => own.runtime.recordRefusal({ refusalId, request: { actorId: config.agentId, action: request.action, resource, claimedAt: attemptedAt },
+      connector: { connectorId: own.connectorId, refusalCode, detailDigest } }), left).catch(notRecordedWhilePending);
+    // A-42: the side line ONLY once the refusal is recorded (the gateway's rule, records.ts connectorRefusal), off the
+    // answer's path: a record that lands after the budget still gets its line while this process lives.
+    const side = request.rendersToolInput === true
+      ? write.then((r) => ("eventId" in r ? appendSideLogLine(`${config.history}.refusals.rendered.log`, { refusalId, detailDigest, rendered }) : undefined)).then(() => undefined, () => undefined)
+      : undefined;
+    const result = await withinBudget(write, budgetMs);
+    // MR-474: when the side line's wait ran out (its timer won), nothing of the budget is left for the counts, whatever a later
+    // clock read says: they are only made durable (deadline 0).
+    const sideLate = side !== undefined && "eventId" in result
+      ? await Promise.race([side.then(() => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(true), left()).unref())])
+      : false;
+    // The actor's rate-limit count, signed by the connector (signedBy CONNECTOR) only beside this recorded refusal, in what
+    // is left of the budget; else only made durable (deadline 0).
+    await flushCounts(config.history, config.agentId, own.runtime, "eventId" in result && !sideLate ? left() : 0);
+    return result;
   }
   const key = readPrivateJson(sessionKeyFile(config, hostSessionId)) as Record<string, unknown> | null;
   if (key === null || typeof key !== "object" || typeof key.privateKey !== "string" || typeof key.sessionId !== "string" || key.agentId !== config.agentId) return undefined;
@@ -93,8 +179,10 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
   const runtime = openLocalRuntime({
     historyFile: config.history, domain, owner: config.owner, controller: config.controller, now,
     session: key.sessionId, signHash: signHashWith(pair), refusalPolicy: { ...REFUSAL_POLICY_DEFAULTS, recordBudgetMs: budgetMs }, witness: false,
+    refusalLimiter: "history",
   });
   const refusalId = refusalIdOf(config.agentId);
+  ids.refusalId = refusalId;
   const attemptedAt = now();
   const body = { actorId: config.agentId, action: request.action, resource: request.resource };
   const entry = Object.freeze({ version: REFUSAL_SPOOL_VERSION, refusalId, attemptedAt, request: body });
@@ -108,10 +196,18 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
   const recording = performance.now();
   const drained = { deadlineReached: false, writeStillRunning: false }; // filled in by the drain (its DrainReport)
   const left = (): number => drained.deadlineReached ? 0 : Math.max(0, budgetMs - (performance.now() - recording));
-  if (recorded !== undefined) await drainRefusalSpool(config.history, runtime, config.agentId, now, (id: string) => recorded.has(id), { deadlineMs: left(), report: drained });
+  const drainedRecorded = recorded === undefined ? false
+    : (await drainRefusalSpool(config.history, runtime, config.agentId, now, (id: string) => recorded.has(id), { deadlineMs: left(), report: drained })).some((o) => o.outcome === "RECORDED");
   // The early check above is a fast path; the store's check under the writer lock is the one that decides (a rotation
   // prepared after it): its refusal sends the entry to the spool. The drain keeps an entry it cannot write.
-  const attempt = runtime.recordRefusal({ refusalId, request: { ...body, claimedAt: attemptedAt } })
+  // This refusal may still be spooled, so it is counted only when the write wins its budget (below).
+  const attempt = retryingConflicts(() => runtime.recordRefusal({ refusalId, request: { ...body, claimedAt: attemptedAt } }, { countRateLimited: false }), left)
     .catch((error: unknown) => rotationPendingRefusal(error) ? boundedRefusal(config.history, new Promise<RefusalResult>(() => undefined), entry, 0) : Promise.reject(error));
-  return boundedRefusal(config.history, attempt, entry, left());
+  const bound = { deadlineReached: false }; // MR-474: set by boundedRefusal when its own timer decided (the budget is spent)
+  const result = await boundedRefusal(config.history, attempt, entry, left(), bound);
+  countIfRateLimited(config.history, config.agentId, attemptedAt, result);
+  // The rate-limit count of this actor (the drain's and this refusal's), signed by its session in what is left, only
+  // beside a refusal recorded here (this one or one the drain recorded); else only made durable (deadline 0).
+  await flushCounts(config.history, config.agentId, runtime, ("eventId" in result || drainedRecorded) && !bound.deadlineReached ? left() : 0);
+  return result;
 }

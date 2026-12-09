@@ -5,13 +5,15 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const core = await import("../src/index.ts");
 const { createLocalDomain, createLocalOwner, openLocalSimulation, commitTerms, replay } = core;
 const { generateKeyPair, keyPairFromPrivateKey, signHashWith } = await import("../src/crypto/suites.ts");
 const { signerFromKeyPair } = await import("../src/signer.ts");
-const { migrateHistory } = await import("../src/migrate.ts");
+// 4ge R9 (S1): migrations that use an override record its disposition, as a real caller does (see the helper).
+const { migrateRecorded: migrateHistory } = await import("./helpers/migrate-recorded.mjs");
 const { openHistoryStore } = await import("../src/store.ts");
 const E = await import("../src/crypto/ed25519-point.ts");
 const { RecordChain } = await import("../src/hash.ts");
@@ -51,7 +53,7 @@ const resignControl = async (events, signer, from = 1) => {
 /** A pinned format-1 source written by the owner API under SOURCE_OWNER: a session, a grant, a run and an owner write at the head. */
 async function formatOneSource(t, { sessionCredential } = {}) {
   const sessionKey = generateKeyPair("ed25519", "key:a");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g4-f1-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g4-f1-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100, n = 0;
   const config = { historyFile: join(dir, "f1.jsonl"), domain: createLocalDomain({ format: "irontrellis-event/1", [FORMAT1_TEST_TOOLING]: true }), owner: "operations", controller: "operator", now: () => tick, format: "irontrellis-event/1", [FORMAT1_TEST_TOOLING]: true, nextKey: false, signer: signerFromKeyPair(SOURCE_OWNER), ids: () => `e:${(n += 1)}`, witness: false };
@@ -201,7 +203,7 @@ const signedAdministrative = async (state, sessionId, signHash, transition) => {
 
 /** A format-2 obligation case (format2-migrate's, natively): a run with a receipt, then `obligate` — under `maxEvents`. */
 async function obligationCase(t, maxEvents) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g4-a88-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g4-a88-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "h.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, nextKey: false, witness: false, ...(maxEvents === undefined ? {} : { maxEvents }) };
@@ -292,7 +294,7 @@ test("A-89.2: '≤ 128 chars' counts code points — a surrogate pair is one cha
   assert.equal(identifier(at128), at128);
   assert.throws(() => identifier(at129), (e) => e.code === "INVALID_INPUT");
   // End to end: a CONNECTOR refusal whose request.resource is the unrendered template (A-42) of 128 code points.
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g4-a89-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g4-a89-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const config = { historyFile: join(dir, "h.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => 100, nextKey: false, witness: false };
   const owner = await createLocalOwner(config);

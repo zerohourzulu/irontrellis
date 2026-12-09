@@ -14,6 +14,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { openHistoryStore } from "@ramex-labs/irontrellis";
 import { setup } from "./fixtures.mjs";
 import { createGateway } from "../dist/gateway.js";
+import { tracked } from "./support/tmp.mjs";
 
 /** Calls `onAttemptSynced` right after the fsync of an `*.attempt.json` file returns, while the attempt write is still in progress. */
 function hookAttemptFsync(t, onAttemptSynced) {
@@ -32,7 +33,7 @@ function hookAttemptFsync(t, onAttemptSynced) {
 }
 
 async function fixture(t, options) {
-  const root = fs.mkdtempSync(join(tmpdir(), "irontrellis-gateway-fsync-guard-")), dir = join(root, "case"), f = await setup(dir, options), gateways = [];
+  const root = tracked(fs.mkdtempSync(join(tmpdir(), "irontrellis-gateway-fsync-guard-"))), dir = join(root, "case"), f = await setup(dir, options), gateways = [];
   t.after(async () => { for (const g of gateways) await g.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   return {
     ...f, dir,

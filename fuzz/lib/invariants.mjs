@@ -45,7 +45,10 @@ function signaturesOf(event) {
   return out;
 }
 const isOwnerSignaturePath = (path) => (path[0] === 'controlAuthorization' && path[1] === 'signature' && path.length === 2) ||
-  (path[0] === 'nextKeyAuthorizations' && path.length === 3 && path[2] === 'signature');
+  ((path[0] === 'nextKeyAuthorizations' || path[0] === 'additionalControlAuthorizations') && path.length === 3 && path[2] === 'signature');
+/** Format 2 (A-93.1): an attester's signature over one human-attestation statement of an `ownerPolicy` (the statement without it). */
+const isStatementSignaturePath = (path) => path.length === 4 && path[0] === 'ownerPolicy' && path[1] === 'attestations' && path[3] === 'signature';
+const statementAt = (event, path) => { const { signature: _s, ...body } = event.data.ownerPolicy.attestations[path[2]]; return canonical(body); };
 
 const stripOwner = (event) => {
   const { controlAuthorization: _a, nextKeyAuthorizations: _b, ...data } = event.data ?? {};
@@ -81,7 +84,7 @@ export function signatureIndex(histories) {
         if (index.has(signature)) continue;
         index.set(signature, isOwnerSignaturePath(path)
           ? { owner: true, challenge: challengeOf(event, position, state.genesis.domain, state.eventHistoryHashes, state.hashAlgorithm) }
-          : { owner: false, event: canonical(stripOwner(event)) });
+          : isStatementSignaturePath(path) ? { owner: false, statement: statementAt(event, path) } : { owner: false, event: canonical(stripOwner(event)) });
       }
     });
   }
@@ -102,7 +105,12 @@ export function signedContentFailures(index, state, label = 'history') {
           failures.push({ invariant: 'SIGNED_CONTENT_ALTERED', key: `SIGNED_CONTENT_ALTERED:${label}:${event.type}:${path.join('.')}`,
             message: `${label}: accepted ${event.type} at position ${position} carries an owner signature (${path.join('.')}) made over another challenge` });
         }
-      } else if (!isOwnerSignaturePath(path) && !known.owner && path.at(-1) === 'signature') {
+      } else if (isStatementSignaturePath(path) && known.statement !== undefined) {
+        if (statementAt(event, path) !== known.statement) {
+          failures.push({ invariant: 'SIGNED_CONTENT_ALTERED', key: `SIGNED_CONTENT_ALTERED:${label}:${event.type}:${path.join('.')}`,
+            message: `${label}: accepted ${event.type} at position ${position} carries an attester signature (${path.join('.')}) made over another statement` });
+        }
+      } else if (!isOwnerSignaturePath(path) && !known.owner && known.event !== undefined && path.at(-1) === 'signature') {
         if (canonical(stripOwner(event)) !== known.event) {
           failures.push({ invariant: 'SIGNED_CONTENT_ALTERED', key: `SIGNED_CONTENT_ALTERED:${label}:${event.type}:${path.join('.')}`,
             message: `${label}: accepted ${event.type} at position ${position} carries a runtime signature (${path.join('.')}) from a seed event with other content` });

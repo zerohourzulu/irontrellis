@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const core = await import("../src/index.ts");
@@ -24,7 +25,7 @@ const MAX = (1n << 256n) - 1n;
 
 /** A format-2 deployment: owner `operations`, agent `bea` in role `reviewer` (tenure shift:1), session:1 (ed25519), grant `read` on incident:42. */
 async function setup(t, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-f2-api-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-f2-api-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, ...options };
@@ -61,7 +62,7 @@ test("format 2 is the default: domain, genesis versions and options; format 1 st
   assert.equal(createLocalDomain().version, "2");
   assert.equal(createLocalDomain({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true }).version, "1");
   // Explicitly format 1: the rc.1 writer, unchanged.
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-f2-api-f1-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-f2-api-f1-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const f1 = await createLocalOwner({ historyFile: join(dir, "h.jsonl"), domain: createLocalDomain({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true }), owner: "o", controller: "c", now: () => 1, format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true });
   assert.equal(f1.format, TRELLIS_FORMAT);
@@ -71,7 +72,7 @@ test("format 2 is the default: domain, genesis versions and options; format 1 st
 });
 
 test("FORMAT_READ_ONLY: a format-1 file opened without naming its format reads, verifies and queries, and refuses every write", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-f2-api-ro-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-f2-api-ro-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const format of [TRELLIS_FORMAT, LEGACY_FORMAT]) {
     const base = { historyFile: join(dir, `${format.replaceAll("/", "-")}.jsonl`), domain: createLocalDomain({ format }), owner: "o", controller: "c", now: () => 1 };

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { createLocalDomain, createLocalOwner, openLocalRuntime, commitTerms, replay } = core;
@@ -20,7 +21,7 @@ const horizonRefusal = (ownerTime) => horizonRefusalOf(ownerTime, H);
 
 /** Owner `operations`, agent `bea` (role `reviewer`, tenure shift:1), session:1 (ed25519), grant `read` on incident:42; genesis horizon H. */
 async function setup(t, extra = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-sth-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-sth-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, witness: false, sessionTimeHorizonMs: H, ...extra };
@@ -158,7 +159,7 @@ test("A-179.4: a refusal past the horizon is not recorded (SESSION_TIME_HORIZON,
 });
 
 test("A-179.4: the ▲ pre-check sits in the administrative prepare step: an OBLIGATION_CREATED past ownerTime + H is refused before signing (TRANSITION_REJECTED {SESSION_TIME_HORIZON}); at the bound it is written", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-sth-admin-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-sth-admin-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const HZ = 3; // ownerTime 100: the run at 102 and the receipt at 103 pass; an obligation at 104 is past the bound

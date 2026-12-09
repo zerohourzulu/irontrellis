@@ -17,7 +17,7 @@ const base = accepted(history.slice(0, admissionIndex + 1));
 const digest = (value) => createHash("sha256").update(JSON.stringify(value, (_key, item) => typeof item === "bigint" ? { bigint: item.toString() } : item instanceof Map ? { map: [...item] } : item instanceof Set ? { set: [...item] } : item)).digest("hex");
 const hash = (byte) => "0x" + byte.repeat(64);
 
-function fixture({ state = base, cached = true } = {}) {
+function fixture({ state = base, cached = true, onSubmit, onReconcile, customReplay } = {}) {
   let locked = false, locks = 0, reads = 0, appends = 0, calls = 0, lockError = false, stateError = false;
   const observations = [];
   const store = {
@@ -34,11 +34,12 @@ function fixture({ state = base, cached = true } = {}) {
     submit(input) {
       assert.equal(locked, true); calls++;
       const actual = admittedSubmissionIdentity(input); observations.push(actual);
+      if (onSubmit !== undefined) return onSubmit(input, actual);
       return Promise.resolve({ status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint });
     },
-    reconcile() { throw new Error("Resume must not reconcile"); },
+    reconcile(input) { if (onReconcile !== undefined) return onReconcile(input, admittedSubmissionIdentity(input)); throw new Error("Resume must not reconcile"); },
   };
-  const make = () => new DurableAdmissionCoordinator(store, adapter, { authoritativeNow: () => state.head.canonicalTime });
+  const make = () => new DurableAdmissionCoordinator(store, adapter, { authoritativeNow: () => state.head.canonicalTime, ...(customReplay === undefined ? {} : { replay: customReplay }) });
   const coordinator = make();
   const admission = base.intentAdmissions.get(intentId);
   const request = () => ({ intentId, admissionEventId: history[admissionIndex].id,
@@ -61,6 +62,98 @@ function fixture({ state = base, cached = true } = {}) {
   };
 }
 const refusal = (f, req, reason) => assert.deepEqual(f.resume(req), { status: "NOT_RESUMABLE", reason });
+
+test("adapter envelopes do not expose replay state and expire after submit and reconcile", async () => {
+  let submitEnvelope, reconcileEnvelope, submitIdentity, reconcileIdentity;
+  const before = digest(base);
+  const f = fixture({
+    onSubmit(input, actual) {
+      submitEnvelope = input; submitIdentity = actual;
+      assert.equal(Object.hasOwn(input, "state"), false);
+      assert.equal(Reflect.ownKeys(input).includes("state"), false);
+      assert.equal(Object.isFrozen(input), true);
+      assert.equal(Object.isFrozen(input.admittedHistory), true);
+      assert.throws(() => { input.admittedHistory.push({}); }, TypeError);
+      assert.throws(() => { input.admittedHistory[0].data.policyVersion = "bad"; }, TypeError);
+      // Copies and caller state cannot redeem the private fast path; the
+      // portable prefix still gives the same independently derived identity.
+      assert.deepEqual(admittedSubmissionIdentity({ ...input, state: { forged: true } }).identity, actual.identity);
+      assert.throws(() => admittedSubmissionIdentity({ ...input, intentId: "forged" }), /exact admission-inclusive prefix/);
+      return Promise.resolve({ status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint });
+    },
+    onReconcile(input, actual) {
+      reconcileEnvelope = input; reconcileIdentity = actual;
+      assert.notStrictEqual(input, submitEnvelope);
+      assert.equal(Object.hasOwn(input, "state"), false);
+      assert.throws(() => admittedSubmissionIdentity(submitEnvelope), /phase has ended/);
+      return { status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint };
+    },
+  });
+  const resumed = f.resume();
+  assert.equal((await f.coordinator.invoke(resumed.capability)).status, "OUTCOME_UNKNOWN");
+  assert.throws(() => admittedSubmissionIdentity(submitEnvelope), /phase has ended/);
+  assert.equal((await f.coordinator.reconcile(intentId)).status, "OUTCOME_UNKNOWN");
+  assert.throws(() => admittedSubmissionIdentity(reconcileEnvelope), /phase has ended/);
+  assert.deepEqual(reconcileIdentity, submitIdentity);
+  assert.equal(digest(base), before);
+});
+
+test("envelope is retired if adapter throws and custom replay still yields the same identity", async () => {
+  let envelope, identity;
+  const f = fixture({ customReplay: replay, onSubmit(input, actual) { envelope = input; identity = actual.identity; throw new Error("adapter fault"); } });
+  const resumed = f.resume();
+  assert.equal((await f.coordinator.invoke(resumed.capability)).status, "OUTCOME_UNKNOWN");
+  assert.throws(() => admittedSubmissionIdentity(envelope), /phase has ended/);
+  assert.deepEqual(identity, { operationVersion: "continuity-adapter-submission/0.2", ...base.intentAdmissions.get(intentId).adapterIdentity });
+});
+
+test("an in-flight envelope cannot redeem provenance outside its adapter phase", async () => {
+  let envelope, finish;
+  const f = fixture({ onSubmit(input, actual) {
+    envelope = input;
+    return new Promise((resolve) => { finish = () => resolve({ status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint }); });
+  } });
+  const pending = f.coordinator.invoke(f.resume().capability);
+  assert.ok(envelope);
+  assert.throws(() => admittedSubmissionIdentity(envelope), /outside its adapter phase/);
+  finish();
+  assert.equal((await pending).status, "OUTCOME_UNKNOWN");
+  assert.throws(() => admittedSubmissionIdentity(envelope), /phase has ended/);
+});
+
+test("mutable custom-replay events cannot escape through portable history", async () => {
+  let mutableEvents;
+  const customReplay = (events) => {
+    const result = replay(events);
+    if (result.status !== "ACCEPTED") return result;
+    mutableEvents = structuredClone(result.state.events);
+    return { ...result, state: { ...result.state, events: mutableEvents } };
+  };
+  const f = fixture({ customReplay, onSubmit(input, actual) {
+    const expected = input.admittedHistory[0].data.policyVersion;
+    assert.notStrictEqual(input.admittedHistory[0], mutableEvents[0]);
+    assert.equal(Object.isFrozen(input.admittedHistory[0].data), true);
+    mutableEvents[0].data.policyVersion = "changed";
+    assert.equal(input.admittedHistory[0].data.policyVersion, expected);
+    return Promise.resolve({ status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint });
+  } });
+  assert.equal((await f.coordinator.invoke(f.resume().capability)).status, "OUTCOME_UNKNOWN");
+});
+
+test("the adapter phase survives await and reconciliation exceptions retire their envelope", async () => {
+  let reconcileEnvelope;
+  const f = fixture({
+    async onSubmit(input) {
+      await Promise.resolve();
+      const actual = admittedSubmissionIdentity(input);
+      return { status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint };
+    },
+    onReconcile(input) { reconcileEnvelope = input; throw new Error("reconcile fault"); },
+  });
+  assert.equal((await f.coordinator.invoke(f.resume().capability)).status, "OUTCOME_UNKNOWN");
+  assert.equal((await f.coordinator.reconcile(intentId)).status, "OUTCOME_UNKNOWN");
+  assert.throws(() => admittedSubmissionIdentity(reconcileEnvelope), /phase has ended/);
+});
 
 for (const cached of [true, false]) test(`restart: ${cached ? "cached replay state" : "fresh replay from writer"}, one invoke and single-use capability`, async () => {
   const f = fixture({ cached });
@@ -138,7 +231,10 @@ for (const kind of ["prefix hash differs", "current position behind", "missing p
 for (const kind of ["nonterminal outcome", "terminal outcome", "effect", "cancelled obligation"]) test(`INTENT_NOT_OPEN: isolated trusted-state ${kind}`, () => {
   const state = { ...base };
   if (kind.includes("outcome")) state.intentOutcomeStates = new Map([[intentId, { latest: { status: "OUTCOME_UNKNOWN" }, ...(kind === "terminal outcome" ? { terminal: { status: "CONFIRMED" } } : {}) }]]);
-  else if (kind === "effect") state.effects = new Map([["effect", { intentId }]]);
+  else if (kind === "effect") {
+    state.effects = new Map([["effect", { intentId }]]);
+    state.recordRefs = new Map(base.recordRefs).set(`dispatchEffectCount\u0000${intentId}`, { count: 1 });
+  }
   else { state.obligationIdsBySourceIntent = new Map([[intentId, "obligation"]]); state.obligations = new Map([["obligation", { status: "CANCELLED" }]]); }
   const f = fixture({ state }); refusal(f, f.request(), "INTENT_NOT_OPEN");
 });
@@ -181,4 +277,63 @@ test("authority remains invoke's guard rather than a new resume predicate", asyn
   const f = fixture(), result = f.resume(); assert.equal(result.status, "RESUMABLE");
   f.setState({ ...base, runtimeSessions: new Map() });
   assert.equal((await f.coordinator.invoke(result.capability)).status, "NOT_INVOKED"); assert.equal(f.counters().calls, 0);
+});
+
+// Contrast for Astra's adapter-state fix (Astra-Sec MEDIUM, 10 Nov 2026): an adapter that tries to change live authority state
+// through what its submission reaches. Before the fix, `submission.state` was the coordinator's own ReplayState (non-
+// enumerable, but live), so deleting the admission there changed state without any event. Now nothing reachable is live.
+test("an adapter cannot mutate live state through its submission (no .state; the observed state is unchanged)", async () => {
+  const before = digest(base);
+  let reached = "nothing";
+  const f = fixture({
+    onSubmit(input, actual) {
+      const live = Object.getOwnPropertyDescriptor(input, "state")?.value ?? input.state;
+      if (live !== undefined && live?.intentAdmissions instanceof Map) { live.intentAdmissions.delete(intentId); reached = "live state"; }
+      return Promise.resolve({ status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint });
+    },
+  });
+  const resumed = f.resume();
+  await f.coordinator.invoke(resumed.capability);
+  assert.equal(reached, "nothing", "the adapter reached the coordinator's live state through submission.state");
+  assert.equal(base.intentAdmissions.has(intentId), true, "the admission was deleted from live state");
+  assert.equal(digest(base), before);
+});
+
+// Astra-Sec's integration notes on 8544623 (20261110T033402Z, note 1): two adapters in overlapping phases cannot redeem each
+// other's envelope (A inside B's phase, and B inside A's), while each still redeems its own after an await; and an async
+// reconcile redeems its envelope after an await with the same identity as its submit.
+test("overlapping adapter phases: envelope A cannot be redeemed inside B's phase, nor B inside A's", async () => {
+  const env = {}, own = {}, cross = {};
+  let bothIn, arrived = 0; const gate = new Promise((resolve) => { bothIn = resolve; });
+  const side = (name, other) => async (input, actual) => {
+    env[name] = input; arrived += 1; if (arrived === 2) bothIn();
+    await gate; // both phases are now open at the same time
+    try { admittedSubmissionIdentity(env[other]); cross[name] = "REDEEMED"; } catch (e) { cross[name] = String(e?.message ?? e); }
+    own[name] = admittedSubmissionIdentity(input).identity;
+    return { status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint };
+  };
+  const a = fixture({ onSubmit: side("a", "b") }), b = fixture({ onSubmit: side("b", "a") });
+  const [ra, rb] = await Promise.all([a.coordinator.invoke(a.resume().capability), b.coordinator.invoke(b.resume().capability)]);
+  assert.equal(ra.status, "OUTCOME_UNKNOWN"); assert.equal(rb.status, "OUTCOME_UNKNOWN");
+  assert.notEqual(cross.a, "REDEEMED", "envelope B was redeemed inside A's phase");
+  assert.notEqual(cross.b, "REDEEMED", "envelope A was redeemed inside B's phase");
+  assert.match(cross.a, /adapter phase/); assert.match(cross.b, /adapter phase/);
+  assert.ok(own.a && own.b, "each adapter still redeems its own envelope after an await");
+});
+
+test("async reconcile: after an await, the reconcile envelope redeems with the submit's identity", async () => {
+  let submitIdentity, reconcileIdentity, reconcileEnvelope;
+  const f = fixture({
+    onSubmit(input, actual) { submitIdentity = actual.identity; return Promise.resolve({ status: "OUTCOME_UNKNOWN", idempotencyKey: actual.identity.idempotencyKey, submissionFingerprint: actual.identity.submissionFingerprint }); },
+    async onReconcile(input) {
+      reconcileEnvelope = input;
+      await Promise.resolve(); await new Promise((r) => setImmediate(r));
+      reconcileIdentity = admittedSubmissionIdentity(input).identity;
+      return { status: "OUTCOME_UNKNOWN", idempotencyKey: reconcileIdentity.idempotencyKey, submissionFingerprint: reconcileIdentity.submissionFingerprint };
+    },
+  });
+  assert.equal((await f.coordinator.invoke(f.resume().capability)).status, "OUTCOME_UNKNOWN");
+  assert.equal((await f.coordinator.reconcile(intentId)).status, "OUTCOME_UNKNOWN");
+  assert.deepEqual(reconcileIdentity, submitIdentity);
+  assert.throws(() => admittedSubmissionIdentity(reconcileEnvelope), /phase has ended/);
 });

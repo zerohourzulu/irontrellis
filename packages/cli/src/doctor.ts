@@ -12,17 +12,24 @@
  * that user can read or use becomes a FAIL (key material it can read, a Vault token it has) or a WARN (an ssh-agent
  * or command signer it can reach, which may still ask a person for each use).
  */
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync, type BigIntStats, type Stats } from "node:fs";
+import { readRegularFileSync } from "@ramex-labs/irontrellis/platform";
+import { refusalBucketStatus } from "@ramex-labs/irontrellis/runtime";
+import { homedir, hostname, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
-  HISTORY_FILE_LIMITS, TRELLIS2_FORMAT, TRELLIS_FORMAT, agentSocketPath, checkVaultKey, isLoopbackHost, listAgentIdentities, nextOwnerKeyPathFor,
-  openHistoryStore, ownerKeyPathFor, ownerKeyStatusOf, pendingNextOwnerKeyPathFor, pendingOwnerKeyPathFor, refusalSpoolPathFor, remoteWitness, retiredOwnerKeyFilesFor, signerBackend, spooledRefusalCount,
+  HISTORY_FILE_LIMITS, TRELLIS2_FORMAT, windowsDoctorFindings, TRELLIS_FORMAT, agentSocketPath, checkVaultKey, isLoopbackHost, listAgentIdentities, nextOwnerKeyPathFor,
+  openHistoryStore, ownerKeyPathFor, ownerKeyStatusOf, pendingNextOwnerKeyPathFor, pendingOwnerKeyPathFor, refusalSpoolPathFor, remoteWitness, retiredOwnerKeyFilesFor, retiredOwnerKeyFilesForStrict, signerBackend, spooledRefusalCount,
+  pendingRateCounts, rateCountPendingPathFor, acceptsRateCounts, rateCountOverflow,
   vaultCaFile, vaultTokenSource, inspectKeyFile, ownerKeysAt, ownerKeyDigest, canonicalPath,
   type OwnerKeyReference, type SignerSpec,
+  posixFolderAuthority,
 } from "@ramex-labs/irontrellis";
 import { UsageError, flag, str, type OptionSpec, type Parsed } from "./args.ts";
 import { CliError, type Global } from "./history.ts";
+import { loadBriefingCommands } from "./history.ts";
+import { recoveryWarning } from "./upgrade-notice.ts";
+import { dispositionsSummary } from "./overrides.ts";
 import { dim, type Lines, type Style } from "./output.ts";
 
 export type Level = "OK" | "WARN" | "FAIL";
@@ -52,6 +59,67 @@ function codexHooksSetting(text: string): boolean | undefined {
 }
 
 // ---------------------------------------------------------------- pure checks (unit-tested directly)
+
+const pidRunning = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (error) { return (error as { code?: string }).code === "EPERM"; } };
+
+/**
+ * The disposition log's lock files found beside `log`: the lock (`<log>.lock`), its take-over guard (`<log>.lock.reclaim`) and
+ * that guard's own guard (`<log>.lock.reclaim.reclaim`). Each names the writer that holds it. A writer that is running holds it
+ * while it writes, or keeps it when it could not remove it after its work (that command said so; it then stays until that process
+ * ends), and other writers of the log wait for it, then are refused. One left by a writer that has ended (this host, no such pid)
+ * is taken over by the next writer, except the guard's own guard, which is removed by hand. Read only: nothing is removed;
+ * `running` only asks whether a pid exists (signal 0).
+ */
+export function dispositionLockFindings(log: string, running: (pid: number) => boolean = pidRunning, host: string = hostname()): readonly Finding[] {
+  const out: Finding[] = [];
+  const files = [[`${log}.lock`, "lock", true], [`${log}.lock.reclaim`, "take-over guard", true], [`${log}.lock.reclaim.reclaim`, "take-over guard's own guard", false]] as const;
+  const byHand = (path: string): string => `check that no IronTrellis command uses ${log}, then remove ${path}`;
+  for (const [path, what, takenOver] of files) {
+    let text: string;
+    try { text = readRegularFileSync(path, "utf8"); } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "ENOENT") continue;
+      out.push(finding("history", "WARN", "DISPOSITION_LOCK_UNREADABLE", `the disposition log's ${what} ${path} is there but cannot be read (${code ?? "not a regular file"}): writers of ${log} wait for it and are refused; it is never taken over`, byHand(path)));
+      continue;
+    }
+    let holder: { pid?: unknown; hostname?: unknown; createdAt?: unknown } | undefined;
+    try { const v: unknown = JSON.parse(text); holder = v !== null && typeof v === "object" ? v as typeof holder : undefined; } catch { holder = undefined; }
+    const pid = holder?.pid;
+    if (holder === undefined || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0 || typeof holder.hostname !== "string") {
+      out.push(finding("history", "WARN", "DISPOSITION_LOCK_UNREADABLE", `the disposition log's ${what} ${path} names no holder this command can read: writers of ${log} wait for it and are refused; it is never taken over`, byHand(path)));
+      continue;
+    }
+    const since = typeof holder.createdAt === "number" ? ` since ${new Date(holder.createdAt).toISOString()}` : "";
+    if (holder.hostname !== host) {
+      out.push(finding("history", "WARN", "DISPOSITION_LOCK_HELD", `the disposition log's ${what} ${path} is held by pid ${pid} on host ${holder.hostname}${since}: it is never taken over from this host, so writers here wait for it and are refused until it goes`,
+        `check that pid ${pid} on ${holder.hostname} has ended or no longer uses ${log}, then remove ${path}`));
+    } else if (running(pid)) {
+      out.push(finding("history", "WARN", "DISPOSITION_LOCK_HELD", `the disposition log's ${what} ${path} is held by pid ${pid} on this host${since}, a process that is running: a command writing to ${log} now, or one that could not remove it after its work (it stays until that process ends). Other writers of the log wait for it and are refused meanwhile`,
+        `let that command finish; if pid ${pid} is not an IronTrellis command, ${byHand(path)}`));
+    } else {
+      out.push(finding("history", "WARN", "DISPOSITION_LOCK_LEFT", `the disposition log's ${what} ${path} was left by pid ${pid}, which has ended${since}: ${what === "lock" ? "the next writer of the log takes it over" : takenOver ? "a writer that must take over a lock left by an ended writer removes it first" : "writers that meet a lock and guard left by ended writers are refused until it is removed"}`,
+        takenOver ? "nothing to do: the next override or repair on this log takes it over" : `check that no IronTrellis command uses ${log}, then remove ${log}.lock.reclaim and ${path}`));
+    }
+  }
+  return out;
+}
+
+/** The system requirements file a Codex administrator writes (codex-rs config/src/loader/mod.rs:730-731, Codex 0.163.0; POSIX). */
+export const CODEX_SYSTEM_REQUIREMENTS = "/etc/codex/requirements.toml";
+/**
+ * Whether an administrator pins Codex's hooks on: `[features] hooks = true` (or the older `codex_hooks`) in the system
+ * requirements file, which Codex enforces over every user's and project's config (core/src/config/managed_features.rs).
+ * Without the pin, a config with hooks = false turns every hook off; the guard refuses an agent's own edits of those files,
+ * but the same OS user can still change them outside the agent (docs/SECURITY.md §2). `text` is the file's content, or
+ * undefined when it does not exist.
+ */
+export function codexPinFindings(area: string, text: string | undefined, file: string = CODEX_SYSTEM_REQUIREMENTS): readonly Finding[] {
+  const pinned = text === undefined ? undefined : codexHooksSetting(text);
+  if (pinned === true) return [finding(area, "OK", "CODEX_HOOKS_PINNED", `${file} pins [features] hooks = true: no user or project config can turn the Codex hooks off`)];
+  if (pinned === false) return [finding(area, "WARN", "CODEX_HOOKS_PINNED_OFF", `${file} pins [features] hooks = false: Codex runs no hooks for any user, so the Codex hooks guard nothing`, `an administrator sets hooks = true under [features] in ${file}`)];
+  return [finding(area, "WARN", "CODEX_HOOKS_NOT_PINNED", `${text === undefined ? `${file} does not exist` : `${file} does not pin [features] hooks`}: a Codex config with hooks = false can still turn the Codex hooks off`,
+    `an administrator can pin them on for every user: in ${file}, a [features] table with hooks = true`)];
+}
 
 /** History size against the hard file limit and the successor-history guideline. */
 export function sizeFindings(bytes: number, events: number, format: string): readonly Finding[] {
@@ -108,7 +176,7 @@ function inspectKey(path: string, kind: "owner" | "next"): KeyFileView {
     if (cause === "EACCES" || cause === "EPERM" || !readable(path)) return { path, state: "unreadable" };
     // Refused (a loose mode, a foreign owner, a link, a malformed file): does it hold key material anyway (for KEY_FILE_MODE)?
     let rawMaterial = false;
-    try { rawMaterial = typeof (JSON.parse(readFileSync(path, "utf8")) as { privateKey?: unknown }).privateKey === "string"; } catch { /* not JSON */ }
+    try { rawMaterial = typeof (JSON.parse(readRegularFileSync(path, "utf8")) as { privateKey?: unknown }).privateKey === "string"; } catch { /* not JSON */ }
     return { path, state: "refused", why: error instanceof Error ? error.message : String(error), rawMaterial };
   }
 }
@@ -126,7 +194,8 @@ async function signerFindings(role: string, ref: OwnerKeyReference, asAgent: boo
   const spec: SignerSpec = ref.signer;
   const area = "signer";
   const backend = signerBackend(spec.kind);
-  const what = `${role} key ${ref.keyId} (${backend?.describe(spec) ?? spec.kind})`;
+  // MR-493: doctor (owner-run; the hook refuses it to the agent) names the signer in full, on purpose.
+  const what = `${role} key ${ref.keyId} (${backend?.ownerDescription?.(spec) ?? backend?.describe(spec) ?? spec.kind})`;
   if (offline) return [finding(area, "OK", "SIGNER_NOT_CHECKED", `${what}: not checked (--offline)`)];
   if (spec.kind === "ssh-agent") {
     const socket = agentSocketPath(spec, env);
@@ -199,7 +268,29 @@ async function signerFindings(role: string, ref: OwnerKeyReference, asAgent: boo
 
 // ---------------------------------------------------------------- hooks
 
-type HookView = Readonly<{ path: string; history: string; project: string; askFallback: unknown }>;
+type HookView = Readonly<{ path: string; history: string; project: string; askFallback: unknown; protocol?: unknown; sideEffecting?: unknown; readOnly?: unknown }>;
+/**
+ * MR-478: the shell-capable tools each host may report (the hooks package's protect.ts SHELL_TOOLS, as its default policies map
+ * them to run-shell, protocols/*.ts). A config written by an older init lacks some: a command through them is referred to the
+ * user, never checked by IronTrellis.
+ */
+const HOST_SHELL_TOOLS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  "claude-code": ["Bash", "PowerShell", "Monitor"], codex: ["Bash", "shell", "local_shell", "exec_command", "container.exec"], cursor: ["Shell", "shell"],
+});
+const policyCovers = (pattern: string, tool: string): boolean =>
+  pattern.includes("*") ? new RegExp("^" + pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$").test(tool) : pattern === tool;
+/**
+ * MR-478: the host's shell tools that the config's policy does not map to run-shell (empty when it cannot tell). MR-480: as the
+ * hook maps a tool (hooks policy.ts mapTool): a read-only match comes first (not checked at all), then the FIRST side-effecting rule
+ * that matches; the tool counts as covered only when that rule's action is run-shell.
+ */
+function unmappedShellTools(view: HookView): readonly string[] {
+  const tools = typeof view.protocol === "string" ? HOST_SHELL_TOOLS[view.protocol] : undefined;
+  if (tools === undefined || !Array.isArray(view.sideEffecting)) return [];
+  const rules = view.sideEffecting.filter((r): r is { tool: string; action?: unknown } => r !== null && typeof r === "object" && typeof (r as { tool?: unknown }).tool === "string");
+  const readOnly = Array.isArray(view.readOnly) ? view.readOnly.filter((p): p is string => typeof p === "string") : [];
+  return tools.filter((tool) => readOnly.some((p) => policyCovers(p, tool)) || rules.find((r) => policyCovers(r.tool, tool))?.action !== "run-shell");
+}
 
 function findHookConfig(explicit: string | undefined, env: Env): string | undefined {
   if (explicit !== undefined) return resolve(explicit);
@@ -239,10 +330,10 @@ function hookFindings(history: string, explicit: string | undefined, env: Env, s
   }
   let view: HookView;
   try {
-    const raw = JSON.parse(readFileSync(file, "utf8")) as { history?: unknown; askFallback?: unknown };
+    const raw = JSON.parse(readRegularFileSync(file, "utf8")) as { history?: unknown; askFallback?: unknown; protocol?: unknown; policy?: { sideEffecting?: unknown; readOnly?: unknown } };
     if (typeof raw.history !== "string") throw new Error("no history field");
     const project = dirname(resolve(file));
-    view = { path: resolve(file), project, history: isAbsolute(raw.history) ? raw.history : resolve(project, raw.history), askFallback: raw.askFallback };
+    view = { path: resolve(file), project, history: isAbsolute(raw.history) ? raw.history : resolve(project, raw.history), askFallback: raw.askFallback, protocol: raw.protocol, sideEffecting: raw.policy?.sideEffecting, readOnly: raw.policy?.readOnly };
   } catch (error) {
     return [finding(area, "WARN", "HOOKS_CONFIG_INVALID", `${file} cannot be read as a hook config (${error instanceof Error ? error.message : String(error)})`, "fix it or re-create it with irontrellis-hook init")];
   }
@@ -252,7 +343,7 @@ function hookFindings(history: string, explicit: string | undefined, env: Env, s
   }
   const out: Finding[] = [];
   const hosts = [[".claude/settings.json", "Claude Code"], [".codex/hooks.json", "Codex"], [".cursor/hooks.json", "Cursor"]]
-    .filter(([rel]) => { try { return readFileSync(join(view.project, rel!), "utf8").includes("irontrellis-hook"); } catch { return false; } }).map(([, name]) => name!);
+    .filter(([rel]) => { try { return readRegularFileSync(join(view.project, rel!), "utf8").includes("irontrellis-hook"); } catch { return false; } }).map(([, name]) => name!);
   // The Claude Code plugin route (the IronTrellis plugin runs the same guard): enabled in the user, project or local settings.
   const claude = claudeRoutes(view.project, env);
   if (claude.plugin && !hosts.includes("Claude Code")) hosts.push("Claude Code (the IronTrellis plugin)");
@@ -262,34 +353,147 @@ function hookFindings(history: string, explicit: string | undefined, env: Env, s
   // then project; the last value wins. The same reading as irontrellis-hook init's (packages/hooks/src/setup.ts).
   if (hosts.includes("Codex")) {
     const home = env.CODEX_HOME !== undefined && env.CODEX_HOME !== "" ? env.CODEX_HOME : join(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir(), ".codex");
-    let off: string | undefined;
+    let off: string | undefined, unknown: { file: string; why: string } | undefined;
     for (const file of [join(home, "config.toml"), join(view.project, ".codex", "config.toml")]) {
       let text: string;
-      try { text = readFileSync(file, "utf8"); } catch { continue; }
+      try { text = readRegularFileSync(file, "utf8"); } catch (error) {
+        // MR-481 (the sweep): only a missing config is passed over; one that cannot be read may turn Codex's hooks off (or back
+        // on): until a later file sets it, doctor cannot tell.
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") { unknown = { file, why: typeof code === "string" ? code : "it cannot be read" }; off = undefined; }
+        continue;
+      }
       const setting = codexHooksSetting(text);
-      if (setting !== undefined) off = setting ? undefined : file;
+      if (setting !== undefined) { off = setting ? undefined : file; unknown = undefined; }
     }
+    if (unknown !== undefined) out.push(finding(area, "WARN", "HOOKS_SWITCH_UNKNOWN", `${unknown.file} could not be loaded (${unknown.why}): doctor cannot tell whether Codex runs hooks for ${view.project}`, `check ${unknown.file} in your own terminal`));
     if (off !== undefined) out.push(finding(area, "WARN", "HOOKS_DISABLED", `${off} sets [features] hooks = false: Codex runs no hooks, so the Codex hooks in ${view.project} guard nothing`, `remove the setting in ${off} (in your own terminal), or set hooks = true`));
+    // Whether an administrator pins the hooks on for every user (Codex 0.163.0 enforces the system requirements file).
+    if (process.platform !== "win32") {
+      let pin: string | undefined;
+      try { pin = readRegularFileSync(CODEX_SYSTEM_REQUIREMENTS, "utf8"); } catch { pin = undefined; }
+      out.push(...codexPinFindings(area, pin));
+    }
   }
   if (claude.plugin && claude.hookEvents.length === 4) out.push(finding(area, "WARN", "HOOKS_INSTALLED_TWICE", `the IronTrellis plugin for Claude Code and the hook entries in ${view.project}/.claude are both present; the plugin steps aside and the hook is the one guard`, "choose one route per project: disable the plugin, or remove the hook entries"));
   for (const entry of claude.unrecognized) out.push(finding(area, "WARN", "HOOKS_ENTRY_UNRECOGNIZED", `unrecognized IronTrellis hook entry: ${entry}; it is not the entry irontrellis-hook install writes, so it does not count as the hook route`, "remove it, or re-run irontrellis-hook install claude-code --write"));
   // Where the host event cannot ask (every Codex tool event, Cursor's preToolUse), askFallback answers each
   // question the hook would put to the user; "allow" lets those calls run with no one asked.
+  // MR-478: a policy written by an older init that leaves a shell tool of its host unmapped (Claude Code's PowerShell and Monitor).
+  const unmappedShell = unmappedShellTools(view);
+  if (unmappedShell.length > 0) out.push(finding(area, "WARN", "HOOKS_POLICY_SHELL_UNMAPPED", `${view.path}: its policy does not cover the shell tool${unmappedShell.length === 1 ? "" : "s"} ${unmappedShell.join(", ")} (an older irontrellis-hook init wrote it): a command run through ${unmappedShell.length === 1 ? "it" : "them"} is referred to you, never checked by IronTrellis`, `add a rule {"tool": "<name>", "action": "run-shell", "resource": "repo:\${project}"} to policy.sideEffecting for each, or rewrite the config with irontrellis-hook init --force`));
   if (view.askFallback === "allow") out.push(finding(area, "WARN", "HOOKS_ASK_FALLBACK_ALLOW", `${view.path} sets askFallback "allow": where the host cannot ask (Codex, and Cursor's preToolUse), every call IronTrellis would refer to you runs with no one asked, including any tool the policy does not map`, `remove "askFallback" from ${view.path} (the default is "deny"), and grant or map what the agent needs`));
   // The protect list: the history path is a prefix (every <history>.* side file, key files and references included),
   // the hook config, and the signer paths of the current, next and retired key references.
+  // MR-488 item 3: from the STRICT inventory; an incomplete one is said first, and then no coverage is claimed.
+  const inventory = hookCustodyInventory(history, env);
+  if (inventory.incomplete !== undefined) out.push(finding(area, "WARN", "HOOKS_PROTECT_INCOMPLETE", `the owner key inventory of ${history} is incomplete (${inventory.incomplete}), so the hooks' protect list cannot be checked against it; the hooks refuse every call that depends on it (UNCHECKABLE_INPUT)`, "make every key file and reference beside the history readable by this account and valid, and keep at most 256 retired key files, then run doctor again"));
   const covered = new Set([
-    ...hookSignerPaths(loadedReference(ownerKeyPathFor(history), "owner"), env), ...hookSignerPaths(loadedReference(nextOwnerKeyPathFor(history), "next"), env), view.path,
-    ...retiredOwnerKeyFilesFor(history).flatMap((file) => hookSignerPaths(loadedReference(file, "owner"), env)),
+    ...inventory.paths, view.path,
     ...(env.IRONTRELLIS_WITNESS_POLICY !== undefined && isAbsolute(env.IRONTRELLIS_WITNESS_POLICY) ? [env.IRONTRELLIS_WITNESS_POLICY] : []),
   ]);
+  // MR-485 item 1, kept by MR-486: the custom signer paths the references name (programs, sockets, Vault token and CA files) must be
+  // changeable only by the owner or root. Run as the owner, doctor checks each one (POSIX).
+  if (process.platform !== "win32") {
+    for (const p of covered) {
+      if (p === view.path) continue;
+      const check = custodyPathCheck(p);
+      // MR-489 item 2: a reason that already says who could create the path keeps its own ending (no second "so ...").
+      if (check?.kind === "weak") out.push(finding(area, "WARN", "CUSTODY_PATH_WRITABLE", `${p}: ${check.why}${/could create it$/.test(check.why) ? "" : ", so an account other than the owner could change it"}`, `keep ${p} and every folder above it owned by the owner or root and not writable by group or others`));
+      else if (check?.kind === "uncertain") out.push(finding(area, "WARN", "CUSTODY_PATH_UNCERTAIN", `${p}: whether another account could change it is uncertain: ${check.why}`, `make ${p} and every folder above it examinable by this account, then run doctor again`));
+    }
+  }
   const gaps = sensitive.filter((s) => !s.path.startsWith(history) && !covered.has(s.path));
+  if (inventory.incomplete !== undefined) { if (gaps.length > 0) out.push(finding(area, "WARN", "HOOKS_PROTECT_GAP", `the hooks do not protect ${gaps.map((g) => `${g.path} (${g.what})`).join(", ")}`, "keep these where only the owner's OS user can read them (the hooks are a tripwire, not a boundary)")); return out; }
   out.push(gaps.length === 0 ? finding(area, "OK", "HOOKS_PROTECT_COVERS", `the hooks' protect list covers the history and its key files${sensitive.length > 0 ? ` and ${sensitive.filter((s) => !s.path.startsWith(history)).map((s) => s.path).join(", ") || "nothing else"}` : ""}`)
     : finding(area, "WARN", "HOOKS_PROTECT_GAP", `the hooks do not protect ${gaps.map((g) => `${g.path} (${g.what})`).join(", ")}`, "keep these where only the owner's OS user can read them (the hooks are a tripwire, not a boundary), or use an absolute IRONTRELLIS_WITNESS_POLICY path"));
   return out;
 }
 
 // ---------------------------------------------------------------- witnesses
+
+/**
+ * MR-488 item 3 (Astra at 4a5722c1): the hooks' custody inventory as doctor reads it, from the STRICT enumerator
+ * (retiredOwnerKeyFilesForStrict): the signer paths of every key file beside the history, and `incomplete` when any of them
+ * could not be listed, loaded or understood (the hook then refuses what depends on it; doctor claims no coverage).
+ */
+export function hookCustodyInventory(history: string, env: Env): Readonly<{ paths: readonly string[]; incomplete?: string }> {
+  let incomplete: string | undefined;
+  let retired: readonly string[] = [];
+  try { retired = retiredOwnerKeyFilesForStrict(history); } catch (error) { incomplete = error instanceof Error ? error.message : String(error); }
+  const paths: string[] = [];
+  const files: (readonly [string, "owner" | "next"])[] = [[ownerKeyPathFor(history), "owner"], [nextOwnerKeyPathFor(history), "next"], ...retired.map((f) => [f, "owner"] as const)];
+  for (const [path, kind] of files) {
+    try { lstatSync(path); } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      incomplete ??= `${path} cannot be examined (${typeof code === "string" ? code : "unknown"})`;
+      continue;
+    }
+    const seen = inspectKey(path, kind);
+    if (seen.state === "reference" && seen.reference !== undefined) paths.push(...hookSignerPaths(seen.reference, env));
+    else if (seen.state === "unreadable") incomplete ??= `${path} cannot be read by this account`;
+    else if (seen.state === "refused") incomplete ??= `${path} was refused: ${seen.why ?? "unknown"}`;
+  }
+  return Object.freeze({ paths: Object.freeze([...new Set(paths)]), ...(incomplete === undefined ? {} : { incomplete }) });
+}
+
+/**
+ * MR-485 item 1 (kept by MR-486), MR-488 item 3, POSIX: whether another account could change, or create, a custom signer path.
+ * `weak`: the path (or, when it does not exist yet, the deepest folder that does) is owned by another account or writable by group
+ * or others, or a folder above it fails core posixFolderAuthority (owner or root, not writable by group or others; a sticky folder
+ * allowed). `uncertain`: something on the way could not be examined (never taken as fine). Undefined: owner- or root-held throughout.
+ */
+export function custodyPathCheck(path: string): Readonly<{ kind: "weak" | "uncertain"; why: string }> | undefined {
+  const me = process.getuid?.();
+  if (me === undefined) return undefined;
+  const mine = (uid: bigint): boolean => uid === 0n || uid === BigInt(me);
+  const codeOf = (error: unknown): string => { const c = (error as { code?: unknown } | null)?.code; return typeof c === "string" ? c : "unknown"; };
+  const folders = (probe: string, prefix: string): Readonly<{ kind: "weak" | "uncertain"; why: string }> | undefined => {
+    const folder = posixFolderAuthority(probe, (uid) => (mine(uid) ? "OK" : "OWNED_BY_OTHER"));
+    if (folder === undefined) return undefined;
+    if (folder.reason === "UNKNOWN") return { kind: "uncertain", why: `${prefix}the folder ${folder.at} cannot be examined` };
+    // MR-489 item 2: a symbolic link on the way is UNCERTAIN (where it leads is not judged here), never fine.
+    if (folder.reason === "LINK") return { kind: "uncertain", why: `${prefix}${folder.at} on its way is a symbolic link` };
+    const what = folder.reason === "WRITABLE_BY_OTHERS" ? "is writable by group or others" : "belongs to another account";
+    return { kind: "weak", why: `${prefix}the folder ${folder.at} ${what}` };
+  };
+  let st: BigIntStats;
+  try { st = lstatSync(path, { bigint: true }); } catch (error) {
+    const code = codeOf(error);
+    if (code === "ENOTDIR") return undefined; // a component is a file: nothing can be created at the name
+    if (code !== "ENOENT") return { kind: "uncertain", why: `it cannot be examined (${code})` };
+    // Not there (an agent socket that is not running): the deepest EXISTING folder above it, and its chain, decide who could create it.
+    let dir = dirname(path), info: Stats | undefined;
+    for (;;) {
+      try { info = lstatSync(dir); break; } catch (inner) {
+        const c = codeOf(inner);
+        if (c !== "ENOENT") return { kind: "uncertain", why: `it does not exist yet, and the folder ${dir} cannot be examined (${c})` };
+        const up = dirname(dir);
+        if (up === dir) return undefined;
+        dir = up;
+      }
+    }
+    // MR-489 item 2: a link as the deepest existing step is UNCERTAIN, never fine; a file there means nothing can be created under it.
+    if (info.isSymbolicLink()) return { kind: "uncertain", why: `it does not exist yet, and ${dir} on its way is a symbolic link` };
+    if (!info.isDirectory()) return undefined;
+    // MR-489 item 2: CREATE permission in the deepest existing folder, explicitly. A folder group or others can write lets them make an
+    // unused name in it, sticky or not (the sticky bit only stops renaming or removing an entry someone else owns).
+    if (!mine(BigInt(info.uid))) return { kind: "weak", why: `it does not exist yet, and ${dir} belongs to uid ${info.uid}, so that account could create it` };
+    if ((info.mode & 0o022) !== 0) return { kind: "weak", why: `it does not exist yet, and ${dir} is writable by group or others (mode 0${(info.mode & 0o7777).toString(8)}), so another account could create it` };
+    return folders(join(dir, "probe"), `it does not exist yet, so whoever can write ${dir} could create it: `);
+  }
+  // MR-489 item 2: the leaf itself a symbolic link: where it leads is not judged here (uncertain, never fine).
+  if (st.isSymbolicLink()) return { kind: "uncertain", why: "it is a symbolic link" };
+  if (!mine(st.uid)) return { kind: "weak", why: `it is owned by uid ${st.uid}` };
+  if ((st.mode & 0o022n) !== 0n) return { kind: "weak", why: `it is writable by group or others (mode 0${(st.mode & 0o777n).toString(8)})` };
+  return folders(path, "");
+}
+/** The check's text (batch 9's form, kept): why another account could change it, or undefined. */
+export function custodyPathWeakness(path: string): string | undefined {
+  const check = custodyPathCheck(path);
+  return check === undefined ? undefined : check.kind === "uncertain" ? `its writability is uncertain: ${check.why}` : check.why;
+}
 
 /** The out-of-band minimum witness policy (IRONTRELLIS_WITNESS_POLICY): presence, absolute path, who can write it. */
 function policyFindings(env: Env, asAgent: boolean): Finding[] {
@@ -455,6 +659,10 @@ export async function doctor(history: string, options: Readonly<{ asAgent?: bool
     add(finding("history", "FAIL", "HISTORY_NOT_FOUND", `no history at ${history}`, "name the history (doctor <file>, --history or IRONTRELLIS_HISTORY), or create one with irontrellis init"));
     return done();
   }
+  // f24 A13, R16 (Windows only): the approval of the rotation publication helper and, with one, the helper's check.
+  if (process.platform === "win32") add(...windowsDoctorFindings(history).map((f) => finding("windows key rotation", f.level, f.code, f.message, f.fix)));
+  // f25 D1: the operator records, the sign-in session, the briefing's cursor and report (raising no briefing, writing nothing).
+  add(...(await loadBriefingCommands()).operatorRecordFindings(history).map((f) => finding("operator briefings", f.level, f.code, f.message, f.fix)));
   const bytes = statSync(history).size;
   let store: ReturnType<typeof openHistoryStore>;
   let state: ReturnType<ReturnType<typeof openHistoryStore>["state"]>;
@@ -469,11 +677,46 @@ export async function doctor(history: string, options: Readonly<{ asAgent?: bool
     return done();
   }
   try {
+    const warning = recoveryWarning(state);
+    if (warning !== undefined) add(finding("history", "WARN", "RECOVERY_UPGRADE_NEEDED", warning));
+    // f25 D1: the briefing cursor against this history (C3), and a hook that runs as another account with no shared store.
+    add(...(await (await loadBriefingCommands()).operatorStateFindings(history, state, findHookConfig(options.hookConfig, env))).map((f) => finding("operator briefings", f.level, f.code, f.message, f.fix)));
     add(...sizeFindings(bytes, state.events.length, state.format));
     // Refusals not written within the recording budget wait in the spool, outside the history, until that agent is refused again.
     const spooled = spooledRefusalCount(history);
     if (spooled > 0) add(finding("history", "WARN", "REFUSALS_SPOOLED", `${spooled} refusal${spooled === 1 ? "" : "s"} wait in ${refusalSpoolPathFor(history)}, not yet in the history: they were not recorded within the recording budget and are recorded when the same agent is refused again (decided again then; one that no longer reproduces goes to <history>.refusals.log instead)`,
       "keep the spool file; the agent's next recorded refusal drains it"));
+    // Rate-limited refusals counted locally and not yet signed into the history (or never, on a 2.0/2.1 history).
+    const waiting = [...pendingRateCounts(history).values()].reduce((n, c) => n + c.count, 0);
+    if (waiting > 0) add(finding("history", "WARN", "RATE_COUNTS_PENDING", `${waiting} rate-limited refusal${waiting === 1 ? "" : "s"} wait as unsigned local counts in ${rateCountPendingPathFor(history)}, not yet in the history: ${state.format === TRELLIS2_FORMAT && acceptsRateCounts(state)
+      ? "they are signed into a REFUSALS_RATE_LIMITED count when the same agent is refused again"
+      : "this history's version set (2.0 or 2.1) cannot carry signed counts; they stay local until it is upgraded (irontrellis upgrade --to 2.2)"}`,
+      "keep the file and its .claimed.* companions: deleting them loses those counts"));
+    // The Coordinator's ruling 20261122T170927Z G2 (iii): the hooks' shared rate limit failing custody is the fail-closed
+    // state (every refusal a hook decides is rate-limited, counted, not recorded): shown, so the suppressed evidence is visible.
+    const bucket = refusalBucketStatus(history);
+    if (bucket.state === "CUSTODY_REFUSED") add(finding("history", "WARN", "REFUSAL_BUCKET_REFUSED", `the hooks' shared refusal rate limit ${bucket.path} is refused (${bucket.why ?? "not a private regular file"}): every refusal a hook decides is rate-limited (counted, not recorded) until it is removed`,
+      `remove ${bucket.path} (it is a cache: rebuilt from the history)`));
+    const overflow = rateCountOverflow(history);
+    if (overflow.overflowDroppedCount > 0) add(finding("history", "WARN", "RATE_COUNTS_OVERFLOW", `at least ${overflow.overflowDroppedCount} rate-limited refusal${overflow.overflowDroppedCount === 1 ? "" : "s"} not counted (pending file full): ${overflow.overflowDroppedBatches} batch${overflow.overflowDroppedBatches === 1 ? "" : "es"} could not be written to ${rateCountPendingPathFor(history)} before their process ended (local counter, unsigned)`,
+      "the file fills only when very many agents are rate-limited before any of them is refused again; such refusals keep flushing it"));
+    // 4ge (D5, E3): the disposition log, its head, and the overrides not yet in the signed history.
+    if (state.format === TRELLIS2_FORMAT) {
+      // 4ge R7: every candidate log, each reported on its own (none hidden by which one a write would pick).
+      const summary = dispositionsSummary(history, state);
+      if (summary.logs.length > 1) add(finding("history", "WARN", "DISPOSITION_LOGS_SEVERAL", `${summary.logs.length} disposition logs hold this history's dispositions (${summary.logs.map((l) => `${l.log} (${l.kind})`).join("; ")}); ${summary.notImportedTotal} not yet in the signed history in all`, "record each with irontrellis dispositions record --disposition-log <log>"));
+      // 4ge R8: an unreadable binding record is reported (the log it names is unknown), never dropped.
+      if (summary.binding.pending) add(finding("history", "WARN", "DISPOSITION_LOG_BINDING_PENDING", `the record of this history's disposition log (${summary.binding.binding}) is pending: it names ${summary.binding.log}, but was never finalized with the history's id (the command that created the history stopped, or could not complete it)`, "the next override on this history completes it; or run one with --disposition-log <log>"));
+      if (summary.binding.error !== null) add(finding("history", "WARN", "DISPOSITION_LOG_BINDING_UNREADABLE", `the record of this history's disposition log (${summary.binding.binding}) cannot be read: ${summary.binding.error}; the log it names is not counted`, "check the file; the next override with --disposition-log <log> rewrites it (the unreadable record is kept aside)"));
+      for (const d of summary.logs) {
+        if (d.error !== null) add(finding("history", "WARN", "DISPOSITION_LOG_UNREADABLE", `the disposition log ${d.log} (${d.kind}) cannot be read: ${d.error}`, "check the file; irontrellis dispositions repair --reason \"<why>\" if its last line is damaged"));
+        else if (d.damaged !== null) add(finding("history", "WARN", "DISPOSITION_LOG_DAMAGED", `the disposition log ${d.log} (${d.kind}) ends in a damaged line: ${d.damaged}`, "irontrellis dispositions repair --reason \"<why>\""));
+        else if (d.notImported > 0) add(finding("history", "WARN", "DISPOSITIONS_NOT_IMPORTED", `${d.notImported} disposition${d.notImported === 1 ? " is" : "s are"} not yet in the signed history (log ${d.log}, ${d.kind}, head ${d.head}): a disposition only in the local log is only as safe as that file`, `irontrellis dispositions record --disposition-log ${d.log}`));
+        else if (d.exists) add(finding("history", "OK", "DISPOSITIONS_IMPORTED", `every disposition in ${d.log} (${d.kind}) is in the signed history (log head ${d.head})`));
+        // The log's lock files: a lock a writer kept after its work, or one left by a writer that has ended, is shown with its holder.
+        add(...dispositionLockFindings(d.log));
+      }
+    }
     const report = store.verify();
     add(report.ok ? finding("history", "OK", "HISTORY_VERIFIES", `the chain, pin (${report.pinnedHeadStatus}) and control signatures verify (local check; irontrellis verify also asks the witnesses)`)
       : finding("history", "FAIL", "HISTORY_VERIFY_FAILED", report.failures.join("; "), "irontrellis verify, then docs/OPERATOR.md §6"));
@@ -590,20 +833,113 @@ const sameKeys = (o: object, keys: readonly string[]): boolean => Object.keys(o)
 /** The hooks package's HOOK_WRAPPER (protect.ts), which install writes as `/bin/sh -c '<it>' <node> <launcher>`; doctor.test checks they match. */
 export const HOOK_WRAPPER = `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { [ "$3" = PreToolUse ] && exit 2; exit 1; }; if [ "$3" = PreToolUse ]; then "$0" "$@"; s=$?; [ "$s" -eq 0 ] || [ "$s" -eq 2 ] || s=2; exit "$s"; fi; exec "$0" "$@"`;
 
+/**
+ * The hooks package's hook-entry rule (protect.ts hookPathRefusal and hookInterpreterRefusal; MR-439 item 4, MR-440 item 2,
+ * MR-448), held here as the same text because this package does not depend on the hooks package: doctor.test checks that the
+ * text between the markers is byte for byte protect.ts's, and that both answer alike.
+ */
+const HOOK_PATH_UNSAFE = /[$`"'\\\n\r;&|<>(){}*?[\]!#~]/, HOOK_PATH_UNSAFE_DRIVE = /[$`"'\n\r;&|<>(){}*?[\]!#~]/, WIN32_DRIVE_PATH = /^[A-Za-z]:\\[^:]*$/;
+// >>> the hook-entry rule (MR-448): packages/cli/src/doctor.ts holds the same text between these markers; doctor.test compares them.
+/** Why a node or launcher path may not be named in a hook entry (each reason its own code), with the plain text. */
+export type HookPathRefusal = Readonly<{ code: "HOOK_PATH_UNSAFE" | "HOOK_PATH_UNC" | "HOOK_PATH_OUTSIDE_PROFILE" | "HOOK_PATH_LINKED" | "HOOK_PATH_UNREADABLE" | "HOOK_PATH_UNRESOLVED" | "HOOK_NODE_OTHER_FILE" | "HOOK_NODE_OTHER_PATH"; text: string }>;
+/** A file's identity: its volume, its file index on that volume and its size (Windows: volume serial number and file id). */
+export type HookFileIdentity = Readonly<{ dev: bigint; ino: bigint; size: bigint }>;
+/** The file-system reads the win32 checks make (a seam for tests); undefined: the read failed, which is never taken as success (MR-448). */
+export type HookPathFs = Readonly<{ isLink: (path: string) => boolean | undefined; realpath: (path: string) => string | undefined; identity: (path: string) => HookFileIdentity | undefined }>;
+const NATIVE_HOOK_PATH_FS: HookPathFs = Object.freeze({
+  // Node's lstat reports a Windows junction as a symbolic link too.
+  isLink: (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return undefined; } },
+  realpath: (p: string) => { try { return realpathSync.native(p); } catch { return undefined; } },
+  identity: (p: string) => { try { const s = statSync(p, { bigint: true }); return s.isFile() ? { dev: s.dev, ino: s.ino, size: s.size } : undefined; } catch { return undefined; } },
+});
+/** The account's own profile folder: on Windows the one its sign-in token names (os.userInfo, never USERPROFILE or HOME); undefined when the OS gives none. */
+export const accountProfile = (): string | undefined => { try { const home = userInfo().homedir; return home === "" ? undefined : home; } catch { return undefined; } };
+/** A win32 path for comparing: one separator, none at the end, one case (Windows compares names without case). */
+const win32Key = (p: string): string => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+/**
+ * Why `path` may not be named as the node or launcher of a hook entry; undefined when it may. POSIX: a shell character
+ * (HOOK_PATH_UNSAFE), nothing else. win32 (MR-439 item 4), in this order: a UNC path (`\\server\share`, `\\?\`, `\\.\`);
+ * a shell character (a drive path's backslashes are separators); for the launcher only (MR-440 item 2), a path outside the
+ * account's own profile (`profile`, default accountProfile(); `.` and `..` segments count as outside); a junction or
+ * symbolic link at any component, or a real path that differs from the path as written. MR-448: every component's lstat
+ * and the realpath must succeed; a failed read is HOOK_PATH_UNREADABLE or HOOK_PATH_UNRESOLVED, never a pass. `role`
+ * "node": the interpreter, which may be outside the profile (its folder's ACL is not checked).
+ */
+export function hookPathRefusal(path: string, profile?: string, fs: HookPathFs = NATIVE_HOOK_PATH_FS, role: "launcher" | "node" = "launcher"): HookPathRefusal | undefined {
+  const shown = JSON.stringify(path);
+  const unsafe: HookPathRefusal = { code: "HOOK_PATH_UNSAFE", text: `${shown} has a character a shell would read ($, quotes, ;, |, …)` };
+  if (process.platform !== "win32") return HOOK_PATH_UNSAFE.test(path) ? unsafe : undefined;
+  if (/^[\\/]{2}/.test(path)) return { code: "HOOK_PATH_UNC", text: `${shown} is a network (UNC) path; on Windows a hook entry names a file on a local drive` };
+  if (WIN32_DRIVE_PATH.test(path) ? HOOK_PATH_UNSAFE_DRIVE.test(path) : HOOK_PATH_UNSAFE.test(path)) return unsafe;
+  const key = win32Key(path);
+  // MR-440 item 2: only the launcher must be inside the profile; the node may be outside it (the MSI's C:\Program Files\nodejs).
+  // That folder's ACL is not checked: trust in Program Files rests on admin ownership, which IronTrellis does not verify.
+  const home = role === "launcher" ? profile ?? accountProfile() : undefined, homeKey = home === undefined ? "" : win32Key(home);
+  if (role === "launcher" && (homeKey === "" || !key.startsWith(`${homeKey}\\`) || key.split("\\").some((s) => s === "." || s === ".."))) {
+    return { code: "HOOK_PATH_OUTSIDE_PROFILE", text: `${shown} is outside your own profile folder (${home ?? "unknown"}); on Windows a hook entry names a launcher inside it` };
+  }
+  const linked = (at: string): HookPathRefusal => ({ code: "HOOK_PATH_LINKED", text: `${shown} goes through a junction or symbolic link (${at}); on Windows a hook entry names the folder itself` });
+  for (let i = 1; i <= path.length; i += 1) {
+    if (i < path.length && path[i] !== "\\" && path[i] !== "/") continue;
+    const component = path.slice(0, i);
+    if (/^[A-Za-z]:$/.test(component) || /[\\/]$/.test(component)) continue;
+    const link = fs.isLink(component);
+    if (link === undefined) return { code: "HOOK_PATH_UNREADABLE", text: `${shown} cannot be checked: ${component} could not be read, so it is not known to be free of junctions and links` };
+    if (link) return linked(component);
+  }
+  const real = fs.realpath(path);
+  if (real === undefined) return { code: "HOOK_PATH_UNRESOLVED", text: `${shown} cannot be checked: its real path could not be read` };
+  if (win32Key(real) !== key) return linked(real);
+  return undefined;
+}
+/**
+ * MR-448: why `node` may not be the interpreter of a Claude Code hook entry on Windows; undefined when it is the trusted
+ * one. Positive identity: `node` passes hookPathRefusal as a node (no UNC path, no junction or link, every read made),
+ * ends in .exe, and is the same file as the Node.js executable running this check (`running`, process.execPath): the same
+ * resolved path and the same volume, file index and size. That proves the entry starts the very program that is running
+ * IronTrellis's JavaScript, so it is Node; install writes that program (stableNode resolves to it), and the guard, the
+ * statusline, choose and doctor run under it. It reads two stats and a realpath: no hash of node.exe and no process is
+ * started, so the plugin's PreToolUse check stays cheap. A node.exe the check cannot match (another program, another copy, a
+ * Node other than the one running) is not the route: the plugin keeps guarding. POSIX: the shell characters only, as before.
+ */
+/** Test seams for the hook-entry checks: the profile, the file-system reads and the running Node (defaults: the real ones). */
+export type HookCheck = Readonly<{ profile?: string; fs?: HookPathFs; running?: string }>;
+export function hookInterpreterRefusal(node: string, fs: HookPathFs = NATIVE_HOOK_PATH_FS, running: string = process.execPath): HookPathRefusal | undefined {
+  const path = hookPathRefusal(node, undefined, fs, "node");
+  if (path !== undefined || process.platform !== "win32") return path;
+  const shown = JSON.stringify(node), realRunning = fs.realpath(running), theirs = fs.identity(running), mine = fs.identity(node), real = fs.realpath(node);
+  if (realRunning === undefined || theirs === undefined) return { code: "HOOK_PATH_UNRESOLVED", text: `${shown} cannot be checked: the Node.js running IronTrellis (${running}) could not be read` };
+  if (mine === undefined || real === undefined) return { code: "HOOK_PATH_UNREADABLE", text: `${shown} cannot be checked: it could not be read as a file` };
+  if (!/\.exe$/i.test(node)) return { code: "HOOK_NODE_OTHER_FILE", text: `${shown} is not a .exe, so it is not the Node.js running IronTrellis (${realRunning})` };
+  if (mine.size !== theirs.size) return { code: "HOOK_NODE_OTHER_FILE", text: `${shown} is not the Node.js running IronTrellis (${realRunning}): it is another program` };
+  if (win32Key(real) !== win32Key(realRunning) || mine.dev !== theirs.dev || mine.ino !== theirs.ino) {
+    return { code: "HOOK_NODE_OTHER_PATH", text: `${shown} is not the node.exe running IronTrellis (${realRunning}): it is another file; run irontrellis-hook install claude-code --write with the Node.js you use` };
+  }
+  return undefined;
+}
+// <<< the hook-entry rule
+
 /** The Claude Code side of the two install routes (the hooks package's route.ts has the exact check, against its own
  * launcher): whether the IronTrellis plugin is enabled, the events whose hook entry is the one install writes
  * (`/bin/sh -c '<HOOK_WRAPPER>' <absolute node> <absolute …/bin/irontrellis-hook.mjs> claude-code <Event>`, both present, exactly install's keys and
- * timeout, in a catch-all group), and any other handler that mentions irontrellis-hook. The user's settings are in
- * CLAUDE_CONFIG_DIR when that is set. */
-function claudeRoutes(project: string, env: Readonly<Record<string, string | undefined>>): { plugin: boolean; hookEvents: string[]; unrecognized: string[] } {
+ * timeout, PreToolUse with `"onFailure": "block"` as install writes it, in a catch-all group), and any other handler that mentions irontrellis-hook. The user's settings are in
+ * CLAUDE_CONFIG_DIR when that is set. On win32 (MR-439 item 4) install's entry is the exec form, `"command": <node>, "args":
+ * [<launcher>, "claude-code", <Event>]` with install's keys (PreToolUse also `"onFailure": "block"`), its node the Node.js running
+ * this doctor (hookInterpreterRefusal, MR-448: the rule route and install use) and its launcher passing hookPathRefusal (inside
+ * the account's own profile, MR-440 item 2); an entry that fails is listed with the reason. `check` is for tests. */
+export function claudeRoutes(project: string, env: Readonly<Record<string, string | undefined>>, check: HookCheck = {}): { plugin: boolean; hookEvents: string[]; unrecognized: string[] } {
+  const win32 = process.platform === "win32";
   const timeouts: Record<string, number> = { SessionStart: 30, PreToolUse: 30, Stop: 30, SessionEnd: 10 };
-  const home = env.HOME !== undefined && env.HOME !== "" ? env.HOME : process.env.HOME ?? "";
+  // MR-478 item 2: the user's Claude Code folder is under the home Claude Code itself uses: on win32 USERPROFILE (os.homedir()),
+  // elsewhere HOME (os.homedir()). Before, HOME alone: unset on Windows, so ".claude" was read RELATIVE to the working directory.
+  const fromEnv = win32 ? env.USERPROFILE : env.HOME;
+  const home = fromEnv !== undefined && fromEnv !== "" ? fromEnv : homedir();
   const configDir = env.CLAUDE_CONFIG_DIR !== undefined && env.CLAUDE_CONFIG_DIR !== "" && isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
   let plugin = false;
   const hookEvents = new Set<string>(), unrecognized: string[] = [];
   for (const file of [join(configDir, "settings.json"), join(project, ".claude", "settings.json"), join(project, ".claude", "settings.local.json")]) {
     let doc: { enabledPlugins?: unknown; hooks?: unknown };
-    try { doc = JSON.parse(readFileSync(file, "utf8")) as typeof doc; } catch { continue; }
+    try { doc = JSON.parse(readRegularFileSync(file, "utf8")) as typeof doc; } catch { continue; }
     if (doc.enabledPlugins !== null && typeof doc.enabledPlugins === "object") {
       for (const [key, value] of Object.entries(doc.enabledPlugins as Record<string, unknown>)) if (key.split("@")[0] === "irontrellis" && typeof value === "boolean") plugin = value;
     }
@@ -613,13 +949,30 @@ function claudeRoutes(project: string, env: Readonly<Record<string, string | und
       for (const group of groups as { matcher?: unknown; hooks?: unknown }[]) {
         for (const handler of Array.isArray(group?.hooks) ? (group.hooks as Record<string, unknown>[]) : []) {
           const command = typeof handler?.command === "string" ? handler.command.trim() : "";
+          if (win32) {
+            const catchAllGroup = (group.matcher === undefined || group.matcher === "" || group.matcher === "*") && (sameKeys(group, ["hooks"]) || sameKeys(group, ["matcher", "hooks"]));
+            const args = Array.isArray(handler?.args) && (handler.args as unknown[]).every((a) => typeof a === "string") ? (handler.args as string[]) : undefined;
+            const execNode = typeof handler?.command === "string" ? handler.command : "", execLauncher = args?.[0] ?? "";
+            // MR-448: the same interpreter rule as the hooks package's route and install (the Node.js running this check).
+            const refusal = args === undefined ? undefined : hookInterpreterRefusal(execNode, check.fs, check.running) ?? hookPathRefusal(execLauncher, check.profile, check.fs);
+            const keys = event === "PreToolUse" ? ["type", "command", "args", "timeout", "onFailure"] : ["type", "command", "args", "timeout"];
+            const exactExec = args !== undefined && args.length === 3 && args[1] === "claude-code" && args[2] === event && refusal === undefined &&
+              isAbsolute(execNode) && existsSync(execNode) && isAbsolute(execLauncher) && /[\\/]bin[\\/]irontrellis-hook\.mjs$/.test(execLauncher) && existsSync(execLauncher);
+            if (exactExec && catchAllGroup && sameKeys(handler, keys) && handler.type === "command" && handler.timeout === timeouts[event] && (event !== "PreToolUse" || handler.onFailure === "block")) hookEvents.add(event);
+            else if (JSON.stringify(handler).replace(/['"\\`^]/g, "").toLowerCase().includes("irontrellis-hook")) {
+              unrecognized.push(`${file}: ${event}: ${args === undefined ? (command || JSON.stringify(handler)) : JSON.stringify([execNode, ...args])}${refusal === undefined ? "" : ` (${refusal.code}: ${refusal.text})`}`);
+            }
+            continue;
+          }
           const words = commandWords(command);
           const node = words[3] ?? "", launcher = words[4] ?? "";
           const exact = words.length === 7 && words[0] === "/bin/sh" && words[1] === "-c" && words[2] === HOOK_WRAPPER && words[5] === "claude-code" && words[6] === event &&
             !/[$`"'\\;&|<>(){}*?[\]!#~]/.test(node + launcher) && isAbsolute(node) && /(^|[\\/])node(\.exe)?$/i.test(node) && existsSync(node) &&
             isAbsolute(launcher) && /[\\/]bin[\\/]irontrellis-hook\.mjs$/.test(launcher) && existsSync(launcher);
           const catchAll = (group.matcher === undefined || group.matcher === "" || group.matcher === "*") && (sameKeys(group, ["hooks"]) || sameKeys(group, ["matcher", "hooks"]));
-          if (exact && catchAll && sameKeys(handler, ["type", "command", "timeout"]) && handler.type === "command" && handler.timeout === timeouts[event]) hookEvents.add(event);
+          // MR-440 item 3: install's PreToolUse entry carries "onFailure": "block" (route.ts BLOCK_ON_FAILURE), and only that one.
+          const keys = event === "PreToolUse" ? ["type", "command", "timeout", "onFailure"] : ["type", "command", "timeout"];
+          if (exact && catchAll && sameKeys(handler, keys) && handler.type === "command" && handler.timeout === timeouts[event] && (event !== "PreToolUse" || handler.onFailure === "block")) hookEvents.add(event);
           else if (JSON.stringify(handler).replace(/['"\\`^]/g, "").toLowerCase().includes("irontrellis-hook")) unrecognized.push(`${file}: ${event}: ${command || JSON.stringify(handler)}`);
         }
       }

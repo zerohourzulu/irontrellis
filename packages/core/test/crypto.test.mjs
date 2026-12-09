@@ -223,9 +223,9 @@ test("eip191: dev keys 1001 / 1003 reproduce the fixture addresses", () => {
     assert.equal(pair.credential, key.addressLowercase);
     assert.equal(pair.privateKey, key.privateKey);
   }
-  assert.throws(() => keyPairFromPrivateKey("eip191-personal-sign-keccak256", "x", `0x${"0".repeat(64)}`));
-  assert.throws(() => keyPairFromPrivateKey("eip191-personal-sign-keccak256", "x", `0x${SECP256K1_N.toString(16)}`));
-  assert.throws(() => keyPairFromPrivateKey("eip191-personal-sign-keccak256", "x", "0x01"));
+  assert.throws(() => keyPairFromPrivateKey("eip191-personal-sign-keccak256", "x", `0x${"0".repeat(64)}`), { code: "INVALID_INPUT", message: /out of range/ });
+  assert.throws(() => keyPairFromPrivateKey("eip191-personal-sign-keccak256", "x", `0x${SECP256K1_N.toString(16)}`), { code: "INVALID_INPUT", message: /out of range/ });
+  assert.throws(() => keyPairFromPrivateKey("eip191-personal-sign-keccak256", "x", "0x01"), { code: "INVALID_INPUT", message: /0x \+ 64 hex/ });
 });
 
 test("runtime authorization challenge vectors: hash, digest, recover, re-sign", async () => {
@@ -300,8 +300,8 @@ test("secp256k1: recoverAddress rejects malformed inputs", () => {
   assert.equal(recoverPublicKey(digest, 5n, 1n, 0), undefined);
   assert.equal(recoverPublicKey(digest, 1n, SECP256K1_N, 0), undefined);
   assert.equal(recoverPublicKey(digest, 1n, 1n, 2), undefined);
-  assert.throws(() => signDigest(digest, 0n));
-  assert.throws(() => signDigest(digest.subarray(1), 1n));
+  assert.throws(() => signDigest(digest, 0n), { name: "RangeError", message: /private key out of range/ });
+  assert.throws(() => signDigest(digest.subarray(1), 1n), { name: "RangeError", message: /digest must be 32 bytes/ });
 });
 
 // ---------------------------------------------------------------- key pairs and signing

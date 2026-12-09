@@ -1,6 +1,6 @@
 # IronTrellis MCP Gateway
 
-`@ramex-labs/irontrellis-mcp-gateway` **1.0.0-rc.2.3** puts the MCP tools you approve behind IronTrellis (formerly Continuity), which keeps a signed, replayable history of what each AI agent may do. Before a call reaches an upstream tool, the gateway checks the agent's current authority in that history (format 2); for exactly-once jobs and recorded calls, it also keeps the state of the attempt on disk. MCP client and server dependencies are pinned to **2.2.0**.
+`@ramex-labs/irontrellis-mcp-gateway` **1.0.0-rc.3** puts the MCP tools you approve behind IronTrellis (formerly Continuity), which keeps a signed, replayable history of what each AI agent may do. Before a call reaches an upstream tool, the gateway checks the agent's current authority in that history (format 2); for exactly-once jobs and recorded calls, it also keeps the state of the attempt on disk. MCP client and server dependencies are pinned to **2.3.0**.
 
 ## What it is for
 
@@ -14,7 +14,9 @@ An agent that calls its tools directly can act on authority that was taken away 
 
 ## Try it on a synthetic case
 
-Install from the `next` tag, or use a verified packed installation; the 1.0.0-rc.2 build is not claimed publicly released.
+A case is one history file plus one private record directory; `setup` makes a disposable one.
+
+Install from npm's `next` tag, or use a verified packed installation.
 
 ```sh
 npm install -g @ramex-labs/irontrellis-mcp-gateway@next   # provides irontrellis-mcp-gateway and irontrellis-mcp-ops
@@ -47,7 +49,7 @@ The profile name is not a guarantee of exactly-once effects inside an arbitrary 
 
 `enforceFromReadOnlyHistory` (set by hand) keeps enforcing from a never-migrated legacy or format-1 history read-only: every open warns, and it serves only calls that need no record: a call that must be recorded is refused (`FORMAT_READ_ONLY` with a `remedy`) before anything is dispatched. Migrate to write.
 
-Keep the authenticated history ID/domain, agent, runtime session, signers, role/tenure, trusted clock, upstream executable, business mapping and storage outside agent control. A model supplies only the bounded business arguments permitted by the fixed schema. Retiring or revoking authority cannot undo an effect already sent.
+Keep the authenticated history ID and domain, the agent, runtime session, signers, role and tenure, trusted clock, upstream executable, business mapping and storage outside agent control. A model supplies only the bounded business arguments permitted by the fixed schema. Retiring or revoking authority cannot undo an effect already sent.
 
 ## Public imports
 
@@ -91,7 +93,7 @@ Use [operations](docs/OPERATIONS.md), [recovery](docs/RECOVERY.md) and [access-p
 
 Privileged hosts can configure the [live anchoring barrier](docs/LIVE-ANCHORING.md) through the programmatic API. It retains an admitted request while waiting for eligible protected reports, checks a stop latch, and resumes only while no dispatch start exists. The CLI setup does not enable anchoring.
 
-Know its limits in 1.0.0-rc.2. This build includes no qualified report producer, and nothing in it verifies a chain anchor: `verifyAnchor` returns no report, `irontrellis verify` takes none, and the diagnostic connector reports cannot release this barrier. A production-profile barrier therefore never opens unless an external producer supplies reports, and it takes the mode a report declares, `CONSENSUS_VERIFIED` included, on that producer's word. No consensus-verified anchoring is claimed; the separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified.
+Know its limits in this release. This build includes no qualified report producer, and nothing in it verifies a chain anchor: `verifyAnchor` returns no report, `irontrellis verify` takes none, and the diagnostic connector reports cannot release this barrier. A production-profile barrier therefore never opens unless an external producer supplies reports, and it takes the mode a report declares, `CONSENSUS_VERIFIED` included, on that producer's word. No consensus-verified anchoring is claimed; the separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified.
 
 ## Established and not established
 
@@ -99,8 +101,8 @@ The package's tests cover the real engine, crash and retry, transport, strict de
 
 This is not a hostile-code sandbox, distributed transaction manager, proof of downstream success or production chain/finality implementation. Upstreams share the configured host trust boundary. Cooperating destinations need their own checkpoint, fencing and deduplication contract. Whole-directory rollback, compromised administrators, a destination's unseen revocation and irreversible effects after dispatch remain distinct risks.
 
-What the gateway records (admissions, refusals, effects, receipts) is signed with runtime session keys, not the owner key, so it stays unattested and unwitnessed until the next owner write; see [operations](docs/OPERATIONS.md#revoke). The attestation policy for PHL, Proof of Human Lineage (`ATTESTED`), ships in the 1.0.0-rc.2 core; transport test success does not establish every such policy combination.
+What the gateway records (admissions, refusals, effects, receipts) is signed with runtime session keys, not the owner key, so it stays unattested and unwitnessed until the next owner write; see [operations](docs/OPERATIONS.md#revoke). The attestation policy for PHL, Proof of Human Lineage (`ATTESTED`), ships in the core; transport test success does not establish every such policy combination.
 
-Dependencies: `@ramex-labs/irontrellis`, `@ramex-labs/irontrellis-remote`, `jose`, `@modelcontextprotocol/server` and `@modelcontextprotocol/client` (jose 6.2.12 and the MCP SDK 2.2.0, pinned exactly). Apache-2.0.
+Dependencies: `@ramex-labs/irontrellis`, `@ramex-labs/irontrellis-remote`, `jose`, `@modelcontextprotocol/server` and `@modelcontextprotocol/client` (jose 6.2.12 and the MCP SDK 2.3.0, pinned exactly). Apache-2.0.
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

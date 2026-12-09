@@ -1,3 +1,4 @@
+import {withOwnedStateRead} from "./owned-state-read.ts";
 /**
  * Step 5d (P2-1): the shared writers of the duty and attempt recorders, `signedTransition` and `sessionOf`. Core-internal: they
  * take an unchecked owner `Config`, so they are on no package subpath (until 5d they were exported from `./runtime`).
@@ -54,7 +55,7 @@ export async function signedTransition(
 
 /** The session behind a runtime handle; refuses a session admitted under another controller. */
 export function sessionOf(store: HistoryStore, config: Config, sessionId: string): RuntimeSessionRecord {
-  const session = currentState(store, config).runtimeSessions.get(sessionId);
+  const state=currentState(store,config),session=withOwnedStateRead(state,()=>state.runtimeSessions.get(sessionId));
   requireCondition(session !== undefined && session.controllerId === config.controller, "RUNTIME_NOT_CURRENT");
   return session;
 }

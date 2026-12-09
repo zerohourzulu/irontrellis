@@ -43,13 +43,14 @@
  * owner key by such means; the real boundary is a separate OS user (or a KMS
  * signer) for the owner key. See README "Limitations".
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { SHARED_STORE_LINUX, SHARED_STORE_MACOS, operatorHome, sharedStoreFolder } from "@ramex-labs/irontrellis/internal-operator";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { retiredOwnerKeyFilesFor } from "@ramex-labs/irontrellis";
+import { keyPairFromPrivateKey, OWNER_KEY_REF_VERSION, OWNER_KEY_VERSION, OWNER_NEXT_KEY_REF_VERSION, OWNER_NEXT_KEY_VERSION, parseKeyReference, retiredOwnerKeyFilesForStrict, isKnownFormatLabel, SIGNATURE_SCHEMES, type OwnerKeyReference, type SignatureScheme } from "@ramex-labs/irontrellis";
 import type { HookConfig } from "./config.ts";
-import { canonicalProject, choiceFile, defaultStateHome, handoversDir, physicalPath, readRegularFile, readRuntimePin, realpathLoose, sessionsDir } from "./paths.ts";
+import { canonicalProject, choiceFile, defaultStateHome, handoversDir, newResolveCache, physicalPathChecked, readRegularFile, readRuntimePin, realpathLoose, runtimePinFile, sessionsDir, type ResolveCache } from "./paths.ts";
 
 // ".owner-key." also covers the pending and retired key files an owner key rotation writes (`<history>.owner-key.pending.json`, `<history>.owner-key.<id>.retired.json`);
 // ".owner-next-key." the committed next owner key (pre-rotation: `<history>.owner-next-key.json`, its pending file, and a copy under that name anywhere);
@@ -65,11 +66,21 @@ export const PROTECTED_STRINGS: readonly string[] = Object.freeze([
   ".owner-key-ref.", ".owner-next-key-ref.", "irontrellis-owner-key-ref", "irontrellis-owner-next-key-ref", "irontrellis-sign-request",
   // The per-user install-route choice (route.ts): its file name and its version literal.
   "route-choices.json", "irontrellis-route-choice",
+  // f25: the operator-record stores (per account under .irontrellis, the shared machine folders, Windows' ProgramData
+  // folder) and the briefing cache: an agent may not write an acknowledgement or a record into them.
+  "operator-records", "operator-state.json", "/var/lib/irontrellis", "Application Support/IronTrellis",
 ]);
 export const CONTROL_BINARIES: readonly string[] = Object.freeze(["irontrellis", "irontrellis-hook", "irontrellis-mcp-ops"]);
 export const WRITING_SUBCOMMANDS: readonly string[] = Object.freeze([
   "grant", "delegate", "prohibit", "revoke", "agent", "role", "appoint", "unappoint", "succession", "succeed", "session", "epoch", "init", "migrate", "anchor", "install",
   "repin", "owner", "witness", "signer", "choose", "pin-runtime",
+  // ROADMAP-RC3 1.1(b): `irontrellis cosign` signs a prepared control event with an owner key.
+  "cosign",
+  // `irontrellis upgrade --to 2.2` writes an owner-signed HISTORY_VERSION_UPGRADED.
+  "upgrade",
+  // MR-493: doctor writes nothing, but it shows the signer's paths and configuration on purpose (an owner-run diagnostic, like
+  // `signer test`): in the single-account setup its only protection is that the agent cannot run it. Refused with its own reason.
+  "doctor",
 ]);
 /**
  * The writing commands of a group that also has reading ones (independent review A, RA-02): `checkpoint create` writes,
@@ -77,10 +88,31 @@ export const WRITING_SUBCOMMANDS: readonly string[] = Object.freeze([
  * its pin or its side files (packages/cli/src/cli.ts; a test keeps the two in step).
  */
 export const WRITING_PAIRS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  checkpoint: ["create"], budget: ["declare", "update", "close"], counterparty: ["register", "rotate", "retire"], duty: ["activate", "dispose", "contest"],
+  checkpoint: ["create", "ensure"], budget: ["declare", "update", "close"], counterparty: ["register", "rotate", "retire"], duty: ["activate", "dispose", "contest"],
+  // 4ge: `dispositions record` appends OVERRIDE_DISPOSITION_RECORDED; `dispositions repair` rewrites the side log. `show` reads.
+  dispositions: ["record", "repair"],
+  // DESIGN-06 rotation-batch tools: `quarantine rotation-batch` writes the fence and its marker, `repair rotation-batch`
+  // restores and replays the withheld rotation; `inspect rotation-batch` only reads (a test checks files and mtimes).
+  quarantine: ["rotation-batch"], repair: ["rotation-batch"],
+  // f24: the Windows helper's approval and its revocation write HKLM and the record store (from an elevated terminal);
+  // helper-status only reads.
+  windows: ["approve-helper", "revoke-helper"],
 });
-/** A reading command that writes with a flag: `verify --accept-rollback` re-pins the history (RA-02). */
-export const WRITING_FLAGS: Readonly<Record<string, readonly string[]>> = Object.freeze({ verify: ["--accept-rollback"] });
+/**
+ * A reading command that writes with a flag: `verify --accept-rollback` re-pins the history (RA-02). `export verify
+ * --allow-unauthenticated-start` is an override that relaxes verification and records a disposition in the per-user log
+ * (4ge, the Coordinator's ruling on G3 R4): it goes through the same gate as the other override paths.
+ */
+export const WRITING_FLAGS: Readonly<Record<string, readonly string[]>> = Object.freeze({ verify: ["--accept-rollback"], export: ["--allow-unauthenticated-start"],
+  // f25 (MR-235 (a)): brief reads; brief --ack records the operator's acknowledgement, which an agent may not make.
+  brief: ["--ack"] });
+/** f25: "brief" with "--ack" anywhere in a command that names the control binary or expands a variable (A=--ack;
+ * irontrellis brief $A; i=irontrellis; $i brief --ack): refused, failing safe. */
+export function briefAckAnywhere(command: string): boolean {
+  return commandSpellings(command).some((s) => /(^|[^\w-])brief(?=$|[^\w-])/i.test(s) && /--ack\b/i.test(s) && (/irontrellis/i.test(s) || /\$\{?[A-Za-z_]/.test(s)));
+}
+/** f25 (MR-235 (a)): the reason an agent's irontrellis brief --ack is refused. */
+export const BRIEF_ACK_REASON = "protected: marking a briefing as seen is the operator's own act; ask the operator to run irontrellis brief --ack themselves";
 /** The writing command among `words` (a control binary's arguments, unquoted), or undefined. */
 function writingIn(words: readonly string[]): string | undefined {
   const sub = words.find((t) => WRITING_SUBCOMMANDS.includes(t));
@@ -103,6 +135,8 @@ export const CUSTODY_REASON = "protected: the owner key of this history is held 
 export const VAULT_BINARIES: readonly string[] = Object.freeze(["vault", "bao"]);
 export const VAULT_REASON = "protected: the owner key of this history is held by Vault Transit; the vault CLI is for the operator, not the agent (and so are the Vault token and the Transit sign path)";
 export const CONTROL_REASON = "protected: IronTrellis control commands are for the operator, not the agent";
+/** MR-493: doctor shows signer paths and the signer configuration on purpose: the owner runs it, never through the agent. */
+export const DIAGNOSTIC_REASON = "protected: irontrellis doctor shows signer paths and the signer configuration: run it yourself, not through the agent";
 /** How the user runs a command the agent may not: in Claude Code the `!` prefix runs it as the user's own command (no hook sees it). */
 const RUN_IT_YOURSELF = "You can run it yourself: in Claude Code, type it with the `!` prefix";
 /**
@@ -124,13 +158,64 @@ export function setupRefusal(hit: string, host: string | undefined = "claude-cod
   if (sub === "init") return `${policy("choose whether this project uses IronTrellis")} \`irontrellis-hook init\`. ${RUN_IT_YOURSELF} (\`! irontrellis-hook choose 2\` sets up the plugin route), or run it in your own terminal.`;
   return `${policy("set IronTrellis up")} \`irontrellis-hook pin-runtime\`. ${RUN_IT_YOURSELF} (\`! irontrellis-hook pin-runtime\`), or run it in your own terminal.`;
 }
-/** Tools whose input is a shell command, in each host's spelling. */
-export const SHELL_TOOLS: readonly string[] = Object.freeze(["Bash", "Monitor", "Shell", "shell", "local_shell", "exec_command", "container.exec"]);
+/** Tools whose input is a shell command, in each host's spelling. MR-458 (b): Claude Code's PowerShell tool ("PowerShell", its
+ * command in tool_input.command; on by default on Windows) is one: Codex and Cursor name theirs "Bash" and "Shell". */
+export const SHELL_TOOLS: readonly string[] = Object.freeze(["Bash", "Monitor", "Shell", "shell", "local_shell", "exec_command", "container.exec", "PowerShell"]);
+/** MR-458 (b): tools whose command is read by PowerShell on every platform (a backslash is a character there, not an escape). */
+const POWERSHELL_TOOLS: readonly string[] = Object.freeze(["PowerShell"]);
 
-export type Protection = Readonly<{ code: "PROTECTED_PATH" | "PROTECTED_COMMAND"; reason: string }>;
+export type Protection = Readonly<{ code: "PROTECTED_PATH" | "PROTECTED_COMMAND" | "UNCHECKABLE_INPUT" | "BRIEFING_ACK_BY_AGENT"; reason: string }>;
 
 const caseFold = process.platform === "linux" ? (s: string): string => s : (s: string): string => s.toLowerCase();
 
+/**
+ * MR-458 (b): Windows path rules, decided at each call from process.platform (so a test that forces win32 runs them on any
+ * host). A Windows path is compared in one spelling: backslash separators (a slash is one too), no repeated or trailing
+ * separator, one case; C:\x, C:/x and Git Bash's /c/x name the same file. POSIX keeps its own rules, unchanged.
+ */
+const onWindows = (): boolean => CALL?.win ?? process.platform === "win32";
+/** Git Bash (MSYS) spells a drive path `/c/Users/…`; Windows reads that file as `C:\Users\…`. Undefined when `p` is not one. */
+export const msysDrivePath = (p: string): string | undefined => {
+  const m = /^[\\/]([A-Za-z])(?:[\\/](.*))?$/.exec(p);
+  return m === null ? undefined : `${m[1]!.toUpperCase()}:\\${(m[2] ?? "").replace(/\//g, "\\")}`;
+};
+/** The comparable spelling of a Windows path (see above). */
+export const win32PathKey = (p: string): string => {
+  const memo = CALL?.keys, known = memo?.get(p);
+  if (known !== undefined) return known;
+  const key = p.replace(/\//g, "\\").replace(/(?<!^)\\{2,}/g, "\\").replace(/\\+$/, "").toLowerCase();
+  memo?.set(p, key);
+  return key;
+};
+/**
+ * MR-461 (performance): a path as the rules compare it (Windows: win32PathKey; POSIX: caseFold), and that key with a separator
+ * after it (for "below it"); computed once per path per call.
+ */
+type Keyed = Readonly<{ key: string; under: string }>;
+const keyed = (p: string): Keyed => {
+  const memo = CALL?.keyed, known = memo?.get(p);
+  if (known !== undefined) return known;
+  const win = onWindows(), key = win ? win32PathKey(p) : caseFold(p), s = win ? "\\" : sep;
+  // POSIX: the separator test is on the path as given, as before (folding does not change it).
+  const out = { key, under: (win ? key.endsWith(s) : p.endsWith(sep)) ? key : key + s };
+  memo?.set(p, out);
+  return out;
+};
+/** `candidate` is `dir` or below it (Windows: by win32PathKey; POSIX: as before). */
+const isUnder = (candidate: string, dir: string, orSame: boolean): boolean => {
+  const c = keyed(candidate).key, d = keyed(dir);
+  return (orSame && c === d.key) || c.startsWith(d.under);
+};
+/** The absolute paths a raw path names from `base`: as resolved (Windows: win32 rules, and the Git Bash drive spelling too). */
+const resolvedSpellings = (base: string, raw: string): string[] => {
+  if (!onWindows()) return [resolve(base, raw)];
+  const memo = CALL?.spellings, key = `${base}\0${raw}`, known = memo?.get(key);
+  if (known !== undefined) return known;
+  const msys = msysDrivePath(raw);
+  const out = [...new Set([win32.resolve(base, raw), ...(msys === undefined ? [] : [msys])])];
+  memo?.set(key, out);
+  return out;
+};
 type Target = Readonly<{ path: string; prefix: boolean; what: string }>;
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -154,8 +239,18 @@ const CORE_ROOT = ((): string | undefined => { try { return packageRootOf(fileUR
 
 /** The absolute locations the agent may not reference (each also in its symlink-resolved spelling). */
 export function protectedTargets(config: HookConfig, env: Readonly<Record<string, string | undefined>> = process.env): readonly Target[] {
+  // MR-461 (performance): once per call (rule 1 and rule 3 both use them).
+  const memo = CALL?.targets, known = memo?.get(config);
+  if (known !== undefined) return known;
+  const targets = protectedTargetsNow(config, env);
+  memo?.set(config, targets);
+  return targets;
+}
+function protectedTargetsNow(config: HookConfig, env: Readonly<Record<string, string | undefined>>): readonly Target[] {
   const policy = env.IRONTRELLIS_WITNESS_POLICY;
   const custody = custodyOf(config, env);
+  // MR-485 item 1: an incomplete custody inventory: the protected list could miss a custom signer path: unchecked, refused.
+  if (custody.incomplete !== undefined) throw new InspectionIncomplete(`the owner key inventory is incomplete (${custody.incomplete})`);
   const raw: Target[] = [
     ...custody.paths.map((path) => ({ path, prefix: false, what: "the signer that holds the IronTrellis owner key" })),
     { path: config.history, prefix: true, what: "the IronTrellis history, its pin, lock, anchors, witness state and owner key" },
@@ -165,6 +260,12 @@ export function protectedTargets(config: HookConfig, env: Readonly<Record<string
     { path: choiceFile(env), prefix: false, what: "the IronTrellis install-route choice" },
     ...(policy !== undefined && policy !== "" && isAbsolute(policy) ? [{ path: policy, prefix: false, what: "the IronTrellis out-of-band witness policy" }] : []),
     { path: defaultStateHome(env), prefix: false, what: "the IronTrellis home (route choices, the plugin's runtime pin, session routes)" },
+    // f25 (MR-244 (1)): the operator-record stores and the briefing cache as protected targets, so a link to them is resolved
+    // like any other path: this account's own store and cache, the shared machine store, and Windows' record folder.
+    { path: join(operatorHome(false), "operator-records"), prefix: false, what: "the IronTrellis operator records" },
+    { path: join(operatorHome(false), "operator-state.json"), prefix: false, what: "the IronTrellis briefing cache" },
+    ...[sharedStoreFolder(), SHARED_STORE_LINUX, SHARED_STORE_MACOS].filter((p): p is string => p !== undefined).map((path) => ({ path, prefix: false, what: "the IronTrellis shared operator records" })),
+    ...(env.ProgramData !== undefined && env.ProgramData !== "" ? [{ path: join(env.ProgramData, "IronTrellis", "operator-records"), prefix: false, what: "the IronTrellis operator records" }] : []),
   ];
   const out: Target[] = [];
   for (const t of raw) {
@@ -175,28 +276,75 @@ export function protectedTargets(config: HookConfig, env: Readonly<Record<string
   return out;
 }
 
-/** What the history's key files say about custody: signer paths to protect, and whether an ssh-agent holds a key. Never throws. */
-export function custodyOf(config: HookConfig, env: Readonly<Record<string, string | undefined>> = process.env): Readonly<{ sshAgent: boolean; vault: boolean; paths: readonly string[] }> {
-  let sshAgent = false, vault = false;
+/**
+ * What the history's key files say about custody: signer paths to protect, and whether an ssh-agent holds a key. Never throws.
+ * MR-485 item 1 (Astra HIGH at 2112a0b5), MR-486 (ruling (B)): `incomplete` names why the inventory is not whole (the retired-key
+ * listing refused or over its limit; a key file that is there but cannot be loaded, whoever owns it): every decision that depends on
+ * it answers UNCHECKABLE_INPUT. The hook reads every owner key reference beside the history: it runs as the account that holds the
+ * owner key (docs/CUSTODY.md §8, packages/hooks/README.md), so a reference it cannot read is never "the layout".
+ */
+export function custodyOf(config: HookConfig, env: Readonly<Record<string, string | undefined>> = process.env): Readonly<{ sshAgent: boolean; vault: boolean; paths: readonly string[]; incomplete?: string }> {
+  let sshAgent = false, vault = false, incomplete: string | undefined;
   const paths: string[] = [];
   // Retired owner keys too: a retired key's signer (an ssh-agent socket, a command, a Vault token) still signs head
   // statements a witness accepts until every witness has recorded the rotation (doctor's HOOKS_PROTECT_GAP).
-  for (const file of [`${config.history}.owner-key.json`, `${config.history}.owner-next-key.json`, ...retiredOwnerKeyFilesFor(config.history)]) {
+  // MR-483: the retired key files listed strictly: a history folder that cannot be listed leaves them unknown, so every custody rule
+  // applies (an empty list would leave a retired key's signer unprotected).
+  const allRules = (): void => {
+    sshAgent = true; vault = true;
+    const socket = env.SSH_AUTH_SOCK;
+    if (socket !== undefined && socket !== "" && isAbsolute(socket)) paths.push(socket);
+    paths.push(resolve(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir(), ".vault-token"));
+  };
+  let retired: readonly string[];
+  try { retired = retiredOwnerKeyFilesForStrict(config.history); } catch (error) { retired = []; allRules(); incomplete ??= error instanceof Error ? error.message : String(error); }
+  // MR-489 item 1: each file by its kind, as core's loaders (and doctor) take it: the owner key and every retired key file hold an
+  // owner key or an owner key reference; the next-key file a next key or a next-key reference.
+  for (const [file, kind] of [[`${config.history}.owner-key.json`, "owner"], [`${config.history}.owner-next-key.json`, "next"], ...retired.map((f) => [f, "owner"] as const)] as const) {
     let record: { version?: unknown; signer?: { kind?: unknown; socket?: unknown; argv?: unknown; tokenFile?: unknown; caFile?: unknown } } | undefined;
     try { record = JSON.parse(readRegularFile(file, 65_536)) as typeof record; } catch (error) {
-      // A key file this user cannot read (the owner's 0600 reference, with the hook running as the agent's user: the
-      // recommended layout): the history declares owner keys, so every custody rule applies.
+      // A key file that is there but cannot be loaded (MR-481: a read error, not a regular file, too large, not JSON; MR-486: one
+      // this account cannot read, whoever owns it): the history declares owner keys, so every custody rule applies, and the
+      // inventory is incomplete (MR-485 item 1): its custom signer paths are unknown. Only a missing one (ENOENT; ENOTDIR: a
+      // component of the path is not a folder) declares nothing.
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EACCES" || code === "EPERM") {
-        sshAgent = true; vault = true;
-        const socket = env.SSH_AUTH_SOCK;
-        if (socket !== undefined && socket !== "" && isAbsolute(socket)) paths.push(socket);
-        paths.push(resolve(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir(), ".vault-token"));
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        allRules();
+        // The common real cause (a chmod; another account's file; on macOS a privacy-protected folder gives EPERM): the next step is named.
+        if (code === "EACCES" || code === "EPERM") incomplete ??= `the owner key file ${file} cannot be read (${code}): the hook's account must be able to read it (see CUSTODY.md §8); fix its permissions or move it`;
+        else incomplete ??= `the owner key file ${file} cannot be read (${typeof code === "string" ? code : error instanceof SyntaxError ? "it is not valid JSON" : "it cannot be read"})`;
       }
       continue;
     }
-    if (record?.version !== "irontrellis-owner-key-ref/1" && record?.version !== "irontrellis-owner-next-key-ref/1") continue;
-    const signer = record.signer;
+    // MR-488 item 1 (Astra at 4a5722c1): every record classified. Validated raw key material (it names no signer), a signer reference
+    // whose descriptor its backend accepts (core signerBackend(kind).parse, the loaders' own check), or INVALID: an unknown version,
+    // malformed key material, a missing or unusable signer descriptor. An invalid one leaves the inventory incomplete, named.
+    const invalid = (why: string): void => { allRules(); incomplete ??= `the owner key file ${file} is not a valid key or key reference (${why})`; };
+    // MR-489 item 1, MR-491: every defect is named by FIELD and REASON; no value from this private file is shown (only labels the code lists).
+    if (record === null || typeof record !== "object" || Array.isArray(record)) { invalid("it is not a JSON record"); continue; }
+    const version = (record as { version?: unknown }).version;
+    const material = kind === "next" ? OWNER_NEXT_KEY_VERSION : OWNER_KEY_VERSION, referenceVersion = kind === "next" ? OWNER_NEXT_KEY_REF_VERSION : OWNER_KEY_REF_VERSION;
+    if (version === material) {
+      // Key material, checked as core's loader checks it (keyPairFromPrivateKey derives the pair; nothing is signed).
+      const raw = record as Record<string, unknown>;
+      if (typeof raw.keyId !== "string") { invalid("its keyId is not a string"); continue; }
+      if (!(SIGNATURE_SCHEMES as readonly unknown[]).includes(raw.scheme)) { invalid("its scheme is not a known signature scheme"); continue; }
+      if (typeof raw.privateKey !== "string") { invalid("its privateKey is not a string"); continue; }
+      try { keyPairFromPrivateKey(raw.scheme as SignatureScheme, raw.keyId, raw.privateKey); } catch { invalid("its privateKey is not a key of its scheme"); continue; }
+      continue;
+    }
+    if (typeof version !== "string") { invalid("its version is not a string"); continue; }
+    if (version === (kind === "next" ? OWNER_KEY_VERSION : OWNER_NEXT_KEY_VERSION) || version === (kind === "next" ? OWNER_KEY_REF_VERSION : OWNER_NEXT_KEY_REF_VERSION)) { invalid(kind === "next" ? "its version is an owner key's, not a next key's" : "its version is a next key's, not an owner key's"); continue; }
+    if (version !== referenceVersion) { invalid(isKnownFormatLabel(version) ? `its version ${JSON.stringify(version)} is not this file's kind` : "an unknown version"); continue; }
+    // MR-489 item 1 (Astra at 48a05d7a): core's AUTHORITATIVE validation of a reference (parseKeyReference: the key identity, scheme,
+    // publicKey, the allowed fields and the signer descriptor; core's messages name the field and never the whole value), the one
+    // doctor takes through core's loaders.
+    let parsed: OwnerKeyReference;
+    try { parsed = parseKeyReference(record, "the reference"); } catch (error) {
+      invalid((error instanceof Error ? error.message : "it fails core's reference validation").replace(/^the reference (is not a valid key reference: )?/, ""));
+      continue;
+    }
+    const signer = parsed.signer as { kind?: unknown; socket?: unknown; argv?: unknown; tokenFile?: unknown; caFile?: unknown };
     if (signer?.kind === "ssh-agent") {
       sshAgent = true;
       const socket = typeof signer.socket === "string" ? signer.socket : env.SSH_AUTH_SOCK;
@@ -212,19 +360,38 @@ export function custodyOf(config: HookConfig, env: Readonly<Record<string, strin
       if (typeof signer.caFile === "string" && isAbsolute(signer.caFile)) paths.push(signer.caFile);
     }
   }
-  return Object.freeze({ sshAgent, vault, paths: Object.freeze([...new Set(paths)]) });
+  return Object.freeze({ sshAgent, vault, paths: Object.freeze([...new Set(paths)]), ...(incomplete === undefined ? {} : { incomplete }) });
 }
 
 const within = (candidate: string, target: Target): boolean => {
-  const c = caseFold(candidate), p = caseFold(target.path);
-  if (c === p) return true;
-  if (target.prefix) return c.startsWith(p);
-  return c.startsWith(p.endsWith(sep) ? p : p + sep);
+  const c = keyed(candidate).key, p = keyed(target.path);
+  return c === p.key || (target.prefix ? c.startsWith(p.key) : c.startsWith(p.under));
 };
+
+/** The limits of `strings()`: what lies deeper than this, or past this many strings, is never read. */
+const INSPECT_MAX_DEPTH = 16, INSPECT_MAX_STRINGS = 4096;
+/**
+ * Whether `strings()` stops early on this input (a string or key deeper than INSPECT_MAX_DEPTH, or more than
+ * INSPECT_MAX_STRINGS strings and keys): the rules would then miss what lies past the limit, so protection() refuses
+ * such an input (UNCHECKABLE_INPUT) instead of checking only its first part. Never recurses past the depth limit.
+ */
+function pastInspectionLimits(value: unknown): boolean {
+  let count = 0;
+  const walk = (v: unknown, depth: number): boolean => {
+    if (depth > INSPECT_MAX_DEPTH) return typeof v === "string" || (v !== null && typeof v === "object" && Object.keys(v).length > 0);
+    if (typeof v === "string") return (count += 1) > INSPECT_MAX_STRINGS;
+    if (Array.isArray(v)) { for (const item of v) if (walk(item, depth + 1)) return true; return false; }
+    if (v !== null && typeof v === "object") {
+      for (const [k, item] of Object.entries(v)) { if ((count += 1) > INSPECT_MAX_STRINGS || walk(item, depth + 1)) return true; }
+    }
+    return false;
+  };
+  return walk(value, 0);
+}
 
 /** Every string value in the tool input (depth- and count-limited). */
 function strings(value: unknown, out: string[] = [], depth = 0): string[] {
-  if (out.length > 4096 || depth > 16) return out;
+  if (out.length > INSPECT_MAX_STRINGS || depth > INSPECT_MAX_DEPTH) return out;
   if (typeof value === "string") out.push(value);
   else if (Array.isArray(value)) for (const v of value) strings(v, out, depth + 1);
   else if (value !== null && typeof value === "object") for (const [k, v] of Object.entries(value)) { out.push(k); strings(v, out, depth + 1); }
@@ -232,7 +399,62 @@ function strings(value: unknown, out: string[] = [], depth = 0): string[] {
 }
 
 // Any single line could be a path relative to the cwd (a bare "notes.json" may be a symlink into the state directory).
-const looksLikePath = (s: string): boolean => s.length > 0 && s.length <= 4096 && !/[\n\r\0]/.test(s);
+/**
+ * MR-460 (3): the longest string that can name a file. POSIX refuses a longer path (ENAMETOOLONG: PATH_MAX is 4,096 bytes on
+ * Linux, 1,024 on macOS), so a longer word can open nothing and is not a path to check; Windows long paths reach 32,767
+ * UTF-16 units, so there every word up to that length is checked.
+ */
+const pathMax = (): number => (onWindows() ? 32_767 : 4096);
+const looksLikePath = (s: string): boolean => s.length > 0 && s.length <= pathMax() && !/[\n\r\0]/.test(s);
+/**
+ * MR-460 (3), MR-461 (iii): the most characters one hook call reads word by word, over all its values (a shell command
+ * segment, a tool-input string, a heredoc body that is code). One call at the limit takes under 50 ms at p99 on Windows and
+ * under 12 ms on macOS (the benchmark below). Past it: UNCHECKABLE_INPUT.
+ */
+export const INSPECT_MAX_VALUE_POSIX = 65_536;
+/**
+ * MR-461 (Coordinator's ruling): one limit on every platform. Measured with the optimised reading (mr461-inspect-bench-v2.mjs,
+ * 30 runs, p99): Windows (itagent) shell 28.9/47.7/81.3/128.8 ms and MCP 29.4/28.4/42.4/62.3 ms at 16K/64K/128K/256K; macOS
+ * shell 4.5/11.5/21.2/39.5 ms and MCP 3.8/8.6/16.9/16.0 ms.
+ */
+export const INSPECT_MAX_VALUE_WINDOWS = 65_536;
+/** The limit for this call: the platform's, unless a test or benchmark seam (GuardFs.inspectMaxValue) gives one. */
+const cap = (): number => CALL?.max ?? (onWindows() ? INSPECT_MAX_VALUE_WINDOWS : INSPECT_MAX_VALUE_POSIX);
+/**
+ * MR-460 (3), fail closed: part of the tool input that the rules cannot inspect completely (a value past INSPECT_MAX_VALUE, a
+ * shell command that is not text). protection() refuses the call UNCHECKABLE_INPUT; the exported
+ * rule functions answer with the reason (a refusal), never "nothing protected".
+ */
+class InspectionIncomplete extends Error {
+  readonly why: string;
+  constructor(why: string) { super(why); this.name = "InspectionIncomplete"; this.why = why; }
+}
+/** MR-461 (ii): the guard's file-system seam: the realpath that resolves a path's existing part on Windows (tests make it throw). */
+export type GuardFs = Readonly<{ realpath?: (path: string) => string; inspectMaxValue?: number }>;
+/**
+ * MR-461 (performance): what one call has learnt about paths: directory listings, real paths, link targets, each candidate's
+ * resolution and comparable spelling. Made when a call starts and dropped when it ends: never reused across calls (a later
+ * call reads the file system again).
+ */
+type CallCache = ResolveCache & { win: boolean; keyed: Map<string, Keyed>; max: number | undefined; spellings: Map<string, string[]>; keys: Map<string, string>; physicalOf: Map<string, string | undefined>; guarded: Map<string, Guarded>; targets: Map<HookConfig, readonly Target[]> };
+let CALL: CallCache | undefined;
+function withCall<T>(fs: GuardFs, work: () => T): T {
+  if (CALL !== undefined) return work();
+  CALL = { ...newResolveCache(), win: process.platform === "win32", keyed: new Map(), max: fs.inspectMaxValue, spellings: new Map(), keys: new Map(), physicalOf: new Map(), guarded: new Map(), targets: new Map() };
+  try { return work(); } finally { CALL = undefined; }
+}
+/** MR-461 (ii): where a path leads on the file system; on Windows a path whose existing part cannot be resolved is not inspected: refused. */
+const physicalOrIncomplete = (raw: string, base: string, fs: GuardFs): string => {
+  const memo = CALL?.physicalOf, key = `${base}\0${raw}`;
+  let p: string | undefined;
+  if (memo !== undefined && memo.has(key)) p = memo.get(key);
+  else { p = physicalPathChecked(raw, base, fs.realpath, CALL); memo?.set(key, p); }
+  if (p === undefined) throw new InspectionIncomplete("a path in the tool input could not be resolved on this computer");
+  return p;
+};
+const TOO_MUCH = (): string => `the tool input holds more than ${cap().toLocaleString("en-US")} characters to check word by word`;
+const TOO_LONG = (): string => `a value in the tool input is longer than ${cap().toLocaleString("en-US")} characters`;
+const tooLong = (s: string): string => { if (s.length > cap()) throw new InspectionIncomplete(TOO_LONG()); return s; };
 // `~\x` too: PowerShell expands it, and the Windows separator is either slash.
 const expandHome = (s: string): string => (s === "~" || s.startsWith("~/") || s.startsWith("~\\") ? homedir() + s.slice(1) : s);
 
@@ -248,9 +470,21 @@ const PATCH_TOOLS: readonly string[] = Object.freeze(["apply_patch"]);
 const uncheckablePathKeys = (toolName: string, toolInput: Readonly<Record<string, unknown>>): string[] =>
   FILE_TOOLS.includes(toolName) ? PATH_KEYS.filter((k) => Object.hasOwn(toolInput, k) && typeof toolInput[k] !== "string") : [];
 
+/**
+ * A file tool's string fields that hold content or prose, never a path: they are not checked, so a file that merely
+ * mentions IronTrellis can still be written. Every other top-level string field of a file tool is checked as a path,
+ * since a host may act on a key the rules do not know (`filePath`).
+ */
+export const CONTENT_KEYS: ReadonlySet<string> = new Set(["content", "contents", "old_string", "new_string", "old_str", "new_str", "new_source", "text", "data", "body", "patch", "edits", "description", "explanation", "reason", "instructions"]);
+/** The strings of a file tool's input that may name the file it touches: its path keys first, then every other top-level string field but content. */
+const fileToolPaths = (toolInput: Readonly<Record<string, unknown>>): string[] => [
+  ...PATH_KEYS.map((k) => toolInput[k]),
+  ...Object.entries(toolInput).filter(([k]) => !PATH_KEYS.includes(k) && !CONTENT_KEYS.has(k)).map(([, v]) => v),
+].filter((v): v is string => typeof v === "string");
+
 /** The strings of a tool input that name what the call touches. */
 function inspected(toolName: string, toolInput: Readonly<Record<string, unknown>>): string[] {
-  if (FILE_TOOLS.includes(toolName)) return PATH_KEYS.map((k) => toolInput[k]).filter((v): v is string => typeof v === "string");
+  if (FILE_TOOLS.includes(toolName)) return fileToolPaths(toolInput);
   if (PATCH_TOOLS.includes(toolName)) {
     // Codex apply_patch: the files are named on "*** Add/Update/Delete File:" and "*** Move to:" lines.
     const text = strings(toolInput).join("\n");
@@ -259,8 +493,11 @@ function inspected(toolName: string, toolInput: Readonly<Record<string, unknown>
   return strings(toolInput);
 }
 
-/** Rule 1: does the tool input reference protected state? Returns what it references. */
-export function referencesProtected(config: HookConfig, toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env = process.env): string | undefined {
+/** Rule 1: does the tool input reference protected state? Returns what it references (MR-460 (3): or why it cannot tell). */
+export function referencesProtected(config: HookConfig, toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env = process.env, fs: GuardFs = {}): string | undefined {
+  try { return withCall(fs, () => referencesProtectedOrIncomplete(config, toolName, toolInput, cwd, env, fs)); } catch (error) { if (error instanceof InspectionIncomplete) return `input it cannot inspect completely (${error.why})`; throw error; }
+}
+function referencesProtectedOrIncomplete(config: HookConfig, toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env, fs: GuardFs): string | undefined {
   const uncheckable = uncheckablePathKeys(toolName, toolInput);
   if (uncheckable.length > 0) return `a path that is not a string (${uncheckable.join(", ")}), which cannot be checked`;
   const targets = protectedTargets(config, env);
@@ -268,20 +505,28 @@ export function referencesProtected(config: HookConfig, toolName: string, toolIn
   // Each value also in its quote-normalized spellings (`cat ~/.iron''trellis/…`, `type C:\\x\\.iron^trellis\\…`).
   // A file tool's path is a literal name: quotes and backslashes in it are characters of the name, not shell quoting (RA-09).
   const literal = FILE_TOOLS.includes(toolName) || PATCH_TOOLS.includes(toolName);
-  const values = inspected(toolName, toolInput).flatMap((s) => (!literal && s.length <= 16_384 && /['"\\^`$()]/.test(s) ? commandSpellings(s) : [s]));
+  // MR-460 (3): a value too long to read word by word is not inspected completely: refused, never skipped, except for a tool
+  // whose input names no file it acts on (NO_PATH_TOOLS), whose long values are checked as before (as written, not word by word).
+  const plan = readingPlan(toolName, toolInput);
+  const wordwise = (s: string): boolean => !literal && !plan.asWritten.has(s);
+  const values = plan.raw.flatMap((s) => (wordwise(s) && /['"\\^`$()]/.test(s) ? commandSpellings(s) : [s]));
+  // MR-461 (performance): the names and target spellings folded once per call, not once per value.
+  const needles = PROTECTED_STRINGS.map((needle) => [needle, caseFold(needle)] as const);
+  const folds = targets.map((t) => [t, caseFold(t.path), onWindows() ? win32PathKey(t.path) : ""] as const);
   for (const s of new Set(values)) {
     const folded = caseFold(s);
-    for (const needle of PROTECTED_STRINGS) if (folded.includes(caseFold(needle))) return `"${needle}"`;
-    for (const t of targets) if (folded.includes(caseFold(t.path))) return t.what;
+    for (const [needle, fold] of needles) if (folded.includes(fold)) return `"${needle}"`;
+    for (const [t, fold] of folds) if (folded.includes(fold)) return t.what;
+    // MR-458 (b): on Windows a path may be written with either separator; compared in one spelling.
+    if (onWindows()) { const key = win32PathKey(s); for (const [t, , wkey] of folds) if (key.includes(wkey)) return t.what; }
     // The whole value, and each word of it (shell commands), when it could be a path.
     // Each word unescaped as a POSIX shell would, and as written (a Windows path keeps its backslashes).
-    const words = !literal && s.length <= 16_384 ? s.split(/\s+/).flatMap((word) => [unquote(word), stripQuotes(word)]) : [];
+    const words = wordwise(s) ? s.split(/\s+/).flatMap((word) => [unquote(word), stripQuotes(word)]) : [];
     for (const candidate of new Set([s, ...words])) {
       if (!looksLikePath(candidate)) continue;
       // The lexical path and the one the file system takes (each symlink followed before a later `..`: RA-01).
-      const abs = resolve(base, expandHome(candidate));
-      const real = physicalPath(expandHome(candidate), base);
-      for (const t of targets) if (within(abs, t) || within(real, t)) return t.what;
+      const spellings = [...resolvedSpellings(base, expandHome(candidate)), physicalOrIncomplete(expandHome(candidate), base, fs)];
+      for (const t of targets) if (spellings.some((p) => within(p, t))) return t.what;
     }
   }
   return undefined;
@@ -412,12 +657,236 @@ export function custodyCommand(command: string, binaries: readonly string[] = CU
   return undefined;
 }
 
+/**
+ * A shell tool's command (command, else cmd): a string, or a list of strings joined. MR-460 (3): a command that is neither (an
+ * object, a number, a list holding anything but strings) cannot be read as a command: refused, never taken as no command.
+ * No command at all: [] (the tool's other strings are then checked as any other tool's).
+ */
 const shellCommands = (toolInput: Readonly<Record<string, unknown>>): string[] => {
   const c = toolInput.command ?? toolInput.cmd;
+  if (c === undefined) return [];
   if (typeof c === "string") return [c];
-  if (Array.isArray(c)) return [c.filter((x): x is string => typeof x === "string").join(" ")];
-  return [];
+  if (Array.isArray(c) && c.every((x) => typeof x === "string")) return [c.join(" ")];
+  throw new InspectionIncomplete("the shell command (tool_input.command) is not text or a list of strings");
 };
+
+
+// ---------------------------------------------------------------- heredocs (MR-461 (iii))
+
+/**
+ * MR-461 (iii): commands whose standard input is data, never run. A heredoc body one of them reads is content: the command
+ * line, its redirection targets and the paths it names are inspected, the body is not (it is checked as written by rule 1's
+ * names only). Pinned by a test; any other program reading a heredoc runs it or may (below).
+ */
+export const HEREDOC_DATA_SINKS: readonly string[] = Object.freeze(["cat", "tee", "base64", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "grep", "egrep", "fgrep", "jq"]);
+/** MR-461 (iii): shells: a heredoc body one of them reads is shell code, inspected as commands (the same rules and limit). */
+export const HEREDOC_SHELLS: readonly string[] = Object.freeze(["sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "pwsh", "powershell", "cmd"]);
+type HeredocView = Readonly<{ text: string; content: readonly string[]; code: readonly Readonly<{ program: string; body: string }>[] }>;
+/** The program a segment runs (after runners and assignments), lower case, no .exe. */
+const segmentProgram = (segment: string): string => { const tokens = shellWords(segment); return tokens.length === 0 ? "" : programAndArgs(tokens)[0]; };
+const isSeparator = (c: string | undefined): boolean => c === undefined || /[;&|\n`()]/.test(c);
+/** The segment of `text` around [from, to) (between command separators), without that range, and where it starts and ends. */
+const segmentAround = (text: string, from: number, to: number): Readonly<{ segment: string; a: number; b: number }> => {
+  let a = from; while (a > 0 && !isSeparator(text[a - 1])) a -= 1;
+  let b = to; while (b < text.length && !isSeparator(text[b])) b += 1;
+  return { segment: text.slice(a, from) + " " + text.slice(to, b), a, b };
+};
+/** MR-463 (3): the most data commands a heredoc's body is followed through in one pipe; past it the reader is not known. */
+const HEREDOC_MAX_PIPE = 64;
+/**
+ * MR-461 (iii): who reads a heredoc's body in the end. The program of its segment; when that is a data command whose output
+ * is piped (|), the next program in the pipe, and so on; a data command whose output is captured (inside $(…), `…` or a
+ * process substitution) gives it to a program this reading does not see: "" (refused as code). Returns the data command's
+ * name when the body only ever reaches data commands. MR-463 (3): a pipe of more than HEREDOC_MAX_PIPE data commands is not
+ * followed to its end: refused (InspectionIncomplete), never taken as its last data command.
+ */
+const heredocReader = (text: string, from: number, to: number): string => {
+  let { segment, a, b } = segmentAround(text, from, to);
+  let program = segmentProgram(segment);
+  const captured = (): boolean => { const left = text.slice(0, a).trimEnd(); return /(?:\$\(|[<>]\(|`)$/.test(left) || /^\s*[)`]/.test(text.slice(b)); };
+  for (let seen = 1; HEREDOC_DATA_SINKS.includes(program); seen += 1) {
+    if (seen > HEREDOC_MAX_PIPE) throw new InspectionIncomplete(`a heredoc's body is piped through more than ${HEREDOC_MAX_PIPE} data commands (IronTrellis follows a pipe that far to find what reads it)`);
+    if (captured()) return "";
+    if (!(text[b] === "|" && text[b + 1] !== "|")) return program;
+    let c = b + 1; while (c < text.length && !isSeparator(text[c])) c += 1;
+    segment = text.slice(b + 1, c); a = b + 1; b = c;
+    program = segmentProgram(segment);
+  }
+  return program;
+};
+/** MR-463 (2): the advice every refusal of an unquoted heredoc body ends with. */
+const QUOTE_THE_DELIMITER = "(quote the delimiter, as in <<'EOF', to keep the body as written)";
+const UNREADABLE_SUBSTITUTION = (): InspectionIncomplete => new InspectionIncomplete(`a heredoc whose delimiter is not quoted runs a command substitution IronTrellis cannot read to its end ${QUOTE_THE_DELIMITER}`);
+/** MR-463 (2): where a backquoted command substitution that starts at s[from] (after the opening backquote) ends. */
+const backquoteEnd = (s: string, from: number): number => {
+  for (let k = from; k < s.length; k += 1) { if (s[k] === "\\") k += 1; else if (s[k] === "`") return k; }
+  throw UNREADABLE_SUBSTITUTION();
+};
+/** MR-463 (2): where a "…" string that starts at s[from] (after the opening quote) ends, its own substitutions read through. */
+const doubleQuotedEnd = (s: string, from: number): number => {
+  for (let k = from; k < s.length; k += 1) {
+    const c = s[k];
+    if (c === "\\") k += 1;
+    else if (c === "\"") return k;
+    else if (c === "`") k = backquoteEnd(s, k + 1);
+    else if (c === "$" && s[k + 1] === "(") k = substitutionEnd(s, k + 2);
+    else if (c === "$" && s[k + 1] === "{") k = braceEnd(s, k + 2);
+  }
+  throw UNREADABLE_SUBSTITUTION();
+};
+/** MR-463 (2): where a ${…} that starts at s[from] (after the brace) ends. */
+const braceEnd = (s: string, from: number): number => {
+  let depth = 0;
+  for (let k = from; k < s.length; k += 1) {
+    const c = s[k];
+    if (c === "\\") k += 1;
+    else if (c === "'") { const e = s.indexOf("'", k + 1); if (e < 0) throw UNREADABLE_SUBSTITUTION(); k = e; }
+    else if (c === "\"") k = doubleQuotedEnd(s, k + 1);
+    else if (c === "`") k = backquoteEnd(s, k + 1);
+    else if (c === "$" && s[k + 1] === "(") k = substitutionEnd(s, k + 2);
+    else if (c === "{") depth += 1;
+    else if (c === "}") { if (depth === 0) return k; depth -= 1; }
+  }
+  throw UNREADABLE_SUBSTITUTION();
+};
+/**
+ * MR-463 (2): where a $(…) that starts at s[from] (after the parenthesis) ends, read as shell code: quotes, escapes, nested
+ * substitutions, ${…} and comments. Its text is then refused when it holds what this reading does not follow (a case
+ * statement, whose patterns close with ")", a heredoc, or $'…' quoting): never read to a wrong end.
+ */
+function substitutionEnd(s: string, from: number): number {
+  let depth = 0, wordStart = true;
+  for (let k = from; k < s.length; k += 1) {
+    const c = s[k] as string;
+    if (c === "\\") { k += 1; wordStart = false; continue; }
+    if (c === "'") { const e = s.indexOf("'", k + 1); if (e < 0) throw UNREADABLE_SUBSTITUTION(); k = e; wordStart = false; continue; }
+    if (c === "\"") { k = doubleQuotedEnd(s, k + 1); wordStart = false; continue; }
+    if (c === "`") { k = backquoteEnd(s, k + 1); wordStart = false; continue; }
+    if (c === "$" && s[k + 1] === "(") { k = substitutionEnd(s, k + 2); wordStart = false; continue; }
+    if (c === "$" && s[k + 1] === "{") { k = braceEnd(s, k + 2); wordStart = false; continue; }
+    if (c === "#" && wordStart) { const e = s.indexOf("\n", k); if (e < 0) throw UNREADABLE_SUBSTITUTION(); k = e - 1; continue; }
+    if (c === "(") depth += 1;
+    else if (c === ")") {
+      if (depth === 0) {
+        const inner = s.slice(from, k);
+        if (/(?:^|[\s;&|(])case(?=\s|$)/.test(inner) || inner.includes("<<") || inner.includes("$'")) throw UNREADABLE_SUBSTITUTION();
+        return k;
+      }
+      depth -= 1;
+    }
+    wordStart = /[\s;&|()]/.test(c);
+  }
+  throw UNREADABLE_SUBSTITUTION();
+}
+/**
+ * MR-463 (2): an unquoted heredoc body is expanded by the shell that runs the command before any program reads it (POSIX: no
+ * part of the delimiter quoted). Returns the command substitutions it runs ($(…) and `…`), each to be inspected as shell
+ * commands. Refused (InspectionIncomplete): a parameter expansion ($NAME, ${…}, $1, $@, …) or an arithmetic one ($((…))),
+ * which cannot be resolved here, a substitution not read to its end, and a line ending in an unescaped backslash, which the
+ * shell joins to the next line (so the body may end at another line than the one this reading takes). \$, \` and \\ are
+ * literal characters. A body with no $ and no backquote expands nothing.
+ */
+function bodyExpansions(body: string): string[] {
+  const runs: string[] = [];
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body[i], next = body[i + 1];
+    if (c === "\\") {
+      if (next === undefined || next === "\n" || next === "\r") throw new InspectionIncomplete(`a heredoc whose delimiter is not quoted has a line ending in a backslash, which the shell joins to the next line ${QUOTE_THE_DELIMITER}`);
+      if (next === "$" || next === "`" || next === "\\") i += 1;
+      continue;
+    }
+    if (c === "`") { const end = backquoteEnd(body, i + 1); runs.push(body.slice(i + 1, end).replace(/\\([\\`$])/g, "$1")); i = end; continue; }
+    if (c !== "$") continue;
+    if (next === "(" && body[i + 2] === "(") throw new InspectionIncomplete(`a heredoc whose delimiter is not quoted expands an arithmetic expression ($((...))) in its body, which IronTrellis cannot resolve ${QUOTE_THE_DELIMITER}`);
+    // MR-471: bash's (and zsh's) older bracket arithmetic, $[...].
+    if (next === "[") throw new InspectionIncomplete(`a heredoc whose delimiter is not quoted expands an arithmetic expression ($[...]) in its body, which IronTrellis cannot resolve ${QUOTE_THE_DELIMITER}`);
+    if (next === "(") { const end = substitutionEnd(body, i + 2); runs.push(body.slice(i + 2, end)); i = end; continue; }
+    if (next !== undefined && /[A-Za-z0-9_{@*#?$!-]/.test(next)) throw new InspectionIncomplete(`a heredoc whose delimiter is not quoted expands a variable ($NAME or \${...}) in its body, which IronTrellis cannot resolve ${QUOTE_THE_DELIMITER}`);
+    // MR-471: a $ is a literal character only before what /bin/bash and /bin/zsh both leave alone in an unquoted heredoc body
+    // (checked on macOS, receipts mr471/heredoc-forms): the body's end, white space, ' " . , / : % ] } ) ; < > | & \ and a
+    // backquote (read on its own above). Anything else ($= $~ $^ $+ are zsh parameter forms; any other character) is a form
+    // this reading does not know: refused, never taken as text.
+    if (next === undefined || /[\s'".,/:%\]});<>|&\\`]/.test(next)) continue;
+    throw new InspectionIncomplete(`a heredoc whose delimiter is not quoted has a $ form IronTrellis does not read in its body (${JSON.stringify("$" + next)}), which the shell may expand ${QUOTE_THE_DELIMITER}`);
+  }
+  return runs;
+}
+/**
+ * MR-461 (iii): a shell command's heredocs (<<WORD, <<'WORD', <<"WORD", <<\WORD, <<-WORD), each delimited exactly: the body
+ * runs from the line after the operator's line to a line that is exactly WORD (for <<-, after leading tabs). Returns the
+ * command with every body and terminator line removed, and the bodies by what reads them; undefined when there is none, or
+ * when one is not delimited exactly (unterminated, or no word), which then stays under the length rule as written.
+ * MR-463 (2): a body is as written only when some part of its word is quoted ('EOF', "EOF", \EOF, E'O'F); an unquoted body is
+ * expanded first (bodyExpansions): each command substitution in it is a shell's code, and so is the whole body when it has one
+ * (its quotes are characters there, so they cannot hide a command from the reading), whoever reads it in the end.
+ */
+function heredocView(command: string): HeredocView | undefined {
+  const n = command.length;
+  let text = "", quote: string | undefined, found = false, i = 0;
+  let pending: { delim: string; dash: boolean; quoted: boolean; from: number; to: number }[] = [];
+  const content: string[] = [], code: { program: string; body: string }[] = [];
+  while (i < n) {
+    const c = command[i] as string;
+    if (quote !== undefined) {
+      text += c;
+      if (c === quote) quote = undefined; else if (c === "\\" && quote === "\"" && i + 1 < n) { text += command[i + 1]; i += 1; }
+      i += 1; continue;
+    }
+    if (c === "\\" && i + 1 < n && command[i + 1] !== "\n") { text += c + command[i + 1]; i += 2; continue; }
+    if (c === "'" || c === "\"") { quote = c; text += c; i += 1; continue; }
+    if (c === "<" && command[i + 1] === "<" && command[i + 2] !== "<" && command[i - 1] !== "<") {
+      let j = i + 2, dash = false;
+      if (command[j] === "-") { dash = true; j += 1; }
+      while (command[j] === " " || command[j] === "\t") j += 1;
+      let delim = "", k = j, bad = false, quoted = false;
+      while (k < n && !/[\s;&|<>()`]/.test(command[k] as string)) {
+        const d = command[k] as string;
+        if (d === "'" || d === "\"") { const close = command.indexOf(d, k + 1); if (close < 0) { bad = true; break; } delim += command.slice(k + 1, close); quoted = true; k = close + 1; continue; }
+        if (d === "\\" && k + 1 < n) { delim += command[k + 1]; quoted = true; k += 2; continue; }
+        delim += d; k += 1;
+      }
+      if (bad || delim === "") return undefined;
+      const from = text.length;
+      text += " ".repeat(k - i); // the operator and its word are not part of the command's words
+      pending.push({ delim, dash, quoted, from, to: text.length });
+      found = true; i = k; continue;
+    }
+    if (c === "\n" && pending.length > 0) {
+      let pos = i + 1;
+      for (const h of pending) {
+        const start = pos;
+        let end = -1;
+        for (;;) {
+          const nl = command.indexOf("\n", pos), lineEnd = nl < 0 ? n : nl;
+          const line = command.slice(pos, lineEnd).replace(/\r$/, "");
+          if ((h.dash ? line.replace(/^\t+/, "") : line) === h.delim) { end = pos; pos = nl < 0 ? n : nl + 1; break; }
+          if (nl < 0) break;
+          pos = nl + 1;
+        }
+        if (end < 0) return undefined; // unterminated: not delimited exactly
+        const body = command.slice(start, end);
+        const program = heredocReader(text, h.from, h.to);
+        const runs = h.quoted ? [] : bodyExpansions(body);
+        const posixShell = HEREDOC_SHELLS.includes(program) && !["pwsh", "powershell", "cmd"].includes(program);
+        if (runs.length > 0) code.push(...runs.map((run) => ({ program: "sh", body: run })), ...(posixShell ? [] : [{ program: "sh", body }]));
+        if (!HEREDOC_DATA_SINKS.includes(program)) code.push({ program, body });
+        else if (runs.length === 0) content.push(body);
+      }
+      pending = [];
+      text += "\n"; i = pos; continue;
+    }
+    text += c; i += 1;
+  }
+  if (pending.length > 0) return undefined; // an operator with no body line after it
+  return found ? { text, content, code } : undefined;
+}
+/** MR-461 (iii): the heredoc bodies that are code and are not a shell's: never inspected, so refused. */
+const interpretedHeredoc = (view: HeredocView | undefined): void => {
+  const other = view?.code.find((c) => !HEREDOC_SHELLS.includes(c.program));
+  if (other !== undefined) throw new InspectionIncomplete(`a heredoc is read by ${other.program === "" ? "a program IronTrellis cannot name" : other.program}, which may run it as code IronTrellis cannot check`);
+};
+/** A shell tool's command as the rules read it: heredoc bodies apart (PowerShell has no heredocs: as written). */
+const commandView = (toolName: string, command: string): HeredocView | undefined => (POWERSHELL_TOOLS.includes(toolName) ? undefined : heredocView(command));
 
 // ---------------------------------------------------------------- Claude Code's own configuration (rule 3)
 
@@ -437,11 +906,91 @@ export const CLAUDE_DATA_DIRS: readonly string[] = Object.freeze(["projects", "p
  * Tools that write nothing themselves, so may name Claude Code's configuration (reading it, searching it, mentioning it
  * in a todo or in a subagent's prompt, whose own tool calls come through this guard). An explicit list.
  */
+/**
+ * MR-460 (3), MR-461 (i): the strings of a tool's input that are content, not paths: every string under a CONTENT_KEYS key (any
+ * depth), none of whose occurrences is under another key. Such a value is read word by word while the call's limit allows,
+ * and past it checked as written (names, configuration spellings): never refused for its length (file tools treat these keys
+ * as content already).
+ */
+function contentOnlyStrings(toolInput: unknown): ReadonlySet<string> {
+  const content = new Set<string>(), other = new Set<string>();
+  const walk = (v: unknown, underContent: boolean, depth: number): void => {
+    if (depth > INSPECT_MAX_DEPTH) return;
+    if (typeof v === "string") { (underContent ? content : other).add(v); return; }
+    if (Array.isArray(v)) { for (const x of v) walk(x, underContent, depth + 1); return; }
+    if (v !== null && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, underContent || CONTENT_KEYS.has(k), depth + 1);
+  };
+  walk(toolInput, false, 0);
+  return new Set([...content].filter((s) => !other.has(s)));
+}
+/**
+ * MR-460 (3), MR-461 (iii): how a call's values are read. raw: the values rule 1 reads (a shell command with heredocs split by
+ * heredocView: its command lines, its shells' bodies, its data commands' bodies). asWritten: the values checked as written
+ * (names, configuration spellings), not word by word: data-command heredoc bodies; content (contentOnlyStrings) and the values
+ * of a tool that names no file (NO_PATH_TOOLS) once they pass the call's limit. Any other value past the limit, alone (TOO_LONG)
+ * or with the call's other values read word by word (TOO_MUCH), is refused: those count first, then content, keys never.
+ */
+function readingPlan(toolName: string, toolInput: Readonly<Record<string, unknown>>): Readonly<{ raw: readonly string[]; asWritten: ReadonlySet<string>; view: HeredocView | undefined }> {
+  const literal = FILE_TOOLS.includes(toolName) || PATCH_TOOLS.includes(toolName);
+  const shellCommand = SHELL_TOOLS.includes(toolName) ? shellCommands(toolInput) : [];
+  const view = shellCommand.length > 0 ? commandView(toolName, shellCommand.join(" ")) : undefined;
+  interpretedHeredoc(view);
+  const given = toolInput.command ?? toolInput.cmd;
+  const commandParts = new Set(view === undefined ? [] : Array.isArray(given) ? given as string[] : [String(given)]);
+  const raw = view === undefined ? inspected(toolName, toolInput)
+    : [...inspected(toolName, toolInput).filter((s) => !commandParts.has(s)), view.text, ...view.code.map((c) => c.body), ...view.content];
+  const asWritten = new Set<string>(view?.content ?? []);
+  if (literal) return { raw, asWritten, view };
+  const content = contentOnlyStrings(toolInput), keys = objectKeys(toolInput);
+  const contentLike = (s: string): boolean => NO_PATH_TOOLS.includes(toolName) || content.has(s);
+  let budget = cap();
+  for (const s of [...raw.filter((x) => !contentLike(x)), ...raw.filter(contentLike)]) {
+    if (keys.has(s) || asWritten.has(s)) continue;
+    if (s.length > budget) {
+      if (contentLike(s)) { asWritten.add(s); continue; }
+      throw new InspectionIncomplete(s.length > cap() ? TOO_LONG() : TOO_MUCH());
+    }
+    budget -= s.length;
+  }
+  return { raw, asWritten, view };
+}
+/** Every key of an input's objects (any depth up to INSPECT_MAX_DEPTH). */
+function objectKeys(value: unknown, out: Set<string> = new Set(), depth = 0): Set<string> {
+  if (depth > INSPECT_MAX_DEPTH) return out;
+  if (Array.isArray(value)) for (const x of value) objectKeys(x, out, depth + 1);
+  else if (value !== null && typeof value === "object") for (const [k, x] of Object.entries(value)) { out.add(k); objectKeys(x, out, depth + 1); }
+  return out;
+}
+/** MR-460 (3): tools whose input names no local file they act on (a subagent's own tool calls come through this guard). */
+const NO_PATH_TOOLS: readonly string[] = Object.freeze(["WebFetch", "WebSearch", "TodoWrite", "TodoRead", "Task", "Agent", "AskUserQuestion", "ExitPlanMode", "EnterPlanMode", "ToolSearch", "Skill"]);
 export const NO_WRITE_TOOLS: readonly string[] = Object.freeze([
   "Read", "Glob", "Grep", "LS", "NotebookRead", "WebFetch", "WebSearch", "TodoWrite", "TodoRead", "Task", "Agent", "AskUserQuestion",
   "ExitPlanMode", "EnterPlanMode", "ToolSearch", "Skill",
 ]);
 
+/**
+ * MR-458 (b): the words of a command as cmd or PowerShell reads them: single and double quotes honoured ('' inside '…' is one
+ * '), a backslash is a
+ * character (a path separator), PowerShell's escape (a backtick) keeps the next character, `^` (cmd's escape) is dropped.
+ */
+export function windowsShellWords(command: string): string[] {
+  const out: string[] = [];
+  let word = "", inWord = false, quote: string | undefined;
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i] as string;
+    if (quote !== undefined) {
+      if (c === quote && quote === "'" && command[i + 1] === "'") { word += "'"; i += 1; } // PowerShell: '' in '…' is one '
+      else if (c === quote) quote = undefined; else if (c === "`" && quote === "\"" && i + 1 < command.length) { word += command[i + 1]; i += 1; } else word += c;
+      continue;
+    }
+    if (c === "'" || c === "\"") { quote = c; inWord = true; continue; }
+    if ((c === "`" || c === "^") && i + 1 < command.length) { word += command[i + 1]; i += 1; inWord = true; continue; }
+    if (/\s/.test(c)) { if (inWord) out.push(word); word = ""; inWord = false; continue; }
+    word += c; inWord = true;
+  }
+  if (inWord) out.push(word);
+  return out;
+}
 /** The words of a shell command or hook entry, with single and double quotes honoured (no expansion). */
 export function shellWords(command: string): string[] {
   const out: string[] = [];
@@ -468,18 +1017,148 @@ export const HOOK_WRAPPER = `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { [ "$
 export const EARLIER_HOOK_WRAPPERS: readonly string[] = Object.freeze([`[ -x "$0" ] && [ -f "$1" ] || { [ "$3" = PreToolUse ] && exit 2; exit 1; }; exec "$0" "$@"`]);
 /** Characters a node or launcher path in a hook entry may not contain (the shell would read them). */
 export const HOOK_PATH_UNSAFE = /[$`"'\\\n\r;&|<>(){}*?[\]!#~]/;
-export const hookEntryProgram = (node: string, launcher: string): string => `/bin/sh -c '${HOOK_WRAPPER}' ${shellQuote(node)} ${shellQuote(launcher)}`;
+/**
+ * MR-439 item 4 (F-C): on win32 a drive path (`X:\…`, no other colon) has backslashes for separators, so it is judged by
+ * HOOK_PATH_UNSAFE without the backslash; every other character is refused there as on POSIX.
+ */
+const WIN32_DRIVE_PATH = /^[A-Za-z]:\\[^:]*$/;
+export const HOOK_PATH_UNSAFE_DRIVE = /[$`"'\n\r;&|<>(){}*?[\]!#~]/;
+// >>> the hook-entry rule (MR-448): packages/cli/src/doctor.ts holds the same text between these markers; doctor.test compares them.
+/** Why a node or launcher path may not be named in a hook entry (each reason its own code), with the plain text. */
+export type HookPathRefusal = Readonly<{ code: "HOOK_PATH_UNSAFE" | "HOOK_PATH_UNC" | "HOOK_PATH_OUTSIDE_PROFILE" | "HOOK_PATH_LINKED" | "HOOK_PATH_UNREADABLE" | "HOOK_PATH_UNRESOLVED" | "HOOK_NODE_OTHER_FILE" | "HOOK_NODE_OTHER_PATH"; text: string }>;
+/** A file's identity: its volume, its file index on that volume and its size (Windows: volume serial number and file id). */
+export type HookFileIdentity = Readonly<{ dev: bigint; ino: bigint; size: bigint }>;
+/** The file-system reads the win32 checks make (a seam for tests); undefined: the read failed, which is never taken as success (MR-448). */
+export type HookPathFs = Readonly<{ isLink: (path: string) => boolean | undefined; realpath: (path: string) => string | undefined; identity: (path: string) => HookFileIdentity | undefined }>;
+const NATIVE_HOOK_PATH_FS: HookPathFs = Object.freeze({
+  // Node's lstat reports a Windows junction as a symbolic link too.
+  isLink: (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return undefined; } },
+  realpath: (p: string) => { try { return realpathSync.native(p); } catch { return undefined; } },
+  identity: (p: string) => { try { const s = statSync(p, { bigint: true }); return s.isFile() ? { dev: s.dev, ino: s.ino, size: s.size } : undefined; } catch { return undefined; } },
+});
+/** The account's own profile folder: on Windows the one its sign-in token names (os.userInfo, never USERPROFILE or HOME); undefined when the OS gives none. */
+export const accountProfile = (): string | undefined => { try { const home = userInfo().homedir; return home === "" ? undefined : home; } catch { return undefined; } };
+/** A win32 path for comparing: one separator, none at the end, one case (Windows compares names without case). */
+const win32Key = (p: string): string => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+/**
+ * Why `path` may not be named as the node or launcher of a hook entry; undefined when it may. POSIX: a shell character
+ * (HOOK_PATH_UNSAFE), nothing else. win32 (MR-439 item 4), in this order: a UNC path (`\\server\share`, `\\?\`, `\\.\`);
+ * a shell character (a drive path's backslashes are separators); for the launcher only (MR-440 item 2), a path outside the
+ * account's own profile (`profile`, default accountProfile(); `.` and `..` segments count as outside); a junction or
+ * symbolic link at any component, or a real path that differs from the path as written. MR-448: every component's lstat
+ * and the realpath must succeed; a failed read is HOOK_PATH_UNREADABLE or HOOK_PATH_UNRESOLVED, never a pass. `role`
+ * "node": the interpreter, which may be outside the profile (its folder's ACL is not checked).
+ */
+export function hookPathRefusal(path: string, profile?: string, fs: HookPathFs = NATIVE_HOOK_PATH_FS, role: "launcher" | "node" = "launcher"): HookPathRefusal | undefined {
+  const shown = JSON.stringify(path);
+  const unsafe: HookPathRefusal = { code: "HOOK_PATH_UNSAFE", text: `${shown} has a character a shell would read ($, quotes, ;, |, …)` };
+  if (process.platform !== "win32") return HOOK_PATH_UNSAFE.test(path) ? unsafe : undefined;
+  if (/^[\\/]{2}/.test(path)) return { code: "HOOK_PATH_UNC", text: `${shown} is a network (UNC) path; on Windows a hook entry names a file on a local drive` };
+  if (WIN32_DRIVE_PATH.test(path) ? HOOK_PATH_UNSAFE_DRIVE.test(path) : HOOK_PATH_UNSAFE.test(path)) return unsafe;
+  const key = win32Key(path);
+  // MR-440 item 2: only the launcher must be inside the profile; the node may be outside it (the MSI's C:\Program Files\nodejs).
+  // That folder's ACL is not checked: trust in Program Files rests on admin ownership, which IronTrellis does not verify.
+  const home = role === "launcher" ? profile ?? accountProfile() : undefined, homeKey = home === undefined ? "" : win32Key(home);
+  if (role === "launcher" && (homeKey === "" || !key.startsWith(`${homeKey}\\`) || key.split("\\").some((s) => s === "." || s === ".."))) {
+    return { code: "HOOK_PATH_OUTSIDE_PROFILE", text: `${shown} is outside your own profile folder (${home ?? "unknown"}); on Windows a hook entry names a launcher inside it` };
+  }
+  const linked = (at: string): HookPathRefusal => ({ code: "HOOK_PATH_LINKED", text: `${shown} goes through a junction or symbolic link (${at}); on Windows a hook entry names the folder itself` });
+  for (let i = 1; i <= path.length; i += 1) {
+    if (i < path.length && path[i] !== "\\" && path[i] !== "/") continue;
+    const component = path.slice(0, i);
+    if (/^[A-Za-z]:$/.test(component) || /[\\/]$/.test(component)) continue;
+    const link = fs.isLink(component);
+    if (link === undefined) return { code: "HOOK_PATH_UNREADABLE", text: `${shown} cannot be checked: ${component} could not be read, so it is not known to be free of junctions and links` };
+    if (link) return linked(component);
+  }
+  const real = fs.realpath(path);
+  if (real === undefined) return { code: "HOOK_PATH_UNRESOLVED", text: `${shown} cannot be checked: its real path could not be read` };
+  if (win32Key(real) !== key) return linked(real);
+  return undefined;
+}
+/**
+ * MR-448: why `node` may not be the interpreter of a Claude Code hook entry on Windows; undefined when it is the trusted
+ * one. Positive identity: `node` passes hookPathRefusal as a node (no UNC path, no junction or link, every read made),
+ * ends in .exe, and is the same file as the Node.js executable running this check (`running`, process.execPath): the same
+ * resolved path and the same volume, file index and size. That proves the entry starts the very program that is running
+ * IronTrellis's JavaScript, so it is Node; install writes that program (stableNode resolves to it), and the guard, the
+ * statusline, choose and doctor run under it. It reads two stats and a realpath: no hash of node.exe and no process is
+ * started, so the plugin's PreToolUse check stays cheap. A node.exe the check cannot match (another program, another copy, a
+ * Node other than the one running) is not the route: the plugin keeps guarding. POSIX: the shell characters only, as before.
+ */
+/** Test seams for the hook-entry checks: the profile, the file-system reads and the running Node (defaults: the real ones). */
+export type HookCheck = Readonly<{ profile?: string; fs?: HookPathFs; running?: string }>;
+export function hookInterpreterRefusal(node: string, fs: HookPathFs = NATIVE_HOOK_PATH_FS, running: string = process.execPath): HookPathRefusal | undefined {
+  const path = hookPathRefusal(node, undefined, fs, "node");
+  if (path !== undefined || process.platform !== "win32") return path;
+  const shown = JSON.stringify(node), realRunning = fs.realpath(running), theirs = fs.identity(running), mine = fs.identity(node), real = fs.realpath(node);
+  if (realRunning === undefined || theirs === undefined) return { code: "HOOK_PATH_UNRESOLVED", text: `${shown} cannot be checked: the Node.js running IronTrellis (${running}) could not be read` };
+  if (mine === undefined || real === undefined) return { code: "HOOK_PATH_UNREADABLE", text: `${shown} cannot be checked: it could not be read as a file` };
+  if (!/\.exe$/i.test(node)) return { code: "HOOK_NODE_OTHER_FILE", text: `${shown} is not a .exe, so it is not the Node.js running IronTrellis (${realRunning})` };
+  if (mine.size !== theirs.size) return { code: "HOOK_NODE_OTHER_FILE", text: `${shown} is not the Node.js running IronTrellis (${realRunning}): it is another program` };
+  if (win32Key(real) !== win32Key(realRunning) || mine.dev !== theirs.dev || mine.ino !== theirs.ino) {
+    return { code: "HOOK_NODE_OTHER_PATH", text: `${shown} is not the node.exe running IronTrellis (${realRunning}): it is another file; run irontrellis-hook install claude-code --write with the Node.js you use` };
+  }
+  return undefined;
+}
+// <<< the hook-entry rule
+/**
+ * The same wrapper for Codex and Cursor (KNOWN-ISSUES 60, roadmap A-019), testing the host's own guard events: the events a
+ * failure must block with exit 2 (Codex: PreToolUse; Cursor: beforeShellExecution, beforeMCPExecution and preToolUse, whose
+ * entries install also writes with failClosed). Codex 0.163.0 runs a hook command as `$SHELL -lc "<command>"`
+ * (codex-rs/hooks/src/engine/command_runner.rs:384-410) and Cursor through a shell, so the single-quoted wrapper reaches
+ * /bin/sh intact and nothing is looked up through PATH. Claude Code's HOOK_WRAPPER stays as installed entries have it.
+ */
+export const hostHookWrapper = (guardEvents: readonly string[]): string => {
+  const events = guardEvents.join("|");
+  // Every blocking exit carries a reason on stderr: Codex blocks on exit 2 only when stderr holds one (codex-rs
+  // hooks/src/events/pre_tool_use.rs:259-275); a failed run there never blocks. A guard's own exit 2 gets a reason line
+  // after whatever the guard printed (it may print nothing, or only whitespace: Astra's KI60-R1), and any other non-zero
+  // exit becomes 2 with the failure line. The text holds no single quote (the entry single-quotes the wrapper).
+  return `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { case "$3" in ${events}) echo "IronTrellis: the guard is missing ($0 or $1); refused" >&2; exit 2;; esac; exit 1; }; case "$3" in ${events}) "$0" "$@"; s=$?; if [ "$s" -eq 2 ]; then echo "IronTrellis: refused by the guard" >&2; elif [ "$s" -ne 0 ]; then echo "IronTrellis: the guard failed (exit $s); refused" >&2; s=2; fi; exit "$s";; esac; exec "$0" "$@"`;
+};
+export const CODEX_HOOK_WRAPPER = hostHookWrapper(["PreToolUse"]);
+export const CURSOR_HOOK_WRAPPER = hostHookWrapper(["beforeShellExecution", "beforeMCPExecution", "preToolUse"]);
+/** The wrapper install writes for each host. */
+export const HOOK_WRAPPERS: Readonly<Record<string, string>> = Object.freeze({ "claude-code": HOOK_WRAPPER, codex: CODEX_HOOK_WRAPPER, cursor: CURSOR_HOOK_WRAPPER });
+export const hookEntryProgram = (node: string, launcher: string, wrapper: string = HOOK_WRAPPER): string => `/bin/sh -c '${wrapper}' ${shellQuote(node)} ${shellQuote(launcher)}`;
 /** A path quoted for a POSIX shell when it needs it. */
 export const shellQuote = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
 /** The path below `home` as `~/…` for reading (POSIX only; elsewhere, or outside `home`, the path as is). */
 export const homeShort = (p: string, home: string | undefined): string =>
   process.platform !== "win32" && home !== undefined && home.length > 1 && p.startsWith(`${home.replace(/\/+$/, "")}/`) ? `~${p.slice(home.replace(/\/+$/, "").length)}` : p;
+/**
+ * MR-458 (c)4 (the same rule as the cli's output.ts shellWord): a word of a command printed for Windows, in PowerShell's single
+ * quotes unless it is bare-safe (/^[A-Za-z0-9_%+=:./-]+$/, the POSIX bare set without @ and the comma) and does not look like a
+ * PowerShell number (/^[+-]?\.?[0-9]/: in argument mode PowerShell reads +7d as the decimal 7 and 1kb as 1024 before a native
+ * program sees it; shared rule v2, the same as the cli's). Inside the quotes every
+ * ' is doubled, and so is every curly single quote (U+2018 to U+201B), which PowerShell also reads as a quote; a backslash is a
+ * character.
+ */
+export const powershellQuote = (s: string): string => (/^[A-Za-z0-9_%+=:./-]+$/.test(s) && !/^[+-]?\.?[0-9]/.test(s) ? s : powershellQuoted(s));
+/** Always in PowerShell's single quotes (see powershellQuote). */
+export const powershellQuoted = (s: string): string => `'${s.replace(/['\u2018-\u201B]/g, (q) => q + q)}'`;
+/** A word of a printed command line: PowerShell's quoting on Windows, a POSIX shell's elsewhere. */
+export const printedWord = (s: string): string => (onWindows() ? powershellQuote(s) : shellQuote(s));
 /** A path for a command line the user may copy: `~/` (left unquoted, so the shell expands it) and the rest quoted when it needs it. */
 export const shellPath = (p: string, home: string | undefined): string => {
   const short = homeShort(p, home);
-  return short.startsWith("~/") ? `~/${shellQuote(short.slice(2))}` : shellQuote(p);
+  return short.startsWith("~/") ? `~/${shellQuote(short.slice(2))}` : printedWord(p);
 };
 
+/** MR-481: true when something is at `path` (links followed), false only on ENOENT or ENOTDIR, else the error's code. */
+const configNameAt = (path: string): boolean | string => {
+  try { statSync(path); return true; } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") return typeof code === "string" ? code : "unknown";
+  }
+  // MR-483: stat follows links, so ENOENT can mean a link whose target is missing: that is a configuration name in the
+  // folder all the same (extracting into it could replace or follow it). Not there only when lstat finds nothing either.
+  try { lstatSync(path); return true; } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    return code === "ENOENT" || code === "ENOTDIR" ? false : typeof code === "string" ? code : "unknown";
+  }
+};
 /** `program` (a bare name) on PATH, as the PATH entry spells it; undefined when absent. */
 export function onPath(program: string, env: Env): string | undefined {
   for (const dir of (env.PATH ?? "").split(delimiter)) {
@@ -492,8 +1171,17 @@ export function onPath(program: string, env: Env): string | undefined {
 
 /** The absolute programs of IronTrellis's hook entries in a settings file (`<node> <launcher> claude-code <Event>`). */
 const hookPrograms = (file: string): string[] => {
+  // MR-480: only a missing settings file (ENOENT; ENOTDIR: a component is not a folder) names no programs. One that is there
+  // but cannot be loaded may name the interpreter and launcher the guard runs with: they would go unprotected, so the check
+  // is refused (UNCHECKABLE_INPUT), never passed with fewer protected paths.
+  let text: string;
+  try { text = readRegularFile(file); } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return [];
+    throw new InspectionIncomplete(`the settings file ${file} cannot be loaded (${typeof code === "string" ? code : "it cannot be read"})`);
+  }
   let doc: unknown;
-  try { doc = JSON.parse(readRegularFile(file)); } catch { return []; }
+  try { doc = JSON.parse(text); } catch { throw new InspectionIncomplete(`the settings file ${file} cannot be loaded (it is not valid JSON)`); }
   const hooks = doc !== null && typeof doc === "object" ? (doc as Record<string, unknown>).hooks : undefined;
   if (hooks === null || typeof hooks !== "object") return [];
   const out: string[] = [];
@@ -506,13 +1194,56 @@ const hookPrograms = (file: string): string[] => {
         const command = h !== null && typeof h === "object" && typeof (h as Record<string, unknown>).command === "string" ? (h as { command: string }).command : "";
         const words = shellWords(command);
         if (words.length >= 4 && words[words.length - 2] === "claude-code") out.push(...words.slice(0, -2).filter((w) => isAbsolute(w)));
+        // MR-439 item 4: on win32 install writes the exec form, `{ command: <node>, args: [<launcher>, "claude-code", <Event>] }`.
+        const args = process.platform === "win32" && h !== null && typeof h === "object" ? (h as Record<string, unknown>).args : undefined;
+        if (Array.isArray(args) && args.length >= 3 && args[args.length - 2] === "claude-code") out.push(...[command, ...args.slice(0, -2)].filter((w): w is string => typeof w === "string" && isAbsolute(w)));
       }
     }
   }
   return out;
 };
 
-type Guarded = Readonly<{ protect: readonly Target[]; exempt: readonly Target[] }>;
+type Guarded = Readonly<{ protect: readonly Target[]; exempt: readonly Target[]; planted: readonly Target[]; uncertain: string | undefined }>;
+/** MR-464: Windows' default PATHEXT, used when the environment has none. */
+export const WINDOWS_PATHEXT_DEFAULT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
+/** An environment variable; on Windows by any case (an environment copied into an object keeps Windows' own spelling, Path). */
+const envValue = (env: Env, name: string): string | undefined => {
+  if (env[name] !== undefined || !onWindows()) return env[name];
+  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
+  return key === undefined ? undefined : env[key];
+};
+/**
+ * MR-464, MR-471: on Windows, the files a bare program name can run from PATH. Each resolver stops at another place (cmd's PATHEXT
+ * order and its current folder, PowerShell's command order, CreateProcess, npm's shims), so nothing stops early: in EVERY PATH
+ * folder (PATH split on ";"), the name with every PATHEXT extension (the environment's, else Windows' default), with .ps1
+ * (PowerShell) and as it is (Git Bash), existing or not; and in each project folder (cmd looks in its current folder first) the
+ * PATHEXT names, the ones cmd runs from there.
+ * uncertain: why the set cannot be named in full, when PATH holds a relative entry (resolved against a current folder this
+ * reading does not know; an empty entry is skipped, as Windows does) or PATHEXT an element outside ".<letters and digits>"
+ * (empty, no leading dot, a separator or a wildcard): then a write, move, copy or delete whose target is a file called node or
+ * irontrellis-hook, with or without an extension, is refused UNCHECKABLE_INPUT (configProtection); running such a program is not.
+ */
+export function windowsPathCandidates(programs: readonly string[], env: Env, folders: readonly string[] = []): Readonly<{ candidates: [string, string[]][]; uncertain: string | undefined }> {
+  const rawExts = (envValue(env, "PATHEXT") ?? WINDOWS_PATHEXT_DEFAULT).split(";").map((e) => e.trim());
+  const odd = rawExts.find((e) => !/^\.[A-Za-z0-9]+$/.test(e));
+  const exts = [...new Set(rawExts.filter((e) => /^\.[A-Za-z0-9]+$/.test(e)).map((e) => e.toLowerCase()))];
+  const path = envValue(env, "PATH");
+  const entries = path === undefined || path === "" ? [] : path.split(";"); // no PATH: no folder (an empty entry inside one is uncertain)
+  // An empty entry (";;", a trailing ";") is skipped by Windows (CreateProcess, cmd): no folder. A relative one is not.
+  const loose = entries.find((d) => d.trim() !== "" && !isAbsolute(d));
+  const uncertain = odd !== undefined ? `PATHEXT holds ${JSON.stringify(odd)}, which is not an extension IronTrellis can name`
+    : loose !== undefined ? `PATH holds the relative entry ${JSON.stringify(loose)}` : undefined;
+  const dirs = [...new Set(entries.filter((d) => d.trim() !== "" && isAbsolute(d)))];
+  const candidates: [string, string[]][] = [];
+  for (const program of programs) {
+    const names = [...new Set([program, ...exts.map((e) => program + e), program + ".ps1"])];
+    for (const dir of dirs) candidates.push([dir, names]);
+    // cmd's current folder: only what cmd itself runs from there, the PATHEXT names (PowerShell and Git Bash do not look there; the
+    // bare name is a word every "node x.js" command holds, not a file cmd runs).
+    for (const dir of folders) if (!dirs.includes(dir)) candidates.push([dir, exts.map((e) => program + e)]);
+  }
+  return { candidates, uncertain };
+}
 
 /**
  * Whether `path` is inside the IronTrellis checkout itself: one of the projects whose root package.json is the workspace,
@@ -534,7 +1265,8 @@ export function inIronTrellisCheckout(projects: readonly string[], path: string)
  * excepted; ~/.claude.json (and its copy in CLAUDE_CONFIG_DIR); the hosts' other configuration (GUARD-CODEX-CURSOR-01):
  * the project's .codex/ and .cursor/ trees, Codex's config.toml and hooks.json in CODEX_HOME (else ~/.codex), and
  * ~/.cursor/hooks.json, where an agent could switch its own hooks off; the plugin's root and the plugin cache; the installed hooks
- * and core packages; and the interpreter and launcher paths the guard runs with (process.execPath, PATH's node, the
+ * and core packages; and the interpreter and launcher paths the guard runs with (process.execPath, PATH's node (MR-464: on Windows
+ * every file a bare node or irontrellis-hook can resolve to on PATH, windowsPathCandidates), the
  * plugin's runtime pin, the programs of the hook entries), each as written. Code, interpreter and launcher paths inside a
  * project are left out: that is IronTrellis developed in its own checkout (README).
  */
@@ -552,7 +1284,17 @@ function guardedPaths(projects: readonly string[], env: Env, extra: readonly Tar
     t(join(userHome(env), ".cursor", "hooks.json"), "Cursor's user hooks (~/.cursor/hooks.json)"),
   ];
   const pin = readRuntimePin(env);
-  const runtime = [process.execPath, OWN_LAUNCHER, onPath("node", env), pin?.node, pin?.launcher, ...projects.flatMap((p) => claudeSettingsFiles(p, env).flatMap(hookPrograms))]
+  // MR-480: a runtime pin that is there but cannot be loaded (cannot be read, or not two absolute paths) names the guard's
+  // interpreter and launcher only for the plugin: the check is refused (UNCHECKABLE_INPUT), never passed without them.
+  if (pin === undefined) {
+    const pinFile = runtimePinFile(env);
+    let there: boolean;
+    try { lstatSync(pinFile); there = true; } catch (error) { const code = (error as { code?: unknown } | null)?.code; there = code !== "ENOENT" && code !== "ENOTDIR"; }
+    if (there) throw new InspectionIncomplete(`the plugin's runtime pin ${pinFile} cannot be loaded (it cannot be read, or it does not name two absolute paths)`);
+  }
+  // MR-458 (b), MR-464: on Windows a bare name resolves through PATHEXT (node.cmd in an earlier folder wins over node.exe), so
+  // PATH's node is guarded as every file that name can run (windowsPathCandidates), below; POSIX: the one node on PATH.
+  const runtime = [process.execPath, OWN_LAUNCHER, ...(onWindows() ? [] : [onPath("node", env)]), pin?.node, pin?.launcher, ...projects.flatMap((p) => claudeSettingsFiles(p, env).flatMap(hookPrograms))]
     .filter((p): p is string => p !== undefined && isAbsolute(p));
   const code: Target[] = [
     ...(plugin !== undefined && plugin !== "" && isAbsolute(plugin) ? [t(plugin, "the IronTrellis plugin for Claude Code")] : []),
@@ -566,11 +1308,29 @@ function guardedPaths(projects: readonly string[], env: Env, extra: readonly Tar
     // Each path as written and as its target now (a `brew upgrade` that moves the target is covered at the next check).
     for (const path of new Set([target.path, realpathLoose(target.path)])) if (!protect.some((p) => p.path === path)) protect.push({ ...target, path });
   }
+  // MR-464: on Windows, every file PATH's node and irontrellis-hook (Codex and Cursor entries name it bare) can resolve to,
+  // existing or not (a planted node.cmd in an earlier folder is refused): matched by exact path, each folder also as resolved.
+  const planted: Target[] = [];
+  let uncertain: string | undefined;
+  if (onWindows()) {
+    const seen = new Set<string>();
+    const resolved = new Map<string, string>(); // each PATH folder resolved once (both programs walk the same folders)
+    const found = windowsPathCandidates(["node", "irontrellis-hook"], env, projects);
+    uncertain = found.uncertain;
+    for (const [dir, names] of found.candidates) {
+      if (inCheckout(dir)) continue;
+      if (!resolved.has(dir)) resolved.set(dir, realpathLoose(dir));
+      for (const folder of new Set([dir, resolved.get(dir) as string])) for (const name of names) {
+        const path = join(folder, name);
+        if (!seen.has(path)) { seen.add(path); planted.push(t(path, "the interpreter or launcher the IronTrellis guard runs with")); }
+      }
+    }
+  }
   const exempt = [
     ...userDirs.flatMap((d) => CLAUDE_DATA_DIRS.flatMap((name) => [...new Set([join(d, name), join(realpathLoose(d), name)])].map((path) => t(path, "")))),
     ...CODEX_DATA_DIRS.flatMap((name) => [...new Set([join(codexHomeDir(env), name), join(realpathLoose(codexHomeDir(env)), name)])].map((path) => t(path, ""))),
   ];
-  return { protect, exempt };
+  return { protect, exempt, planted, uncertain };
 }
 
 /** The name of the IronTrellis workspace's root package.json (the in-checkout development exemption). */
@@ -727,50 +1487,113 @@ const gitRemovesUntracked = (tokens: readonly string[]): boolean => {
  * deletes a folder holding a guarded path; `git clean`, `git stash -u`; package-manager commands that could replace the
  * guard or its node. Paths are compared as written and through symlinks (a dangling one followed), case-insensitively off Linux.
  */
-export function configProtection(projects: readonly string[], toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env = process.env, extra: readonly Target[] = []): string | undefined {
-  const { protect, exempt } = guardedPaths(projects, env, extra);
-  const strictlyInside = (p: string, dir: string): boolean => caseFold(p).startsWith(caseFold(dir.endsWith(sep) ? dir : dir + sep));
-  const exempted = (p: string): boolean => exempt.some((e) => strictlyInside(p, e.path));
-  const guardedBy = (p: string): Target | undefined => (exempted(p) ? undefined : protect.find((t) => within(p, t)));
+/** Rule 3 (MR-460 (3): or why the call cannot be inspected completely, which is a refusal too). */
+export function configProtection(projects: readonly string[], toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env = process.env, extra: readonly Target[] = [], fs: GuardFs = {}): string | undefined {
+  try { return withCall(fs, () => configProtectionOrIncomplete(projects, toolName, toolInput, cwd, env, extra, fs)); } catch (error) { if (error instanceof InspectionIncomplete) return `input it cannot inspect completely (${error.why})`; throw error; }
+}
+function configProtectionOrIncomplete(projects: readonly string[], toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env, extra: readonly Target[], fs: GuardFs): string | undefined {
+  // MR-461 (performance): the guarded paths once per call (they cost a resolution each).
+  const guardedKey = projects.join("\0"), cachedGuard = CALL?.guarded.get(guardedKey);
+  const { protect, exempt, planted, uncertain } = cachedGuard ?? guardedPaths(projects, env, extra);
+  if (cachedGuard === undefined) CALL?.guarded.set(guardedKey, { protect, exempt, planted, uncertain });
+  const strictlyInside = (p: string, dir: string): boolean => isUnder(p, dir, false);
+  // MR-461 (performance): the targets' comparable spellings once per call; each path's answer once per call.
+  const exemptKeys = exempt.map((e) => keyed(e.path).under);
+  const protectKeys = protect.map((t) => [t, keyed(t.path)] as const);
+  // MR-464: the Windows PATH candidates by exact path (hundreds of them: one lookup, not a scan).
+  const plantedKeys = new Map(planted.map((t) => [keyed(t.path).key, t] as const));
+  const exempted = (p: string): boolean => { const c = keyed(p).key; return exemptKeys.some((under) => c.startsWith(under)); };
+  const guardedBy = (p: string): Target | undefined => {
+    if (exempted(p)) return undefined;
+    const c = keyed(p).key;
+    const named = plantedKeys.get(c);
+    if (named !== undefined) return named;
+    for (const [t, k] of protectKeys) if (c === k.key || (t.prefix ? c.startsWith(k.key) : c.startsWith(k.under))) return t;
+    return undefined;
+  };
   const CONFIG = "Claude Code's configuration (.claude/, its settings files, .claude.json, .mcp.json), or Codex's (.codex/) or Cursor's (.cursor/)";
   const configNamed = (p: string): boolean => !exempted(p) && CONFIG_SEGMENT.test(caseFold(p));
   const base = cwd !== undefined && isAbsolute(cwd) ? cwd : projects[0]!;
   // The lexical path and the one the file system takes (each symlink followed before a later `..`: RA-01).
-  const at = (raw: string): readonly [string, string] => { const home = expandShellHome(raw, env); return [resolve(base, home), physicalPath(home, base)]; };
+  // MR-458 (b): on Windows also the win32 and Git Bash drive spellings of the path (resolvedSpellings).
+  const at = (raw: string): readonly string[] => { const home = expandShellHome(raw, env); return [...resolvedSpellings(base, home), physicalOrIncomplete(home, base, fs)]; };
+  const hits = new Map<string, string | undefined>();
   const hit = (raw: string): string | undefined => {
-    const [abs, real] = at(raw);
-    return (guardedBy(abs) ?? guardedBy(real))?.what ?? (configNamed(abs) || configNamed(real) ? CONFIG : undefined);
+    if (hits.has(raw)) return hits.get(raw);
+    const found = hitNow(raw);
+    hits.set(raw, found);
+    return found;
   };
-  const holds = (raw: string): Target | undefined => { const [abs, real] = at(raw); return protect.find((t) => strictlyInside(t.path, abs) || strictlyInside(t.path, real)); };
+  const hitNow = (raw: string): string | undefined => {
+    const spellings = at(raw);
+    for (const p of spellings) { const t = guardedBy(p); if (t !== undefined) return t.what; }
+    return spellings.some(configNamed) ? CONFIG : undefined;
+  };
+  const holds = (raw: string): Target | undefined => { const spellings = at(raw); return [...protect, ...planted].find((t) => spellings.some((p) => strictlyInside(t.path, p))); };
+  // MR-471: where PATH or PATHEXT cannot be read in full (uncertain), a write, move, copy or delete whose TARGET is a file called
+  // node or irontrellis-hook (any extension) is inconclusive. Running such a program is not naming its file: a command's program
+  // word, and what a reading program reads, are never checked here.
+  const uncertainTarget = (raw: string): void => {
+    if (uncertain === undefined) return;
+    const named = (p: string): boolean => /^(node|irontrellis-hook)(\.[^\\/]*)?$/i.test(p.split(/[\\/]/).pop() ?? "");
+    if (named(raw) || at(raw).some(named)) throw new InspectionIncomplete(`${uncertain}, so IronTrellis cannot tell which files a bare node or irontrellis-hook runs`);
+  };
   if (FILE_TOOLS.includes(toolName)) {
     const uncheckable = uncheckablePathKeys(toolName, toolInput);
     if (uncheckable.length > 0) return `a file path that is not a string (${uncheckable.join(", ")}), which cannot be checked`;
     // Every path key the input names, not only the first: a host may act on any of them.
-    for (const raw of PATH_KEYS.map((k) => toolInput[k]).filter((v): v is string => typeof v === "string")) {
+    for (const raw of fileToolPaths(toolInput)) {
+      uncertainTarget(raw);
       const found = hit(raw) ?? (toolName === "Delete" ? holds(raw)?.what : undefined);
       if (found !== undefined) return found;
     }
     return undefined;
   }
   if (NO_WRITE_TOOLS.includes(toolName)) return undefined;
-  const words = (s: string): string[] => (s.length <= 16_384 ? shellWords(s) : []).filter((w) => looksLikePath(w));
+  const words = (s: string): string[] => shellWords(tooLong(s)).filter((w) => looksLikePath(w));
   const bare = (w: string): boolean => BARE_CONFIG_NAMES.includes(caseFold(w.replace(/[\\/]+$/, "")));
-  if (SHELL_TOOLS.includes(toolName)) {
-    const command = shellCommands(toolInput).join(" ");
+  // MR-460 (3): a shell tool with no command at all has its other strings checked as any other tool's (below).
+  const commands = SHELL_TOOLS.includes(toolName) ? shellCommands(toolInput) : [];
+  if (commands.length > 0) {
+    // MR-461 (iii): heredocs apart (heredocView): a shell's body is inspected as that shell's commands; a data command's body
+    // is content (not inspected here); any other reader is refused (interpretedHeredoc).
+    const view = commandView(toolName, commands.join(" "));
+    interpretedHeredoc(view);
+    for (const doc of view?.code ?? []) {
+      const inner = configProtectionOrIncomplete(projects, ["pwsh", "powershell", "cmd"].includes(doc.program) ? "PowerShell" : "Bash", { command: doc.body }, cwd, env, extra, fs);
+      if (inner !== undefined) return inner;
+    }
+    const command = view?.text ?? commands.join(" ");
+    // MR-458 (b): on Windows, and for PowerShell anywhere, a backslash is a path separator, not an escape (cmd, PowerShell):
+    // each segment is read both ways (Git Bash still escapes), and a hit in either is a hit. POSIX: the POSIX reading only.
+    const readers = onWindows() || POWERSHELL_TOOLS.includes(toolName) ? [shellWords, windowsShellWords] : [shellWords];
+    for (const reader of readers) {
+    // MR-460 (3): a segment too long to read word by word is refused (UNCHECKABLE_INPUT), never skipped.
+    const words = (s: string): string[] => reader(tooLong(s)).filter((w) => looksLikePath(w));
     for (const spelling of commandSpellings(command)) {
       let writes = false; // some segment writes (a writing program that is not only reading, or a redirection)
+      const seen: string[] = []; // every segment's words, for the check across segments when the whole spelling is long
       for (const segment of spelling.split(SEGMENT)) {
         const tokens = words(segment);
+        seen.push(...tokens);
         if (tokens.length === 0) continue;
         if (gitRemovesUntracked(tokens)) return "the IronTrellis config and Claude Code's local settings (git clean and git stash -u remove untracked files)";
         const [program, args, assignments] = programAndArgs(tokens);
         if (SHELL_WRITERS.test(segment) && !readsOnly(program, args)) writes = true;
         if (packageManagerHit(program, args, assignments)) return "the installed IronTrellis guard or the node it runs with (a package manager could replace them)";
         const into = extractsInto(program, args, base);
-        if (into !== undefined && (holds(into) !== undefined || hit(into) !== undefined || [".claude", ".mcp.json", ".claude.json", ".codex", ".cursor"].some((n) => at(into).some((dir) => existsSync(join(dir, n)))))) {
-          return "a folder holding Claude Code's configuration or IronTrellis state (extracting, patching or checking out into it could overwrite them)";
+        if (into !== undefined) {
+          if (holds(into) !== undefined || hit(into) !== undefined) return "a folder holding Claude Code's configuration or IronTrellis state (extracting, patching or checking out into it could overwrite them)";
+          // MR-481: each configuration name in the target is looked at strictly: only ENOENT (ENOTDIR: a component is not a
+          // folder) means it is not there; one that cannot be examined refuses the call, named, never lets it through.
+          for (const dir of at(into)) for (const n of [".claude", ".mcp.json", ".claude.json", ".codex", ".cursor"]) {
+            const look = configNameAt(join(dir, n));
+            if (look === true) return "a folder holding Claude Code's configuration or IronTrellis state (extracting, patching or checking out into it could overwrite them)";
+            if (look !== false) return `a folder whose ${n} cannot be examined (${join(dir, n)}: ${look}), so extracting, patching or checking out into it could overwrite Claude Code's configuration or IronTrellis state`;
+          }
         }
         const paths = args.filter((w) => !w.startsWith("-")).map(unredirected);
+        if (!readsOnly(program, args)) for (const w of paths) uncertainTarget(w); // MR-471: targets only, never the program word
         if (REMOVERS.includes(program)) {
           const held = paths.map(holds).find((x) => x !== undefined);
           if (held !== undefined) return `a folder holding ${held.what}`;
@@ -780,21 +1603,37 @@ export function configProtection(projects: readonly string[], toolName: string, 
           if (held !== undefined) return `a folder holding ${held.what}`;
         }
         // A segment that names a guarded or configuration path may only read it.
-        const named = tokens.flatMap(candidates).map((w) => hit(w) ?? (bare(w) ? CONFIG : undefined)).find((x) => x !== undefined);
+        let named: string | undefined;
+        for (const w of tokens.flatMap(candidates)) { named = hit(w) ?? (bare(w) ? CONFIG : undefined); if (named !== undefined) break; }
         if (named !== undefined && !readsOnly(program, args)) return named;
       }
       // Across segments (`cd .claude && echo x > notes.txt`): a writing segment and a configuration name anywhere.
-      if (writes && (CONFIG_NAMES.test(spelling) || words(spelling).map(unredirected).some(bare))) return CONFIG;
+      if (writes && (CONFIG_NAMES.test(spelling) || (spelling.length <= cap() ? words(spelling) : seen).map(unredirected).some(bare))) return CONFIG;
     }
-    return undefined;
+    }
+    // MR-458 (b): the PowerShell tool was checked as "any other tool" below until it became a shell tool; it keeps that check
+    // too, so nothing it refused before is allowed now (the shell reading above only adds refusals).
+    if (!POWERSHELL_TOOLS.includes(toolName)) return undefined;
   }
   // Any other tool (an MCP server's file tools, Codex apply_patch, …); one that moves, renames or deletes, not a folder holding one either.
   const mover = /move|rename|delete|remove|unlink|trash|(?:^|_)rm(?:$|_)/i.test(toolName);
+  // MR-458 (b): on Windows such a tool's strings are paths as given (no shell parsing: a backslash is a separator), the whole
+  // value and each word of it; POSIX keeps the shell-word reading.
+  const pathsIn = (s: string): string[] => (onWindows() ? [...new Set([s, ...tooLong(s).split(/\s+/)])].filter((w) => looksLikePath(w)) : words(s));
+  // MR-460 (3): a value too long to read word by word is refused, except content (contentOnlyStrings) and a patch whose touched
+  // files are its "*** … File:" lines (inspected), which are then checked as the whole inspection.
+  const plan = readingPlan(toolName, toolInput);
+  const patch = PATCH_TOOLS.includes(toolName);
+  if (patch && strings(toolInput).some((s) => s.length > cap())) {
+    for (const file of inspected(toolName, toolInput)) { const found = hit(file); if (found !== undefined) return found; }
+  }
   for (const s of strings(toolInput)) {
     if (CONFIG_NAMES.test(s)) return CONFIG;
-    const found = words(s).map(hit).find((x) => x !== undefined);
+    if (plan.asWritten.has(s) || (patch && s.length > cap())) continue;
+    for (const w of pathsIn(s)) uncertainTarget(w); // MR-471: a tool that may write: any path it names is a target
+    const found = pathsIn(s).map(hit).find((x) => x !== undefined);
     if (found !== undefined) return found;
-    if (mover) { const held = words(s).map(holds).find((x) => x !== undefined); if (held !== undefined) return `a folder holding ${held.what}`; }
+    if (mover) { const held = pathsIn(s).map(holds).find((x) => x !== undefined); if (held !== undefined) return `a folder holding ${held.what}`; }
   }
   return undefined;
 }
@@ -806,26 +1645,42 @@ export const guardProjects = (config: HookConfig, env: Env = process.env): reado
 };
 
 /** All three rules for one tool call; undefined when none applies. */
-export function protection(config: HookConfig, toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env = process.env): Protection | undefined {
+export function protection(config: HookConfig, toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env = process.env, fs: GuardFs = {}): Protection | undefined {
+  // MR-460 (3): input a rule cannot inspect completely is refused, never allowed.
+  try { return withCall(fs, () => protectionOrIncomplete(config, toolName, toolInput, cwd, env, fs)); }
+  catch (error) {
+    if (error instanceof InspectionIncomplete) return { code: "UNCHECKABLE_INPUT", reason: `protected: ${error.why}, so IronTrellis cannot check all of what the call touches` };
+    throw error;
+  }
+}
+function protectionOrIncomplete(config: HookConfig, toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env, fs: GuardFs): Protection | undefined {
   // A file tool's path that is not a string cannot be checked: refused first, whatever it holds.
   const uncheckable = uncheckablePathKeys(toolName, toolInput);
   if (uncheckable.length > 0) {
     return { code: "PROTECTED_PATH", reason: `protected: the tool input's ${uncheckable.join(" and ")} ${uncheckable.length === 1 ? "is" : "are"} not a string, so IronTrellis cannot check which file the call touches` };
+  }
+  // An input nested deeper than 16 levels, or holding more than 4,096 strings and keys, is read only up to that limit:
+  // a path past it would never be checked, so the whole call is refused (a file tool's top-level fields are always read).
+  if (!FILE_TOOLS.includes(toolName) && pastInspectionLimits(toolInput)) {
+    return { code: "UNCHECKABLE_INPUT", reason: `protected: the tool input is nested deeper than ${INSPECT_MAX_DEPTH} levels or holds more than ${INSPECT_MAX_STRINGS} strings, so IronTrellis cannot check all of what the call touches` };
   }
   const isShell = SHELL_TOOLS.includes(toolName) || config.policy.sideEffecting.some((r) => r.action === "run-shell" && r.tool === toolName);
   if (isShell) {
     const commands = shellCommands(toolInput);
     for (const command of commands) {
       const hit = controlCommand(command);
-      if (hit !== undefined) return { code: "PROTECTED_COMMAND", reason: setupRefusal(hit, config.protocol) ?? `${CONTROL_REASON} (${hit})` };
+      // f25 (MR-235 (a)): an acknowledgement is the operator's own act, so an agent's brief --ack is refused with its own code.
+      if ((hit !== undefined && hit.startsWith("irontrellis brief --ack")) || briefAckAnywhere(command)) return { code: "BRIEFING_ACK_BY_AGENT", reason: BRIEF_ACK_REASON };
+      if (hit !== undefined) return { code: "PROTECTED_COMMAND", reason: setupRefusal(hit, config.protocol) ?? (/(^|\s)doctor\b/.test(hit) ? DIAGNOSTIC_REASON : `${CONTROL_REASON} (${hit})`) };
     }
     const custody = custodyOf(config, env);
+    if (custody.incomplete !== undefined) throw new InspectionIncomplete(`the owner key inventory is incomplete (${custody.incomplete})`);
     if (custody.sshAgent && commands.some((command) => custodyCommand(command) !== undefined || matchesAny(command, SSH_AGENT_PATTERNS))) return { code: "PROTECTED_COMMAND", reason: CUSTODY_REASON };
     if (custody.vault && commands.some((command) => custodyCommand(command, VAULT_BINARIES) !== undefined || matchesAny(command, VAULT_PATTERNS))) return { code: "PROTECTED_COMMAND", reason: VAULT_REASON };
   }
-  const ref = referencesProtected(config, toolName, toolInput, cwd, env);
+  const ref = referencesProtectedOrIncomplete(config, toolName, toolInput, cwd, env, fs);
   if (ref !== undefined) return { code: "PROTECTED_PATH", reason: `protected: the tool input references ${ref}; IronTrellis state is for the operator, not the agent` };
-  const guarded = configProtection(guardProjects(config, env), isShell && !SHELL_TOOLS.includes(toolName) ? "Bash" : toolName, toolInput, cwd, env, protectedTargets(config, env));
+  const guarded = configProtectionOrIncomplete(guardProjects(config, env), isShell && !SHELL_TOOLS.includes(toolName) ? "Bash" : toolName, toolInput, cwd, env, protectedTargets(config, env), fs);
   if (guarded !== undefined) return { code: "PROTECTED_PATH", reason: `protected: ${guarded}. In a guarded project the agent cannot change Claude Code's own configuration; the user changes it in their own terminal` };
   return undefined;
 }

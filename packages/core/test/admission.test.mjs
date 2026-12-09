@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { referenceCore as ref, fixturesRoot as FIXTURES, cryptoVectorsPath } from "./reference.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
-const { proposeIntentAdmission, inspectAdmittedIntent, deriveAdapterIdentity, admissionControlIsCurrent, INTENT_ADMISSION_VERSION } = await import("../src/admission.ts");
+const { proposeIntentAdmission, proposeIntentAdmissionState, inspectAdmittedIntent, deriveAdapterIdentity, admissionControlIsCurrent, INTENT_ADMISSION_VERSION } = await import("../src/admission.ts");
 const editions = await import("../src/adapter-editions.ts");
 const { createRuntimeAuthorizationChallenge, hashRuntimeAuthorizationChallenge } = await import("../src/authority.ts");
 const { replay } = await import("../src/replay.ts");
@@ -107,7 +108,7 @@ test("adapter editions: acknowledgment validation and evidence agree with the re
       same(editions.adapterNoEffectEvidence(identity, noEffect), ref.portableAdapterNoEffectEvidence(refIdentity, noEffect));
       assert.equal(editions.validateAdapterNoEffectShape(noEffect), true);
     } else {
-      assert.throws(() => editions.createAdapterNoEffect(identity));
+      assert.throws(() => editions.createAdapterNoEffect(identity), { code: "ADAPTER_INPUT_INVALID" });
     }
   }
 });
@@ -226,7 +227,7 @@ test("coordinator: NOT_INVOKED when time is behind the head or the control tuple
   assert.equal(admitted.status, "ADMITTED");
   fenced.appendAtExpectedHead({ ...f.history[19], timestamp: 19 }, headOf(fenced.readAll()));
   assert.equal(inspectAdmittedIntent(fenced.readAll(), f.submission.intentId, 20).currentControl, false);
-  assert.deepEqual(await sdkFenced.invoke(admitted.capability), { status: "NOT_INVOKED", reason: "The original admission is consumed, terminal, replaced or no longer under its admitted control tuple." });
+  assert.deepEqual(await sdkFenced.invoke(admitted.capability), { status: "NOT_INVOKED", reason: "The admitted authority or control is no longer current; the admission requires reconciliation." });
   assert.equal(sim.attempts.length, 0);
 });
 
@@ -235,7 +236,7 @@ test("format 1: INTENT_REQUIRED over 5,000 declarations by the actor cites the g
   const { createLocalDomain, createLocalOwner } = await import("../src/owner.ts");
   const { TRELLIS_FORMAT } = await import("../src/events.ts");
   const { proposeIntentAdmissionState } = await import("../src/admission.ts");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-intent-required-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-intent-required-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const domain = createLocalDomain({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true });
   const owner = await createLocalOwner({ historyFile: join(dir, "history.jsonl"), domain, owner: "operations", controller: "operator", now: () => 100, format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true });
@@ -256,4 +257,53 @@ test("format 1: INTENT_REQUIRED over 5,000 declarations by the actor cites the g
   assert.deepEqual([result.status, result.authorization.code], ["DENIED", "INTENT_REQUIRED"]);
   const cited = result.authorization.failures[0].evidence;
   assert.deepEqual(cited.map((e) => [e.eventType, e.position]).sort((a, b) => a[1] - b[1]), [["DEPLOYMENT_INITIALIZED", 0], ["AGENT_CREATED", events.findIndex((e) => e.type === "AGENT_CREATED")], ["TRANSACTION_INTENT_DECLARED", 4_999]]);
+});
+
+test('coordinator: indeterminate admitted authority records a distinct ambiguous stop without invoking', async () => {
+ const f=fixture('simulated'),store=memoryStore(f.input.events),sim=simulatedAdapter();let damage=false,marker;
+ const replayDamaged=(events)=>{const r=replay(events);if(!damage||r.status!=='ACCEPTED')return r;
+   const state=r.state, a=state.intentAdmissions.get(f.input.binding.intentId);
+   if(a===undefined)return r;
+   const grantId=state.events[a.admissionEventPosition].data.authorizationProof.controllingAuthorityIds[0];
+   const authorities=new Map(state.authorities);authorities.delete(grantId);return {...r,state:{...state,authorities}};
+ };
+ const sdk=new DurableAdmissionCoordinator(store,sim,{authoritativeNow:()=>headOf(store.readAll()).canonicalTime+1,replay:replayDamaged,recordAmbiguousStop(r){marker=structuredClone(r);}});
+ const admitted=sdk.admit(sdk.prepare(f.input));assert.equal(admitted.status,'ADMITTED');damage=true;
+ const result=await sdk.invoke(admitted.capability,()=>true);assert.equal(result.status,'NOT_INVOKED');
+ assert.ok(marker,'indeterminate authority must record a distinct local stop');assert.equal(Object.hasOwn(marker,'lapses'),false);
+ assert.match(result.reason,/no dispatch started/);assert.match(result.reason,/reconcile-fenced/);assert.equal(sim.attempts.length,0);
+});
+
+test('successful state admission keeps prospective history private without copying the base event array',()=>{
+ const f=fixture('simulated'), replayed=replay(f.input.events);
+ assert.equal(replayed.status,'ACCEPTED');
+ const state=replayed.state,{events,...input}=f.input;
+ const original=Array.prototype.slice;let baseCopies=0;let result;
+ Array.prototype.slice=function(...args){if(this===state.events)baseCopies++;return Reflect.apply(original,this,args);};
+ try{result=proposeIntentAdmissionState(state,input);}finally{Array.prototype.slice=original;}
+ assert.equal(result.status,'PROPOSED');
+ console.log(`base event array slice calls: ${baseCopies}`);
+ assert.equal(baseCopies,0);
+ assert.deepEqual(structuredClone(result),result);
+ same(result,ref.proposePortableIntentAdmission(f.input));
+});
+
+test("reconcile uses retained consumption without building adapter history or calling adapter", async () => {
+  const f = fixture("simulated"), store = memoryStore(f.history.slice(0, 16));
+  const sim = simulatedAdapter();
+  let calls = 0, copies = 0;
+  const adapter = { adapterProfile: sim.adapterProfile, submit: (...args) => { calls++; return sim.submit(...args); }, reconcile: (...args) => { calls++; return sim.reconcile(...args); } };
+  const original = Array.prototype.slice;
+  Array.prototype.slice = function (...args) {
+    if ((new Error().stack ?? "").includes("submissionFor")) copies++;
+    return Reflect.apply(original, this, args);
+  };
+  let result;
+  try { result = await coordinator(store, adapter).reconcile(f.submission.intentId); }
+  finally { Array.prototype.slice = original; }
+  assert.equal(result.status, "RETRY");
+  assert.equal(result.recorded, true);
+  assert.equal(calls, 0);
+  assert.equal(copies, 0);
+  assert.equal(store.readAll().length, 16);
 });

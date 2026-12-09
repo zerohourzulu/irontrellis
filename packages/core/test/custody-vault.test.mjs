@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratchDir } from "./helpers/ssh-agent.mjs";
+import { homeEnv, setProcessHome } from "./helpers/home-env.mjs";
 import { selfSignedCert, startSilentServer, startVault, startVaultProxy, vaultAvailable, vaultSkip } from "./helpers/vault.mjs";
 
 const custody = await import("../src/custody/index.ts");
@@ -43,14 +44,16 @@ const grant = (owner, id = "g1") => owner.grant({ id, to: "bea", actions: ["read
 
 // ---------------------------------------------------------------- the reference (no Vault needed)
 
+// f21 round 3: absolute paths in the platform's own form (Windows refuses "/etc/it/token" as not absolute).
+const ETC_TOKEN = process.platform === "win32" ? "C:\\etc\\it\\token" : "/etc/it/token", ETC_CA = process.platform === "win32" ? "C:\\etc\\it\\ca.pem" : "/etc/it/ca.pem";
 test("vault-transit references: https only (plain http to loopback only), the key version pinned, no token field, paths absolute; describe and identity", () => {
   const pk = generateKeyPair("ed25519", "k").credential;
   const ref = (signer) => custody.keyReference({ keyId: "owner:1", publicKey: pk, signer });
-  const ok = ref({ kind: "vault-transit", address: "https://vault.example:8200/", key: "owner", keyVersion: 3, namespace: "/team-a/", tokenFile: "/etc/it/token", caFile: "/etc/it/ca.pem" });
-  assert.deepEqual(ok.signer, { kind: "vault-transit", address: "https://vault.example:8200", mount: "transit", key: "owner", keyVersion: 3, namespace: "team-a", tokenFile: "/etc/it/token", caFile: "/etc/it/ca.pem" });
+  const ok = ref({ kind: "vault-transit", address: "https://vault.example:8200/", key: "owner", keyVersion: 3, namespace: "/team-a/", tokenFile: ETC_TOKEN, caFile: ETC_CA });
+  assert.deepEqual(ok.signer, { kind: "vault-transit", address: "https://vault.example:8200", mount: "transit", key: "owner", keyVersion: 3, namespace: "team-a", tokenFile: ETC_TOKEN, caFile: ETC_CA });
   const signer = custody.referenceSigner(ok);
-  assert.equal(signer.custody.description, "Vault Transit key transit/owner v3 at https://vault.example:8200 (namespace team-a)");
-  assert.equal(signer.custody.identity, "vault-transit:https://vault.example:8200|team-a|token:/etc/it/token");
+  assert.equal(signer.custody.description, "Vault Transit key the key reference names"); // MR-491: no value from the reference
+  assert.equal(signer.custody.identity, `vault-transit:https://vault.example:8200|team-a|token:${ETC_TOKEN}`);
   assert.equal(signer.signHashSync, undefined, "a Vault signer is asynchronous only");
   for (const address of ["http://127.0.0.1:8200", "http://localhost:8200", "http://[::1]:8200"]) assert.equal(ref({ kind: "vault-transit", address, key: "k", keyVersion: 1 }).signer.address, address);
   const refused = [
@@ -65,7 +68,7 @@ test("vault-transit references: https only (plain http to loopback only), the ke
     [{ address: "https://vault.example", key: "k", keyVersion: 1, tokenFile: "token" }, /tokenFile must be an absolute path/],
     [{ address: "https://vault.example", key: "k", keyVersion: 1, caFile: "ca.pem" }, /caFile must be an absolute path/],
     [{ address: "https://vault.example", key: "k", keyVersion: 1, timeoutMs: 5 }, /timeoutMs/],
-    [{ address: "https://vault.example", key: "k", keyVersion: 1, extra: 1 }, /unknown vault-transit signer field/],
+    [{ address: "https://vault.example", key: "k", keyVersion: 1, extra: 1 }, /vault-transit signer: it has 1 field this version does not know/],
   ];
   for (const [signer, pattern] of refused) {
     assert.throws(() => ref({ kind: "vault-transit", ...signer }), (e) => e.code === "KEY_UNAVAILABLE" && e.detail.reason === "REFERENCE_INVALID" && pattern.test(e.message), JSON.stringify(signer));
@@ -73,11 +76,11 @@ test("vault-transit references: https only (plain http to loopback only), the ke
   assert.ok(custody.signerBackendKinds().includes("vault-transit"));
   // Token sources: tokenFile, then VAULT_TOKEN, then ~/.vault-token (never the token itself).
   const parsed = ok.signer;
-  assert.deepEqual(custody.vaultTokenSource(parsed, {}), { source: "tokenFile", path: "/etc/it/token" });
+  assert.deepEqual(custody.vaultTokenSource(parsed, {}), { source: "tokenFile", path: ETC_TOKEN });
   const { tokenFile: _drop, ...noFile } = parsed;
-  assert.deepEqual(custody.vaultTokenSource(noFile, { VAULT_TOKEN: "x", HOME: "/home/u" }), { source: "VAULT_TOKEN" });
-  assert.deepEqual(custody.vaultTokenSource(noFile, { HOME: "/home/u" }), { source: "vault-token-file", path: "/home/u/.vault-token" });
-  assert.equal(custody.vaultCaFile(noFile, {}), "/etc/it/ca.pem");
+  assert.deepEqual(custody.vaultTokenSource(noFile, { VAULT_TOKEN: "x", ...homeEnv("/home/u") }), { source: "VAULT_TOKEN" });
+  assert.deepEqual(custody.vaultTokenSource(noFile, homeEnv("/home/u")), { source: "vault-token-file", path: join("/home/u", ".vault-token") });
+  assert.equal(custody.vaultCaFile(noFile, {}), ETC_CA);
 });
 
 test("vault-transit transport failures without Vault: unreachable, silent (timeout), no token → SIGNER_FAILED with the reason", async (t) => {
@@ -89,16 +92,15 @@ test("vault-transit transport failures without Vault: unreachable, silent (timeo
   await withToken("t", async () => {
     await assert.rejects(signerAt("http://127.0.0.1:1").signHash(HASH), code("SIGNER_FAILED", "UNREACHABLE"));
     const started = Date.now();
-    await assert.rejects(signerAt(silent.address, { timeoutMs: 300 }).signHash(HASH), (e) => code("SIGNER_FAILED", "TIMEOUT")(e) && /did not answer within 300 ms/.test(e.message));
+    await assert.rejects(signerAt(silent.address, { timeoutMs: 300 }).signHash(HASH), (e) => code("SIGNER_FAILED", "TIMEOUT")(e) && /did not answer in time \(its timeoutMs\)/.test(e.message));
     assert.ok(Date.now() - started < 5000);
   });
   await withToken(undefined, async () => {
-    const home = process.env.HOME;
-    process.env.HOME = dir; // no ~/.vault-token here
+    const restoreHome = setProcessHome(dir); // no ~/.vault-token here (HOME and USERPROFILE, restored below)
     try {
       await assert.rejects(signerAt(silent.address).signHash(HASH), (e) => code("SIGNER_FAILED", "NO_TOKEN")(e) && /VAULT_TOKEN is not set/.test(e.message));
       await assert.rejects(signerAt(silent.address, { tokenFile: join(dir, "missing") }).signHash(HASH), (e) => code("SIGNER_FAILED", "NO_TOKEN")(e) && /token file .* cannot be read/.test(e.message));
-    } finally { process.env.HOME = home; }
+    } finally { restoreHome(); }
   });
 });
 
@@ -118,10 +120,9 @@ test("real Vault: a Transit ed25519 key signs the 32-byte hash (PureEdDSA, verif
   const tokenFile = join(dir, "vault-token");
   writeFileSync(tokenFile, `${vault.token}\n`, { mode: 0o600 });
   await withToken(undefined, () => custody.referenceSigner(vaultRef("sig", pk, 1, { tokenFile })).signHash(HASH));
-  const home = process.env.HOME;
-  process.env.HOME = dir;
+  const restoreHome = setProcessHome(dir); // HOME and USERPROFILE, restored below
   writeFileSync(join(dir, ".vault-token"), vault.token, { mode: 0o600 });
-  try { await withToken(undefined, () => signer.signHash(HASH)); } finally { process.env.HOME = home; }
+  try { await withToken(undefined, () => signer.signHash(HASH)); } finally { restoreHome(); }
   // Namespace (Vault Enterprise; the open-source dev server ignores the header): sent from the reference or VAULT_NAMESPACE.
   const proxy = await startVaultProxy(vault.address);
   t.after(() => proxy.close());
@@ -270,4 +271,44 @@ test("real Vault over https with a private CA: refused without the CA (TLS), sig
     process.env.VAULT_CACERT = tls.certFile;
     try { await at().signHash(HASH); } finally { delete process.env.VAULT_CACERT; }
   });
+});
+
+// MR-351 row 90 (custody/vault-transit.ts checkPath): on Windows a token or CA file must be named by a drive-letter or UNC
+// path; a rooted "\\x" or a drive-relative "C:x" depends on the current drive or folder and is refused when the reference
+// is read, with the field's own reason. The win32 arm runs with process.platform reporting "win32" (natively on Windows).
+async function asPlatform(value, fn) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...descriptor, value });
+  try { return await fn(); } finally { Object.defineProperty(process, "platform", descriptor); }
+}
+test("MR-351 row 90: on Windows the vault-transit tokenFile and caFile need a drive-letter or UNC path; a rooted or drive-relative one is refused before any contact, and the token file named in full is the one read", async (t) => {
+  const pk = generateKeyPair("ed25519", "k").credential;
+  const ref = (extra) => { try { return custody.keyReference({ keyId: "owner:1", publicKey: pk, signer: { kind: "vault-transit", address: "https://vault.example:8200", key: "k", keyVersion: 1, ...extra } }); } catch (error) { return error; } };
+  await asPlatform("win32", () => {
+    for (const [field, value] of [["tokenFile", "\\etc\\it\\token"], ["tokenFile", "C:etc\\token"], ["tokenFile", "/etc/it/token"], ["caFile", "\\etc\\it\\ca.pem"], ["caFile", "D:ca.pem"]]) {
+      const r = ref({ [field]: value });
+      assert.equal(r.signer, undefined, `${field} ${value}: no reference`);
+      assert.equal(r.code, "KEY_UNAVAILABLE", `${field} ${value}`);
+      assert.match(r.message, new RegExp(`${field} must be an absolute path`), `${field} ${value}`);
+    }
+    for (const value of ["C:\\etc\\it\\token", "c:/etc/it/token", "\\\\server\\share\\token"]) {
+      assert.equal(ref({ tokenFile: value, caFile: value }).signer?.tokenFile, value, value);
+    }
+  });
+  // Contrast: elsewhere the POSIX absolute form is the accepted one.
+  await asPlatform("linux", () => assert.equal(ref({ tokenFile: "/etc/it/token" }).signer?.tokenFile, "/etc/it/token"));
+  // Native, on this host: the token file named by its full path is read at signing (a silent server then times out, so
+  // the request was made with it), and on Windows the same file named without its drive letter is refused up front.
+  const dir = scratchDir(t), tokenFile = join(dir, "vault-token");
+  writeFileSync(tokenFile, "s.test-token\n", { mode: 0o600 });
+  const silent = await startSilentServer();
+  t.after(() => silent.close());
+  await withToken(undefined, () => assert.rejects(custody.referenceSigner(custody.keyReference({ keyId: "owner:1", publicKey: pk, signer: { kind: "vault-transit", address: silent.address, key: "k", keyVersion: 1, tokenFile, timeoutMs: 300 } })).signHash(HASH), code("SIGNER_FAILED", "TIMEOUT")));
+  if (process.platform === "win32") {
+    const rooted = tokenFile.replace(/^[A-Za-z]:/, "");
+    assert.ok(existsSync(rooted), "guard: the drive-relative name reaches the same file from this process");
+    const r = ref({ address: silent.address, tokenFile: rooted });
+    assert.equal(r.signer, undefined, "a drive-relative token file is refused up front");
+    assert.equal(r.code, "KEY_UNAVAILABLE");
+  }
 });

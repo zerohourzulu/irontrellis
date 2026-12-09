@@ -4,12 +4,14 @@
 // The Vault findings are in custody-vault.test.mjs. Build first (pnpm -r build).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { runBounded } from "./support/bounded-child.mjs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { commandSignerScript, fakeKey, haveOpenSsh, scratchDir, sshKeygen, startFakeAgent, startSshAgent } from "../../core/test/helpers/ssh-agent.mjs";
+import { outsideProfileScratch } from "../../core/test/helpers/outside-profile.mjs";
+import { homeEnv } from "../../core/test/helpers/home-env.mjs";
 import { startFakeWitness } from "../../core/test/helpers/fake-witness.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -17,22 +19,30 @@ const BIN = resolve(here, "../bin/irontrellis.mjs");
 assert.ok(existsSync(resolve(here, "../dist/doctor.js")), "build the package first: pnpm build");
 const core = await import("@ramex-labs/irontrellis");
 const { LEGACY, olderHistory } = await import("./older-formats.mjs");
-const { sizeFindings, platformFindings, witnessStateFindings, SUCCESSOR_EVENTS } = await import("../dist/doctor.js");
+const { sizeFindings, platformFindings, witnessStateFindings, SUCCESSOR_EVENTS, codexPinFindings, CODEX_SYSTEM_REQUIREMENTS } = await import("../dist/doctor.js");
 const skipNoSsh = haveOpenSsh ? {} : { skip: "OpenSSH is not installed" };
 const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+// MR-418, MR-436 (W-CLI): doctor's own switch for POSIX modes is process.platform (doctor.ts platformFindings, looseMode,
+// HISTORY_DIR_LOOSE, WITNESS_POLICY_WRITABLE). On Windows the mode arms below assert what doctor does there instead.
+const WINDOWS = process.platform === "win32";
+// As core does (core/test/custody.test.mjs): on Windows a #! script is not a program; the Windows arm names node.exe with the
+// script as its argument, the documented Windows form.
+const WIN_SKIP_SCRIPTPROG = process.platform === "win32" && "runs a #! script as the signer program; on Windows the program must be an executable";
 
+/**
+ * MR-457: a per-test folder outside every profile, removed afterwards: under C:\Users\Public (every account can write it there,
+ * usually). MR-460 (itrunner): a standard user is refused there (EPERM) on the test machine, so the shared helper also tries
+ * %ProgramData%\it-test-<user> and a harness-made folder, asserting the premise (outside the profile, no link).
+ */
+const publicScratch = (t) => outsideProfileScratch(t, "itdoc-mr457-");
 /** The CLI in a child process (never blocking this one: fake agents and witnesses run here). */
-const cli = (args, env = {}, options = {}) => new Promise((done) => {
-  const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOOK_CONFIG: "", ...env }, ...options });
-  let stdout = "", stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  child.on("close", (code) => {
+// MR-475 item 3: bound to the test (killed with its process group past 120 s; the wait then rejects naming the command).
+const cli = (args, env = {}, options = {}) => runBounded(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOOK_CONFIG: "", ...env }, ...options })
+  .then(({ code, stdout, stderr }) => {
     let value;
     try { value = JSON.parse(stdout); } catch { value = undefined; }
-    done({ code, stdout, stderr, value });
+    return { code, stdout, stderr, value };
   });
-});
 const ok = (r, what = "expected exit 0") => { assert.equal(r.code, 0, `${what}\n${r.stdout}\n${r.stderr}`); return r; };
 const doctor = async (history, extra = [], env = {}, options = {}) => {
   const r = await cli(["doctor", history, "--json", ...extra], env, options);
@@ -94,7 +104,8 @@ test("doctor on a default history (key files): custody, readable key material, n
   const d = await doctor(history);
   assert.equal(d.code, 0, d.stdout);
   assert.deepEqual(snapshot(dir), before, "doctor wrote nothing");
-  has(d, "OK", "PLATFORM_POSIX");
+  // Windows arm (MR-436): no POSIX modes there; doctor says so, and the ACL is the operator's (PLATFORMS.md section 3).
+  if (WINDOWS) assert.match(has(d, "WARN", "PLATFORM_WIN32_MODES_OFF").fix, /icacls/); else has(d, "OK", "PLATFORM_POSIX");
   if (isRoot) has(d, "WARN", "RUNNING_AS_ROOT");
   has(d, "OK", "HISTORY_SIZE");
   has(d, "OK", "HISTORY_VERIFIES");
@@ -121,13 +132,18 @@ test("doctor on a default history (key files): custody, readable key material, n
   // A key file readable by others: a FAIL of its own (and the loader refuses it: custody says unreadable).
   chmodSync(`${history}.owner-key.json`, 0o644);
   const loose = await doctor(history);
-  assert.equal(loose.code, 1);
-  has(loose, "FAIL", "KEY_FILE_MODE");
-  has(loose, "WARN", "KEY_FILE_UNREADABLE");
+  if (WINDOWS) {
+    // Windows arm: the mode bits are not checked there, so a 0644 key file is neither a mode FAIL nor refused for it.
+    assert.equal(loose.code, 0, loose.stdout); assert.equal(loose.find("KEY_FILE_MODE"), undefined); assert.equal(loose.find("KEY_FILE_UNREADABLE"), undefined);
+  } else {
+    assert.equal(loose.code, 1);
+    has(loose, "FAIL", "KEY_FILE_MODE");
+    has(loose, "WARN", "KEY_FILE_UNREADABLE");
+  }
   chmodSync(`${history}.owner-key.json`, 0o600);
   // No commitment: commit-next-key was never run on this one.
   const bare = join(dir, "bare.jsonl");
-  ok(await cli(["init", "--history", bare, "--no-next-key"]));
+  ok(await cli(["init", "--history", bare, "--no-next-key", "--reason", "test: bare history without a next key"]));
   has(await doctor(bare), "WARN", "NO_NEXT_KEY_COMMITMENT");
   // Usage errors: 2.
   assert.equal((await cli(["doctor", history, "extra"])).code, 2);
@@ -181,7 +197,7 @@ test("doctor and the hooks: config not found, invalid, for another history, not 
   const history = join(dir, "h.jsonl");
   const pair = core.generateKeyPair("ed25519", "owner:1");
   const program = commandSignerScript(dir, pair.privateKey, "ok");
-  ok(await cli(["init", "--history", history, "--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([process.execPath, program]), "--no-next-key"]));
+  ok(await cli(["init", "--history", history, "--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([process.execPath, program]), "--no-next-key", "--reason", "test: command-signer history without a next key"]));
   const config = join(project, "irontrellis-hook.json");
   const hooks = (extra = {}) => doctor(history, ["--offline"], extra, { cwd: project });
   has(await hooks(), "WARN", "HOOKS_NOT_FOUND");
@@ -205,6 +221,26 @@ test("doctor and the hooks: config not found, invalid, for another history, not 
   assert.match(has(await hooks(), "WARN", "HOOKS_ASK_FALLBACK_ALLOW").message, /askFallback "allow": where the host cannot ask .* runs with no one asked/);
   writeFileSync(config, JSON.stringify({ version: "irontrellis-hook-config/1", history: "../h.jsonl", askFallback: "deny" }));
   assert.equal((await hooks()).stdout.includes("HOOKS_ASK_FALLBACK_ALLOW"), false, "askFallback deny: no warning");
+  // MR-478 (named for Astra): a policy an older init wrote leaves Claude Code's PowerShell and Monitor unmapped (referred to the
+  // user, never checked): a WARN naming them. A policy that maps each, or a "*" rule, is silent; without a protocol, silent.
+  const rule = (tool) => ({ tool, action: "run-shell", resource: "repo:${project}" });
+  const withPolicy = (protocol, sideEffecting) => writeFileSync(config, JSON.stringify({ version: "irontrellis-hook-config/1", history: "../h.jsonl", ...(protocol ? { protocol } : {}), policy: { sideEffecting, readOnly: [], unmapped: "ask" } }));
+  withPolicy("claude-code", [rule("Bash")]);
+  assert.match(has(await hooks(), "WARN", "HOOKS_POLICY_SHELL_UNMAPPED").message, /its policy does not cover the shell tools PowerShell, Monitor \(an older irontrellis-hook init wrote it\): a command run through them is referred to you, never checked by IronTrellis$/);
+  withPolicy("codex", [rule("Bash")]);
+  assert.match(has(await hooks(), "WARN", "HOOKS_POLICY_SHELL_UNMAPPED").message, /does not cover the shell tools shell, local_shell, exec_command, container\.exec /);
+  withPolicy("claude-code", [rule("Bash"), rule("PowerShell"), rule("Monitor")]);
+  assert.equal((await hooks()).stdout.includes("HOOKS_POLICY_SHELL_UNMAPPED"), false, "every shell tool mapped: no warning");
+  withPolicy("claude-code", [rule("*")]);
+  assert.equal((await hooks()).stdout.includes("HOOKS_POLICY_SHELL_UNMAPPED"), false, "a * rule covers them: no warning");
+  withPolicy(undefined, [rule("Bash")]);
+  assert.equal((await hooks()).stdout.includes("HOOKS_POLICY_SHELL_UNMAPPED"), false, "no protocol: doctor cannot tell, so no warning");
+  // MR-480 item 4: as the hook maps a tool: the FIRST matching rule's action must be run-shell, and a read-only match is not checked.
+  withPolicy("claude-code", [rule("Bash"), { tool: "PowerShell", action: "write-file", resource: "repo:${project}" }, rule("PowerShell"), rule("Monitor")]);
+  assert.match(has(await hooks(), "WARN", "HOOKS_POLICY_SHELL_UNMAPPED").message, /does not cover the shell tool PowerShell \(/, "a first matching rule with another action");
+  writeFileSync(config, JSON.stringify({ version: "irontrellis-hook-config/1", history: "../h.jsonl", protocol: "claude-code", policy: { sideEffecting: [rule("Bash"), rule("PowerShell"), rule("Monitor")], readOnly: ["Monitor"], unmapped: "ask" } }));
+  assert.match(has(await hooks(), "WARN", "HOOKS_POLICY_SHELL_UNMAPPED").message, /does not cover the shell tool Monitor \(/, "a read-only match is not checked");
+  writeFileSync(config, JSON.stringify({ version: "irontrellis-hook-config/1", history: "../h.jsonl", askFallback: "deny" }));
   writeFileSync(config, JSON.stringify({ version: "irontrellis-hook-config/1", history: "../h.jsonl" }));
   // post5-13 (live check B of the Codex route): Codex hooks installed, but a Codex config turns hooks off; the project's wins.
   mkdirSync(join(project, ".codex"));
@@ -214,6 +250,12 @@ test("doctor and the hooks: config not found, invalid, for another history, not 
   assert.match(has(await hooks({ CODEX_HOME: codexHome }), "WARN", "HOOKS_DISABLED").message, /config\.toml sets \[features\] hooks = false: Codex runs no hooks/);
   writeFileSync(join(project, ".codex", "config.toml"), "[features]\nhooks = true\n");
   assert.equal((await hooks({ CODEX_HOME: codexHome })).stdout.includes("HOOKS_DISABLED"), false, "the project's config turns them back on");
+  // MR-481 (the sweep, doctor.ts:357): a Codex config that cannot be read is not passed over (4206473b: skipped, so the user's
+  // hooks = false was reported or the project's unknown state read as on): doctor cannot tell, a WARN naming the file.
+  rmSync(join(project, ".codex", "config.toml")); mkdirSync(join(project, ".codex", "config.toml"));
+  const unknownSwitch = await hooks({ CODEX_HOME: codexHome });
+  assert.match(has(unknownSwitch, "WARN", "HOOKS_SWITCH_UNKNOWN").message, /config\.toml could not be loaded \([^)]+\): doctor cannot tell whether Codex runs hooks/);
+  assert.equal(unknownSwitch.stdout.includes("HOOKS_DISABLED"), false, "the later file cannot be read: no claim either way");
   rmSync(join(project, ".codex"), { recursive: true });
   // The two Claude Code routes (hooks/src/route.ts): that entry is not the one install writes, so it is flagged; the plugin
   // route counts as installed; the plugin and the exact hook entries together are flagged as installed twice.
@@ -226,22 +268,34 @@ test("doctor and the hooks: config not found, invalid, for another history, not 
   const hooksPackage = await import(new URL("../../hooks/dist/index.js", import.meta.url).href);
   const doctorModule = await import(new URL("../dist/doctor.js", import.meta.url).href);
   assert.equal(doctorModule.HOOK_WRAPPER, hooksPackage.HOOK_WRAPPER, "doctor's copy of the hook wrapper is the hooks package's");
-  const exactEntry = (event, timeout) => [{ hooks: [{ type: "command", command: `${hooksPackage.hookEntryProgram(process.execPath, launcher)} claude-code ${event}`, timeout }] }];
+  // MR-440 item 3: the entries install writes, as install builds them (hooks claude-code.ts): the /bin/sh form on POSIX, the exec
+  // form on Windows (MR-439 item 4), PreToolUse with "onFailure": "block" on both. doctor counts all four, so it says installed twice.
+  const installed = WINDOWS ? hooksPackage.claudeCode.install("", [process.execPath, launcher]) : hooksPackage.claudeCode.install(hooksPackage.hookEntryProgram(process.execPath, launcher));
+  assert.equal(installed.content.hooks.PreToolUse[0].hooks[0].onFailure, "block", "install's PreToolUse entry blocks on failure");
   const settingsPath = join(project, ".claude", "settings.json"), original = readFileSync(settingsPath, "utf8");
-  writeFileSync(settingsPath, JSON.stringify({ hooks: { SessionStart: exactEntry("SessionStart", 30), PreToolUse: exactEntry("PreToolUse", 30), Stop: exactEntry("Stop", 30), SessionEnd: exactEntry("SessionEnd", 10) } }));
-  const twice = await hooks({ HOME: userHome });
-  has(twice, "WARN", "HOOKS_INSTALLED_TWICE");
-  assert.equal(twice.stdout.includes("HOOKS_ENTRY_UNRECOGNIZED"), false, "the exact entries are recognized");
+  writeFileSync(settingsPath, JSON.stringify({ hooks: installed.content.hooks }));
+  const twice = await hooks(homeEnv(userHome));
+  // MR-436 (W-CLI) Windows arm, replaced by F-C (MR-439 item 4): on Windows install writes the exec form, and doctor takes it
+  // only for a .exe node and a launcher inside the account's own profile, with no link or UNC path (doctor.ts hookPathRefusal,
+  // the product's own switch); a checkout outside the profile is flagged with its code instead.
+  const refused = WINDOWS ? doctorModule.hookInterpreterRefusal(process.execPath) ?? doctorModule.hookPathRefusal(launcher) : undefined;
+  if (refused !== undefined) {
+    assert.match(has(twice, "WARN", "HOOKS_ENTRY_UNRECOGNIZED").message, new RegExp(`\\(${refused.code}: `), "win32: flagged with the path's own code");
+    assert.equal(twice.stdout.includes("HOOKS_INSTALLED_TWICE"), false, "win32: an entry doctor refuses is not counted as the hook route");
+  } else {
+    has(twice, "WARN", "HOOKS_INSTALLED_TWICE");
+    assert.equal(twice.stdout.includes("HOOKS_ENTRY_UNRECOGNIZED"), false, "install's exact entries are recognized, PreToolUse's onFailure included");
+  }
   const bare = (event, timeout) => [{ hooks: [{ type: "command", command: `irontrellis-hook claude-code ${event}`, timeout }] }];
   writeFileSync(settingsPath, JSON.stringify({ hooks: { SessionStart: bare("SessionStart", 30), PreToolUse: bare("PreToolUse", 30), Stop: bare("Stop", 30), SessionEnd: bare("SessionEnd", 10) } }));
-  assert.equal((await hooks({ HOME: userHome })).stdout.includes("HOOKS_INSTALLED_TWICE"), false, "the old bare command is not the hook route");
-  has(await hooks({ HOME: userHome }), "WARN", "HOOKS_ENTRY_UNRECOGNIZED");
+  assert.equal((await hooks(homeEnv(userHome))).stdout.includes("HOOKS_INSTALLED_TWICE"), false, "the old bare command is not the hook route");
+  has(await hooks(homeEnv(userHome)), "WARN", "HOOKS_ENTRY_UNRECOGNIZED");
   const configHome = join(dir, "claude-config"); mkdirSync(configHome);
   writeFileSync(join(configHome, "settings.json"), JSON.stringify({ enabledPlugins: { "irontrellis@irontrellis": true } }));
   writeFileSync(settingsPath, "{}");
   assert.match(has(await hooks({ CLAUDE_CONFIG_DIR: configHome }), "OK", "HOOKS_INSTALLED").message, /the IronTrellis plugin/, "CLAUDE_CONFIG_DIR holds the user's settings");
   writeFileSync(settingsPath, "{}");
-  assert.match(has(await hooks({ HOME: userHome }), "OK", "HOOKS_INSTALLED").message, /the IronTrellis plugin/);
+  assert.match(has(await hooks(homeEnv(userHome)), "OK", "HOOKS_INSTALLED").message, /the IronTrellis plugin/);
   writeFileSync(settingsPath, original);
   // --hook-config and IRONTRELLIS_HOOK_CONFIG name it from anywhere.
   has(await doctor(history, ["--offline", "--hook-config", config]), "OK", "HOOKS_INSTALLED");
@@ -260,7 +314,8 @@ test("doctor and the hooks: config not found, invalid, for another history, not 
   writeFileSync(policy, JSON.stringify({ quorum: 1 }), { mode: 0o666 });
   chmodSync(policy, 0o666);
   const writable = await hooks({ IRONTRELLIS_WITNESS_POLICY: policy });
-  has(writable, "WARN", "WITNESS_POLICY_WRITABLE");
+  // Windows arm (doctor.ts: the group/other mode check is off on win32; the ACL decides): the policy is not flagged for its mode.
+  if (WINDOWS) { has(writable, "OK", "WITNESS_POLICY"); assert.equal(writable.find("WITNESS_POLICY_WRITABLE"), undefined); } else has(writable, "WARN", "WITNESS_POLICY_WRITABLE");
   chmodSync(policy, 0o644);
   has(await hooks({ IRONTRELLIS_WITNESS_POLICY: policy }), "OK", "WITNESS_POLICY");
   has(await doctor(history, ["--offline", "--as-agent"], { IRONTRELLIS_WITNESS_POLICY: policy }, { cwd: project }), "FAIL", "WITNESS_POLICY_WRITABLE");
@@ -338,14 +393,21 @@ test("doctor with a command signer never starts it (not checked); a missing prog
   const log = join(dir, "purposes.log");
   const program = commandSignerScript(dir, pair.privateKey, "ok", "logging.mjs", { logFile: log });
   const history = join(dir, "h.jsonl");
-  ok(await cli(["init", "--history", history, "--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([program]), "--no-next-key"]));
+  const initWith = (argv) => cli(["init", "--history", history, "--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify(argv), "--no-next-key", "--reason", "test: command-signer history without a next key"]);
+  if (WIN_SKIP_SCRIPTPROG) {
+    // The premise (WIN_SKIP_SCRIPTPROG): the script alone is not a program on Windows; init refuses it and writes no history.
+    const refused = await initWith([program]);
+    assert.equal(refused.code, 1, refused.stdout + refused.stderr); assert.match(refused.stderr, /SIGNER_FAILED/); assert.equal(existsSync(history), false);
+    // The Windows arm: node.exe with the script as its argument (the documented Windows form); the rest of the test runs as is.
+    ok(await initWith([process.execPath, program]));
+  } else ok(await initWith([program]));
   writeFileSync(log, "");
   const d = await doctor(history);
   assert.match(has(d, "OK", "SIGNER_NOT_CHECKED").message, /only started to sign/);
   assert.equal(readFileSync(log, "utf8"), "", "the signing program was never started");
   has(await doctor(history, ["--as-agent"]), "WARN", "SIGNER_USABLE_BY_THIS_USER");
   const ref = JSON.parse(readFileSync(`${history}.owner-key.json`, "utf8"));
-  ref.signer.argv = [join(dir, "gone.mjs")];
+  ref.signer.argv = [join(dir, WIN_SKIP_SCRIPTPROG ? "gone.exe" : "gone.mjs")];
   writeFileSync(`${history}.owner-key.json`, JSON.stringify(ref), { mode: 0o600 });
   has(await doctor(history), "WARN", "SIGNER_PROGRAM_MISSING");
   assert.equal(readFileSync(log, "utf8"), "");
@@ -386,12 +448,12 @@ test("doctor and a bound witness: reachable (one GET /v1/witness), down, --offli
 
 // ---------------------------------------------------------------- a real second OS user
 
-test("doctor run as another OS user (the agent's), with --as-agent: it cannot read the owner key material (OK); without read access to the history the hooks could not work (FAIL, with the fix)", { skip: isRoot ? false : "needs root to run a child as another OS user" }, async (t) => {
+test("doctor run as another OS user (the agent's), with --as-agent: it cannot read the owner key material (OK); without read access to the history the hooks could not work (FAIL, with the fix)", { skip: isRoot ? false : "needs root to run a child as another OS user: runs in the root VM job at the final head (skips-01 PLAN.md, run R, receipt root/pkg-cli-doctor-root.tap)" }, async (t) => {
   const dir = scratchDir(t, "itdoc-");
   chmodSync(dir, 0o755);
   const history = join(dir, "h.jsonl");
   ok(await cli(["init", "--history", history]));
-  const asNobody = (extra = []) => doctor(history, ["--as-agent", "--offline", ...extra], { PATH: process.env.PATH, HOME: "/nonexistent" }, { uid: 65534, gid: 65534, cwd: dir });
+  const asNobody = (extra = []) => doctor(history, ["--as-agent", "--offline", ...extra], { PATH: process.env.PATH, ...homeEnv("/nonexistent") }, { uid: 65534, gid: 65534, cwd: dir });
   const denied = await asNobody();
   assert.equal(denied.code, 1);
   assert.match(has(denied, "FAIL", "HISTORY_UNREADABLE").fix, /hooks run as the agent's OS user/);
@@ -406,9 +468,11 @@ test("doctor run as another OS user (the agent's), with --as-agent: it cannot re
 });
 
 test("review block 4: a world-readable Vault reference naming a loopback listener gets ZERO requests (H1, same user); a loose directory; the agent's environment (H2)", async (t) => {
-  const dir = scratchDir(t, "itdoc-");
+  // MR-457: on Windows the planted reference lies where another account can put it, outside this account's profile folder
+  // (C:\Users\Public, writable by every account; TEMP, where scratchDir puts it, is inside the profile).
+  const dir = WINDOWS ? publicScratch(t) : scratchDir(t, "itdoc-");
   const history = join(dir, "h.jsonl");
-  ok(await cli(["init", "--history", history, "--no-next-key"]));
+  ok(await cli(["init", "--history", history, "--no-next-key", "--reason", "test: history without a next key"]));
   let requests = 0;
   const listener = createServer((req, res) => { requests += 1; res.writeHead(404); res.end("{}"); });
   await new Promise((done) => listener.listen(0, "127.0.0.1", done));
@@ -420,23 +484,100 @@ test("review block 4: a world-readable Vault reference naming a loopback listene
   chmodSync(`${history}.owner-key.json`, 0o644);
   const d = await doctor(history, [], { VAULT_TOKEN: "hvs.owner" });
   assert.equal(d.code, 1);
-  has(d, "FAIL", "REFERENCE_REFUSED");
+  // Windows arm (MR-457): no mode refusal there (MR-436), but the reference lies outside this account's profile folder, so the
+  // profile rule refuses it; POSIX: its mode.
+  const refused = has(d, "FAIL", "REFERENCE_REFUSED");
+  if (WINDOWS) assert.match(refused.message, /is outside your profile folder/);
   assert.equal(requests, 0, "nothing was sent to the address the refused reference names");
   assert.ok(!d.stdout.includes("ghp_SECRET"));
-  // M1 as the owner: a group-writable directory without the sticky bit.
+  // M1 as the owner: a group-writable directory without the sticky bit (Windows arm: no mode check there, doctor.ts).
   chmodSync(dir, 0o775);
-  has(await doctor(history, ["--offline"]), "WARN", "HISTORY_DIR_LOOSE");
+  const looseDir = await doctor(history, ["--offline"]);
+  if (WINDOWS) assert.equal(looseDir.find("HISTORY_DIR_LOOSE"), undefined); else has(looseDir, "WARN", "HISTORY_DIR_LOOSE");
   chmodSync(dir, 0o700);
   // H2 as the agent's user (same user here): a readable ~/.vault-token, VAULT_TOKEN, a clean environment.
   const home = join(dir, "home");
   mkdirSync(home);
   writeFileSync(join(home, ".vault-token"), "hvs.agent", { mode: 0o600 });
-  const agentView = await doctor(history, ["--as-agent", "--offline"], { HOME: home, VAULT_TOKEN: "hvs.x" });
+  const agentView = await doctor(history, ["--as-agent", "--offline"], { ...homeEnv(home), VAULT_TOKEN: "hvs.x" });
   has(agentView, "FAIL", "VAULT_TOKEN_FILE_READABLE");
   has(agentView, "FAIL", "VAULT_TOKEN_IN_ENVIRONMENT");
   has(agentView, "FAIL", "HISTORY_DIR_WRITABLE");
-  has(await doctor(history, ["--as-agent", "--offline"], { HOME: join(dir, "nohome"), VAULT_TOKEN: "", SSH_AUTH_SOCK: "" }), "OK", "NO_SIGNER_CREDENTIALS");
+  has(await doctor(history, ["--as-agent", "--offline"], { ...homeEnv(join(dir, "nohome")), VAULT_TOKEN: "", SSH_AUTH_SOCK: "" }), "OK", "NO_SIGNER_CREDENTIALS");
   assert.equal(requests, 0);
+});
+
+/**
+ * MR-457 arms: a history whose owner key file is a 0600 vault-transit reference naming a counting loopback listener and a
+ * tokenFile holding a credential line. Returns the doctor run and the requests the listener got.
+ */
+async function plantedVault(t, historyDir, tokenDir, env = {}, writeDir = tokenDir) {
+  const history = join(historyDir, "h.jsonl");
+  ok(await cli(["init", "--history", history, "--no-next-key", "--reason", "test: history without a next key"]));
+  let requests = 0;
+  const listener = createServer((req, res) => { requests += 1; res.writeHead(404); res.end("{}"); });
+  await new Promise((done) => listener.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => listener.close(done)));
+  // MR-460 (itrunner): `writeDir` is where the token file is written when `tokenDir` is a junction (a Windows standard user cannot
+  // follow a junction it made itself); the reference still names it through `tokenDir`.
+  const tokenFile = join(tokenDir, "git-credentials");
+  writeFileSync(join(writeDir, "git-credentials"), "https://owner:ghp_SECRET@github.com\n", { mode: 0o600 });
+  rmSync(`${history}.owner-key.json`, { force: true });
+  writeFileSync(`${history}.owner-key.json`, JSON.stringify({ version: "irontrellis-owner-key-ref/1", keyId: "owner:1", scheme: "ed25519", publicKey: `0x${"11".repeat(32)}`,
+    signer: { kind: "vault-transit", address: `http://127.0.0.1:${listener.address().port}`, key: "owner", keyVersion: 1, tokenFile } }), { mode: 0o600 });
+  const d = await doctor(history, [], { VAULT_TOKEN: "", ...env });
+  assert.ok(!d.stdout.includes("ghp_SECRET"));
+  return { d, requests: () => requests };
+}
+// MR-476 B: on Windows a junction a standard user made is not followed for that user (Redirection Guard), so the walk cannot examine
+// past it and refuses as UNKNOWN ("could not be checked for links or junctions"), which is as safe as LINK. The premise decides which.
+const ownJunctionTraversable = (dir) => { try { readdirSync(dir); return true; } catch (error) { return error?.code ?? "error"; } };
+function assertLinkOrUnknown(message, linked, label) {
+  const through = ownJunctionTraversable(linked);
+  if (through === true) { assert.match(message, /symbolic link or junction/, label); return; }
+  assert.equal(process.platform, "win32", label + ": premise: only Windows refuses to follow this account's own junction (" + through + ")");
+  assert.match(message, /symbolic link or junction|could not be checked for links or junctions on its path/, label + " (this account cannot follow its own junction: " + through + "): LINK or UNKNOWN");
+}
+const RULE = (profile) => ({ IRONTRELLIS_TEST_PROFILE_RULE_PLATFORM: "win32", IRONTRELLIS_TEST_PROFILE_RULE_HOME: profile });
+
+test("MR-457 (the profile rule, through the live seams on any host): doctor refuses a reference outside the profile folder, or naming a tokenFile outside it or through a link, with ZERO requests; one fully inside is contacted", async (t) => {
+  const profile = realpathSync(scratchDir(t, "itdoc-profile-")), outside = realpathSync(scratchDir(t, "itdoc-outside-"));
+  const refOutside = await plantedVault(t, outside, profile, RULE(profile));
+  assert.match(has(refOutside.d, "FAIL", "REFERENCE_REFUSED").message, /is outside your profile folder/);
+  assert.equal(refOutside.requests(), 0, "the reference outside the profile: nothing sent");
+  const inProfile = join(profile, "h1"), tokenOutside = join(outside, "t1");
+  mkdirSync(inProfile); mkdirSync(tokenOutside);
+  const tokOutside = await plantedVault(t, inProfile, tokenOutside, RULE(profile));
+  assert.match(has(tokOutside.d, "FAIL", "REFERENCE_REFUSED").message, /names a token file that is outside your profile folder/);
+  assert.equal(tokOutside.requests(), 0, "a tokenFile outside the profile: nothing read, nothing sent");
+  const viaLink = join(profile, "h2"), linked = join(profile, "linked"), target = join(outside, "t2");
+  mkdirSync(viaLink); mkdirSync(target);
+  symlinkSync(target, linked, "junction"); // Windows: a junction; elsewhere a folder symbolic link
+  const tokLinked = await plantedVault(t, viaLink, linked, RULE(profile), target);
+  assertLinkOrUnknown(has(tokLinked.d, "FAIL", "REFERENCE_REFUSED").message, linked, "doctor: a tokenFile through this account's own junction");
+  assert.equal(tokLinked.requests(), 0, "a tokenFile through a link: nothing read, nothing sent");
+  const inside = join(profile, "h3");
+  mkdirSync(inside);
+  const contacted = await plantedVault(t, inside, inside, RULE(profile));
+  assert.equal(contacted.d.find("REFERENCE_REFUSED"), undefined, "a reference fully inside the profile is used");
+  assert.ok(contacted.requests() >= 1, "and its signer is contacted, as today");
+});
+
+test("MR-457 (real Windows): a reference in C:\\Users\\Public, and separately a tokenFile there, are refused with ZERO requests; the profile (TEMP) control is contacted", { skip: WINDOWS ? false : "Windows only: the real profile rule (the forced arm above covers the logic on every host)" }, async (t) => {
+  const pub = publicScratch(t), inProfile = scratchDir(t, "itdoc-mr457-");
+  const refThere = await plantedVault(t, pub, inProfile);
+  assert.match(has(refThere.d, "FAIL", "REFERENCE_REFUSED").message, /is outside your profile folder/);
+  assert.equal(refThere.requests(), 0, "a reference under C:\\Users\\Public: nothing sent");
+  const historyDir = join(inProfile, "h1"), tokenDir = join(pub, "t1");
+  mkdirSync(historyDir); mkdirSync(tokenDir);
+  const tokThere = await plantedVault(t, historyDir, tokenDir);
+  assert.match(has(tokThere.d, "FAIL", "REFERENCE_REFUSED").message, /names a token file that is outside your profile folder/);
+  assert.equal(tokThere.requests(), 0, "a tokenFile under C:\\Users\\Public: nothing read, nothing sent");
+  const control = join(inProfile, "h2");
+  mkdirSync(control);
+  const contacted = await plantedVault(t, control, control);
+  assert.equal(contacted.d.find("REFERENCE_REFUSED"), undefined, `a reference fully inside the profile (TEMP) is used: ${contacted.d.codes.join(", ")}`);
+  assert.ok(contacted.requests() >= 1, "and its signer is contacted, as today");
 });
 
 test("doctor WARNs about refusals waiting in the spool (not yet in the history), and is silent when there are none", async (t) => {
@@ -448,4 +589,104 @@ test("doctor WARNs about refusals waiting in the spool (not yet in the history),
   writeFileSync(`${history}.refusals.spool`, `${JSON.stringify(entry)}\n${JSON.stringify({ ...entry, refusalId: "refusal:2" })}\n`, { mode: 0o600 });
   const warned = has(await doctor(history, ["--offline"]), "WARN", "REFUSALS_SPOOLED");
   assert.match(warned.message, /2 refusals wait in .*refusals\.spool, not yet in the history/);
+});
+
+test("Doctor WARNs about rate-limited refusals waiting as unsigned local counts, and status lists signed counts by window and the waiting ones", async (t) => {
+  const dir = scratchDir(t, "itdoc-");
+  const history = join(dir, "h.jsonl");
+  const owner = await core.createLocalOwner({ historyFile: history, domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: () => Date.now() });
+  await owner.createAgent({ id: "bea" });
+  const pair = core.generateKeyPair("ed25519", "key:bea");
+  await owner.admitRuntime({ session: "session:bea", agent: "bea", epoch: 1, key: "key:bea", credential: pair.credential, expiresAt: Date.now() + 3_600_000 });
+  const domain = core.openHistoryStore(history, { inspect: true, witness: false }).state().genesis.domain;
+  const runtime = core.openLocalRuntime({ historyFile: history, domain, owner: "operations", controller: "operator", now: () => Date.now(), session: "session:bea", signHash: core.signHashWith(pair), witness: false });
+  const at = Date.parse("2026-11-04T10:00:00Z");
+  await runtime.recordRateCount({ actorId: "bea", batches: [
+    { batchId: "ratelimit:a95dcb8aebb202efeedb10d5538edeb9", count: 7, firstAttemptAt: at, lastAttemptAt: at + 60_000, merged: false, saturated: false },
+    { batchId: "ratelimit:62d7d5184b7a313dc64255bdb8187847", count: 5, firstAttemptAt: at + 3_600_000, lastAttemptAt: at + 3_660_000, merged: true, saturated: false },
+  ] });
+  owner.close();
+  assert.equal((await doctor(history, ["--offline"])).find("RATE_COUNTS_PENDING"), undefined);
+  const line = { version: "irontrellis-rate-count-pending/1", actorId: "bea", batchId: "ratelimit:ec6ef230f1828039ee794566b9c58adc", count: 4, firstAttemptAt: at, lastAttemptAt: at, merged: false, saturated: false };
+  writeFileSync(`${history}.refusals.ratelimited`, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+  const warned = has(await doctor(history, ["--offline"]), "WARN", "RATE_COUNTS_PENDING");
+  assert.match(warned.message, /4 rate-limited refusals wait as unsigned local counts in .*refusals\.ratelimited, not yet in the history: they are signed/);
+  const status = await cli(["status", "--json"], { IRONTRELLIS_HISTORY: history });
+  ok(status);
+  const view = status.value.rateLimitedRefusals;
+  assert.deepEqual(view.signed.map((a) => [a.actorId, a.total, a.atLeast, a.batches]), [["bea", 12, false, 2]]);
+  assert.deepEqual(view.pendingLocal, [{ actorId: "bea", count: 4, batches: 1, atLeast: false }]);
+  const human = await cli(["status"], { IRONTRELLIS_HISTORY: history });
+  ok(human);
+  assert.match(human.stdout, /rate-limited refusals of bea: 12, counted, not recorded one by one \(signed counts, 2 batches\)/);
+  assert.match(human.stdout, /    7 between 2026-11-04T10:00:00\.000Z and 2026-11-04T10:01:00\.000Z\n/);
+  assert.match(human.stdout, /    5 between 2026-11-04T11:00:00\.000Z and 2026-11-04T11:01:00\.000Z \(several batches merged: their windows joined\)/);
+  assert.match(human.stdout, /rate-limited refusals of bea not yet signed: 4 \(unsigned local counts in .*refusals\.ratelimited; signed when the same agent is refused again\)/);
+});
+
+// rc.3 item 5 (KNOWN-ISSUES 77): an administrator can pin Codex's hooks on for every user in the system requirements file
+// (codex-rs config/src/loader/mod.rs:730-731 and core/src/config/managed_features.rs, Codex 0.163.0); doctor says whether that
+// pin is in place, the only setting that no user or project config can override.
+test("doctor: Codex hooks pinned on by the administrator's requirements file, pinned off, or not pinned", () => {
+  const codes = (text) => codexPinFindings("hooks", text).map((f) => `${f.level} ${f.code}`);
+  assert.equal(CODEX_SYSTEM_REQUIREMENTS, "/etc/codex/requirements.toml");
+  assert.deepEqual(codes("[features]\nhooks = true\n"), ["OK CODEX_HOOKS_PINNED"]);
+  assert.deepEqual(codes("[features]\ncodex_hooks = true\n"), ["OK CODEX_HOOKS_PINNED"], "the older key");
+  assert.deepEqual(codes("[features]\nhooks = false\n"), ["WARN CODEX_HOOKS_PINNED_OFF"]);
+  assert.deepEqual(codes("[features]\nother = true\n[apps]\nhooks = true\n"), ["WARN CODEX_HOOKS_NOT_PINNED"], "only the features table counts");
+  const absent = codexPinFindings("hooks", undefined);
+  assert.deepEqual(absent.map((f) => `${f.level} ${f.code}`), ["WARN CODEX_HOOKS_NOT_PINNED"]);
+  assert.match(absent[0].message, /does not exist: a Codex config with hooks = false can still turn the Codex hooks off/);
+  assert.match(absent[0].fix, /\/etc\/codex\/requirements\.toml, a \[features\] table with hooks = true/);
+});
+
+// ---------------------------------------------------------------- MR-351 row 72 (MR-389): each Windows suppression, with its POSIX finding
+// On Windows this runs natively. On a POSIX host the Windows half also runs, as a stand-in: the CLI with process.platform reporting
+// win32 (support/as-win32.mjs), so a mutant that drops one of doctor's Windows guards goes red on any host.
+const AS_WIN32 = resolve(here, "support/as-win32.mjs");
+const ON_WINDOWS = process.platform === "win32";
+// MR-475 item 3: bound to the test (killed with its process group past 120 s; the wait then rejects naming the command).
+const doctorAsWindows = (history, extra, env, options) => runBounded(process.execPath, [...(ON_WINDOWS ? [] : ["--import", pathToFileURL(AS_WIN32).href]), BIN, "doctor", history, "--json", ...extra], { env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOOK_CONFIG: "", ...env }, ...options })
+  .then(({ code, stdout, stderr }) => {
+    let value;
+    try { value = JSON.parse(stdout); } catch { value = undefined; }
+    assert.ok(value !== undefined, `doctor printed no JSON:\n${stdout}\n${stderr}`);
+    return { code, stdout, stderr, value, findings: value.findings, codes: value.findings.map((f) => `${f.level} ${f.code}`) };
+  });
+test("MR-351 row 72: on Windows doctor reports no POSIX mode finding (refused key file, witness policy, history folder) and reads no /etc Codex pin; on POSIX each is reported", async (t) => {
+  const dir = scratchDir(t, "itdoc-w-");
+  const project = join(dir, "project");
+  mkdirSync(project);
+  const history = join(dir, "h.jsonl");
+  ok(await cli(["init", "--history", history]));
+  writeFileSync(join(project, "irontrellis-hook.json"), JSON.stringify({ version: "irontrellis-hook-config/1", history: "../h.jsonl" }));
+  mkdirSync(join(project, ".codex"));
+  writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "irontrellis-hook codex PreToolUse" }] }] } }));
+  // A next-key file the loader refuses (an unknown version) that still holds key material: KEY_FILE_MODE judges it by its mode.
+  const nextKey = `${history}.owner-next-key.json`;
+  writeFileSync(nextKey, JSON.stringify({ ...JSON.parse(readFileSync(nextKey, "utf8")), version: "irontrellis-unknown/9" }));
+  const policy = join(dir, "witness-policy.json");
+  writeFileSync(policy, "{}\n");
+  if (!ON_WINDOWS) { chmodSync(nextKey, 0o644); chmodSync(policy, 0o666); chmodSync(dir, 0o777); }
+  // Setup: each one really shows the group/other bits its check looks at (Windows's synthetic modes always do), so each guard is exercised.
+  for (const [p, bits] of [[nextKey, 0o077], [policy, 0o022], [dir, 0o022]]) assert.notEqual(statSync(p).mode & bits, 0, `setup: ${p} has mode ${(statSync(p).mode & 0o777).toString(8)}`);
+  const absent = (d, codes, why) => { for (const code of codes) assert.equal(d.findings.some((f) => f.code === code), false, `${why}: no ${code}:\n${d.codes.join("\n")}`); };
+  // Windows (native, or the stand-in): no mode finding, no Codex pin read; the platform note says why.
+  const win = await doctorAsWindows(history, ["--offline"], {}, { cwd: project });
+  has(win, "WARN", "PLATFORM_WIN32_MODES_OFF");
+  has(win, "OK", "HISTORY_VERIFIES"); // setup: the history was opened and checked
+  has(win, "WARN", "NEXT_KEY_UNREADABLE"); // setup: the refused next-key file was seen
+  assert.match(has(win, "OK", "HOOKS_INSTALLED").message, /Codex/, "setup: the Codex hooks were found");
+  absent(win, ["KEY_FILE_MODE", "HISTORY_DIR_LOOSE", "CODEX_HOOKS_NOT_PINNED", "CODEX_HOOKS_PINNED", "CODEX_HOOKS_PINNED_OFF"], "win32");
+  const winPolicy = await doctorAsWindows(history, ["--offline"], { IRONTRELLIS_WITNESS_POLICY: policy }, { cwd: project });
+  has(winPolicy, "OK", "WITNESS_POLICY");
+  absent(winPolicy, ["WITNESS_POLICY_WRITABLE"], "win32");
+  if (ON_WINDOWS) return;
+  // POSIX: each of the same files gives its finding.
+  const posix = await doctor(history, ["--offline"], {}, { cwd: project });
+  has(posix, "OK", "PLATFORM_POSIX");
+  has(posix, "FAIL", "KEY_FILE_MODE");
+  has(posix, "WARN", "HISTORY_DIR_LOOSE");
+  assert.ok(posix.findings.some((f) => /^CODEX_HOOKS_(NOT_PINNED|PINNED|PINNED_OFF)$/.test(f.code)), `POSIX: the Codex pin (${CODEX_SYSTEM_REQUIREMENTS}) is read:\n${posix.codes.join("\n")}`);
+  has(await doctor(history, ["--offline"], { IRONTRELLIS_WITNESS_POLICY: policy }, { cwd: project }), "WARN", "WITNESS_POLICY_WRITABLE");
 });

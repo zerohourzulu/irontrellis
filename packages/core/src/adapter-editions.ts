@@ -30,6 +30,15 @@ export const LOCAL_DOCUMENT_RELEASE_ADAPTER_ID = "adapter:local-document-release
 export const LOCAL_DOCUMENT_RELEASE_ACKNOWLEDGMENT_VERSION = "continuity-local-document-release-ack/1";
 export const REMOTE_SERVICE_REPORT_ADAPTER_ID = "adapter:remote-service-report";
 export const REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION = "continuity-remote-service-report-ack/1";
+/**
+ * The renamed remote-report acknowledgment literal (format-2 version set 2.1, SPEC §5.1.1). It is carried by a second
+ * remote-report descriptor, so it is bound by that descriptor's hash and only the editions E7–E9 admit it.
+ */
+export const REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION_2 = "irontrellis-remote-service-report-ack/1";
+/** Every remote-report acknowledgment literal a reader accepts, oldest first. */
+export const REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSIONS: readonly string[] = Object.freeze([
+  REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION, REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION_2,
+]);
 export const ATTEMPT_OBSERVATION_DUTY_EXTENSION = "continuity-attempt-observation-duty/1";
 export const ATTEMPT_DUTY_REVIEW_EXTENSION = "continuity-attempt-duty-review/1";
 export const MAX_ADAPTER_EVIDENCE_BYTES = 4096;
@@ -40,7 +49,8 @@ export type AdapterId =
   | typeof LOCAL_SYNTHETIC_ENDPOINT_STATE_ADAPTER_ID
   | typeof LOCAL_DOCUMENT_RELEASE_ADAPTER_ID
   | typeof REMOTE_SERVICE_REPORT_ADAPTER_ID;
-export type AdapterEdition = "E1" | "E2" | "E3" | "E4" | "E5" | "E6";
+/** E7–E9 are E4–E6 with the renamed remote-report descriptor; only a format-2.1 genesis may select them. */
+export type AdapterEdition = "E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "E7" | "E8" | "E9";
 export type AdapterDescriptor = Readonly<{
   profileId: AdapterId;
   profileVersion: "1";
@@ -77,6 +87,8 @@ const SIMULATED = descriptor(SIMULATED_ADAPTER_ID, ADAPTER_ACKNOWLEDGMENT_VERSIO
 const ENDPOINT_STATE = descriptor(LOCAL_SYNTHETIC_ENDPOINT_STATE_ADAPTER_ID, LOCAL_SYNTHETIC_ENDPOINT_STATE_ACKNOWLEDGMENT_VERSION, "local-endpoint-state");
 const DOCUMENT_RELEASE = descriptor(LOCAL_DOCUMENT_RELEASE_ADAPTER_ID, LOCAL_DOCUMENT_RELEASE_ACKNOWLEDGMENT_VERSION, "local-document-release");
 const REMOTE_REPORT = descriptor(REMOTE_SERVICE_REPORT_ADAPTER_ID, REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION, "remote-service-report");
+/** Same profile id, version and replay rule; only the acknowledgment literal differs, so the descriptor hash differs too. */
+const REMOTE_REPORT_2 = descriptor(REMOTE_SERVICE_REPORT_ADAPTER_ID, REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION_2, "remote-service-report");
 export const ADAPTER_DESCRIPTORS: Readonly<Record<AdapterId, AdapterDescriptor>> = Object.freeze({
   [LOCAL_EVIDENCE_PACKET_ADAPTER_ID]: PACKET,
   [SIMULATED_ADAPTER_ID]: SIMULATED,
@@ -94,15 +106,22 @@ const PROFILES: Readonly<Record<AdapterId, AdapterProfile>> = Object.freeze({
   [LOCAL_DOCUMENT_RELEASE_ADAPTER_ID]: profileOf(DOCUMENT_RELEASE),
   [REMOTE_SERVICE_REPORT_ADAPTER_ID]: profileOf(REMOTE_REPORT),
 });
+/** The renamed remote-report profile (editions E7–E9). `PROFILES` keeps the original per id, for API parity. */
+export const REMOTE_SERVICE_REPORT_PROFILE_2: AdapterProfile = profileOf(REMOTE_REPORT_2);
+/** Every known descriptor by its hash: the hash in a profile tuple names exactly one acknowledgment literal. */
+const DESCRIPTORS_BY_HASH: ReadonlyMap<string, AdapterDescriptor> = new Map(
+  [PACKET, SIMULATED, ENDPOINT_STATE, DOCUMENT_RELEASE, REMOTE_REPORT, REMOTE_REPORT_2].map((d) => [hashCanonical(d, "keccak256"), d] as const));
 const isAdapterId = (value: unknown): value is AdapterId => typeof value === "string" && Object.hasOwn(PROFILES, value);
 
 // Descriptor order inside each edition is part of the hashed bytes: keep it.
 const E4_DESCRIPTORS = Object.freeze([DOCUMENT_RELEASE, PACKET, ENDPOINT_STATE, REMOTE_REPORT, SIMULATED]);
+const E7_DESCRIPTORS = Object.freeze([DOCUMENT_RELEASE, PACKET, ENDPOINT_STATE, REMOTE_REPORT_2, SIMULATED]);
 const policy = (edition: AdapterEdition, descriptors: readonly AdapterDescriptor[], extra: Readonly<Record<string, unknown>> = {}): AdapterPolicy =>
   Object.freeze({
     edition,
     hash: hashCanonical({ schemaVersion: ADAPTER_POLICY_SCHEMA_VERSION, profiles: descriptors, ...extra }, "keccak256"),
-    profiles: Object.freeze(descriptors.map((d) => PROFILES[d.profileId])),
+    // By descriptor, not by id: E7–E9 list the renamed remote-report tuple (E1–E6 resolve to the same tuples as before).
+    profiles: Object.freeze(descriptors.map(profileOf)),
     ...extra,
   }) as AdapterPolicy;
 const E6_EXTENSIONS = Object.freeze([ATTEMPT_OBSERVATION_DUTY_EXTENSION, ATTEMPT_DUTY_REVIEW_EXTENSION]);
@@ -113,9 +132,13 @@ const POLICIES: readonly AdapterPolicy[] = Object.freeze([
   policy("E4", E4_DESCRIPTORS),
   policy("E5", E4_DESCRIPTORS, { semanticExtension: ATTEMPT_OBSERVATION_DUTY_EXTENSION }),
   policy("E6", E4_DESCRIPTORS, { semanticExtensions: E6_EXTENSIONS }),
+  policy("E7", E7_DESCRIPTORS),
+  policy("E8", E7_DESCRIPTORS, { semanticExtension: ATTEMPT_OBSERVATION_DUTY_EXTENSION }),
+  policy("E9", E7_DESCRIPTORS, { semanticExtensions: E6_EXTENSIONS }),
 ]);
 export const ADAPTER_POLICY_HASHES: Readonly<Record<AdapterEdition, ContentHash>> = Object.freeze({
   E1: POLICIES[0]!.hash, E2: POLICIES[1]!.hash, E3: POLICIES[2]!.hash, E4: POLICIES[3]!.hash, E5: POLICIES[4]!.hash, E6: POLICIES[5]!.hash,
+  E7: POLICIES[6]!.hash, E8: POLICIES[7]!.hash, E9: POLICIES[8]!.hash,
 });
 export const ADAPTER_POLICY_HASH = ADAPTER_POLICY_HASHES.E1;
 export const ADAPTER_POLICY_E2_HASH = ADAPTER_POLICY_HASHES.E2;
@@ -123,11 +146,35 @@ export const ADAPTER_POLICY_E3_HASH = ADAPTER_POLICY_HASHES.E3;
 export const ADAPTER_POLICY_E4_HASH = ADAPTER_POLICY_HASHES.E4;
 export const ADAPTER_POLICY_E5_HASH = ADAPTER_POLICY_HASHES.E5;
 export const ADAPTER_POLICY_E6_HASH = ADAPTER_POLICY_HASHES.E6;
+export const ADAPTER_POLICY_E7_HASH = ADAPTER_POLICY_HASHES.E7;
+export const ADAPTER_POLICY_E8_HASH = ADAPTER_POLICY_HASHES.E8;
+export const ADAPTER_POLICY_E9_HASH = ADAPTER_POLICY_HASHES.E9;
+/** The editions whose remote-report descriptor carries the renamed acknowledgment literal (format-2.1 only). */
+export const RENAMED_ADAPTER_POLICY_HASHES: readonly ContentHash[] = Object.freeze([ADAPTER_POLICY_E7_HASH, ADAPTER_POLICY_E8_HASH, ADAPTER_POLICY_E9_HASH]);
+/**
+ * The edition a format-2.1 writer selects for a requested E1–E9 edition: E4–E6 map to E7–E9 (same profiles and
+ * extensions, renamed remote-report literal); E1–E3 carry no remote-report profile and are kept.
+ */
+export const renamedAdapterPolicyHash = (hash: ContentHash): ContentHash =>
+  hash === ADAPTER_POLICY_E4_HASH ? ADAPTER_POLICY_E7_HASH : hash === ADAPTER_POLICY_E5_HASH ? ADAPTER_POLICY_E8_HASH : hash === ADAPTER_POLICY_E6_HASH ? ADAPTER_POLICY_E9_HASH : hash;
+/** Whether a genesis with the given query-envelope literal may select `hash`: E7–E9 need 2.1; 2.1 refuses E4–E6. */
+export const adapterPolicyAllowedForVersionSet = (hash: unknown, renamed: boolean): boolean =>
+  renamed ? hash !== ADAPTER_POLICY_E4_HASH && hash !== ADAPTER_POLICY_E5_HASH && hash !== ADAPTER_POLICY_E6_HASH
+    : !(RENAMED_ADAPTER_POLICY_HASHES as readonly unknown[]).includes(hash);
 
 /** Exact genesis selector: unknown or missing values never select a default. */
 export const resolveAdapterPolicy = (hash: unknown): AdapterPolicy | undefined => POLICIES.find((p) => p.hash === hash);
-export const policyEnablesAttemptDuties = (hash: unknown): boolean => hash === ADAPTER_POLICY_E5_HASH || hash === ADAPTER_POLICY_E6_HASH;
-export const policyEnablesAttemptReviews = (hash: unknown): boolean => hash === ADAPTER_POLICY_E6_HASH;
+export const policyEnablesAttemptDuties = (hash: unknown): boolean =>
+  hash === ADAPTER_POLICY_E5_HASH || hash === ADAPTER_POLICY_E6_HASH || hash === ADAPTER_POLICY_E8_HASH || hash === ADAPTER_POLICY_E9_HASH;
+export const policyEnablesAttemptReviews = (hash: unknown): boolean => hash === ADAPTER_POLICY_E6_HASH || hash === ADAPTER_POLICY_E9_HASH;
+/** E5 or E8: attempt duties without reviews (the edition the cooperative gateway and managed agents run on). */
+export const policyIsAttemptDutyEdition = (hash: unknown): boolean => policyEnablesAttemptDuties(hash) && !policyEnablesAttemptReviews(hash);
+/**
+ * The remote-report profile tuple for a history's edition: the renamed one (`irontrellis-remote-service-report-ack/1`)
+ * under E7–E9, the original under every other edition. Integrations read it from the genesis instead of naming E5.
+ */
+export const remoteServiceReportProfileFor = (hash: unknown): AdapterProfile =>
+  (RENAMED_ADAPTER_POLICY_HASHES as readonly unknown[]).includes(hash) ? REMOTE_SERVICE_REPORT_PROFILE_2 : PROFILES[REMOTE_SERVICE_REPORT_ADAPTER_ID];
 
 export const approvedAdapterProfileForPolicy = (hash: unknown, profileId: unknown): AdapterProfile => {
   const found = resolveAdapterPolicy(hash)?.profiles.find((p) => p.profileId === profileId);
@@ -136,17 +183,31 @@ export const approvedAdapterProfileForPolicy = (hash: unknown, profileId: unknow
 };
 /** E1-only helper kept for API parity: packet and simulated profiles. */
 export const approvedAdapterProfile = (profileId: unknown): AdapterProfile => approvedAdapterProfileForPolicy(ADAPTER_POLICY_HASH, profileId);
-/** Configuration only, never history authority: any of the five profiles. */
+/** Configuration only, never history authority: any of the five profiles (the original descriptor per id). */
 export const knownAdapterProfile = (profileId: unknown): AdapterProfile => {
   if (!isAdapterId(profileId)) throw new EngineError("ADAPTER_PROFILE_UNKNOWN", "Unsupported fixed adapter profile.");
   return PROFILES[profileId];
 };
+/** The known profile tuple equal to `profile` (any descriptor, the renamed remote report included), or undefined. */
+const knownProfileTuple = (profile: unknown): AdapterProfile | undefined => {
+  if (!record(profile) || !isAdapterId(profile.profileId)) return undefined;
+  const original = PROFILES[profile.profileId];
+  if (same(profile, original)) return original;
+  return profile.profileId === REMOTE_SERVICE_REPORT_ADAPTER_ID && same(profile, REMOTE_SERVICE_REPORT_PROFILE_2) ? REMOTE_SERVICE_REPORT_PROFILE_2 : undefined;
+};
+/** Configuration only: the approved tuple equal to `profile` (the original or the renamed remote report); throws otherwise. */
+export const knownAdapterProfileTuple = (profile: unknown): AdapterProfile => {
+  const found = knownProfileTuple(captureAdapterValue(profile));
+  if (found === undefined) throw new EngineError("ADAPTER_PROFILE_UNKNOWN", "Unsupported adapter profile tuple.");
+  return found;
+};
+/** The descriptor a known profile tuple names (by its descriptor hash). */
+const descriptorOfProfile = (profile: AdapterProfile): AdapterDescriptor => DESCRIPTORS_BY_HASH.get(profile.descriptorHash)!;
 export const knownAdapterAcknowledgmentVersion = (profile: unknown): string => {
   const v = captureAdapterValue(profile);
-  if (!closed(v, PROFILE_KEYS) || !same(v, knownAdapterProfile(v.profileId))) {
-    throw new EngineError("ADAPTER_PROFILE_UNKNOWN", "Unsupported adapter profile tuple.");
-  }
-  return ADAPTER_DESCRIPTORS[v.profileId as AdapterId].acknowledgmentSchemaVersion;
+  const found = closed(v, PROFILE_KEYS) ? knownProfileTuple(v) : undefined;
+  if (found === undefined) throw new EngineError("ADAPTER_PROFILE_UNKNOWN", "Unsupported adapter profile tuple.");
+  return descriptorOfProfile(found).acknowledgmentSchemaVersion;
 };
 
 // ---------------------------------------------------------------- adapter input capture (spec 03 §H.3)
@@ -190,7 +251,10 @@ export const captureAdapterValue = (input: unknown): unknown => {
         string(key as string);
         const d = Reflect.getOwnPropertyDescriptor(value as object, key);
         if (d === undefined || !Object.hasOwn(d, "value") || d.enumerable !== true) fail("Adapter accessors/nonenumerable fields are unsupported.");
-        copy[key as string] = visit(d!.value, depth + 1);
+        const captured = visit(d!.value, depth + 1);
+        // An own "__proto__" key is an ordinary field: defined, not assigned, so the closed-record checks see (and refuse) it.
+        if (key === "__proto__") Object.defineProperty(copy, key, { value: captured, enumerable: true, writable: true, configurable: true });
+        else copy[key as string] = captured;
       }
       return copy;
     } finally {
@@ -218,9 +282,9 @@ export const validateAdapterProfile = (value: unknown): value is AdapterProfile 
   guarded(() => { const v = captureAdapterValue(value); return closed(v, PROFILE_KEYS) && same(v, approvedAdapterProfile(v.profileId)); });
 export const validateAdapterProfileForPolicy = (hash: unknown, value: unknown): value is AdapterProfile =>
   guarded(() => { const v = captureAdapterValue(value); return closed(v, PROFILE_KEYS) && same(v, approvedAdapterProfileForPolicy(hash, v.profileId)); });
-/** Shape-only recognition, deliberately distinct from genesis membership. */
+/** Shape-only recognition, deliberately distinct from genesis membership (the renamed remote-report tuple is known too). */
 export const validateKnownAdapterProfile = (value: unknown): value is AdapterProfile =>
-  guarded(() => { const v = captureAdapterValue(value); return closed(v, PROFILE_KEYS) && same(v, knownAdapterProfile(v.profileId)); });
+  guarded(() => { const v = captureAdapterValue(value); return closed(v, PROFILE_KEYS) && knownProfileTuple(v) !== undefined; });
 
 // ---------------------------------------------------------------- domains and derived identity values
 
@@ -324,7 +388,8 @@ const expectedAck = (i: AdapterIdentity, digest: unknown): AdapterAcknowledgment
   const shape = ACK_SHAPES[i.adapterProfile.profileId as AdapterId];
   if (shape === undefined || !isLocalPacketManifestReference(digest)) throw new EngineError("ADAPTER_INPUT_INVALID", shape?.message ?? "Unsupported adapter profile.");
   const result = shape.algorithm === "" ? { kind: shape.kind, [shape.digestKey]: digest } : { kind: shape.kind, [shape.digestKey]: { algorithm: shape.algorithm, value: digest } };
-  return ackOf(shape.schemaVersion, i, result);
+  // The literal is the one the identity's descriptor names (the renamed remote report under E7–E9), never chosen by the caller.
+  return ackOf(descriptorOfProfile(i.adapterProfile).acknowledgmentSchemaVersion, i, result);
 };
 const digestFor = (profileId: AdapterId, digest: unknown) => (identity: unknown): AdapterAcknowledgment => {
   const i = identitySnapshot(identity);

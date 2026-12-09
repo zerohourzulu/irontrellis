@@ -1,0 +1,96 @@
+name: Release assets check
+# The run's title names the tag it was given (the API does not list a run's inputs). The workflow file is read from the
+# ref it is started on (main), and the job fails unless the tag's commit is exactly that commit: the check runs only
+# with main at the release. The result is bound by content: the artifact
+# "release-assets-binding-<run attempt>" (binding.json; one per attempt, so a re-run never shares a name) names this run's
+# id and attempt, the tag, the tag's commit, the commit the workflow ran from, the verdict and the size and sha256 of every
+# release file it checked. A release runner accepts a pass only when that record matches its release and the run's
+# current attempt.
+run-name: Release assets check ${{ inputs.tag }}
+
+# Run by hand after a release is complete: once release.yml has created the GitHub release (the npm tarballs, the
+# public verifier components, the manifest and SHA512SUMS), and once the files uploaded after it are attached (the
+# container parts, and the guest-source archive when it is a release file). Those later files are not in SHA512SUMS,
+# which the workflow wrote before they existed; the manifest names them by size and sha256.
+#
+# It downloads EVERY file of the release named by the tag and checks it with
+# `scripts/release-manifest.mjs --verify-release`, from a checkout of that same tag. The manifest must regenerate byte
+# for byte, and every file the manifest names must be present with its real size and hash. A missing, extra or altered
+# file fails. A guest source published as a repository is reported as a separate step. The release counts as accepted
+# only after this passes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag, for example v1.2.3"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: every release file against the manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: The tag is a release tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a release tag: $TAG" >&2; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - name: The tag's commit is the commit this run was started from
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tagged="$(git rev-parse HEAD)"   # actions/checkout checked out refs/tags/$TAG
+          [ "$tagged" = "$GITHUB_SHA" ] || { echo "$TAG is on $tagged, not on $GITHUB_SHA (the commit this run was started from)" >&2; exit 1; }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Download every file of the release
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/release"
+          mkdir "$dir"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir"
+          ls -l "$dir"
+      - name: Every file against the manifest (sizes and hashes; the manifest regenerates from this tag)
+        id: verify
+        run: node scripts/release-manifest.mjs --verify-release "$RUNNER_TEMP/release"
+      - name: The binding record (this run, the tag, the commit, the verdict, every file checked)
+        if: always()
+        env:
+          TAG: ${{ inputs.tag }}
+          VERDICT: ${{ steps.verify.outcome }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/release"; out="$RUNNER_TEMP/binding"; mkdir "$out"
+          files='[]'
+          if [ -d "$dir" ]; then
+            files="$(find "$dir" -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | while IFS= read -r name; do
+              jq -n --arg n "$name" --argjson b "$(stat -c %s -- "$dir/$name")" --arg h "$(sha256sum -- "$dir/$name" | cut -d' ' -f1)" '{name: $n, bytes: $b, sha256: $h}'
+            done | jq -s .)"
+          fi
+          jq -n --arg tag "$TAG" --arg head "$GITHUB_SHA" --arg commit "$(git rev-parse HEAD)" --arg verdict "$VERDICT" \
+                --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson files "$files" \
+            '{schema: "irontrellis-release-assets-binding/1", runId: $run, runAttempt: $attempt, tag: $tag, headSha: $head,
+              tagCommit: $commit, verdict: (if $verdict == "success" then "passed" else "failed" end), files: $files}' > "$out/binding.json"
+          cat "$out/binding.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: release-assets-binding-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binding/binding.json
+          if-no-files-found: error
+          retention-days: 90

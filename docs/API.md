@@ -1,6 +1,6 @@
 # API guide: `@ramex-labs/irontrellis`
 
-IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. Owners grant authority to agents, agents act through runtime sessions, and anyone holding the file can replay it and check every decision. This guide is for a developer who drives that history from JavaScript or TypeScript with the core package, `@ramex-labs/irontrellis`. It walks through the handles in the order you usually meet them, says what each one promises and what it does not, and links to the reference pages for exact shapes.
+IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. Owners grant authority to agents, agents act through runtime sessions, and anyone holding the file can replay it and check every recorded decision. This guide is for a developer who drives that history from JavaScript or TypeScript with the core package, `@ramex-labs/irontrellis`. It walks through the handles in the order you usually meet them, says what each one promises and what it does not, and links to the reference pages for exact shapes.
 
 > **A decision describes the supplied history.** It is not an execution capability, and it is not proof of an external effect.
 
@@ -54,7 +54,7 @@ The API writes format 2, `irontrellis-event/2`, and nothing else. Older files st
 | Format 1, or legacy (`continuity-event/0.2`, Continuity's format) | Refused: `FORMAT_READ_ONLY`, `detail.reason` `FORMAT_1` or `LEGACY` |
 | A source fenced by a migration | Refused: `FORMAT_READ_ONLY`, `detail.reason` `MIGRATED`, with `detail.target` |
 
-Naming another `format` for a new owner, or passing `readOnlyFormats: false` to the public store, is `INVALID_INPUT`. The legacy and format-1 writers are test tooling in the non-public `@ramex-labs/irontrellis/internal-format1`.
+Naming another `format` for a new owner, or passing `readOnlyFormats: false` to the public store, is `INVALID_INPUT`. The legacy and format-1 writers are test tooling in the non-public `@ramex-labs/irontrellis/internal-format1`, which resolves only in this repository's tests.
 
 Publishing 1.0.0-rc.2 releases format 2; [HISTORY-FORMAT §1](HISTORY-FORMAT.md#releasing-format-2) says what that promises for later versions.
 
@@ -88,7 +88,15 @@ An owner handle records control changes: agents, roles, grants, prohibitions, re
 
 A missing or unusable owner signer leaves reads available but makes control writes fail with `KEY_UNAVAILABLE`.
 
-Format-2 options include `maxEvents`, `maxStateRecords`, `checkpointPolicy`, `sessionTimeHorizonMs` (the session time horizon, [OPERATOR §5.3](OPERATOR.md#53-session-time-horizon)), `coOwnerKeys` (1–63 public keys), `ownerPolicy`, the next-key options and `witness`; `now` returns milliseconds.
+Format-2 options include `maxEvents`, `maxStateRecords`, `checkpointPolicy`, `sessionTimeHorizonMs` (the session time horizon, [OPERATOR §5.3](OPERATOR.md#53-session-time-horizon)), `coOwnerKeys` (1–63 public keys), `ownerPolicy`, `authorize` (the other owners' signatures, [below](#owner-approval-policies-format-2)), the next-key options and `witness`; `now` returns milliseconds.
+
+`openLocalOwner({ …, inspect: true })` opens a read-only handle. Opening it runs the checks a writing open runs, and refuses what that open refuses:
+
+- the pinned head and its attestation, and the local anchor log;
+- the witness policy from every source: the history's bindings, the `witness` option, the operator's minimum (`IRONTRELLIS_WITNESS_POLICY`) and `<history>.witness.json`;
+- the witness evidence a read checks.
+
+It then writes nothing: every write method refuses (`INVALID_INPUT`, reason `INSPECT_ONLY`), nothing is re-pinned, no key file is settled and no witness is contacted. In the validation cases reviewed before release, `previewOwnerRecovery` on it gave the same plan or the same refusal as on a writing handle; that is not a promise that a later real recovery is accepted. One case differs: under a policy with `requireOnOpen`, reads refuse (`WITNESS_UNAVAILABLE`, reason `NOT_CHECKED`) unless a fresh owner-sealed witness check (`cacheMs`) covers the head, and this handle never asks the witnesses.
 
 Once a history exists, this read-only verification example uses its recorded format:
 
@@ -108,7 +116,8 @@ The [owner reference](reference/api-owner.md) contains every option, method inpu
 | Roles are exclusive | `createRole({ exclusive: false })` is `INVALID_INPUT` |
 | Delegation attenuates | A delegation can narrow its parent grant, never widen it |
 | ROOT prohibitions stay inside their root | Their expiry must not exceed their root's |
-| A handover is checked, then resumable | `succeed` validates its two-event handover (retirement, then transfer) before writing and resumes an interrupted handover at its recorded step; in format 2 a checkpoint seals it |
+| A handover is checked, then resumable | Before writing, `succeed` applies its two-event handover (retirement, then transfer) to a private copy. Without `authorize`, both steps are signed by the handle's key and checked in full there. With `authorize`, the copy is unsigned and checks the transition rules; signatures, quorum and time rules are checked as each step is submitted. Run it again to resume at the first missing step. In format 2 a checkpoint seals it |
+| A handover in progress holds back new authority | Between the retirement and the transfer, events that grant or move authority are refused (`TRANSITION_REJECTED`, reason `SUCCESSION_IN_PROGRESS`); reducing events, checkpoints, key and policy rotations, witness binding and anchors go through. Finish with `succeed`, or close with `abandonSuccession` ([details](reference/api-owner.md#a-handover-in-progress)) |
 | Grants do not follow a successor | A handover report lists live grants, but those grants do not follow a successor |
 
 ### Rotation and next keys
@@ -116,9 +125,12 @@ The [owner reference](reference/api-owner.md) contains every option, method inpu
 | Call | What it does |
 |---|---|
 | `rotateOwnerKey(input?)` | Replaces or edits the owner-key set. With a next-key commitment, it must reveal the committed key and prove possession; an unrelated replacement is refused |
-| `prepareOwnerKeyRotation(input?)`, then `commitOwnerKeyRotation(prepared, options?)` | The same in two steps, when separate preparation is needed. A prepared event is tied to its previous head and to the handle that prepared it; a moved head is `HISTORY_CONFLICT` |
+| `prepareOwnerKeyRotation(input?)`, then `commitOwnerKeyRotation(prepared, options?)` | The same in two steps, when separate preparation is needed. A prepared event is tied to its previous head and to the handle that prepared it; a moved head is `HISTORY_CONFLICT`. With bound remote witnesses, unless prepared with `emergency`, the commit is two-phase like `rotateOwnerKey`: every bound witness must first be confirmed at the current head, the rotation is sent to every bound witness, and it is recorded locally once at least one accepts (the others catch up from the queue), co-signed or not |
 | `commitNextKey(input?)` | Adds a commitment, only when the current epoch has none |
+| `prepareNextKeyCommitment(input)` | `commitNextKey` in two steps; record it with `commitOwnerKeyRotation(prepared, { additionalAuthorizations })` |
 | `ownerKeyStatus()` | Inspects custody, commitments and pending files without contacting a signer |
+
+In 1.0.0-rc.3, `withDisposition` requires the matching high-level method for key changes. Use `rotateOwnerKey`, `commitNextKey` or `recoverOwnerKeys` inside it. Commit a separately prepared key rotation outside the disposition scope.
 
 The [rotation inputs, crash table and witness outcomes](reference/api-owner.md) explain when files are staged, when the event is durable, and how pending work is settled. Do not infer from a thrown error that no event was written.
 
@@ -134,7 +146,11 @@ Owner approval policies and PHL, Proof of Human Lineage, attestation ship in 1.0
 
 Use the [owner-policy reference](reference/owner-policy.md) for the exact rules; the documented attestation and counting rules determine the result.
 
-A local owner holds one key. For a control event requiring several signatures:
+A local owner holds one key. The other owners' signatures can reach it in two ways.
+
+**Through an `authorize` callback.** Give `authorize: (prepared) => Promise<entries>` to `openLocalOwner` or `createLocalOwner` for the whole handle, or to one call of `addWitness`, `removeWitness`, `succeed` or `abandonSuccession` (a per-call callback wins). The callback gets a frozen copy of each prepared event and returns the other owners' `authorizeControlEvent` entries. The handle uses it for every control event that needs more than its own key, including key rotations, next-key commitments, policy rotations and an explicit checkpoint. Nothing is held locked while it waits. A history that moved meanwhile gives `HISTORY_CONFLICT`; too few entries give `CONTROL_AUTHORIZATION_INVALID` (`detail.required`, `detail.present`).
+
+**In steps, for one event:**
 
 1. Call `prepareControlEvent({ type, data })` to fix the event, previous head and challenge.
 2. Have each owner sign the prepared `challengeHash`, for example with `authorizeControlEvent(signer, prepared, { historyId })`.
@@ -151,14 +167,13 @@ sequenceDiagram
     Note over Host: Head moved since preparing? HISTORY_CONFLICT: prepare and sign again
 ```
 
-Use the key-rotation preparation API for a rotation that stages keys, and `prepareOwnerPolicyRotation` for a policy change. A key rotation that would silently reset a non-default policy is refused: restate the policy or explicitly request `resetPolicy`. Automatic checkpoints that the local key cannot authorize are suppressed. Under `ATTESTED`, the prepared signer view reports classes at the event time.
+Use the key-rotation preparation API for a rotation that stages keys, and `prepareOwnerPolicyRotation` for a policy change. A key rotation that would silently reset a non-default policy is refused: restate the policy or explicitly request `resetPolicy`. Automatic checkpoints that the local key cannot authorize are suppressed; `checkpointDue(state)` reports one that is due. `prepareControlEvent` refuses the witness-binding types (`INVALID_INPUT`, reason `USE_WITNESS_METHODS`): use `addWitness` or `removeWitness` with `authorize`. Under `ATTESTED`, the prepared signer view reports classes at the event time.
 
 A policy can ask for more checkpoint signatures than its people can give. `checkpointPolicyListings(epochs)` lists each owner-key epoch whose explicit `STATE_CHECKPOINT` threshold is larger than its distinct non-`AGENT` credentials. The listing is advice only: the policy stays valid and replay does not change. `irontrellis verify` and the owner-write commands show the same listing ([details](reference/api-execution-dispatch.md#checkpoint-policy-advisory)).
 
 The local writer has narrower capabilities than the Core policy rules:
 
-- its handover, witness binding and two-phase key and commitment operations use the handle's key alone (known issue 22);
-- a recovery rotation needs an external producer of the event, which this release neither ships nor documents (known issue 24); the owner API warns `OWNER_POLICY_RECOVERY_NO_WRITER` while a policy carrying `recovery` is written or in force;
+- a recovery rotation is written with `recoverOwnerKeys` (or `previewOwnerRecovery`, `prepareOwnerRecovery` and `commitOwnerRecovery`; see the [owner policy reference](reference/owner-policy.md)). With remote witnesses and no current owner key, it is accepted only under the witness conditions in [OPERATOR §4.3](OPERATOR.md#43-recovering-lost-or-stolen-owner-keys);
 - snapshot resume uses a qualified pin only when the checkpoint policy permits it; otherwise it uses an in-file checkpoint or full replay.
 
 See [policy writer and resume limits](reference/api-owner.md).
@@ -171,7 +186,7 @@ Runtime handles require an admitted session under the configured controller and 
 |---|---|---|
 | `openLocalSimulation(options)` | `run`, `recordReceipt` | The deterministic simulated adapter |
 | `openLocalExecution(options, adapter, mode)` | `run`, `recordReceipt` | Host-selected adapter and execution mode (`SIMULATION`, `LOCAL_PACKET`, `REMOTE_REPORT`); do not let the agent choose the adapter |
-| `openLocalRuntime(options)` | `obligate`, `assign` | Session-signed obligations, performance assignment and format-2 reconciliation observations |
+| `openLocalRuntime(options)` | `obligate`, `assign` | Session-signed obligations, performance assignment and format-2 reconciliation observations; `refusalLimiter: "history"` keeps the refusal rate limit in `<history>.refusals.bucket`, shared by every process opened so (the hooks) |
 | `openLocalEvidenceTool(options)` | `collect`, `recordReceipt`, `inspect` | Copies only the host's preselected evidence set; no caller paths or adapter injection |
 | `openLocalAttemptRecorder(options)` | `observe`, `createDuty`, `assignDuty`, `reviewDuty` | Outcome observations and attempt duties on an E5 or E6 history (`createLocalAttemptOwner`, `createLocalReviewOwner`; `PROFILE_MISMATCH` otherwise); E6 adds review closure |
 
@@ -214,6 +229,8 @@ flowchart TD
 | `NOT_ADMITTED` | Admission failed; `admission` says why, and whether it may have persisted |
 | `NOT_DISPATCHED` | Only with dispatch hooks: admitted, but not dispatched |
 
+A refusal turned away by the rate limit (`refusalNotRecorded.reason: "RATE_LIMITED"`) is counted. In a version-set-2.2 history, the agent's session or a connector session (the hook's or the gateway's) signs the count as a `REFUSALS_RATE_LIMITED` event after a later refusal or drain (`recordRateCount`, `flushRateCounts`). Each event carries 1 to 16 batches. A batch has a count and the window in which the refusals were turned away, and is counted once in the history. `irontrellis status` lists them by window; `irontrellis doctor` warns about counts still waiting in `<history>.refusals.ratelimited`.
+
 Reusing an id with another effect is `OPERATION_CONFLICT`.
 
 ### Waiting before a remote call, and resuming after a restart
@@ -226,7 +243,11 @@ A remote call can be admitted and then never made, because the process stopped o
 | `noDispatchStart(operationId)` | Must return exactly `true` to prove that no attempt has started. An error or any other value is not proof |
 | `resumeUndispatched` | On by default with hooks; `false` keeps reconciliation-only |
 
+Trusted gateway integrations can import `openGatewaySharedCore(options)` from `@ramex-labs/irontrellis/adapter`: an opaque host handle over one fully replayed format-2 attempt history. The root and `/store` entry points do not export it. Do not give the handle or its configuration to an agent. Its contract is in [the gateway's shared core](reference/api-execution-dispatch.md#opengatewaysharedcore-the-gateways-shared-core).
+
 With hooks, `run` can return `NOT_DISPATCHED`, and a later `run` of the same operation can dispatch an admitted call that never started, once. A call whose attempt-start record exists is only reconciled. Without hooks, the return type and the reconciliation-only behavior are unchanged. `DurableAdmissionCoordinator.resumeInvocation` performs the resumption check under the writer lock. It appends nothing, and its capability still passes through `invoke`. A delayed or undispatched call adds no Core refusal event. See [dispatch hooks and resumption](reference/api-execution-dispatch.md).
+
+The root package also exports four read-only host-reconciliation helpers. `visibleAdmissionLapses(state, intentId, at)` returns visible revocations, expirations and fencing, or `undefined` if they cannot be established. `currentAdmittedDenial(state, intentId, at)` returns a denial code, `null` for an established allow, or `undefined` when the check is indeterminate. `hasAdmissionDispatchEvidence(state, intentId)` reports dispatch evidence in the supplied replay state. `hasRecordedIntentEffect(state, intentId)` reports whether that state records an effect for the intent; a false result does not prove that no external effect occurred. They neither inspect private host attempt files nor create a dispatch capability; use an authoritative state and perform host checks under the writer lock.
 
 ### Receipts, duties and observations
 
@@ -255,7 +276,7 @@ Decide on `report.ok`, which means `failures` is empty. `verifyHistory` checks t
 
 | Call | Returns |
 |---|---|
-| `verifyHistory(historyFile, options?)` | `OwnerVerification`: the report (`ok`, `failures`, `notes`, …) plus `rollback` |
+| `verifyHistory(historyFile, options?)` | `OwnerVerification`: the report (`ok`, `failures`, `notes`, …) plus `rollback` and `identity`: the history id and first owner keys the file states. With `expectHistoryId` and `expectOwnerKeys`, the values the history's owner published, a different one fails (`HISTORY_ID_MISMATCH`, `OWNER_KEYS_MISMATCH`) and `identity.confirmed` says both matched |
 | `verifyHistoryAsync(historyFile, options?)` | The same as a promise, for an asynchronous signer with `acceptRollback` |
 | `verifyHistoryWithWitnesses(historyFile, options?)` | A promise of the same, with the remote witnesses checked |
 
@@ -277,6 +298,8 @@ try {
   store.close();
 }
 ```
+
+`snapshotReaderCoverage(path)` (root package export) performs a read-only, point-in-time diagnostic for each in-force owner key. It reports `CHECKPOINT_RESUME`, `FULL_REPLAY`, or `INDETERMINATE` for separate observed opens of the current shared snapshot, without signing or contacting witnesses. It does a full replay and an additional open per key, so it can be slow. It is distinct from `rotationCheckpointMissing`, which reports whether a key has a root in the history, and neither result guarantees a later open or verifies remote witness availability. The CLI exposes this diagnostic only when requested with `irontrellis status --cache-coverage`.
 
 Current store writers enforce the format-2 and migration-fence boundary. The store caches replay state and refreshes it from the durable tail. Direct store events must already carry their required authorizations: the store validates, rather than supplying control signatures.
 
@@ -308,7 +331,7 @@ A denial and an indeterminate answer are results, not exceptions. Neither author
 
 ## 6. Query envelopes
 
-`why`, `responsible` and `survives` return `continuity-query-envelope/0.2` envelopes; the version string keeps the earlier name.
+`why`, `responsible` and `survives` answer in the history's envelope: `irontrellis-query-envelope/2` for version set 2.1, else `continuity-query-envelope/0.2`.
 
 | Query | Answers |
 |---|---|
@@ -324,10 +347,11 @@ A `Signer` supplies a key id, scheme, credential and signing callback. Key-file 
 
 | Call | What it does |
 |---|---|
-| `anchorHead(store, signer, target, { id, anchoredAt })` | Attests a head, submits it to an anchor target and records an `ANCHOR_RECORDED` event. A `target` of `undefined` means the local anchor log `<history>.anchors` |
-| `localAnchorLog(path)`, `rekorAnchor(options?)` | Anchor targets: a local anchor log, and the experimental Rekor target |
+| `anchorHead(store, signer, target, { id, anchoredAt })` | Attests a head, submits it to an anchor target and records an `ANCHOR_RECORDED` event. A `target` of `undefined` means the local anchor log `<history>.anchors`. If the owner's signature on the new head is still pending, the result carries `outcome.attestation` (`ATTESTATION_PENDING`); a severe failure after the event is recorded is `COMMITTED_WITH_FINDING` |
+| `localAnchorLog(path)`, `rekorAnchor({ baseUrl, log, publisherKey, allowRemote?, allowPublicLog?, fetch? })` | Anchor targets: a local anchor log, and a Sigstore Rekor v2 log ([the Rekor anchoring reference](reference/anchoring-rekor.md)) |
+| `rekorLogKey(origin, key)`, `verifyRekorReceipt(input)`, `verifyRekorAnchors(state, { logs })` | Pin a Rekor log key; check one Rekor receipt, or every Rekor anchor of a history, offline |
 
-A local anchor log can be consulted during verification; the experimental Rekor target cannot enumerate its log for that check and has not been exercised against a live service. An anchor does not bind a remote witness.
+A local anchor log can be consulted during verification; Rekor receipts are checked by `verifyRekorAnchors` against pinned log keys. An anchor does not bind a remote witness.
 
 `verifyRotationEvent(event, context)` can check a rotation from a supplied prior head and epochs, but reports `stateChecked: false`; it does not establish that prior head or the full replay-only conditions. If missing `canonicalTime` prevents the helper from deciding T2, it refuses with `notJudged: "T2"`; the separate export verifier retries with `omitT2: true` and notes that T2 was not judged. Preserve those qualifications when presenting its result. The [signing and verification reference](reference/api-observations-signing.md) contains challenge helpers, epoch rules, report fields and failure meanings.
 
@@ -424,7 +448,7 @@ The [complete error catalog](reference/api-engine-errors.md) includes every code
 | Witnesses are not consulted on open | A plain reader without `requireOnOpen` does not consult witnesses |
 | A restore brings its local evidence | Local pins and anchors stored beside a history can be restored with it; independent later-head evidence is needed to detect that rollback. Always verify after restoring and before restarting writers |
 | Session-signed writes wait for the owner | Unattested and unwitnessed until the next owner write (§2) |
-| Verification takes no expected identity | Unlike `irontrellis verify --expect-history-id`, the verify functions take no expected history id or owner keys: compare `state.eventHistoryHashes[0]` and `ownerKeysAt(state, 0)` yourself, or open with `historyId` (known issue 69) |
+| The Python verifier takes no expected identity | The Python verifier takes no expected history id or owner keys. The TypeScript verify functions do: `verifyHistory` and its async and witness forms, and `verifyExportView`, take `expectHistoryId` and `expectOwnerKeys` |
 | Evidence-tool ids are raw | The tool uses its `operationId` as the intent id: you own the collision risk (known issue 14) |
 | The rest is yours | Format and profile limits, witness availability, key custody, retained evidence, application adapter behavior and the host clock remain application responsibilities |
 

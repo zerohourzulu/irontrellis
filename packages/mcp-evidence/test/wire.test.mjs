@@ -10,18 +10,20 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { generateKeyPair, openHistoryStore } from "@ramex-labs/irontrellis";
 import { createDemo } from "../dist/setup.js";
 import { createEvidenceServer, loadEvidenceTool, summary, TOOL_NAME, TOOL_ANNOTATIONS, runDemo } from "../dist/index.js";
+import { tracked } from "./support/tmp.mjs";
+import { ownHomeEnv } from "./support/home.mjs";
 
 const SERVER = fileURLToPath(new URL("../dist/server.js", import.meta.url));
 const SETUP = fileURLToPath(new URL("../dist/setup.js", import.meta.url));
 const DEMO = fileURLToPath(new URL("../dist/client.js", import.meta.url));
 async function setup(t) {
-  const root = mkdtempSync(join(tmpdir(), "irontrellis-mcp-wire-"));
+  const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-mcp-wire-")));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   return { root, ...(await createDemo(join(root, "case"))) };
 }
 async function connect(t, config, options) {
   const client = new Client({ name: "irontrellis-wire-test", version: "1" }, options);
-  const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER, "--config", config], stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER, "--config", config], stderr: "pipe", env: ownHomeEnv() }); // MR-464: its own home
   t.after(() => client.close().catch(() => {}));
   await client.connect(transport);
   return client;
@@ -128,7 +130,11 @@ test("a changed key cannot authenticate as the configured agent", async (t) => {
   writeFileSync(config.keyFile, generateKeyPair("ed25519", "other").privateKey + "\n", { mode: 0o600 });
   // The server refuses the configuration at startup: the key is not the admitted session's credential.
   const client = new Client({ name: "irontrellis-wire-test", version: "1" });
-  await assert.rejects(client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER, "--config", configFile], stderr: "pipe" })));
+  const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER, "--config", configFile], stderr: "pipe", env: ownHomeEnv() }); // MR-464: its own home
+  let stderr = "";
+  transport.stderr.on("data", (b) => { stderr += b; });
+  await assert.rejects(client.connect(transport), { name: "SdkError", code: "CONNECTION_CLOSED" });
+  assert.match(stderr, /"code":"KEY_MISMATCH"/);
   assert.deepEqual(readdirSync(config.outputDirectory), []);
 });
 
@@ -168,7 +174,7 @@ test("the in-memory server publishes the annotations and summarizes every core o
 });
 
 test("setup, --help and the demo client run end to end", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "irontrellis-mcp-demo-"));
+  const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-mcp-demo-")));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   const made = spawnSync(process.execPath, [SETUP, join(root, "case")], { encoding: "utf8" });
   assert.equal(made.status, 0, made.stderr);
@@ -183,7 +189,9 @@ test("setup, --help and the demo client run end to end", async (t) => {
   assert.equal(existsSync(join(root, "--help")), false);
   const noTarget = spawnSync(process.execPath, [SETUP], { encoding: "utf8", cwd: root });
   assert.equal(noTarget.status, 2);
-  assert.deepEqual(JSON.parse(noTarget.stderr.trim().split("\n").at(-1)), { status: "REFUSED", reason: "USAGE", detail: "missing the directory to create" });
+  // MR-170/MR-173 (f22 step 5, LAYER-DESIGN-02 §4: keys added only): the setup refusal adds its next step and effect sentence.
+  assert.deepEqual(JSON.parse(noTarget.stderr.trim().split("\n").at(-1)), { status: "REFUSED", reason: "USAGE", detail: "missing the directory to create",
+    nextStep: "Run irontrellis-evidence-setup <new-directory> (a directory that does not exist yet).", outcome: "Nothing was set up." });
   const demoHelp = spawnSync(process.execPath, [DEMO, "--help"], { encoding: "utf8" });
   assert.equal(demoHelp.status, 0);
   assert.match(demoHelp.stdout, /Usage: irontrellis-evidence-demo/);
@@ -191,7 +199,9 @@ test("setup, --help and the demo client run end to end", async (t) => {
   const badPath = spawnSync(process.execPath, [DEMO, join(root, "absent.json")], { encoding: "utf8" });
   assert.equal(badPath.status, 2);
   assert.doesNotMatch(badPath.stderr, /McpError|\bat /);
-  assert.deepEqual(JSON.parse(badPath.stderr.trim()), { status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", detail: "the configuration file does not exist" });
+  // MR-170/MR-173 (f22 step 5, LAYER-DESIGN-02 §4: keys added only): the demo's refusal adds its next step and effect sentence.
+  assert.deepEqual(JSON.parse(badPath.stderr.trim()), { status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", detail: "the configuration file does not exist",
+    nextStep: "Fix the configuration the detail names (irontrellis-evidence-setup <new-directory> writes a fresh one), then run the demo again.", outcome: "Nothing was dispatched." });
   const help = spawnSync(process.execPath, [SERVER, "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /irontrellis_collect_evidence/);

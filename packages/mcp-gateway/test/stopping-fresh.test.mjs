@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setup} from './fixtures.mjs';
+import {createGateway,operationIdentity} from '../dist/gateway.js';
+import {dispatchPaths} from '../dist/dispatch-files.js';
+import {stoppingPath} from '../dist/stopping-files.js';
+import { tracked } from "./support/tmp.mjs";
+
+test('a malformed stopping entry blocks a fresh unanchored dispatch',async t=>{
+ const dir=realpathSync(tracked(mkdtempSync(join(tmpdir(),'dispatch-fresh-stop-')))),f=await setup(join(dir,'case'));
+ const g=await createGateway({...f.config,local:f.local});
+ t.after(async()=>{await g.close();rmSync(dir,{recursive:true,force:true});});
+ const op=operationIdentity(f.local.domain,f.config.operations[1].businessKey);
+ const marker=stoppingPath(f.config.storage,op),paths=dispatchPaths(f.config.storage,op);
+ writeFileSync(marker,'{',{mode:0o600});
+ const before=readFileSync(f.local.historyFile);
+ const answer=await g.run('create_incident_ticket',{title:'Synthetic stopped operation'});
+ assert.notEqual(answer.status,'RESPONSE_RETAINED');assert.equal(existsSync(paths.attempt),false);
+ const status=g.status('create_incident_ticket');assert.equal(status.status,'STOPPED');
+ assert.equal(status.reason,'STOPPING');assert.equal(status.externalOutcome,'NOT_PROVEN');
+ assert.match(status.notice,/Owner review is required/);assert.match(status.notice,/external outcome is not established/);
+ assert.ok(status.notice.includes('irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>'));
+ assert.equal(Object.hasOwn(status,'dispatchPerformed'),false);
+ assert.equal(readFileSync(marker,'utf8'),'{');
+ assert.deepEqual(readFileSync(f.local.historyFile),before,'an orphan stop cannot create a fresh admission');
+ assert.equal(existsSync(join(f.directory,'tickets.calls.jsonl')),false);
+ writeFileSync(paths.attempt,'{}',{mode:0o600});
+ const conflict=g.status('create_incident_ticket');
+ assert.equal(conflict.status,'RECONCILIATION_ONLY');assert.equal(conflict.reason,'ATTEMPT_PRESENT');
+ assert.equal(conflict.externalOutcome,'NOT_PROVEN');
+ assert.equal((await g.run('create_incident_ticket',{title:'Synthetic stopped operation'})).status,'RECONCILIATION_ONLY');
+ rmSync(marker);
+ assert.equal((await g.run('create_incident_ticket',{title:'Synthetic stopped operation'})).status,'RECONCILIATION_ONLY');
+ assert.deepEqual(readFileSync(f.local.historyFile),before,'an orphan attempt cannot create a fresh admission');
+});

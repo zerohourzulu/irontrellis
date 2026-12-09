@@ -12,12 +12,13 @@ import { copyFileSync, readdirSync, mkdtempSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { observeState } = await import("../src/observation.ts");
 const { headroom } = await import("../src/budgets.ts");
 const { capacityOf } = await import("../src/capacity.ts");
-const { openHistoryStore, storeCounters, resetStoreCountersForTests } = await import("../src/store.ts");
+const { openHistoryStore } = await import("../src/store.ts"); const { storeCounters, resetStoreCountersForTests } = await import("#test-seams");
 const { createReceiptState, verifyReceiptState, RECEIPT_VERIFICATION_VERSION } = await import("../src/receipts.ts");
 const { dispositionFixture, signHash } = await import("./helpers/duty-fixture.mjs");
 
@@ -67,7 +68,7 @@ test("T8: a ≥ 1,100-event, > 6 MiB format-2 history answers from its snapshot 
   const built = performance.now();
 
   // A copy without the snapshot: the history, its pin and its keys.
-  const copy = mkdtempSync(join(tmpdir(), "irontrellis-t8-copy-"));
+  const copy = tracked(mkdtempSync(join(tmpdir(), "irontrellis-t8-copy-")));
   t.after(() => rmSync(copy, { recursive: true, force: true }));
   const file = x.config.historyFile, name = file.slice(x.dir.length + 1);
   for (const entry of readdirSync(x.dir)) if (entry.startsWith(name) && !entry.includes(".state")) copyFileSync(join(x.dir, entry), join(copy, entry));

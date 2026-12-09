@@ -12,6 +12,7 @@
  * 2026-07-28 and 2025-era (`initialize`) clients.
  */
 import { readFileSync } from "node:fs";
+import { refusalShape } from "./refusal-shape.ts";
 import type { Readable, Writable } from "node:stream";
 import { Server, type CallToolResult, type Tool } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
@@ -20,6 +21,7 @@ import type { LocalEvidenceTool } from "@ramex-labs/irontrellis";
 import { ConfigError, describeConfigError, loadEvidenceTool } from "./config.ts";
 import { guardedInput, type GuardOptions } from "./guard.ts";
 import { isEntryPoint } from "./entry.ts";
+import { recordRefusal } from "@ramex-labs/irontrellis/internal-operator";
 
 const packageVersion = (): string => {
   try { return (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version; } catch { return "0.0.0"; }
@@ -32,6 +34,38 @@ const SAFE_CODES: ReadonlySet<string> = new Set([
   "INVALID_INPUT", "OPERATION_CONFLICT", "RUNTIME_NOT_CURRENT", "HISTORY_CONFLICT", "HISTORY_LIMIT", "HISTORY_FILE_LIMIT", "CAPACITY_CONTROL_ONLY", "CAPACITY_EVENT_LIMIT",
   "SIGNER_FAILED", "WRITE_UNCONFIRMED", "POLICY_EVIDENCE_UNAVAILABLE", "ROLLBACK_DETECTED", "READ_UNAVAILABLE", "PROFILE_MISMATCH", "CLOCK_INVALID",
 ]);
+/**
+ * f22 step 5 (LAYER-DESIGN-02 §2 route D, §3, §4; INVENTORY G7, G12; MR-173, MR-175): the evidence tool's local
+ * code -> {nextStep, effect} map at its catch-alls. The tool refusal keeps {operationId, status, reason, mayHaveCommitted}
+ * and adds nextStep and outcome (the effect sentence); the start refusal keeps {status, reason, code, detail} and adds
+ * errorReason (a system file error's closed errno), nextStep and outcome. Keys are added only. A code outside the map
+ * takes GATEWAY_UNAVAILABLE's row.
+ */
+type EvidenceEffect = "none" | "possible";
+const EVIDENCE_ROWS: Readonly<Record<string, Readonly<{ nextStep: string; effect: EvidenceEffect }>>> = Object.freeze({
+  INVALID_INPUT: { effect: "none", nextStep: "Correct the tool's arguments, then call it again with a new operationId." },
+  OPERATION_CONFLICT: { effect: "none", nextStep: "Use a new operationId, or repeat the recorded call with its original arguments." },
+  RUNTIME_NOT_CURRENT: { effect: "none", nextStep: "Restart the evidence server so it opens a current session, then call the tool again." },
+  HISTORY_CONFLICT: { effect: "none", nextStep: "Call the tool again with the same operationId and arguments." },
+  HISTORY_LIMIT: { effect: "none", nextStep: "Start a new history: this one has reached a hard limit." },
+  HISTORY_FILE_LIMIT: { effect: "none", nextStep: "Migrate the history to continue: its file has reached its size limit." },
+  CAPACITY_CONTROL_ONLY: { effect: "none", nextStep: "Start a new history for new work: this one admits only control events now." },
+  CAPACITY_EVENT_LIMIT: { effect: "none", nextStep: "Call the tool with smaller arguments: one event of this history cannot hold them." },
+  SIGNER_FAILED: { effect: "none", nextStep: "Check that the server's signing key is available, then call the tool again with the same operationId." },
+  WRITE_UNCONFIRMED: { effect: "possible", nextStep: "Repeat the same operationId and arguments to learn whether the call was recorded." },
+  POLICY_EVIDENCE_UNAVAILABLE: { effect: "none", nextStep: "Supply the policy evidence this call needs, then call the tool again." },
+  ROLLBACK_DETECTED: { effect: "none", nextStep: "Stop using the server; an operator checks the history with irontrellis verify before restarting it." },
+  READ_UNAVAILABLE: { effect: "none", nextStep: "Check that the server's history and key files are present and readable, then restart it." },
+  PROFILE_MISMATCH: { effect: "none", nextStep: "Check that gateway.json names the history this server serves, then restart it." },
+  CLOCK_INVALID: { effect: "none", nextStep: "Correct this host's clock, then call the tool again." },
+  GATEWAY_UNAVAILABLE: { effect: "none", nextStep: "Call the tool again later; if it repeats, the server's operator checks its log and the history with irontrellis verify." },
+  USAGE: { effect: "none", nextStep: "Run irontrellis-evidence --config /absolute/private/gateway.json (irontrellis-evidence --help shows the usage)." },
+  CONFIG_UNAVAILABLE: { effect: "none", nextStep: "Fix the configuration file or field the detail names (irontrellis-evidence-setup <new-directory> writes a fresh one), then start the server again." },
+  GATEWAY_CONFIGURATION_UNAVAILABLE: { effect: "none", nextStep: "Fix the configuration the detail names (irontrellis-evidence-setup <new-directory> writes a fresh one), then start the server again." },
+});
+/** f22 step 6 (LAYER-DESIGN-02 §10): the table, read by scripts/generate-refusals.mjs for docs/reference/REFUSALS.md. */
+export const EVIDENCE_REFUSAL_ROWS = EVIDENCE_ROWS;
+const evidenceRow = (code: string) => EVIDENCE_ROWS[code] ?? EVIDENCE_ROWS.GATEWAY_UNAVAILABLE!;
 /** Whether a core-policy denial left a REQUEST_REFUSED in the history (the gateway's shape): coalesced, rate-limited or failed ones say why not. */
 export type RefusalRecord = Readonly<{ recorded: true; eventId?: string } | { recorded: false; reason?: string }>;
 export type EvidenceSummary = Readonly<{ operationId: string; status: string; reason?: string; refusal?: RefusalRecord; disposition?: string; packetVerified: boolean; acknowledgment?: unknown; externalOutcome?: "NOT_PROVEN" }>;
@@ -95,20 +129,53 @@ export function createEvidenceServer(tool: LocalEvidenceTool): Server {
     busy = true;
     try {
       const value = summary(await tool.collect(args), args.operationId);
-      return reply(value, ["DENIED", "REFUSED", "OUTCOME_UNKNOWN"].includes(value.status));
+      // KNOWN-ISSUES 85: a repeat of an attempt whose outcome is still unknown is a tool error too, so an agent that
+      // branches on isError does not take it for success; its status and disposition are unchanged.
+      const unresolved = value.status === "RECONCILIATION_ONLY" && value.disposition === "OUTCOME_UNKNOWN";
+      return reply(value, unresolved || ["DENIED", "REFUSED", "OUTCOME_UNKNOWN"].includes(value.status));
     } catch (error) {
-      const code = (error as { code?: unknown }).code;
-      return reply({
-        operationId: args.operationId, status: "REFUSED", reason: typeof code === "string" && SAFE_CODES.has(code) ? code : "GATEWAY_UNAVAILABLE",
-        mayHaveCommitted: (error as { mayHaveCommitted?: unknown }).mayHaveCommitted === true,
-      }, true);
+      return reply(evidenceToolRefusal(error, args.operationId), true);
     } finally {
       busy = false;
     }
   };
   // The era codec projection is the identity for these object-shaped results; it is applied as the SDK requires of low-level handlers.
-  server.setRequestHandler("tools/call", async (request) => server.projectCallToolResult(await answer(request.params.name, request.params.arguments ?? {}), undefined));
+  // f25 P2: the result is handed to the client here, once; a refused result leaves its one operator-record line
+  // after it is final (evidenceToolRefusal only builds the value and is never the writer).
+  server.setRequestHandler("tools/call", async (request) => {
+    const result = server.projectCallToolResult(await answer(request.params.name, request.params.arguments ?? {}), undefined);
+    recordEvidenceToolResult(result.structuredContent);
+    return result;
+  });
   return server;
+}
+
+/** The route a client's tool call arrives on: the only operation an evidence tool line names (never the tool's arguments). */
+export const EVIDENCE_TOOL_ROUTE = "tools/call";
+/**
+ * f25 P1, P2: an evidence tool result as it is handed to the client. A REFUSED result, or a DENIED one whose signed refusal is
+ * not known to be in the history, leaves one operator-record line with its code and effect; any other result none. Never throws.
+ */
+export function recordEvidenceToolResult(value: unknown): void {
+  try {
+    if (value === null || typeof value !== "object") return;
+    const v = value as Readonly<{ status?: unknown; reason?: unknown; outcome?: unknown; mayHaveCommitted?: unknown; refusal?: Readonly<{ recorded?: unknown }> }>;
+    const code = typeof v.reason === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(v.reason) ? v.reason : undefined;
+    if (v.status === "REFUSED") {
+      const effect = typeof v.outcome === "string" && /^The change was recorded\b/.test(v.outcome) ? "recorded" as const
+        : typeof v.outcome === "string" && /\bmay have been recorded\b/.test(v.outcome) ? "possible" as const : "none" as const;
+      recordRefusal({ surface: "irontrellis-evidence", operation: EVIDENCE_TOOL_ROUTE, code: code ?? "GATEWAY_UNAVAILABLE", effect });
+    } else if (v.status === "DENIED" && v.refusal?.recorded !== true) {
+      recordRefusal({ surface: "irontrellis-evidence", operation: EVIDENCE_TOOL_ROUTE, code: code ?? "CORE_POLICY", effect: "none" });
+    }
+  } catch { /* P9: the result is primary */ }
+}
+/** f25 P2: a refusal of the evidence server's start or of its setup and demo commands, after it is written (never throws). */
+export function recordEvidenceCommandRefusal(operation: "start" | "setup" | "demo", code: string | undefined, errorReason?: string): void {
+  try {
+    recordRefusal({ surface: "irontrellis-evidence", operation, code: code !== undefined && /^[A-Z][A-Z0-9_]{2,63}$/.test(code) ? code : "GATEWAY_CONFIGURATION_UNAVAILABLE",
+      ...(errorReason === undefined ? {} : { errorReason }), effect: "none" });
+  } catch { /* P9 */ }
 }
 
 export type ServeOptions = Readonly<{ input?: Readable; output?: Writable; guard?: GuardOptions }>;
@@ -141,13 +208,54 @@ async function cli(args: readonly string[]): Promise<void> {
     if (args.length !== 2 || args[0] !== "--config") throw new ConfigError("USAGE", args.length === 0 ? "missing --config <gateway.json>" : "expected exactly --config <gateway.json>");
     await serveEvidence(loadEvidenceTool(args[1]!));
   } catch (error) {
-    const code = error instanceof ConfigError ? error.code : typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : undefined;
-    if (code === "USAGE") process.stderr.write(USAGE);
-    // One JSON line: a stable code and a detail naming the file, field or limit at fault (never configuration values or keys).
-    process.stderr.write(JSON.stringify({
-      status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", ...(code !== undefined && /^[A-Z_]{3,60}$/.test(code) ? { code } : {}), detail: describeConfigError(error),
-    }) + "\n");
+    writeEvidenceStartRefusal(error, (text) => process.stderr.write(text));
     process.exitCode = 2;
   }
+}
+
+/** The tool's public refusal for a failed collect (f22 step 1: moved out of the handler unchanged, so a test runs the same code). */
+export function evidenceToolRefusal(error: unknown, operationId: string): Readonly<Record<string, unknown>> {
+  const code = (error as { code?: unknown }).code;
+  const reason = typeof code === "string" && SAFE_CODES.has(code) ? code : "GATEWAY_UNAVAILABLE";
+  const mayHaveCommitted = (error as { mayHaveCommitted?: unknown }).mayHaveCommitted === true;
+  const row = evidenceRow(reason);
+  const recorded = typeof code === "string" && ["WRITTEN_UNATTESTED", "COMMITTED_WITH_FINDING", "DISPOSITION_NOT_RECORDED", "WRITTEN_PENDING"].includes(code);
+  // M3 (FABLE-REVIEW-01, MR-212): an error flattened to GATEWAY_UNAVAILABLE (no client-safe code: a raw file error, a plain
+  // Error) proves nothing about the step it stopped, and collecting writes the packet and the history: "possible", never
+  // "Nothing was dispatched.".
+  // (USAGE, the command line's own refusal, is raised before anything is done.)
+  const possible = !recorded && (mayHaveCommitted || row.effect === "possible" || (reason === "GATEWAY_UNAVAILABLE" && code !== "USAGE"));
+  return {
+    operationId, status: "REFUSED", reason, mayHaveCommitted,
+    nextStep: possible || recorded ? EVIDENCE_ROWS.WRITE_UNCONFIRMED!.nextStep : row.nextStep,
+    outcome: recorded ? "The change was recorded; repeat the same operationId to read its outcome." : possible ? "The call may have been recorded; repeat the same operationId and arguments to learn its outcome." : "Nothing was dispatched.",
+  };
+}
+
+/** The command's start-up refusal output (f22 step 1: moved out of cli() unchanged, so a test runs the same code). */
+export function writeEvidenceStartRefusal(error: unknown, stderr: (text: string) => void): void {
+  // f22 step 6: a guard or JSON error whose message is only its closed code (guard.ts: throw new Error("INPUT_LIMIT")) is that code.
+  const tokenMessage = error instanceof Error && !(error instanceof ConfigError) && (error as { code?: unknown }).code === undefined && /^[A-Z][A-Z0-9_]{2,59}$/.test(error.message) ? error.message : undefined;
+  const code = error instanceof ConfigError ? error.code : typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : tokenMessage;
+  if (code === "USAGE") stderr(USAGE);
+  // One JSON line: a stable code and a detail naming the file, field or limit at fault (never configuration values or keys).
+  // f22 step 5: a system file error names its closed errno (errorReason); an error that is neither a configuration refusal nor a
+  // file error is internal, and its own message is not shown (LAYER-DESIGN-02 §5).
+  // §7 through the Route D copy of Core's refusal-shape.ts (MR-190).
+  const errno = error instanceof ConfigError ? (code !== undefined && /^E[A-Z0-9]{2,15}$/.test(code) ? refusalShape.errnoReason(code) : undefined) : refusalShape.fileErrno(error)?.errno;
+  const internal = !(error instanceof ConfigError) && errno === undefined;
+  const row = evidenceRow(code !== undefined && Object.hasOwn(EVIDENCE_ROWS, code) ? code : "GATEWAY_CONFIGURATION_UNAVAILABLE");
+  const shownCode = errno !== undefined ? "FILE_UNAVAILABLE" : code !== undefined && /^[A-Z_]{3,60}$/.test(code) ? code : internal ? "INTERNAL_ERROR" : undefined;
+  stderr(JSON.stringify({
+    // A system file error is FILE_UNAVAILABLE with its errno as errorReason (§7): an errno is never the public code.
+    status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", ...(shownCode === undefined ? {} : { code: shownCode }),
+    // f22 step 6: a raw system file error is named by its closed errno and plain words, never its system text or path.
+    detail: internal ? "an internal error stopped the start; its details are not shown"
+      : errno !== undefined && !(error instanceof ConfigError) ? `a file the server reads could not be used: ${(refusalShape.ERRNO_TEXT as Readonly<Record<string, string>>)[errno] ?? "an unexpected file system error"} (${errno})` : describeConfigError(error),
+    ...(errno === undefined ? {} : { errorReason: errno }),
+    nextStep: internal ? "Report this to the maintainers with the command you ran." : row.nextStep, outcome: "Nothing was started.",
+  }) + "\n");
+  // f25 P2: one operator-record line, after the refusal is written; USAGE is not persisted (P4).
+  recordEvidenceCommandRefusal("start", shownCode, errno);
 }
 if (isEntryPoint(import.meta.url)) void cli(process.argv.slice(2));

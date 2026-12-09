@@ -22,8 +22,9 @@
  */
 import { hash as oneShotHash } from "node:crypto";
 import { TRELLIS2_FORMAT } from "./events.ts";
-import { bytesToHex } from "./hash.ts";
+import { bytesToHex, hexToBytes } from "./hash.ts";
 import { NODE_CHUNK, nodeEngine } from "./crypto/sha256-nodes.ts";
+import type { OrderedKeyAccess } from "./ordered-record-keys.ts";
 import type { ContentHash, StateRecordEntry } from "./types.ts";
 
 // ---------------------------------------------------------------- hashing (no allocation per node beyond the digest string)
@@ -72,6 +73,12 @@ export class RecordTree {
   update(index: number, leaf: Uint8Array): void {
     this.leaves[index] = leaf;
     if (index < this.#shiftFrom) this.#points.push(index);
+    this.#root = undefined;
+  }
+  /** Replace the leaf list after deferred interior edits, retaining unaffected cached prefixes. */
+  rebase(leaves: Uint8Array[], shiftFrom: number): void {
+    this.leaves = leaves;
+    if (shiftFrom < this.#shiftFrom) this.#shiftFrom = shiftFrom;
     this.#root = undefined;
   }
   /** An independent copy (the leaves are shared: they are never mutated, only replaced). */
@@ -157,10 +164,39 @@ export function rootOfLeaves(leaves: readonly Uint8Array[]): ContentHash {
   return new RecordTree(leaves.slice()).root();
 }
 
+/** Private stable ordered 32-byte leaf stream. Same RFC6962 split, O(log n) retained frontier. */
+export function rootOfLeafStream(leaves:Iterable<Uint8Array>):ContentHash {
+  const frontier:(Buffer|undefined)[]=[],scratch=Buffer.allocUnsafe(65);scratch[0]=1;
+  const node=(left:Uint8Array,right:Uint8Array):Buffer=>{
+    scratch.set(left,1);scratch.set(right,33);return Buffer.from(oneShotHash("sha256",scratch,"binary"),"latin1");
+  };
+  let count=0;
+  for(const leaf of leaves){
+    if(!(leaf instanceof Uint8Array)||leaf.length!==32)throw new TypeError("expected 32-byte Merkle leaf");
+    if(!Number.isSafeInteger(count+1))throw new RangeError("Merkle leaf count exceeds safe integer");
+    let carry:Buffer=Buffer.from(leaf),level=0;count++;
+    while(frontier[level]!==undefined){carry=node(frontier[level]!,carry);frontier[level]=undefined;level++;}
+    frontier[level]=carry;
+  }
+  let result:Buffer|undefined;
+  for(const part of frontier)if(part!==undefined)result=result===undefined?part:node(part,result);
+  return hex(result??EMPTY);
+}
+
+/** Decode one source hash at a time; never build hashes.map(hexToBytes) or an extra leaf slice. */
+export function rootOfHashStream(hashes:Iterable<ContentHash>):ContentHash {
+  return rootOfLeafStream((function*(){for(const hash of hashes)yield hexToBytes(hash);})());
+}
+
 // ---------------------------------------------------------------- per-position roots, computed on first read
 
 /** The entries one accepted event replaced: `[recordKey, previous entry or undefined when the key was absent]`, in order. */
 export type UndoList = readonly (readonly [string, StateRecordEntry | undefined])[];
+/** Private injected residency port; the original root/undo algebra and ordering stay unchanged. */
+export interface KnownRootBacking {get(position:number):ContentHash|undefined;set(position:number,root:ContentHash):void;}
+export interface RootUndoBacking { readonly retainUndo?:boolean; set(position: number, undo: UndoList): void; get(position: number): UndoList | undefined;knownRoots?:KnownRootBacking|undefined;
+  historicalRoot?(source:RootSource,position:number,head:number):ContentHash|undefined;headRoot?:((source:RootSource)=>ContentHash)|undefined;
+  historicalEntries?(source:RootSource,position:number,head:number):StateRecordEntry[]|undefined; }
 
 /** The record view a root log reads: the live maps of the state that owns it. */
 export type RootSource = Readonly<{
@@ -168,17 +204,19 @@ export type RootSource = Readonly<{
   format: string;
   events: Readonly<{ length: number }>;
   stateRecords: ReadonlyMap<string, StateRecordEntry>;
-  sortedRecordKeys: readonly string[];
+  sortedRecordKeys: OrderedKeyAccess;
 }>;
 
 export class RootLog {
   readonly #source: RootSource;
   readonly #known: (ContentHash | undefined)[] = [];
   readonly #undo: (UndoList | undefined)[] = [];
+  #undoBacking: RootUndoBacking | undefined;
   readonly #parent: RootLog | undefined;
   readonly #parentLimit: number;
-  /** The cache over the live record set; built on the first head root, kept in step by `inserted`/`removed`/`updated`. */
+  /** The cached tree; interior changes may be deferred until the next head-root read. */
   tree: RecordTree | undefined = undefined;
+  #dirtyFrom: number | undefined = undefined;
 
   constructor(source: RootSource, parent?: RootLog, parentLimit = 0) {
     this.#source = source;
@@ -186,50 +224,64 @@ export class RootLog {
     this.#parentLimit = parent === undefined ? 0 : parentLimit;
   }
   /** Records that event `position` replaced these entries (applyStateRecords). */
+  get retainUndo():boolean {return this.#undoBacking?.retainUndo!==false;}
   logUndo(position: number, undo: UndoList): void {
-    this.#undo[position] = undo;
+    if(!this.retainUndo)throw new Error("UNDO_DISABLED");
+    if (this.#undoBacking !== undefined) this.#undoBacking.set(position, undo); else this.#undo[position] = undo;
+  }
+  useUndoBacking(backing: RootUndoBacking): void {
+    if (this.#undoBacking !== undefined || this.#undo.length !== 0) throw new Error("ROOT_UNDO_ALREADY_INITIALIZED");
+    if(backing.knownRoots!==undefined&&this.#known.length!==0)throw new Error("ROOT_KNOWN_ALREADY_INITIALIZED");
+    this.#undoBacking = backing;
   }
   /** A root known from elsewhere (the rebuild at its position: recomputed from the records there). */
   setKnown(position: number, root: ContentHash): void {
-    this.#known[position] = root;
+    if(this.#undoBacking?.knownRoots!==undefined)this.#undoBacking.knownRoots.set(position,root);else this.#known[position]=root;
   }
   known(position: number): ContentHash | undefined {
-    return this.#known[position];
+    return this.#undoBacking?.knownRoots===undefined?this.#known[position]:this.#undoBacking.knownRoots.get(position);
   }
   /** `rootAt(position)` over `entries`, the record set `entriesAt(position)` returned (kept like any computed root). */
   rootOfEntries(position: number, entries: readonly StateRecordEntry[]): ContentHash {
     const known = this.rootAtIfKnown(position);
     if (known !== undefined) return known;
     const root = new RecordTree(entries.map((entry) => entry.leaf)).root();
-    this.#known[position] = root;
+    this.setKnown(position, root);
     return root;
   }
   /** A root already computed for `position` (here or by the base of a fork), without computing one. */
   rootAtIfKnown(position: number): ContentHash | undefined {
-    const known = this.#known[position];
+    const known = this.known(position);
     if (known !== undefined) return known;
     return this.#parent !== undefined && position < this.#parentLimit ? this.#parent.rootAtIfKnown(position) : undefined;
   }
   /** `rootAt(position)`, computed now if needed; `undefined` for a position this state cannot reconstruct. */
   rootAt(position: number): ContentHash | undefined {
-    const known = this.#known[position];
+    const known = this.known(position);
     if (known !== undefined) return known;
     if (this.#parent !== undefined && position < this.#parentLimit) return this.#parent.rootAt(position);
     const head = this.#source.events.length - 1;
     if (this.#source.format !== TRELLIS2_FORMAT || !Number.isSafeInteger(position) || position < 0 || position > head) return undefined;
     const root = position === head ? this.#headRoot() : this.#pastRoot(position, head);
-    if (root !== undefined) this.#known[position] = root;
+    if (root !== undefined) this.setKnown(position,root);
     return root;
   }
   #headRoot(): ContentHash {
+    if(this.#undoBacking?.headRoot!==undefined)return this.#undoBacking.headRoot(this.#source);
     if (this.tree === undefined) {
       const { stateRecords, sortedRecordKeys } = this.#source;
       this.tree = new RecordTree(sortedRecordKeys.map((k) => stateRecords.get(k)!.leaf));
+      this.#dirtyFrom = undefined;
+    } else if (this.#dirtyFrom !== undefined) {
+      const { stateRecords, sortedRecordKeys } = this.#source;
+      this.tree.rebase(sortedRecordKeys.map((k) => stateRecords.get(k)!.leaf), this.#dirtyFrom);
+      this.#dirtyFrom = undefined;
     }
     return this.tree.root();
   }
   /** The live record set with every change after `position` undone, then the MTH from scratch over it. */
   #pastRoot(position: number, head: number): ContentHash | undefined {
+    if(this.#undoBacking?.historicalRoot!==undefined)return this.#undoBacking.historicalRoot(this.#source,position,head);
     const entries = this.#entriesAt(position, head);
     return entries === undefined ? undefined : new RecordTree(entries.map((entry) => entry.leaf)).root();
   }
@@ -241,6 +293,7 @@ export class RootLog {
     if (this.#parent !== undefined && position < this.#parentLimit) return this.#parent.entriesAt(position);
     const head = this.#source.events.length - 1;
     if (this.#source.format !== TRELLIS2_FORMAT || !Number.isSafeInteger(position) || position < 0 || position > head) return undefined;
+    if(position!==head&&this.#undoBacking?.historicalEntries!==undefined)return this.#undoBacking.historicalEntries(this.#source,position,head);
     return this.#entriesAt(position, head);
   }
   #entriesAt(position: number, head: number): StateRecordEntry[] | undefined {
@@ -248,7 +301,7 @@ export class RootLog {
     if (position === head) return sortedRecordKeys.map((k) => stateRecords.get(k)!);
     const before = new Map<string, StateRecordEntry | undefined>();
     for (let p = head; p > position; p -= 1) {
-      const undo = this.#undo[p];
+      const undo = this.#undoBacking === undefined ? this.#undo[p] : this.#undoBacking.get(p);
       if (undo === undefined) return undefined; // no undo information (a rebuilt state before its position)
       for (let i = undo.length - 1; i >= 0; i -= 1) before.set(undo[i]![0], undo[i]![1]);
     }
@@ -267,10 +320,22 @@ export class RootLog {
     while (r < restored.length) { out.push(before.get(restored[r]!)!); r += 1; }
     return out;
   }
-  /** Leaf-list maintenance (`setRecord`): only an existing tree is kept in step; one is built on demand otherwise. */
-  inserted(index: number, leaf: Uint8Array): void { this.tree?.insert(index, leaf); }
-  removed(index: number): void { this.tree?.remove(index); }
-  updated(index: number, leaf: Uint8Array): void { this.tree?.update(index, leaf); }
+  /** Keep cheap end edits; defer interior shifts until the next root read. */
+  inserted(index: number, leaf: Uint8Array): void {
+    if (this.tree === undefined) return;
+    if (this.#dirtyFrom === undefined && index === this.tree.leaves.length) this.tree.insert(index, leaf);
+    else this.#dirtyFrom = Math.min(this.#dirtyFrom ?? index, index);
+  }
+  removed(index: number): void {
+    if (this.tree === undefined) return;
+    if (this.#dirtyFrom === undefined && index === this.tree.leaves.length - 1) this.tree.remove(index);
+    else this.#dirtyFrom = Math.min(this.#dirtyFrom ?? index, index);
+  }
+  updated(index: number, leaf: Uint8Array): void {
+    if (this.tree === undefined) return;
+    if (this.#dirtyFrom === undefined) this.tree.update(index, leaf);
+    else this.#dirtyFrom = Math.min(this.#dirtyFrom, index);
+  }
 }
 
 /** UTF-16 order of `kind\u0000key` with the surrogate fix-up: the byte order of SPEC §7.1 (`compareProtocolStrings`). */

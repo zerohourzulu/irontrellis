@@ -1,0 +1,30 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createReplayState, forkReplayState } from '../src/state.ts';
+
+test('nonce fork reads and adds without copying all reservations, and isolates its writes', () => {
+  const state = createReplayState('irontrellis-event/2');
+  const reservations = new Map();
+  for (let i = 0; i < 10000; i++) reservations.set(`n:${i}`, Object.freeze({ intentId: `i:${i}` }));
+  let iterationCount = 0;
+  reservations[Symbol.iterator] = function* () { for (const entry of Map.prototype.entries.call(this)) { iterationCount++; yield entry; } };
+  state.nonceReservationsByActor.set('actor:1', reservations);
+  const fork = forkReplayState(state);
+  const branch = fork.nonceReservationsByActor.get('actor:1');
+  assert.equal(branch.get('n:9999').intentId, 'i:9999');
+  branch.set('n:new', Object.freeze({ intentId: 'i:new' }));
+  assert.equal(iterationCount, 0, 'fork must not copy every prior nonce');
+  assert.equal(state.nonceReservationsByActor.get('actor:1').has('n:new'), false);
+  assert.equal(branch.size, 10001);
+  assert.equal([...branch.keys()].at(-1), 'n:new');
+  const nested = forkReplayState(fork).nonceReservationsByActor.get('actor:1');
+  nested.set('n:new', Object.freeze({ intentId: 'i:changed' }));
+  nested.set('n:nested', Object.freeze({ intentId: 'i:nested' }));
+  assert.equal(branch.get('n:new').intentId, 'i:new');
+  assert.equal(branch.has('n:nested'), false);
+  assert.equal(nested.delete('n:0'), true);
+  assert.equal(branch.has('n:0'), true);
+  nested.clear();
+  assert.equal(nested.size, 0);
+  assert.equal(branch.size, 10001);
+});

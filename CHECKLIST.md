@@ -1,6 +1,6 @@
 # Release checklist
 
-This is the list a maintainer works through, in order, to publish IronTrellis (formerly Continuity): first the release candidate 1.0.0-rc.2, then 1.0.0. Everything goes out at one version: eleven npm packages, the Python package, the witness container image and the two MCP Registry entries. (The Python package is the one exception to the shared version; see section C, step 1.)
+This is the list a maintainer works through, in order, to publish IronTrellis (formerly Continuity): first each release candidate (now 1.0.0-rc.3), then 1.0.0. Everything goes out at one version: eleven npm packages, the Python package, the witness container image and the two MCP Registry entries. (The Python package is the one exception to the shared version; see section C, step 1.)
 
 Pushing a version tag starts two GitHub workflows. `release.yml` publishes the npm packages and a GitHub release; `docker-witness.yml` publishes the witness image. A person does the rest: the decisions in section 0, the identity and accounts the workflows rely on (sections A and B), the checks before tagging, the Python and MCP Registry uploads, and the clean-up afterwards (section C).
 
@@ -9,7 +9,7 @@ Pushing a version tag starts two GitHub workflows. `release.yml` publishes the n
 Two things can't be taken back once they are published:
 
 - **Names.** A published npm name cannot be taken back. If the name has to change, it changes before the first publish (section 0, item 1).
-- **The history format.** Publishing 1.0.0-rc.2 releases format 2. Histories written by 1.0.0-rc.2 keep their verdicts: later versions read them exactly as 1.0.0-rc.2 does, or refuse them, and rule fixes after 1.0.0-rc.2 come as a new format.
+- **The history format.** Format 2 was released with 1.0.0-rc.2. Histories written by 1.0.0-rc.2 keep their verdicts: later versions read them exactly as 1.0.0-rc.2 does, or refuse them, and rule fixes after 1.0.0-rc.2 come as a new format.
 
 Two of the items fix problems the September 2026 evaluation found in the Continuity repository and its npm packages: commits under nine author identities (section A), and a `latest` tag that pointed at an old preview, so the quickstart failed when followed literally (section B). They come first because they are cheap, and because first impressions happen once.
 
@@ -17,7 +17,7 @@ Two of the items fix problems the September 2026 evaluation found in the Continu
 flowchart TD
   decide["0 · Make the decisions before the first publish"] --> identity["A · Set one git identity"]
   identity --> checks["C · Steps 1 to 11, before tagging"]
-  checks --> tag["C · Step 12: push the tag v1.0.0-rc.2"]
+  checks --> tag["C · Step 12: push the tag v<version>"]
   tag --> npmrel["release.yml: the npm packages under next, and a GitHub pre-release"]
   tag --> img["docker-witness.yml: the witness image, built, pushed and signed"]
   npmrel --> cleanup["C · Step 13: after publishing (commands in section B)"]
@@ -43,13 +43,13 @@ flowchart TD
 
 4. **Older deployments.** New histories are format 2. Existing `continuity-event/0.2` and format-1 files open read only: every question and `verify` works, and every write is refused with `FORMAT_READ_ONLY`. Migrate each one (`irontrellis migrate <source> <target>`, with `--accept-unpinned-source` for a Continuity file, after checking the source against a copy you trust), and point hooks, gateways and scripts at the target. Write the plan for each deployment into its runbook.
 
-5. **Rekor.** The Rekor anchor is experimental and has never run against a live log. Exercise it against the public instance (or a private one), and keep or drop the experimental label for 1.0.0 (section D). Chain anchoring has its own limit: 1.0.0-rc.2 doesn't verify chain anchors itself (its anchor check produces no report), and the separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](docs/records/KNOWN-ISSUES-r2.5.md)).
+5. **Rekor.** The Rekor anchor now speaks Rekor v2 and has run against local rekor-tiles servers (Ed25519 and ECDSA log keys) and the public Sigstore staging log (recorded test data in `packages/core/test/fixtures/rekor-staging-20261104/`). Decide whether to exercise it against the public production instance, and keep or drop the experimental label for 1.0.0 (section D). Chain anchoring has its own limit: this release's `verify` checks Rekor receipts offline and local anchor-log entries, but not anchors on a public chain (the anchor outbox's check produces no report), and the separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](docs/records/KNOWN-ISSUES-r3.md)).
 
 6. **Codex ask semantics.** Codex CLI does not honor `permissionDecision: "ask"`, so the hook turns an ask into `askFallback` (deny by default). Decide whether that default stays, and whether to report the gap upstream.
 
-7. **The hook's boundary.** On one OS user the hook is a tripwire, not a boundary ([docs/SECURITY.md](docs/SECURITY.md) §2). Decide whether to automate and test the separate-OS-user or signer set-up ([docs/CUSTODY.md](docs/CUSTODY.md) §8), or to keep documenting it as the operator's job. Two more limits of the 1.0.0-rc.2 hook bear on this:
+7. **The hook's boundary.** On one OS user the hook is a tripwire, not a boundary ([docs/SECURITY.md](docs/SECURITY.md) §2). Decide whether to automate and test the separate-OS-user or signer set-up ([docs/CUSTODY.md](docs/CUSTODY.md) §8), or to keep documenting it as the operator's job. Two more limits of the hook in this release bear on this:
    - it needs the single owner key beside the history (`<history>.owner-key.json`), so it can't yet be used with multi-signature or offline owner keys;
-   - its protective rules, which guard IronTrellis's own files and commands, deny a call before the history is opened, so 1.0.0-rc.2 doesn't record those refusals.
+   - its protective rules, which guard IronTrellis's own files and commands, deny a call before the history is opened, so this release neither records nor counts those refusals.
 
 8. **Witness defaults per deployment.** At least one remote witness must run in a trust domain the agent hosts cannot write (docs/WITNESS.md §4: DNS and TLS, backups, the checkpoint key offline, monitoring), with its verifier key and registration tokens distributed out of band. Choose each binding's policy: `quorum`, `maxUnwitnessedEvents` and `requireOnOpen` are signed into the binding, and `mode` is kept beside it. `init --witness` takes only `--mode` and `--no-require-on-open` (quorum 1 and at most 1,000 unwitnessed events by default); `witness add` also takes `--quorum` and `--max-unwitnessed`.
 
@@ -137,14 +137,14 @@ Squash-merging through the GitHub UI produces commits authored by the PR author 
 
 | Version | npm dist-tag | Witness image tags | GitHub release |
 |---|---|---|---|
-| With a hyphen, such as `1.0.0-rc.2` | `next` | `1.0.0-rc.2` and `next` | Pre-release |
+| With a hyphen, such as `1.0.0-rc.3` | `next` | `<version>` and `next` | Pre-release |
 | Stable, such as `1.0.0` | `latest` | `1.0.0`, `1.0` and `latest` | Release |
 
 `release.yml` packs every publishable package once, checks exactly those tarballs, and publishes those same files. It never rebuilds or repacks:
 
 ```mermaid
 flowchart TD
-  tag["Push the tag v1.0.0-rc.2"]
+  tag["Push the tag v<version>"]
   subgraph sgVerify["verify job"]
     v1["One version everywhere, equal to the tag, with a CHANGELOG entry for it"] --> v2["Build, lint and check-pack"]
     v2 --> v3["Pack every publishable package once, and record SHA512SUMS"]
@@ -165,14 +165,14 @@ flowchart TD
   class tag forge
 ```
 
-The install check in the verify job is `scripts/verify-install.mjs --tarballs`. The publish step runs `npm publish <file>.tgz --provenance --access public --tag …`, after checking each tarball's sha512 against the verified list. Provenance needs `id-token: write` (already in the workflow), a public repository, and the `NPM_TOKEN` secret. The attestation links the tarball to the exact commit and workflow run, and `npm audit signatures` verifies it on the consumer's side. Publishing from a laptop would produce no attestation; do not.
+The install check in the verify job is `scripts/verify-install.mjs --tarballs`. The publish step runs `npm publish <file>.tgz --provenance --access public --tag …`, after checking each tarball's sha512 against the verified list. Provenance needs `id-token: write` (already in the workflow) and a public repository. Publishing uses npm trusted publishing (OIDC): each package's trusted publisher on npmjs.com names this repository, `release.yml` and the `npm` environment, and no npm token is stored or used. The attestation links the tarball to the exact commit and workflow run, and `npm audit signatures` verifies it on the consumer's side. Publishing from a laptop would produce no attestation; do not.
 
 To publish the release candidate:
 
 ```sh
-node scripts/check-versions.mjs            # 1.0.0-rc.2 everywhere
-git tag -s v1.0.0-rc.2 -m "IronTrellis 1.0.0-rc.2"
-git push origin v1.0.0-rc.2                # release.yml: verify → test → publish under next → GitHub pre-release
+node scripts/check-versions.mjs            # <version> everywhere
+git tag -s v<version> -m "IronTrellis <version>"
+git push origin v<version>                # release.yml: verify → test → publish under next → GitHub pre-release
 ```
 
 Then verify what the registry serves, for every package:
@@ -187,11 +187,11 @@ done
 
 ```sh
 mkdir irontrellis-sigcheck && cd irontrellis-sigcheck && npm init -y
-npm install @ramex-labs/irontrellis@1.0.0-rc.2 irontrellis@1.0.0-rc.2 @ramex-labs/irontrellis-hooks@1.0.0-rc.2 @ramex-labs/irontrellis-mcp-gateway@1.0.0-rc.2 @ramex-labs/irontrellis-mcp@1.0.0-rc.2 @ramex-labs/irontrellis-witness@1.0.0-rc.2 @ramex-labs/irontrellis-agent-shims@1.0.0-rc.2 @ramex-labs/irontrellis-anchor-outbox@1.0.0-rc.2 @ramex-labs/irontrellis-managed-agents@1.0.0-rc.2 @ramex-labs/irontrellis-remote@1.0.0-rc.2 @ramex-labs/irontrellis-remote-tools@1.0.0-rc.2
+npm install @ramex-labs/irontrellis@<version> irontrellis@<version> @ramex-labs/irontrellis-hooks@<version> @ramex-labs/irontrellis-mcp-gateway@<version> @ramex-labs/irontrellis-mcp@<version> @ramex-labs/irontrellis-witness@<version> @ramex-labs/irontrellis-agent-shims@<version> @ramex-labs/irontrellis-anchor-outbox@<version> @ramex-labs/irontrellis-managed-agents@<version> @ramex-labs/irontrellis-remote@<version> @ramex-labs/irontrellis-remote-tools@<version>
 npm audit signatures
 ```
 
-Expected: `next: 1.0.0-rc.2` and no `latest` (or, later, `latest` at a stable version). If a tag is ever wrong, fix it with `npm dist-tag`; never republish to move a tag.
+Expected: `next: <version>` and no `latest` (or, later, `latest` at a stable version). If a tag is ever wrong, fix it with `npm dist-tag`; never republish to move a tag.
 
 When 1.0.0 is published, the workflow sets `latest` itself. For that moment, or whenever `latest` has to be promoted by hand for any reason, these are the exact commands:
 
@@ -232,19 +232,21 @@ Do not unpublish them: existing installs and the evaluation's reproduction scrip
 Its tags mirror the npm dist-tags (the table above). Before the tag, create the `ghcr` environment (add protection rules if a release needs an approval), and pin the base image by digest (`NODE_IMAGE` in the workflow; the header of `packages/witness/deploy/Dockerfile` gives the procedure). After the first push, make the package public in the organization's GitHub Packages settings and link it to the repository. Then verify what was pushed:
 
 ```sh
-cosign verify ghcr.io/zerohourzulu/irontrellis-witness:1.0.0-rc.2 \
-  --certificate-identity https://github.com/zerohourzulu/irontrellis/.github/workflows/docker-witness.yml@refs/tags/v1.0.0-rc.2 \
+cosign verify ghcr.io/zerohourzulu/irontrellis-witness:<version> \
+  --certificate-identity https://github.com/zerohourzulu/irontrellis/.github/workflows/docker-witness.yml@refs/tags/v<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-docker buildx imagetools inspect ghcr.io/zerohourzulu/irontrellis-witness:1.0.0-rc.2
+docker buildx imagetools inspect ghcr.io/zerohourzulu/irontrellis-witness:<version>
 ```
 
 ## C. Before tagging
 
 In this order. Each step is a command or a yes/no; a "no" stops the release.
 
-1. **Version.** Every publishable `package.json`, both `server.json` files, `python/pyproject.toml` and `python/src/irontrellis/__init__.py` carry the release version (`1.0.0-rc.2`; for a stable release, `1.0.0`). The Python package is the exception: it is frozen at format 1 and keeps `1.0.0rc1` until it is ported to format 2, and `check-versions` expects that. `node scripts/check-versions.mjs` passes: one version (the Python one in its PEP 440 spelling, the `server.json` files and their npm package versions included), one `engines`, one license, the shipped files listed, and the newest CHANGELOG entry for this version.
+1. **Version.** Every publishable `package.json`, both `server.json` files, `python/pyproject.toml` and `python/src/irontrellis/__init__.py` carry the release version (`<version>`, such as `1.0.0-rc.3`; for a stable release, `1.0.0`). The Python package is the exception: it is frozen at format 1 and keeps `1.0.0rc1` until it is ported to format 2, and `check-versions` expects that. `node scripts/check-versions.mjs` passes: one version (the Python one in its PEP 440 spelling, the `server.json` files and their npm package versions included), one `engines`, one license, the shipped files listed, and the newest CHANGELOG entry for this version.
 
-2. **CHANGELOG.** `CHANGELOG.md` has a `## [<version>] - <date>` entry at the top. `release.yml` refuses to publish without it (`grep "^## \[<version>\]"`) and uses that entry as the GitHub release body. Set its date to the day of the tag. For 1.0.0-rc.2, the entry also records the sha256 of each format-2 conformance manifest at the tag (`MANIFEST.json` in `conformance/v2/`, `v2-g3/`, `v2-regenerated/`, `v2-owner-policy/` and `v2-human-attestation/`); every later build must give identical results on that corpus. Make the launch-time text edits of known issue 67 (README.md, CHANGELOG.md) in the same commit.
+   Two kinds of entry name the version of the tree being prepared, because a check refuses any other release name before the bump: an `ACCEPTED-CHANGES.json` entry added since the last release (`conformance/history-corpus`) names it in `since`; set it to the new version. A `packages/core/src/format-releases.ts` entry first read by this release names `IRONTRELLIS_RELEASE`, which then becomes the new version by itself; at the next bump, write this release's version into it first, so it keeps naming the release that introduced the label.
+
+2. **CHANGELOG.** `CHANGELOG.md` has a `## [<version>] — <title>` entry at the top, where `<title>` names the release in a few words. `release.yml` refuses to publish without it (`grep "^## \[<version>\]"`) and uses that entry as the GitHub release body. While the release is being prepared, the entry is headed `## Next release (in preparation)`; the version bump renames it. Account for any new root exports, including `currentAdmittedDenial`, `visibleAdmissionLapses` and `hasAdmissionDispatchEvidence`, in the release's API surface and version assessment when this change is accepted.
 
 3. **Packing.** `node scripts/check-pack.mjs` passes. Each `npm pack --dry-run` lists only `dist/`, `README.md`, `LICENSE`, `NOTICE` and `package.json`, plus `bin/` for the CLI, the hooks and the witness, `server.json` for the two MCP packages, and `docs/` for the gateway. `remote` and `remote-tools` ship their root `*.mjs` and `*.d.mts` modules, `LICENSING.md` and `THIRD-PARTY-NOTICES.md` instead of `dist/`. Nothing under `test/`, no `.tsbuildinfo`, no history scratch files.
 
@@ -261,7 +263,7 @@ In this order. Each step is a command or a yes/no; a "no" stops the release.
 
    CI must be green on Linux and macOS with Node 24 and 22, on Windows, and in the Python-only job, the Vault job and `verify install`. (The `engines` field is `>=22.18.0`; do not claim Node 26 until it is in the matrix.) Watch the jobs that have never run on GitHub before through their first run: Windows, `verify install` on macOS and on Node 22.18.0, the Docker arm64 build and the GHCR push, the Vault service container, the asynchronous-signer and two-OS-user steps, and `release.yml` itself.
 
-5. **Conformance matrix.** `pnpm test:conformance:all`: the node and Python adapters match every vector of both suites, and the reference adapter every legacy vector (the counts are in conformance/README.md). `node conformance/transparency/generate.mjs --check` reports the committed vectors up to date. `pnpm conformance:check` (the format-1 generator) still fails at one vector, `replay/v1/rejects-shortened-migrated-prefix`, for a known reason ([known issue 19](docs/records/KNOWN-ISSUES-r2.5.md)); `node scripts/check-frozen-vectors.mjs` must pass, and any other `conformance:check` failure stops the release.
+5. **Conformance matrix.** `pnpm test:conformance:all`: the node and Python adapters match every vector of both suites, and the reference adapter every legacy vector (the counts are in conformance/README.md). `node conformance/transparency/generate.mjs --check` reports the committed vectors up to date. `pnpm conformance:check` (the frozen format-1 bytes plus edition 2's regeneration, [known issue 19](docs/records/KNOWN-ISSUES-r3.md)) and `node scripts/check-frozen-vectors.mjs` must both pass; either failure stops the release.
 
 6. **Python.** Run the tests:
 
@@ -285,7 +287,7 @@ In this order. Each step is a command or a yes/no; a "no" stops the release.
    - enable Discussions, if RFCs are to live there;
    - enable private vulnerability reporting (SECURITY.md relies on it);
    - turn on signed-commit and linear-history protection on the default branch;
-   - create the `npm` environment with the `NPM_TOKEN` secret, and the `ghcr` environment (section B);
+   - create the `npm` environment (no secret: npm trusted publishing) and the `ghcr` environment (section B);
    - confirm that `id-token: write` is allowed for provenance.
 
 10. **Social preview.** Upload `brand/social/irontrellis-social-card.png` (1280 × 640) as the repository's social preview in Settings. The README already shows `brand/social/irontrellis-readme-banner.png` (and `@2x`) at the top; check that it renders on the public repository.
@@ -294,14 +296,14 @@ In this order. Each step is a command or a yes/no; a "no" stops the release.
 
 12. **Tag and publish.** Follow section B. The tag starts `release.yml` (the eleven npm packages under `next`, and the GitHub pre-release with SHA512SUMS) and `docker-witness.yml` (the image). Watch both, then run the `npm view` loop and the `cosign verify` yourself.
 
-13. **After publishing.** Deprecate the old packages and reserve the unscoped names (section B). Update the MCP Registry (step 7). Archive the Continuity repository with a pointer (section 0, item 3). Announce nothing until `npx irontrellis demo` works from a clean machine against the published package. Then add to the release notes the core tarball's sha256 (known only once the verify job has packed it), the hash of the Lean proof edition and the identity of the independent checker, so the launch pin is complete.
+13. **After publishing.** Deprecate the old packages and reserve the unscoped names (section B). Update the MCP Registry (step 7). Archive the Continuity repository with a pointer (section 0, item 3). Announce nothing until `npx irontrellis demo` works from a clean machine against the published package. Then add to the release notes the core tarball's sha256 (known only once the verify job has packed it), the hash of the Lean proof edition and the identity of the separately written checker, so the launch pin is complete.
 
 ## D. From the release candidate to 1.0.0
 
 The release candidate exists to find out what the published packages do on machines that are not ours. Promote to 1.0.0 when all of these hold:
 
 - [ ] The eleven `next` packages, the PyPI pre-release and the witness image have been installed and run from a clean machine, by someone other than the person who published them.
-- [ ] The Rekor anchor has been exercised against a live log, or stays explicitly experimental (section 0, item 5).
+- [ ] The Rekor anchor has been exercised against a live public log, or stays explicitly experimental (section 0, item 5). It has run against local rekor-tiles servers and the public Sigstore staging log.
 - [ ] At least one remote witness has run in another trust domain, for real histories.
 - [ ] The untested signer backends (1Password, gpg-agent with a YubiKey, the cloud KMS examples) have been tried, or stay documented as untested.
 - [ ] The hook has been used through a real Claude Code, Codex and Cursor session, on the published wire formats.

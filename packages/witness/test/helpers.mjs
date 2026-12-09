@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as core from "@ramex-labs/irontrellis";
 import * as t from "@ramex-labs/irontrellis/transparency";
+import { tracked } from "./support/tmp.mjs";
 
 export { core, t };
 export const here = fileURLToPath(new URL(".", import.meta.url));
@@ -152,7 +153,7 @@ export async function buildKeyEventHistory({ name = "ke", agents = 3, commitAt =
 export const wire = (value) => JSON.parse(JSON.stringify(value));
 
 export function tempDir(prefix = "irontrellis-witness-") {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = tracked(mkdtempSync(join(tmpdir(), prefix)));
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }) };
 }
 

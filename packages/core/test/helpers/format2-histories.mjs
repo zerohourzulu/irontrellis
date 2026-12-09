@@ -12,6 +12,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "../support/tmp.mjs";
 
 const core = await import("../../src/index.ts");
 const { createLocalDomain, createLocalOwner, createLocalReviewOwner, openLocalOwner } = await import("../../src/owner.ts");
@@ -27,17 +28,18 @@ const { openHistoryStore } = await import("../../src/store.ts");
 const signer = await import("../../src/signer.ts");
 const anchor = await import("../../src/anchor.ts");
 
-export const tempDir = (prefix = "irontrellis-f2-hist-") => mkdtempSync(join(tmpdir(), prefix));
+export const tempDir = (prefix = "irontrellis-f2-hist-") => tracked(mkdtempSync(join(tmpdir(), prefix)));
 const budget = (id, extra = {}) => ({ budgetId: id, subjects: { actorIds: null, roleIds: null, actions: ["pay"], resources: null }, metric: "amount", period: { kind: "NONE" }, amountCap: "10000", countCap: null, perOperationCap: null, notBefore: null, expiresAt: null, ...extra });
 
 /** A remote-service-report adapter whose reply is lost (OUTCOME_UNKNOWN); its identity is kept for a later observation. */
-const lostReplyAdapter = () => {
+/** `policyHash`: the history's edition (E6, or E9 under version set 2.1): the profile tuple follows it. */
+const lostReplyAdapter = (policyHash) => {
   const held = { identity: undefined };
   const unknown = (submission) => {
     held.identity = admission.deriveAdapterIdentity(submission);
     return { status: "OUTCOME_UNKNOWN", idempotencyKey: held.identity.idempotencyKey, submissionFingerprint: held.identity.submissionFingerprint };
   };
-  const adapter = { adapterProfile: editions.approvedAdapterProfileForPolicy(editions.ADAPTER_POLICY_E6_HASH, editions.REMOTE_SERVICE_REPORT_ADAPTER_ID), submit: async (s) => unknown(s), reconcile: (s) => unknown(s) };
+  const adapter = { adapterProfile: editions.approvedAdapterProfileForPolicy(policyHash, editions.REMOTE_SERVICE_REPORT_ADAPTER_ID), submit: async (s) => unknown(s), reconcile: (s) => unknown(s) };
   Object.defineProperty(adapter, "adapterProfile", { value: adapter.adapterProfile, writable: false, configurable: false, enumerable: true });
   return { adapter, held };
 };
@@ -70,8 +72,10 @@ const simulatedAdapter = (failIntentIds) => {
 export async function richHistory(dir, options = {}) {
   const clock = { t: 100 };
   let n = 0;
+  // A 2.1 history upgraded to 2.2 before its count, then to 2.3 before a disposition (the T2 rebuild then exercises the
+  // `historyVersion` and `overrideDisposition` records too).
   const config = { historyFile: join(dir, "rich.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => clock.t, ids: () => `e:${(n += 1)}`, witness: false, ...options };
-  const c = await createLocalReviewOwner(config);
+  const c = await createLocalReviewOwner({ versionSet: "2.1", ...config });
   const keys = { a: generateKeyPair("ed25519", "key:a"), b: generateKeyPair("ed25519", "key:b"), c: generateKeyPair("eip191-personal-sign-keccak256", "key:c") };
   for (const id of ["a", "b", "c"]) await c.createAgent({ id });
   await c.createRole({ id: "reviewer" });
@@ -117,6 +121,23 @@ export async function richHistory(dir, options = {}) {
   await runtimeA.recordEffect({ effectId: "effect:2", intentId: "pay:1", measurer: { kind: "COUNTERPARTY", id: "acme" }, metric: "amount", unit: "cent", amount: 1200n, observedAt: 104, detailDigest: envelopeDigest(envelope) });
   // A CORE refusal recorded by hand (a wants to pay a resource it has no grant for).
   await runtimeA.recordRefusal({ refusalId: "refusal:1", request: { actorId: "a", action: "pay", resource: "nowhere", claimedAt: 104, amount: 1n } });
+  // Upgrade the 2.1 history to 2.2 (kind historyVersion), then a signed count (kind rateCountBatch), two batches.
+  await c.upgradeHistoryVersion({ to: "2.2", reason: "rich history" });
+  await runtimeA.recordRateCount({ actorId: "a", batches: [
+    { batchId: "ratelimit:a6476afa04386693c857d5f6ee4a9e41", count: 3, firstAttemptAt: 100, lastAttemptAt: 104, merged: false, saturated: false },
+    { batchId: "ratelimit:ad51395f5df01b32b8b318dc1242f6fd", count: 1, firstAttemptAt: 102, lastAttemptAt: 102, merged: true, saturated: false },
+  ] });
+  // Version set 2.3: upgrade again (historyVersion keeps the first upgrade as `prior`), then an owner-signed override
+  // disposition covering the genesis (kind overrideDisposition).
+  await c.upgradeHistoryVersion({ to: "2.3", reason: "rich history dispositions" });
+  {
+    const disposition = await c.prepareControlEvent({ type: "OVERRIDE_DISPOSITION_RECORDED", data: {
+      intentId: "0123456789abcdef0123456789abcdef", path: "init --no-require-on-open", noticeId: "notice:init.no-require-on-open", noticeSha256: `0x${"ef".repeat(32)}`,
+      reason: "a synthetic history for the rebuild tests", operator: { osUser: null, uid: null, host: null, verification: "UNVERIFIED" },
+      recordedFrom: "SAME_APPEND", coveredEventIds: [c.exportHistory()[0].id], outcome: "done", intentAt: clock.t,
+    } });
+    await c.submitControlEvent(disposition, [await core.authorizeControlEvent(signer.loadOwnerKeyFile(signer.ownerKeyPathFor(config.historyFile)), disposition)]);
+  }
   // A-71: reconciliation observations by c's (EIP-191) session — matched to the admission and to the refusal, unmatched, an equivocation.
   const reconciler = openLocalRuntime({ ...config, session: "session:c", signHash: signHashWith(keys.c) });
   const provider = (eventRef, d) => ({ streamId: "psp", eventRef, eventDigest: `0x${d.repeat(64)}` });
@@ -130,7 +151,7 @@ export async function richHistory(dir, options = {}) {
   for (const [id, action] of [["a-duty", "CREATE_ATTEMPT_DUTY"], ["a-observe", "OBSERVE_OUTCOME"], ["a-close", "CLOSE_ATTEMPT_DUTY"], ["a-ticket", "create-ticket"]]) {
     await c.grant({ id, to: "a", actions: [action], resources: [action === "create-ticket" ? "queue:security" : "ticket:1"], expiresAt: 900 });
   }
-  const { adapter, held } = lostReplyAdapter();
+  const { adapter, held } = lostReplyAdapter(c.exportHistory()[0].data.adapterPolicyHash);
   const ticket = { id: "ticket:1", intentId: "ticket:1", action: "create-ticket", resource: "queue:security", role: "reviewer", tenure: "shift:1", termsCommitment: commitTerms({ title: "Review this synthetic incident" }) };
   clock.t = 107;
   if ((await openLocalExecution(a, adapter, "REMOTE_REPORT").run(ticket)).invocation.status !== "OUTCOME_UNKNOWN") throw new Error("attempt");
@@ -174,8 +195,45 @@ export async function richHistory(dir, options = {}) {
   ];
   store.append(await signer.signControlEvent(ownerSigner, { id: "bind:1", type: "WITNESSES_BOUND", timestamp: 127, data: { witnesses, policy } }, state.genesis.domain, store.head(), "sha256"));
   store.append(await signer.signControlEvent(ownerSigner, { id: "unbind:1", type: "WITNESSES_UNBOUND", timestamp: 128, data: { verifierKeys: [witnesses[1].verifierKey], policy } }, state.genesis.domain, store.head(), "sha256"));
+  // Version set 2.4 (design 02): the upgrade, two recovery generations of one storageId, an owner rebind of the slot to a
+  // second id, and a retention policy for it (signed here directly: the owner writer is inert until packing exists).
+  if (options.versionSet24 !== false) {
+    const control = async (id, type, timestamp, data) => store.append(await signer.signControlEvent(ownerSigner, { id, type, timestamp, data }, state.genesis.domain, store.head(), "sha256"));
+    const headNow = () => { const h = store.head(); return { hash: h.hash, position: h.position, canonicalTime: h.canonicalTime }; };
+    const idA = `0x${"a1".repeat(32)}`, idB = `0x${"b2".repeat(32)}`, g = (n) => `0x${n.repeat(64)}`;
+    await control("upgrade:2.4", "HISTORY_VERSION_UPGRADED", 129, { from: "2.3", to: "2.4", reason: "storage-recovery" });
+    await control("storage:a1", "STORAGE_GENERATION_ADVANCED", 130, { slot: "attempts", storageId: idA, generationId: g("1"), previousGenerationId: null, recoveryHead: headNow(), reason: "first-recovery" });
+    await control("storage:a2", "STORAGE_GENERATION_ADVANCED", 131, { slot: "attempts", storageId: idA, generationId: g("2"), previousGenerationId: g("1"), recoveryHead: headNow(), reason: "restored-storage" });
+    await control("storage:b1", "STORAGE_GENERATION_ADVANCED", 132, { slot: "attempts", storageId: idB, generationId: g("3"), previousGenerationId: null, rebind: { previousStorageId: idA }, recoveryHead: headNow(), reason: "new-storage" });
+    await control("retention:b", "RECORD_RETENTION_POLICY_SET", 133, { slot: "attempts", storageId: idB, policy: "PRUNE_AFTER_DAYS", days: 30, custody: { disclosureHash: g("d"), location: "offsite-archive" }, reason: "retention" });
+  }
+  // Existing consumers depend on this exact terminal head and journal topology.
+  // Relay coverage is opt-in only for tests that enumerate all current kinds.
   const events = store.readAll();
   store.close();
+  if (options.relayCoverage === true) {
+    if (options.versionSet24 === false) throw new Error("relay coverage requires version set 2.4");
+    // Relay r4 adds two record kinds. Exercise genuine policy/admission/relay
+    // writes so every-prefix root and rebuild checks cover their insertion/update.
+    clock.t = 134;
+    await c.grant({ id: "b-relay-read", to: "b", actions: ["read"], resources: ["incident:42"], expiresAt: 900 });
+    const relayKey = generateKeyPair("ed25519", "key:relay-d");
+    await c.admitRuntime({ session: "session:relay-d", agent: "d", epoch: 1, key: relayKey.keyId, credential: relayKey.credential, expiresAt: 1000 });
+    await c.setRelayPolicy({ connectorSession: "session:relay-d", operatorSession: "session:b", reason: "rich relay coverage" });
+    const { openRelayProducer } = await import("../support/relay-fixture.mjs");
+    const producer = await openRelayProducer({ owner: c, local: b,
+      connectorSigner: { session: "session:relay-d", signHash: signHashWith(relayKey) },
+      storageBinding: { slot: "attempts", id: `0x${"b2".repeat(32)}` } });
+    try {
+      await producer.seedAnchored({ id: "rich:relay", intentId: "rich:relay", action: "read", resource: "incident:42",
+        role: "reviewer", tenure: "shift:2", termsCommitment: commitTerms({ subject: "rich relay" }) });
+    } finally { await producer.close(); }
+    // Session relay writes do not carry an owner head attestation. End the
+    // opt-in relay variant with a genuine owner checkpoint; default callers
+    // retain the original journal topology without this additional checkpoint.
+    await c.checkpoint({ checkpointId: "cp:after-relay" });
+    return { config, events: c.exportHistory(), clock, keys, grid: richGrid() };
+  }
   return { config, events, clock, keys, grid: richGrid() };
 }
 const richGrid = () => ({

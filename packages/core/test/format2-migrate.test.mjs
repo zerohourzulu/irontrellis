@@ -17,16 +17,21 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const core = await import("../src/index.ts");
-const { migrateHistory, migrationStatus, migrationPlanPathFor } = await import("../src/migrate.ts");
+const { migrationStatus, migrationPlanPathFor } = await import("../src/migrate.ts");
+// 4ge R9 (S1): migrations that use an override record its disposition, as a real caller does (see the helper).
+const { migrateRecorded: migrateHistory } = await import("./helpers/migrate-recorded.mjs");
 const { AMOUNT_PATHS, convertAmounts, markerOutsideAmountPaths, transcribeData, invertTranscription } = await import("../src/transcription.ts");
 const { createHistoryStore: createStrict, openHistoryStore, migratedMarkerPathFor, MIGRATED_MARKER_VERSION } = await import("../src/store.ts");
-const { setCapacityLimitsForTests } = await import("../src/capacity.ts");
+const { setCapacityLimitsForTests } = await import("#test-seams");
 const { keyPairFromPrivateKey, generateKeyPair, signHashWith } = await import("../src/crypto/suites.ts");
 const { signerFromKeyPair } = await import("../src/signer.ts");
 const { createLocalDomain, createLocalOwner } = await import("../src/owner.ts");
 const { openLocalSimulation, commitTerms } = await import("../src/simulation.ts");
 const { LEGACY_FORMAT, TRELLIS_FORMAT, TRELLIS2_FORMAT } = await import("../src/events.ts");
 import { fixturesRoot as FIXTURES } from "./reference.mjs";
+import { tracked } from "./support/tmp.mjs";
+// f21 round 3: Windows has no signals; a process killed there ends with no signal and a non-zero status.
+const killedBySignal = (result, message) => process.platform === "win32" ? assert.ok(result.signal === null && result.status !== 0, message) : assert.equal(result.signal, "SIGKILL", message);
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
@@ -38,7 +43,7 @@ const revive = (_k, v) => (v !== null && typeof v === "object" && typeof v["$con
 const load = (name) => JSON.parse(readFileSync(`${FIXTURES}${name}`, "utf8"), revive);
 const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const createHistoryStore = (path, events, options = {}) => createStrict(path, events, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true, ...options });
-const workspace = (t) => { const dir = mkdtempSync(join(tmpdir(), "irontrellis-f2-migrate-")); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const workspace = (t) => { const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-f2-migrate-"))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 const code = (value, reason) => (e) => e.code === value && (reason === undefined || e.detail?.reason === reason);
 const records = (state) => core.stateRecordsOf(state).map((e) => ({ kind: e.kind, key: e.key, record: e.record }));
 const accepted = (events) => { const r = core.replay(events); assert.equal(r.status, "ACCEPTED", `${r.code} ${r.reason} @${r.position}`); return r; };
@@ -134,7 +139,8 @@ test("legacy → 2: the pinned head and root, the shadow record at every prefix 
   const source = join(dir, "legacy.jsonl");
   createHistoryStore(source, load("handover-history.json"));
   const before = sha(source), target = join(dir, "legacy-2.jsonl");
-  const result = await migrateHistory({ source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID });
+  // Version set 2.0: these pins are the regenerated suite's (which keeps the 2.0 tree); the 2.1 default is tested below.
+  const result = await migrateHistory({ source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID, versionSet: "2.0" });
   assert.equal(sha(source), before, "the source bytes never change");
   const T = openHistoryStore(target).state(), S = openHistoryStore(source).state();
   assert.equal(T.events.length, S.events.length);
@@ -184,7 +190,7 @@ test("format 1 → 2: the pinned head and root, sourceControlAuthorization kept,
   await assert.rejects(migrateHistory({ source, target: join(dir, "x.jsonl"), now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID }), code("MIGRATION_UNSUPPORTED", "SOURCE_UNPINNED"));
   assert.equal(existsSync(join(dir, "x.jsonl")), false);
   const before = sha(source), target = join(dir, "handover-2.jsonl");
-  const result = await migrateHistory({ source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID, acceptUnpinnedSource: true });
+  const result = await migrateHistory({ source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID, acceptUnpinnedSource: true, versionSet: "2.0" });
   assert.equal(sha(source), before);
   const T = openHistoryStore(target).state(), S = openHistoryStore(source, { allowUnpinned: true }).state();
   assert.equal(S.format, TRELLIS_FORMAT);
@@ -245,7 +251,9 @@ test("format 1 → 2 of an engine-built history with amounts, admissions, receip
   tick = 120;
   await c.succeed({ id: "handover:1", rule: "handover", fromAgent: "a", fromTenure: "shift:1", toAgent: "b", toTenure: "shift:2", role: "reviewer", number: 2 });
   const source = config.historyFile, target = join(dir, "f2.jsonl");
-  const result = await migrateHistory({ source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID });
+  // 4ge R9: no override here (the default next key), so the target is the transcription alone: an override's disposition
+  // would be appended at its intent's wall-clock time, and this test observes the history at logical times 120 and 2000.
+  const result = await migrateHistory({ source, target, now: () => 5000, signer: owner(), migrationId: MIGRATION_ID });
   const S = openHistoryStore(source, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true }).state(), T = openHistoryStore(target).state();
   assert.equal(T.events.length, S.events.length);
   rebuildEverywhere(T.events);
@@ -276,7 +284,7 @@ test("T4: migrate killed at steps 1, 2/5 and 6 — the source stays byte-identic
     createHistoryStore(source, load("handover-history.json"));
     const before = sha(source), target = join(dir, "t2.jsonl"), plan = migrationPlanPathFor(target);
     const result = await run(source, target, cut);
-    assert.equal(result.signal, "SIGKILL", `${cut}: ${result.out} ${result.err}`);
+    killedBySignal(result, `${cut}: ${result.out} ${result.err}`);
     assert.ok(result.out.includes(`CUT ${cut}`), `${cut}: ${result.out}`);
     assert.equal(sha(source), before, `${cut}: the source is byte-identical`);
     assert.equal(existsSync(plan), true, `${cut}: the plan was written first`);
@@ -309,7 +317,10 @@ test("the plan: a re-run with the same plan verifies; a plan with different cont
   const first = await migrateHistory({ source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID });
   const plan = JSON.parse(readFileSync(first.plan, "utf8"));
   assert.equal(plan.version, "irontrellis-migration-plan/1");
-  assert.deepEqual(Object.keys(plan).sort(), ["createdAt", "migrationId", "ownerKey", "source", "sourceFormat", "sourceHead", "target", "version"]); // + migrationId (A-40.3)
+  // + migrationId (A-40.3); 4ge: + overrides and nextKeyDigests (a resume must use the plan's overrides and next key);
+  // 4ge R9 (S1): nextKey: false at 2.3 needs its disposition, so + dispositions, dispositionLog and the commitment.
+  assert.deepEqual(Object.keys(plan).sort(), ["createdAt", "dispositionLog", "dispositions", "dispositionsCommitment", "migrationId", "nextKeyDigests", "overrides", "ownerKey", "source", "sourceFormat", "sourceHead", "target", "version"]);
+  assert.deepEqual([plan.overrides, plan.nextKeyDigests], [["migrate --no-next-key"], []]);
   const other = signerFromKeyPair(keyPairFromPrivateKey("ed25519", "owner:1", `0x${"5a".repeat(32)}`));
   await assert.rejects(migrateHistory({ source, target, now: () => 5000, signer: other, nextKey: false, migrationId: MIGRATION_ID }), code("MIGRATION_UNSUPPORTED", "PLAN_MISMATCH"));
   const same = await migrateHistory({ source, target, now: () => 9000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID });
@@ -331,4 +342,90 @@ test("capacity: a source whose transcription would hit the format-2 reserve is r
   assert.equal(existsSync(migratedMarkerPathFor(source)), false);
   assert.equal(openHistoryStore(source, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true }).readOnlyReason(), undefined);
   assert.equal(MIGRATED_MARKER_VERSION, "irontrellis-migrated/1");
+});
+
+test("version set (SPEC §5.1.1, ruling 4d; version sets 2.2 and 2.3): a migration writes the newest set (2.4) with the migrating release's writtenBy, except from E4–E6, which keeps 2.0; naming 2.1, 2.2, 2.3 or 2.4 there is refused", async (t) => {
+  const dir = workspace(t);
+  const genesisOnly = (hash) => { const g = load("mandate-history.json")[0]; return [{ ...g, data: { ...g.data, adapterPolicyHash: hash } }]; };
+  const migrate = async (name, hash, extra = {}) => {
+    const source = join(dir, `${name}.jsonl`);
+    createHistoryStore(source, genesisOnly(hash));
+    const target = join(dir, `${name}-2.jsonl`);
+    try {
+      await migrateHistory({ source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID, ...extra });
+    } catch (error) {
+      assert.equal(existsSync(target), false, "a refused migration writes no target");
+      assert.equal(existsSync(migrationPlanPathFor(target)), false, "and leaves no plan behind");
+      throw error;
+    }
+    const data = openHistoryStore(target).state().events[0].data;
+    accepted(openHistoryStore(target).state().events);
+    return data;
+  };
+  const e1 = await migrate("e1", core.ADAPTER_POLICY_HASH);
+  assert.deepEqual(e1.versions, { ...core.FORMAT2_4_VERSIONS, signatureScheme: e1.versions.signatureScheme });
+  const as23 = await migrate("e1-as-23", core.ADAPTER_POLICY_HASH, { versionSet: "2.3" });
+  assert.deepEqual(as23.versions, { ...core.FORMAT2_3_VERSIONS, signatureScheme: as23.versions.signatureScheme }, "2.3 can still be named");
+  const as22 = await migrate("e1-as-22", core.ADAPTER_POLICY_HASH, { versionSet: "2.2" });
+  assert.deepEqual(as22.versions, { ...core.FORMAT2_2_VERSIONS, signatureScheme: as22.versions.signatureScheme }, "2.2 can still be named");
+  const as21 = await migrate("e1-as-21", core.ADAPTER_POLICY_HASH, { versionSet: "2.1" });
+  assert.deepEqual(as21.versions, { ...core.FORMAT2_1_VERSIONS, signatureScheme: as21.versions.signatureScheme }, "2.1 can still be named");
+  assert.deepEqual(e1.writtenBy, { implementation: "irontrellis", release: core.IRONTRELLIS_RELEASE }, "the migrating release: the target genesis is new");
+  assert.equal(e1.adapterPolicyHash, core.ADAPTER_POLICY_HASH, "copied as written (E1 has no remote-report profile)");
+  for (const edition of ["E4", "E5", "E6"]) {
+    const kept = await migrate(edition, core.ADAPTER_POLICY_HASHES[edition]);
+    assert.equal(kept.versions.queryEnvelopeVersion, core.FORMAT2_VERSIONS.queryEnvelopeVersion, `${edition} keeps 2.0`);
+    assert.equal(kept.writtenBy, undefined);
+    assert.equal(kept.adapterPolicyHash, core.ADAPTER_POLICY_HASHES[edition]);
+    await assert.rejects(migrate(`${edition}-as-21`, core.ADAPTER_POLICY_HASHES[edition], { versionSet: "2.1" }), code("MIGRATION_UNSUPPORTED", "VERSION_SET"));
+    await assert.rejects(migrate(`${edition}-as-22`, core.ADAPTER_POLICY_HASHES[edition], { versionSet: "2.2" }), code("MIGRATION_UNSUPPORTED", "VERSION_SET"));
+    await assert.rejects(migrate(`${edition}-as-23`, core.ADAPTER_POLICY_HASHES[edition], { versionSet: "2.3" }), code("MIGRATION_UNSUPPORTED", "VERSION_SET"));
+    await assert.rejects(migrate(`${edition}-as-24`, core.ADAPTER_POLICY_HASHES[edition], { versionSet: "2.4" }), code("MIGRATION_UNSUPPORTED", "VERSION_SET"));
+  }
+  // 4ge R9: dispositions follow the set a migration WRITES. From E4–E6 that is 2.0, so an override needs none: the core
+  // API itself (not the test helper) migrates without them and records none. Given anyway, they are refused
+  // (VERSION_SET, naming the set it writes) and nothing is written.
+  const { migrateHistory: coreMigrate } = await import("../src/migrate.ts");
+  const e4src = join(dir, "e4-raw.jsonl"), e4dst = join(dir, "e4-raw-2.jsonl");
+  createHistoryStore(e4src, genesisOnly(core.ADAPTER_POLICY_HASHES.E4));
+  const e4raw = await coreMigrate({ source: e4src, target: e4dst, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID });
+  assert.equal(openHistoryStore(e4dst).state().events.some((e) => e.type === "OVERRIDE_DISPOSITION_RECORDED"), false);
+  assert.equal(JSON.parse(readFileSync(e4raw.plan, "utf8")).dispositions, undefined);
+  const e4given = join(dir, "e4-given.jsonl"), e4givenDst = join(dir, "e4-given-2.jsonl");
+  createHistoryStore(e4given, genesisOnly(core.ADAPTER_POLICY_HASHES.E4));
+  await assert.rejects(coreMigrate({ source: e4given, target: e4givenDst, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID,
+    dispositions: [{ path: "migrate --no-next-key" }], dispositionLog: join(dir, "no-log.jsonl") }), (e) => code("INVALID_INPUT", "VERSION_SET")(e) && /writes 2\.0/.test(e.message));
+  assert.equal(existsSync(e4givenDst), false);
+  assert.equal(existsSync(migrationPlanPathFor(e4givenDst)), false);
+  const pinned = await migrate("pinned", core.ADAPTER_POLICY_HASH, { writtenBy: { implementation: "irontrellis", release: "conformance" } });
+  assert.deepEqual(pinned.writtenBy, { implementation: "irontrellis", release: "conformance" });
+  const old = await migrate("as-20", core.ADAPTER_POLICY_HASH, { versionSet: "2.0" });
+  assert.deepEqual([old.versions.queryEnvelopeVersion, old.writtenBy], [core.FORMAT2_VERSIONS.queryEnvelopeVersion, undefined]);
+  await assert.rejects(migrate("bad-a", core.ADAPTER_POLICY_HASH, { versionSet: "2.0", writtenBy: { implementation: "irontrellis", release: "1" } }), code("INVALID_INPUT"));
+  await assert.rejects(migrate("bad-b", core.ADAPTER_POLICY_HASH, { writtenBy: { implementation: "IronTrellis", release: "1" } }), code("INVALID_INPUT"));
+  await assert.rejects(migrate("bad-c", core.ADAPTER_POLICY_HASH, { versionSet: "3" }), code("INVALID_INPUT"));
+});
+
+test("the plan names its source and target relative to itself: a copy moved together reports its own files; an absolute plan still reads", async (t) => {
+  const { cpSync, realpathSync } = await import("node:fs");
+  const dir = workspace(t);
+  const source = join(dir, "legacy.jsonl");
+  createHistoryStore(source, load("mandate-history.json"));
+  const target = join(dir, "t2.jsonl");
+  const first = await migrateHistory({ source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID });
+  const onDisk = JSON.parse(readFileSync(first.plan, "utf8"));
+  assert.deepEqual([onDisk.source, onDisk.target], ["legacy.jsonl", "t2.jsonl"], "relative to the plan's directory");
+  assert.equal(migrationStatus(first.plan).phase, "FENCED");
+  // The whole directory moved: the moved plan names the moved files (an absolute plan named the old ones).
+  const moved = `${dir}-moved`;
+  cpSync(dir, moved, { recursive: true });
+  t.after(() => rmSync(moved, { recursive: true, force: true }));
+  rmSync(source); rmSync(target);
+  const status = migrationStatus(join(moved, "t2.jsonl.migration-plan.json"));
+  assert.equal(status.phase, "FENCED", JSON.stringify(status));
+  assert.equal(realpathSync(status.target), realpathSync(join(moved, "t2.jsonl")));
+  // A plan written by 1.0.0-rc.2.3 (absolute paths) still reads as it is.
+  const absolutePlan = { ...onDisk, source: realpathSync(join(moved, "legacy.jsonl")), target: realpathSync(join(moved, "t2.jsonl")) };
+  writeFileSync(join(moved, "t2.jsonl.migration-plan.json"), `${JSON.stringify(absolutePlan)}\n`);
+  assert.equal(migrationStatus(join(moved, "t2.jsonl.migration-plan.json")).phase, "FENCED");
 });

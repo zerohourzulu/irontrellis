@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const { createLocalDomain, createLocalOwner, openLocalOwner } = await import("../src/owner.ts");
@@ -18,7 +19,7 @@ const credential = (format) => {
   return { credential: pair.credential, signHash: signHashWith(pair) };
 };
 async function setup(t, format) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-runtime-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-runtime-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain({ format }), owner: "operations", controller: "operator", now: () => tick, format, [FORMAT1_TEST_TOOLING]: true };

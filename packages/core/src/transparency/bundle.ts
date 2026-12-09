@@ -18,6 +18,7 @@ import { isU53 } from "../canonical.ts";
 import { isContentHash } from "../crypto/suites.ts";
 import type { ContentHash, U53 } from "../types.ts";
 import { validateSignedHeadStatement, type SignedHeadStatement } from "./statement.ts";
+import { formatLabelMessage } from "../format-releases.ts";
 
 export const KEY_EVENT_BUNDLE_VERSION = "irontrellis-key-event-bundle/1";
 
@@ -51,7 +52,10 @@ export function validateKeyEventBundle(bundle: unknown): string | null {
   const allowed = ["version", "historyId", "event", "previousHead", "eventHead", "statement", "chain"];
   const extra = Object.keys(bundle).find((key) => !allowed.includes(key));
   if (extra !== undefined) return `unknown field ${extra}`;
-  if (bundle.version !== KEY_EVENT_BUNDLE_VERSION) return `version must be ${KEY_EVENT_BUNDLE_VERSION}`;
+  if (bundle.version !== KEY_EVENT_BUNDLE_VERSION) {
+    const sentence = formatLabelMessage(bundle.version, KEY_EVENT_BUNDLE_VERSION, "bundle");
+    return `version must be ${KEY_EVENT_BUNDLE_VERSION}${sentence === undefined ? "" : `: ${sentence}`}`;
+  }
   if (!isContentHash(bundle.historyId)) return "historyId must be a lowercase 0x-prefixed sha256 hash";
   const event = bundle.event;
   if (!isRecord(event) || event.type !== "OWNER_KEYS_ROTATED") return "event must be an OWNER_KEYS_ROTATED event";
@@ -67,6 +71,11 @@ export function validateKeyEventBundle(bundle: unknown): string | null {
   };
   const statement = statementFailure("statement", bundle.statement);
   if (statement !== null) return statement;
+  // The statement extends exactly the head the key event extends (witness-protocol.md, key-event bundles; K1 #27).
+  const stated = (bundle.statement as SignedHeadStatement).statement.previous;
+  if (stated === null || stated.hash !== (bundle.previousHead as { hash: string }).hash || stated.position !== (bundle.previousHead as { position: number }).position) {
+    return "statement.previous must be previousHead";
+  }
   if (bundle.chain !== undefined) {
     const chain = statementFailure("chain", bundle.chain);
     if (chain !== null) return chain;

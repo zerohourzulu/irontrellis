@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-mcp",
-  "version": "1.0.0-rc.2.3",
+  "version": "1.0.0-rc.3",
   "description": "IronTrellis evidence MCP server: one bounded local tool that copies operator-selected files into an evidence packet when the configured agent still holds the authority, exactly once per operation id. Agents change. The structure holds.",
   "license": "Apache-2.0",
   "type": "module",
@@ -21,7 +21,7 @@
   "files": ["dist", "server.json", "README.md", "LICENSE", "NOTICE"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test --experimental-strip-types \"test/**/*.test.mjs\"",
+    "test": "node ../../scripts/with-tmp-guard.mjs --test --experimental-strip-types \"test/**/*.test.mjs\"",
     "lint": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

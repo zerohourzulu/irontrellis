@@ -1,12 +1,12 @@
 # Anchoring barrier vectors (connector profile)
 
-IronTrellis (formerly Continuity) can anchor a history on a public chain, and the IronTrellis MCP Gateway can hold an admitted operation back until a report says that anchor is final enough on its chain. This *pre-dispatch barrier* reads anchor reports written by a separate producer, and decides whether one is eligible. `vectors.json` fixes the barrier's decisions for the connector profile, so that an independent checker can reproduce them.
+IronTrellis (formerly Continuity) can anchor a history on a public chain, and the IronTrellis MCP Gateway can hold an admitted operation back until a report says that anchor is final enough on its chain. This *pre-dispatch barrier* reads anchor reports written by a separate producer, and decides whether one is eligible. `vectors.json` fixes the barrier's decisions for the connector profile, so that a separately written checker can reproduce them.
 
 These are **external** vectors, not Core vectors: no replay rule, refusal code or frozen suite depends on them. Every input is synthetic. No node, chain, contract or key is contacted or used, and a TEST-class result supports no production or live-anchoring claim.
 
 ## What they don't show
 
-1.0.0-rc.2 doesn't verify chain anchors itself: its anchor check produces no report, and the barrier takes the mode a supplied report declares on its producer's word ([known issues 54, 56 and 71](../../docs/records/KNOWN-ISSUES-r2.5.md)). The separate anchoring tools used for the demonstration records report `TRUSTED_NODE` only, never consensus-verified.
+This release doesn't verify chain anchors itself (its `verify` checks Rekor receipts and local anchor logs only): the anchor outbox's check produces no report, and the barrier takes the mode a supplied report declares on its producer's word ([known issues 54, 56 and 71](../../docs/records/KNOWN-ISSUES-r3.md)). The separate anchoring tools used for the demonstration records report `TRUSTED_NODE` only, never consensus-verified.
 
 The production-class positive vector, `l1-final-consensus-verified`, is synthetic output of this repository's generator, not live evidence from real nodes. That live evidence and this positive vector belong to the live public anchoring milestone, which comes after 1.0.0-rc.2: the point at which histories are first anchored on a live public chain in consensus-verified mode (anchoring specification §7.1 and §8.3). The vector supports no claim of production anchoring, nor any claim that an anchor is final in consensus-verified mode under a production profile. 1.0.0-rc.2 makes no production-anchoring claim.
 
@@ -50,7 +50,7 @@ Each vector records its inputs (`trustRoot`, `options`, `instanceObservationMode
 
 ## Not produced
 
-Two cases are listed under `notProduced` ([known issue 57](../../docs/records/KNOWN-ISSUES-r2.5.md)):
+Two cases are listed under `notProduced` ([known issue 57](../../docs/records/KNOWN-ISSUES-r3.md)):
 
 - **`substring-not-inclusion`** needs a connector that decides inclusion from chain data: that the statement is the decoded argument of the publish call at the destination, not bytes found somewhere in its calldata. The gateway reads reports, never transactions. The outbox's observed-transaction binding (`bindObservedTransaction`, used by `createObservedConnector`) can't host the check either: it compares an observed transaction field by field with the outbox's own signed transaction, so it only ever recognizes the one transaction the outbox sent. No such connector is built in this release.
 - **`cemented-by-elapsed-time-refused`** is a check on a report producer, which must not infer `CEMENTED` from elapsed time; no producer is built in this release. The reader checks what it can see. The gateway's report codec lists a `CEMENTED` report whose `refutationResidual` is `OPEN`, or whose `cementedAt` is null, as `CEMENTED_REQUIRES_CLOSED_AND_LEVEL`, and the barrier never treats a report with a listed contradiction as eligible (a test in `packages/mcp-gateway/test/anchor-barrier.test.mjs` checks both). A report that carries a closed residual and a level its producer derived from elapsed time looks like a real one to the reader, so that case can only be tested at the producer.

@@ -4,21 +4,34 @@
  * whose profile (domain, owner, controller) is read from the file itself. Also
  * the small value parsers shared by the commands (times, amounts).
  */
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { heapRefusal } from "@ramex-labs/irontrellis/internal-memory/heap-start";
+import { OVERRIDE_PLAN, TEST_ENV } from "#test-seams";
+import { ownSeam } from "./seam-read.ts";
+import { withFields } from "./refusal-text.ts";
+import { closeSync as f25Close, constants as f25Constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync as f25Open, readlinkSync, realpathSync, rmSync, writeFileSync, writeSync as f25Write, type BigIntStats } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import {
-  EngineError, IronTrellisError, capacityOf, observeState, openHistoryStore, openLocalOwner, publicQueryDisclosure, replay, responsibleState, whyState,
+  CONTINUITY_EXPOSED_WARNING, continuityLegacyFileText, isContinuityDirectoryHistory, readContinuityDirectoryHistory,
+  historyUpgradePlan, EngineError, IronTrellisError, capacityOf, observeState, openHistoryStore, openLocalOwner, publicQueryDisclosure, replay, responsibleState, whyState, loadOwnerKeyFile, ownerKeyPathFor,
   type Action, type ActionRequest, type CapacityReport, type ConsequentialBinding, type Signer, type HistoryStore, type LocalOwner, type Observation, type ReplayState, type ResponsibleQueryResult,
   type WhyQueryResult,
+  checkWitnessesBeforeRegistration,
 } from "@ramex-labs/irontrellis";
-import { InputError, UsageError } from "./args.ts";
+import { InputError, UsageError, flag, type OptionSpec, type Parsed } from "./args.ts";
+import { askOnTerminal, recoveryWarning, upgradeLines } from "./upgrade-notice.ts";
 import { WRITE_RETRIES } from "./messages.ts";
+import { checkCosignDir, cosignTimeoutMs, directoryAuthorizer } from "./cosign.ts";
+import type { CliCodeArg } from "./cli-codes.ts";
+import { computedCliCode } from "./cli-codes.ts";
 
 /** A command-level failure with a stable code; the message is the plain sentence, `context` the machine-readable detail. */
 export class CliError extends Error {
   readonly code: string;
   readonly context: unknown;
-  constructor(code: string, message?: string, context?: unknown) {
+  /** f22 step 6 (MR-194): a closed literal (CliCode) or a computedCliCode() site the scan lists. */
+  constructor(code: CliCodeArg, message?: string, context?: unknown) {
     super(message ?? code);
     this.name = "CliError";
     this.code = code;
@@ -26,26 +39,203 @@ export class CliError extends Error {
   }
 }
 
+/**
+ * The early refusal (A; the Coordinator's rulings 20261122T235436Z and 20261123T015117Z, and SPEC-HEAP-SELF-RAISE-05): an owner
+ * write reads the whole history into one buffer and builds its state in memory, so a history the JavaScript heap cannot hold is
+ * refused before anything is opened, read or written, with the next step, instead of an out-of-memory crash part way through.
+ * The heap need, its measured points, the message and its details live in core (heap-start.ts, R29 and R40): this file and the
+ * start-up step read the one function, so they never disagree. It stays a refusal rule, not a promise that a write above the
+ * line completes. The need function keeps its H10 name here, so existing imports keep working.
+ */
+export { ownerWriteHeapNeedMiB } from "@ramex-labs/irontrellis/internal-memory/heap-start";
+/**
+ * The same refusal for a route that opens the history itself before the shared writer does (Astra 20261123T011439Z item 3;
+ * the Coordinator 20261123T014805Z fix 2): called before the route's first whole-history open. With no history named it
+ * does nothing; the route reports that itself.
+ */
+export function refuseOwnerWriteHeapFor(g: Global): void {
+  const named = g.history ?? process.env.IRONTRELLIS_HISTORY;
+  if (named === undefined || named === "") return;
+  refuseOwnerWriteHeap(resolve(named), g.command);
+}
+/** The refusal names the write plainly when it is not an owner write (the Coordinator's ruling 20261123T033737Z); the code stays. */
+const HEAP_REFUSAL_NOUNS: Readonly<Record<string, string>> = Object.freeze({
+  "authorize": "recording the refusal (a session-signed write)", "duty activate": "a session-signed write", "duty dispose": "a session-signed write",
+  "duty contest": "a session-signed write", "quarantine rotation-batch": "the quarantine", "repair rotation-batch": "the repair",
+});
+export function refuseOwnerWriteHeap(path: string, command: string | undefined): void {
+  const noun = command !== undefined && Object.hasOwn(HEAP_REFUSAL_NOUNS, command) ? HEAP_REFUSAL_NOUNS[command]! : undefined;
+  const refusal = heapRefusal(path, command, noun === undefined ? {} : { noun });
+  if (refusal !== undefined) throw new CliError(refusal.code, refusal.message, refusal.detail);
+}
+
+/**
+ * The head a history-writing override was planned against (overrides.ts withOverrides sets it around the command body;
+ * the Coordinator's ruling 20261123T011932Z, condition 3). The writer's own open is the authority: when it finds another
+ * head, the command is refused before anything is signed or sent.
+ */
+export const plannedOverrideHead = new AsyncLocalStorage<Readonly<{ path: string; historyId?: string; head: Readonly<{ position: number; hash: string }> }> | undefined>();
+/** The canonical path of a target as it resolves now; undefined when it cannot be established. */
+const canonicalNow = (path: string): string | undefined => { try { return realpathSync(path); } catch { return undefined; } };
+/**
+ * The guarantee (the Coordinator's rulings 20261123T044914Z, 20261123T065313Z, 20261123T072701Z and 20261123T083826Z,
+ * word for word):
+ * "A moved head refuses before any effect-bearing history signature is sent or stored, before any mutation,
+ * registration or publication send, and before any history change. A signed local audit intent, an ordinary read-only
+ * witness freshness request, and a signature made in memory but never sent or stored may come before the refusal. In a
+ * co-signing ceremony, approvals that other owners sign while the command waits may already be stored when the move is
+ * detected; the command then refuses and marks the ceremony's prepared request superseded, so none of its approvals can
+ * be used. If it cannot write that mark, it says so and names the file to remove."
+ * The intent is the override's line in the disposition log (withOverrides, before the command body), closed not-applied by
+ * the refusal; the freshness request is openReader's store.checkWitnesses() when the witness policy requires it and no
+ * fresh owner-sealed answer is cached: two GETs, the witness's signed checkpoint and its signed latest head for this history
+ * (witness-client.ts checkpoint() and history(): GET /v1/checkpoint, GET /v1/histories/<id>?nonce=…); the in-memory
+ * signature is the anchor's head attestation when the history moves between its first check and the signing call (the
+ * re-check before target.submit refuses the send); the ceremony is the anchor disclosure's (cosign.ts
+ * collectAnchorDisclosure; commands.ts anchorOnce marks it superseded, after quorum before the submission and, when the wait
+ * ends without quorum, in collection's finally path; a mark it cannot write is ANCHOR_DISCLOSURE_SUPERSEDE_FAILED). Called only where a planned operation reaches its
+ * authoritative target (the writer's reader and handle, the anchor's checks, the loss removal's inspection and recovery
+ * handle), never for unrelated reads: with a plan in scope the target must be the planned one, or OVERRIDE_HISTORY_MOVED.
+ * The planned path is a value: the canonical path the override context resolved when it planned (historyPath), compared
+ * with the target's canonical path now; it is never resolved again (Q1), and a target whose canonical path cannot be
+ * established now is refused.
+ */
+export function assertPlannedHead(path: string, head: Readonly<{ position: number; hash: string }> | undefined, historyId?: string): void {
+  const planned = plannedOverrideHead.getStore();
+  if (planned === undefined) return;
+  const current = canonicalNow(path);
+  const sameTarget = current !== undefined && current === planned.path;
+  const sameHistory = planned.historyId === undefined || planned.historyId === historyId;
+  if (sameTarget && sameHistory && head !== undefined && head.position === planned.head.position && head.hash === planned.head.hash) return;
+  // MR-185/MR-190: the paths are named fields (plannedPath, foundPath), never part of the sentence.
+  const now = !sameTarget ? (current === undefined ? "another file (unresolvable)" : "another file") : !sameHistory ? "another history" : head === undefined ? "empty" : `position ${head.position}`;
+  const reason = !sameTarget ? { reason: "TARGET_CHANGED", plannedPath: planned.path, foundPath: current ?? null }
+    : !sameHistory ? { reason: "HISTORY_REPLACED", plannedHistoryId: planned.historyId, foundHistoryId: historyId ?? null } : {};
+  throw withFields(new CliError("OVERRIDE_HISTORY_MOVED", `The history moved after this override was planned (planned at position ${planned.head.position}, now ${now}). The requested operation was not applied. Run the command again.`,
+    { planned: planned.head, found: head === undefined ? null : { position: head.position, hash: head.hash }, ...reason }), { plannedPath: planned.path, ...(sameTarget ? {} : { foundPath: current ?? path }) });
+}
+/** True while a history-writing override's planned head is in scope (withOverrides around the command body). */
+export const overridePlanned = (): boolean => plannedOverrideHead.getStore() !== undefined;
+
 /** The code, engine message and engine `detail` (as `context`) of any failure the command can meet. */
 export function codeOf(error: unknown): { code: string; detail: string; context?: unknown } {
   if (error instanceof IronTrellisError || error instanceof EngineError) {
-    return { code: error.code, detail: error.message, ...(error.detail === undefined ? {} : { context: error.detail }) };
+    // ROADMAP 1.1(b): a co-signing failure inside a multi-step write (SIGNER_FAILED with the authorizer's own code) keeps that code.
+    const own = (error.detail as { authorizerCode?: unknown } | undefined)?.authorizerCode;
+    const code = typeof own === "string" && /^COSIGN_[A-Z_]+$/.test(own) ? own : error.code;
+    return { code, detail: error.message, ...(error.detail === undefined ? {} : { context: error.detail }) };
   }
   if (error instanceof CliError) return { code: error.code, detail: error.message, ...(error.context === undefined ? {} : { context: error.context }) };
-  if (error instanceof UsageError || error instanceof InputError) return { code: error.code, detail: error.message };
+  if (error instanceof UsageError) return { code: error.code, detail: error.message, ...(error.context === undefined ? {} : { context: error.context }) };
+  if (error instanceof InputError) return { code: error.code, detail: error.message };
+  // An input named on the command line that was a pipe past its cap (platform readInputFileSync): its own code.
+  if (error instanceof Error && (error as { code?: unknown }).code === "INPUT_TOO_LARGE") return { code: "INPUT_TOO_LARGE", detail: error.message, context: { limit: (error as { limit?: unknown }).limit } };
   if (error instanceof Error) return { code: "FAILED", detail: error.message };
   return { code: "FAILED", detail: String(error) };
 }
 
-export type Global = Readonly<{ history: string | undefined; owner?: string; controller?: string; at?: number; json: boolean }>;
+/**
+ * Where the CLI's messages to stderr go (notices, warnings, progress): main() points it at its io, so a caller that runs
+ * main() with its own io (a test, the fuzz harness) receives them, and nothing is written behind it.
+ */
+// The stderr of the invocation that is running (Astra's G3 R5 item 3): main() runs each invocation inside its own async
+// context, so a notice reaches the io of the invocation that caused it, even with several invocations in one process
+// (the library, the MCP gateway). Outside any invocation it goes to process.stderr.
+const stderrSinks = new AsyncLocalStorage<(text: string) => void>();
+export const withStderrSink = <T>(sink: (text: string) => void, run: () => T): T => stderrSinks.run(sink, run);
+export const writeStderr = (text: string): boolean => { (stderrSinks.getStore() ?? ((t: string) => { process.stderr.write(t); }))(text); return true; };
 
+export type Global = Readonly<{ history: string | undefined; owner?: string; controller?: string; at?: number; json: boolean; upgradeOffer?: boolean; cosignDir?: string; cosignTimeout?: string; command?: string }>;
+
+/** f25 S6 item 1: the history this invocation named and opened (the automatic step never opens one itself; a refusal's line
+ * names it only if a file exists there, P10). Reset by cli.ts for each invocation. Holds references, copies nothing. */
+export const openedHistory: { requestedPath?: string; path?: string; state?: ReplayState } = {};
+export const forgetOpenedHistory = (): void => { delete openedHistory.requestedPath; delete openedHistory.path; delete openedHistory.state; };
 export const historyPath = (g: Global): string => {
   const path = g.history ?? process.env.IRONTRELLIS_HISTORY;
   if (path === undefined || path === "") throw new CliError("HISTORY_REQUIRED");
-  return resolve(path);
+  const absolute = resolve(path);
+  openedHistory.requestedPath = absolute;
+  return existsSync(absolute) ? realpathSync(absolute) : absolute;
 };
 
+/**
+ * MR-483 item 4 (the premise re-check): a NEW file is the file AT the name, never one a link there points to. POSIX O_EXCL
+ * ("wx") never follows a link; Windows CREATE_NEW follows a final-component symbolic link to a missing target and creates the
+ * target (Node has no O_NOFOLLOW there). So the open is decided on the opened object before a byte is written: the name,
+ * examined without following (lstat), must be a regular file with the opened file's identity (dev, ino). Otherwise the
+ * descriptor is closed, nothing is written, and the open fails with ELOOP (the caller's own refusal names the code).
+ * MR-483 (the Coordinator, the stray file): by then Windows CREATE_NEW has already CREATED an empty file at the link's target.
+ * The refusal names that path (readlink of the name, resolved against its folder: strayTarget) so the operator can check it (MR-485: never an unconditional "remove it");
+ * it is never deleted through the link. Nothing of ours is written into it.
+ */
+export function openNewFileAtName(path: string, mode = 0o600): number {
+  const fd = f25Open(path, "wx", mode);
+  let named: BigIntStats;
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    named = lstatSync(path, { bigint: true });
+    if (named.isFile() && named.dev === opened.dev && named.ino === opened.ino) return fd;
+  } catch (error) { f25Close(fd); throw error; }
+  f25Close(fd);
+  let strayTarget: string | undefined;
+  // The name changed again since the lstat: the refusal stands, without a target it could name.
+  try { if (named.isSymbolicLink()) strayTarget = resolve(dirname(path), readlinkSync(path)); } catch { strayTarget = undefined; }
+  throw Object.assign(new Error(`${path}: the name is not the new file (a link at the name); nothing was written${strayNote(strayTarget)}`), { code: "ELOOP", path, ...(strayTarget === undefined ? {} : { strayTarget }) });
+}
+/** The sentence a refusal adds for the empty file Windows CREATE_NEW may have made at a link's target (openNewFileAtName). */
+export const strayNote = (target: string | undefined): string => target === undefined ? "" : `; Windows may have created an empty file at ${target} (named from the link; check it before removing anything)`;
+/** The stray target an openNewFileAtName refusal carries, if any. */
+export const strayOf = (error: unknown): string | undefined => { const t = (error as { strayTarget?: unknown } | null)?.strayTarget; return typeof t === "string" ? t : undefined; };
+
 export type Reader = Readonly<{ path: string; store: HistoryStore; state: ReplayState }>;
+
+/**
+ * What a read skipped or how it read the file, said plainly in the command's output (JSON `readNotes`, a line above
+ * the text): set by openReader for this invocation, printed by the dispatcher.
+ */
+export const readNotes: string[] = [];
+
+/** The question commands' read-only options (founder ruling 2a): each skips one check, and says so in the output. */
+export const READ_RELAXATION_OPTIONS: readonly OptionSpec[] = Object.freeze([
+  { name: "allow-unpinned", kind: "boolean", help: "read a history whose pin is missing or has no valid owner attestation (a copy made without its pin); the pin check is skipped and the output says so; nothing is written" },
+  { name: "no-witness", kind: "boolean", help: "do not ask the remote witnesses (one that is gone, say); the witness check is skipped and the output says so; nothing is written" },
+] as OptionSpec[]);
+export type ReadRelaxation = Readonly<{ allowUnpinned?: boolean; noWitness?: boolean }>;
+export const readRelaxationOf = (p: Parsed): ReadRelaxation => ({ allowUnpinned: flag(p, "allow-unpinned"), noWitness: flag(p, "no-witness") });
+
+/**
+ * A Continuity 0.3 directory store (or its migration marker), read and checked by Core, as a read-only legacy copy in a
+ * private temporary directory (removed when the process exits). The store itself is never written.
+ */
+function copyContinuityDirectory(path: string): { dir: string; copy: string; notes: string[] } {
+  let history: ReturnType<typeof readContinuityDirectoryHistory>;
+  try { history = readContinuityDirectoryHistory(path); }
+  catch (error) {
+    throw withFields(new CliError("INVALID_HISTORY", `Could not read the Continuity 0.3 directory store (${String((error as { code?: unknown } | null)?.code ?? "invalid")}). Keep the marker, manifest and segments together. Check a known-good backup before replacing any files.`, { reason: "CONTINUITY_DIRECTORY_INVALID" }), { history: path });
+  }
+  const dir = mkdtempSync(join(tmpdir(), "irontrellis-continuity-0.3-"));
+  const copy = join(dir, "history.jsonl");
+  try { writeFileSync(copy, continuityLegacyFileText(history), { mode: 0o600, flag: "wx" }); }
+  catch (error) { rmSync(dir, { recursive: true, force: true }); throw error; }
+  const notes = [`${path} is a Continuity 0.3 directory store (${history.store}${history.phase === "INACTIVE" ? ", INACTIVE" : ""}): read only, at its manifest head (position ${history.head.position}). Checked the manifest, segment digests, encoding, counts, genesis, migration prefix and replay to the manifest head. The migration binding files on the writer’s machine and capacity for further writes were not checked.`];
+  if (history.exposed.length > 0) notes.push(`warning: the store ${CONTINUITY_EXPOSED_WARNING}: ${history.exposed.join(", ")}`);
+  return { dir, copy, notes };
+}
+
+function openContinuityDirectory(path: string, options: Readonly<{ witness?: false }>): HistoryStore {
+  const { dir, copy, notes } = copyContinuityDirectory(path);
+  readNotes.push(...notes);
+  process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+  return openHistoryStore(copy, { allowUnpinned: true, ...options });
+}
+
+export async function withContinuityDirectoryCopy<T>(path: string, check: (file: string, notes: readonly string[]) => T | Promise<T>): Promise<T> {
+  const { dir, copy, notes } = copyContinuityDirectory(path);
+  try {
+    return await check(copy, notes);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
 
 /** How long a command that opens the store itself (anchor, repin) waits for another writer's lock. */
 export const LOCK_WAIT_MS = 1500;
@@ -59,16 +249,88 @@ export const LOCK_WAIT_MS = 1500;
  * bad UTF-8, a broken chain) is INVALID_HISTORY with the store's reason;
  * HISTORY_EMPTY is only for a file that holds no bytes at all.
  */
-export async function openReader(g: Global, options: Readonly<{ signer?: Signer; lockTimeoutMs?: number }> = {}): Promise<Reader> {
+export async function openReader(g: Global, options: Readonly<{ signer?: Signer; lockTimeoutMs?: number; pendingWitness?: Readonly<{ url: string; verifierKey: string }> } & ReadRelaxation> = {}): Promise<Reader> {
   const path = historyPath(g);
-  if (!existsSync(path)) throw new CliError("HISTORY_NOT_FOUND", `no history at ${path}`);
-  // Legacy, format-1 and fenced (migrated) files open read only (SPEC §16.1): every question works, every write is FORMAT_READ_ONLY.
-  const store = openHistoryStore(path, { ...(options.signer === undefined ? {} : { signer: options.signer }), ...(options.lockTimeoutMs === undefined ? {} : { lockTimeoutMs: options.lockTimeoutMs }) });
+  if (!existsSync(path)) throw withFields(new CliError("HISTORY_NOT_FOUND", "no history at the path given"), { history: path });
+  if (options.allowUnpinned === true) readNotes.push("the pin check was skipped (--allow-unpinned): the file was not compared with a pinned head, so a copy cut back to an earlier head reads as it is; nothing can be written with this option");
+  if (options.noWitness === true) readNotes.push("the witness check was skipped (--no-witness): no remote witness was asked whether this head is the latest");
+  // A Continuity 0.3 directory store, or the marker its migration left in place of the old file, opens read only at its manifest head.
+  const continuityDirectory = isContinuityDirectoryHistory(path);
+  const store = continuityDirectory ? openContinuityDirectory(path, options.noWitness === true ? { witness: false } : {})
+    // Legacy, format-1 and fenced (migrated) files open read only (SPEC §16.1): every question works, every write is FORMAT_READ_ONLY.
+    : openHistoryStore(path, {
+      ...(options.signer === undefined ? {} : { signer: options.signer }), ...(options.lockTimeoutMs === undefined ? {} : { lockTimeoutMs: options.lockTimeoutMs }),
+      ...(options.allowUnpinned === true ? { allowUnpinned: true } : {}), ...(options.noWitness === true ? { witness: false as const } : {}),
+    });
   // A history whose witness policy says requireOnOpen is read only after the remote witnesses confirmed it (ROLLBACK_DETECTED otherwise).
-  if (store.witnessStatus()?.checkRequired === true) await store.checkWitnesses();
+  const witnessStatus = store.witnessStatus();
+  const target = options.pendingWitness;
+  const configured = target && witnessStatus?.policy.witnesses.some(w => w.url === target.url);
+  if (witnessStatus?.checkRequired && (!configured || witnessStatus.policy.requireOnOpen)) {
+    if (!target) await store.checkWitnesses();
+    else {
+      try { await checkWitnessesBeforeRegistration(store, target.url, target.verifierKey); }
+      catch (error) {
+        store.close();
+        if (configured && error instanceof EngineError && error.code === "WITNESS_UNAVAILABLE" &&
+            (error.detail as { reason?: string })?.reason === "UNREACHABLE")
+          throw new CliError("WITNESS_UNAVAILABLE", "The configured witness could not confirm the current history. Restore its connection and retry the change. No registration was sent.", { reason: "UNREACHABLE" });
+        throw error;
+      }
+    }
+  }
   // head() surfaces the store's parse error (INVALID_HISTORY) before an absent format could be mistaken for an empty file.
-  if (store.head() === undefined) throw new CliError("HISTORY_EMPTY", `history ${path} has no events`);
-  return Object.freeze({ path, store, state: store.state() });
+  if (store.head() === undefined) throw withFields(new CliError("HISTORY_EMPTY", "the history has no events"), { history: path });
+  const reader = Object.freeze({ path: continuityDirectory ? path : store.path, store, state: store.state() });
+  trace("history-open", reader.path);
+  openedHistory.path = reader.path; openedHistory.state = reader.state;
+  return reader;
+}
+
+/** A retry or a second open in one command must not ask the operator twice. */
+const offersShown = new WeakSet<Global>();
+export async function offerRecoveryUpgrade(g: Global, state: ReplayState): Promise<boolean> {
+  const warning = recoveryWarning(state);
+  if (warning === undefined || g.command === "upgrade" || offersShown.has(g)) return false;
+  offersShown.add(g);
+  writeStderr(warning + "\n");
+  if (g.upgradeOffer === false || process.stdin.isTTY !== true) return false;
+  const plan = historyUpgradePlan(state, "2.4");
+  writeStderr(upgradeLines(plan).join("\n") + "\n");
+  if (plan.blockedBy !== null) return false;
+  const answer = await askOnTerminal("Upgrade this history to 2.4 first? [y/N] ");
+  if (!/^y(es)?$/i.test(answer.trim())) return false;
+  if (g.cosignDir === undefined && plan.requiredSignatures > 1) {
+    const requestedCommand = g.command ?? "owner write";
+    throw new CliError("CONTROL_AUTHORIZATION_INVALID",
+      `The upgrade needs ${plan.requiredSignatures} owner signatures. Supply --cosign-dir <directory> when running ${requestedCommand} again. Nothing was written.`,
+      { reason: "UPGRADE_COSIGNERS_REQUIRED", requestedCommand, required: plan.requiredSignatures });
+  }
+  await write({ ...g, command: "upgrade" }, async w => {
+    const current = w.reader.state;
+    if (current.eventHistoryHashes[0] !== state.eventHistoryHashes[0] || current.head.hash !== state.head.hash) {
+      throw new CliError("HISTORY_CHANGED", "The history changed after the upgrade offer. Check its current head and run the command again.");
+    }
+    return w.owner.upgradeHistoryVersion({ to: "2.4", reason: "enable signed recovery dispositions" });
+  });
+  writeStderr("Recorded the owner-signed upgrade to 2.4.\n");
+  return true;
+}
+
+/** Reopen after a signed upgrade so the requested operation uses its new head. */
+export async function openOwnerReader(g: Global, options: Parameters<typeof openReader>[1] = {}): Promise<Reader> {
+  const reader = await openReader(g, options);
+  try { assertPlannedHead(reader.path, reader.state.head, reader.state.eventHistoryHashes[0]); } catch (error) { reader.store.close(); throw error; }
+  if (reader.store.readOnlyReason() === undefined && await offerRecoveryUpgrade(g, reader.state)) {
+    reader.store.close();
+    const upgraded = await openReader(g, options);
+    if (upgraded.state.eventHistoryHashes[0] !== reader.state.eventHistoryHashes[0] || recoveryWarning(upgraded.state) !== undefined) {
+      upgraded.store.close();
+      throw new CliError("HISTORY_CHANGED", "The history changed after the signed upgrade. Check its identity and current version.");
+    }
+    return upgraded;
+  }
+  return reader;
 }
 
 /**
@@ -79,7 +341,7 @@ export function writableFormat(store: HistoryStore, what: string): void {
   const reason = store.readOnlyReason();
   if (reason === undefined) return;
   const why = reason === "MIGRATED" ? "was migrated to format 2 and is kept as a read-only archive" : `is ${reason === "LEGACY" ? "a legacy (Continuity 0.2)" : "a format-1"} history, which this release reads but does not write`;
-  throw new CliError("FORMAT_READ_ONLY", `${what}: ${store.path} ${why}; migrate it (irontrellis migrate) and use the target`, { reason });
+  throw withFields(new CliError("FORMAT_READ_ONLY", `${what}: the history ${why}; migrate it (irontrellis migrate) and use the target`, { reason }), { history: store.path });
 }
 
 /** The evaluation time: `--at` when given, else the host clock (docs/API.md §1). */
@@ -170,14 +432,51 @@ export function profileOf(state: ReplayState): { owner: string; controller: stri
  * owner). The owner key file next to the history signs control events.
  */
 export type Writer = { owner: LocalOwner; reader: Reader; ownerId: string; controllerId: string };
-export async function openWriter(g: Global): Promise<Writer> {
-  const reader = await openReader(g);
-  const profile = profileOf(reader.state);
-  const ownerId = g.owner ?? profile.owner;
-  const controllerId = g.controller ?? process.env.IRONTRELLIS_CONTROLLER ?? profile.controller ?? ownerId;
-  // No format is named: a legacy, format-1 or fenced file opens read only and every write is FORMAT_READ_ONLY (SPEC §16.1).
-  const owner = openLocalOwner({ historyFile: reader.path, domain: reader.state.genesis.domain, owner: ownerId, controller: controllerId, now: () => Date.now() });
+export async function openWriter(g: Global, cosign: ReturnType<typeof cosignOf> = cosignOf(g), pendingWitness?: Readonly<{ url: string; verifierKey: string }>): Promise<Writer> {
+  refuseOwnerWriteHeap(historyPath(g), g.command);
+  const reader = await openOwnerReader(g, pendingWitness === undefined ? {} : { pendingWitness });
+  // A Continuity 0.3 directory store is read through a temporary copy; nothing is ever written to it.
+  if (isContinuityDirectoryHistory(reader.path)) {
+    throw withFields(new CliError("FORMAT_READ_ONLY", "the history is a Continuity 0.3 directory store, which this release reads but does not write", { reason: "CONTINUITY_0_3" }), { history: reader.path });
+  }
+  // Older/fenced stores cannot be written. Refuse before binding the writer to a format-2 history identity.
+  writableFormat(reader.store, g.command ?? "write");
+  const { ownerId, controllerId } = writerProfile(g, reader.state);
+  // No format is named: the writer opens the existing format-2 history (SPEC §16.1).
+  // ROADMAP 1.1(b): --cosign-dir gives the handle an authorizer that collects the other owners' signatures through the directory.
+  const authorize = writerAuthorizer(g, reader.path, reader.state.eventHistoryHashes[0]!, cosign);
+  await ownSeam(OVERRIDE_PLAN, "beforeAuthoritativeOpen")?.();
+  const owner = openLocalOwner({ historyFile: reader.path, historyId: reader.state.eventHistoryHashes[0]!, domain: reader.state.genesis.domain, owner: ownerId, controller: controllerId, now: () => Date.now(), ...(authorize === undefined ? {} : { authorize }) });
+  // O2 (the Coordinator's ruling 20261123T044914Z): the authoritative handle is bound to the planned identity (historyId
+  // above, the reader's, which the reader's check compared with the plan) and head, before the command body can sign or
+  // write: a history that moved after the reader's check is refused here.
+  try { assertPlannedHead(reader.path, owner.observe().head, reader.state.eventHistoryHashes[0]); }
+  catch (error) { owner.close(); reader.store.close(); throw error; }
   return { owner, reader, ownerId, controllerId };
+}
+export function writerAuthorizer(g: Global, path: string, historyId: string, cosign: ReturnType<typeof cosignOf>) {
+  if (!cosign) return undefined;
+  const ownKeyId = ownKeyIdOf(path);
+  return directoryAuthorizer({ ...cosign, historyId, commandId: `irontrellis ${g.command ?? "write"}`,
+    ...(ownKeyId === undefined ? {} : { ownKeyId }), log: line => { writeStderr(`${line}\n`); } });
+}
+/** The owner and controller a writer opens with (`openWriter`, and `owner recover --dry-run`'s read-only handle). */
+export function writerProfile(g: Global, state: ReplayState): Readonly<{ ownerId: string; controllerId: string }> {
+  const profile = profileOf(state);
+  const ownerId = g.owner ?? profile.owner;
+  return Object.freeze({ ownerId, controllerId: g.controller ?? process.env.IRONTRELLIS_CONTROLLER ?? profile.controller ?? ownerId });
+}
+/** The key id of the owner key file beside the history (its own signature counts for itself), when it can be read. */
+const ownKeyIdOf = (historyFile: string): string | undefined => { try { return loadOwnerKeyFile(ownerKeyPathFor(historyFile)).keyId; } catch { return undefined; } };
+/** --cosign-dir and --cosign-timeout, checked once per command: the directory is safe, and one deadline covers the whole command. */
+export function cosignOf(g: Global): Readonly<{ dir: string; deadline: number; monotonicDeadline: number }> | undefined {
+  if (g.cosignDir === undefined) {
+    if (g.cosignTimeout !== undefined) throw new CliError("USAGE", "--cosign-timeout goes with --cosign-dir");
+    return undefined;
+  }
+  const dir = checkCosignDir(g.cosignDir);
+  const duration = cosignTimeoutMs(g.cosignTimeout);
+  return Object.freeze({ dir, deadline: Date.now() + duration, monotonicDeadline: performance.now() + duration });
 }
 
 /** Another writer held the lock or moved the head: nothing was written, so the whole write may run again on a fresh read. */
@@ -201,8 +500,9 @@ export async function withRetry<T>(write: () => Promise<T>): Promise<T> {
     } catch (error) {
       if (!retryable(error)) throw error;
       if (attempt >= WRITE_RETRIES) {
-        const { code, detail, context } = codeOf(error);
-        throw new CliError(code === "STORE_CONFLICT" ? "HISTORY_CONFLICT" : code, `${detail} (gave up after ${WRITE_RETRIES} retries)`, context);
+        const { code, context } = codeOf(error);
+        // MR-190: the retry's own text only (Core's message, with its lock path, never leaves; the context keeps the facts).
+        throw new CliError(computedCliCode(code === "STORE_CONFLICT" ? "HISTORY_CONFLICT" : code), `the command gave up after ${WRITE_RETRIES} retries`, context);
       }
       await pause(BACKOFF_MS * 2 ** attempt + Math.floor(Math.random() * BACKOFF_MS));
     }
@@ -217,16 +517,20 @@ export async function withRetry<T>(write: () => Promise<T>): Promise<T> {
  * unreachable witness leaves the statement queued in `<history>.witness.json`
  * (`irontrellis witness sync` submits it later).
  */
-export const write = <T>(g: Global, run: (w: Writer) => Promise<T>): Promise<T> => withRetry(async () => {
-  const w = await openWriter(g);
-  const result = await run(w);
-  try {
-    await submitQueued(w.owner);
-  } catch (error) {
-    throw writtenUnattested(error, result) ?? error;
-  }
-  return result;
-});
+export const write = <T>(g: Global, run: (w: Writer) => Promise<T>, cosign = cosignOf(g), pendingWitness?: Readonly<{ url: string; verifierKey: string }>): Promise<T> => {
+  // With --cosign-dir there is no automatic retry: a retry would prepare a new event and ask the co-signers again.
+  const once = async (): Promise<T> => {
+    const w = await openWriter(g, cosign, pendingWitness);
+    const result = await run(w);
+    try {
+      await submitQueued(w.owner);
+    } catch (error) {
+      throw writtenUnattested(error, result) ?? error;
+    }
+    return result;
+  };
+  return cosign === undefined ? withRetry(once) : once();
+};
 
 /**
  * The write landed; only the signature after it failed (SIGNER_FAILED, KEY_UNAVAILABLE): a code, context and exit status
@@ -235,10 +539,13 @@ export const write = <T>(g: Global, run: (w: Writer) => Promise<T>): Promise<T> 
  * witness remove --accept-loss).
  */
 export function writtenUnattested(error: unknown, result: unknown): CliError | undefined {
+  // Conditional owner commands may only have flushed an earlier queued statement. Do not say this command wrote.
+  if (result !== null && typeof result === "object" && (result as { written?: unknown }).written === false) return undefined;
   // The owner API raises IronTrellisError; the store (anchor's locked append) raises EngineError, a separate class.
   if (!((error instanceof IronTrellisError || error instanceof EngineError) && (error.code === "SIGNER_FAILED" || error.code === "KEY_UNAVAILABLE"))) return undefined;
   const written = result as { eventId?: unknown; head?: unknown } | undefined;
-  return new CliError("WRITTEN_UNATTESTED", error.message, {
+  // MR-190: no Core message as text; the row sentence says it, the detail carries the facts.
+  return new CliError("WRITTEN_UNATTESTED", undefined, {
     written: true, ...(typeof written?.eventId === "string" ? { eventId: written.eventId } : {}), ...(written?.head === undefined ? {} : { head: written.head }),
     cause: { code: error.code, ...(error.detail !== null && typeof error.detail === "object" ? { detail: error.detail } : {}) },
   });
@@ -286,3 +593,24 @@ export function parseAmount(text: string, name: string): bigint {
 }
 
 export const optionalTime = (text: string | undefined, name: string): { [k: string]: number } => (text === undefined ? {} : { [name]: parseTime(text, name) });
+
+// ---------------------------------------------------------------- f25: the test seam IRONTRELLIS_TEST_F25 (MR-243: kept here,
+// not in a module of its own, so the ordinary command resolves no extra module). Read through #test-seams only; inert in a
+// published build.
+export type Seams = { platform?: string; root?: string; now?: number; tty?: boolean; trace?: string; [k: string]: unknown };
+export const seams = (): Seams => { try { const t = ownSeam(TEST_ENV, "envValue")?.("IRONTRELLIS_TEST_F25"); return t === undefined || t === "" ? {} : JSON.parse(t) as Seams; } catch { return {}; } };
+/** The test seam's file-call counter (tests 2, 11, 44): one JSON line per call. Nothing in a published build. */
+export function trace(op: string, detail?: string): void {
+  const file = seams().trace;
+  if (typeof file !== "string") return;
+  try { const fd = f25Open(file, f25Constants.O_WRONLY | f25Constants.O_APPEND | f25Constants.O_CREAT | (f25Constants.O_NONBLOCK ?? 0), 0o600); try { f25Write(fd, JSON.stringify({ op, ...(detail === undefined ? {} : { detail }), pid: process.pid }) + "\n"); } finally { f25Close(fd); } } catch { /* a test's counter only */ }
+}
+
+// MR-243: the full briefing module, loaded on demand (a sign-in, a refusal, brief, doctor); kept here, in a module every
+// command loads and that imports none of the command modules, so no import cycle can reach it.
+type Heavy = typeof import("./briefing-commands.ts");
+let heavy: Heavy | undefined;
+/** The full briefing module (loaded on a sign-in, a refusal, brief, doctor). */
+export const loadBriefingCommands = async (): Promise<Heavy> => heavy ??= await import("./briefing-commands.ts");
+/** P2: the CLI's refusal writer, once loaded (cli.ts loads it before writing a refusal). */
+export const loadedBriefingCommands = (): Heavy | undefined => heavy;

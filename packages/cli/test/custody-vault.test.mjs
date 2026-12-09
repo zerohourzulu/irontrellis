@@ -4,7 +4,7 @@
 // pre-rotation onto a second Transit key behind its own token file, and doctor's Vault findings. Build first.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { runBounded } from "./support/bounded-child.mjs";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,13 +15,9 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 const BIN = resolve(here, "../bin/irontrellis.mjs");
 assert.ok(existsSync(resolve(here, "../dist/cli.js")), "build the package first: pnpm build");
 
-const cli = (args, env = {}) => new Promise((done) => {
-  const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOOK_CONFIG: "", VAULT_TOKEN: "", VAULT_ADDR: "", ...env } });
-  let stdout = "", stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  child.on("close", (code) => { let value; try { value = JSON.parse(stdout); } catch { value = undefined; } done({ code, stdout, stderr, value }); });
-});
+// MR-475 item 3: bound to the test (killed with its process group past 120 s; the wait then rejects naming the command).
+const cli = (args, env = {}) => runBounded(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOOK_CONFIG: "", VAULT_TOKEN: "", VAULT_ADDR: "", ...env } })
+  .then(({ code, stdout, stderr }) => { let value; try { value = JSON.parse(stdout); } catch { value = undefined; } return { code, stdout, stderr, value }; });
 const json = (args, env) => cli([...args, "--json"], env);
 const ok = (r, what = "expected exit 0") => { assert.equal(r.code, 0, `${what}\n${r.stdout}\n${r.stderr}`); return r; };
 const codes = (r) => r.value.findings.map((f) => `${f.level} ${f.code}`);
@@ -121,7 +117,11 @@ test("CLI with the owner key in Vault Transit: init reads and pins the key, gran
   writeFileSync(nextTokenFile, "s.revoked-or-wrong", { mode: 0o600 });
   const denied = await json(["grant", "g3", "--to", "bea", "--actions", "read", "--resources", "r:1", "--expires", "+1h"], env);
   assert.equal(denied.value.error.code, "SIGNER_FAILED");
-  assert.match(denied.value.error.message, /permission denied/);
+  // MR-402: the CLI prints a fixed sentence; the reason and the HTTP status are in error.context, and the next step names the token.
+  assert.equal(denied.value.error.context.reason, "PERMISSION_DENIED");
+  assert.equal(denied.value.error.context.status, 403);
+  assert.match(denied.value.error.nextStep, /VAULT_TOKEN/);
+  assert.match(denied.value.error.nextStep, /\/sign\/cli-next/);
   has(await json(["doctor", history], env), "WARN", "SIGNER_UNREACHABLE");
   // As the agent's user: a token Vault refuses a key read with is not proven unusable (it may still sign): a WARN since the review (H2).
   has(await json(["doctor", history, "--as-agent"], env), "WARN", "SIGNER_NOT_PROVEN_UNUSABLE");

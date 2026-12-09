@@ -65,6 +65,43 @@ export function replaySeeds(extra = []) {
   return [...seeds, ...extra];
 }
 
+/**
+ * Format-2 event arrays from the frozen format-2 conformance suites (profile g3): every history file and every inline
+ * vector history, deduplicated. They give the format-2 differential (KNOWN-ISSUES 50) native inputs: owner policies,
+ * co-signatures, human attestation, rotations, checkpoints, budgets, counterparties, and the intent histories Python
+ * leaves unanswered until mutation removes what it does not implement.
+ */
+export function format2ReplaySeeds() {
+  const seeds = [], seen = new Set();
+  const add = (name, events) => {
+    if (!Array.isArray(events) || events[0]?.data?.versions?.eventSchemaVersion !== 'irontrellis-event/2') return;
+    const key = JSON.stringify(events);
+    if (seen.has(key)) return;
+    seen.add(key);
+    seeds.push({ name, events });
+  };
+  for (const suite of ['v2-g3', 'v2-regenerated', 'v2-owner-policy', 'v2-human-attestation']) {
+    const dir = join(ROOT, 'conformance', suite, 'histories');
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) add(`${suite}/${file.slice(0, -5)}`, readJson(join(dir, file)));
+    for (const vector of readJson(join(ROOT, 'conformance', suite, 'vectors.json'))) if (Array.isArray(vector.events)) add(`${suite}/${vector.id}`, vector.events);
+  }
+  return seeds;
+}
+
+/** credential (lowercase) → Signer for every key the format-2 suites publish (their MANIFEST `keys`, TEST-KEYS.md). */
+export function format2KeyRegistry() {
+  const registry = new Map();
+  for (const suite of ['v2-g3', 'v2-regenerated', 'v2-owner-policy', 'v2-human-attestation']) {
+    const keys = readJson(join(ROOT, 'conformance', suite, 'MANIFEST.json')).keys ?? {};
+    for (const key of Object.values(keys)) {
+      if (key?.scheme !== 'ed25519' || typeof key.seed !== 'string') continue;
+      const p = core.keyPairFromPrivateKey('ed25519', key.keyId, key.seed);
+      if (!registry.has(p.credential.toLowerCase())) registry.set(p.credential.toLowerCase(), signerOf(p));
+    }
+  }
+  return registry;
+}
+
 // ---------------------------------------------------------------- store seeds (written through the owner API)
 
 const DOMAIN = (name) => Object.freeze({ protocol: 'irontrellis', version: '1', deploymentId: `fuzz:${name}` });
@@ -189,7 +226,14 @@ async function buildMigrated(dir) {
   // Migrate a copy: migration fences its source with a `.migrated` marker beside it (SPEC §16.2 step 6), which must not land in the tree.
   const source = join(dir, 'source.jsonl');
   copyFileSync(join(ROOT, 'packages/reference-0.2/tests/fixtures/handover-history.jsonl'), source);
-  await core.migrateHistory({ source, target: join(dir, 'history.jsonl'), signer: k, nextSigner: next, now: () => 1000, acceptUnpinnedSource: true });
+  const dispositionLog = join(dir, 'migration-dispositions.jsonl');
+  const path = 'migrate --accept-unpinned-source', notice = core.noticeForPath(path);
+  const { intentId } = core.appendIntent(dispositionLog, { path, readOnly: false, noticeId: notice.noticeId,
+    noticeSha256: core.noticeSha256(notice.text), noticeText: notice.text,
+    reason: 'Synthetic fuzz fixture uses a copied legacy history.', args: [] }, { keyUnavailable: 'synthetic fixture' });
+  const disposition = core.intentSameAppend(core.readDispositionLog(dispositionLog), intentId).disposition;
+  await core.migrateHistory({ source, target: join(dir, 'history.jsonl'), signer: k, nextSigner: next, now: () => 1000,
+    acceptUnpinnedSource: true, dispositionLog, dispositions: [disposition] });
 }
 
 /** A history created without a commitment that commits later (a commitment-only rotation), then rotates onto the committed key. */
@@ -213,7 +257,9 @@ export const STORE_FILES = ['history.jsonl', 'history.jsonl.head', 'history.json
  * Builds (or reuses) the store seeds under `cacheDir` and returns
  * `[{ name, files: { 'history.jsonl': Buffer, … }, events }]`.
  */
-export const SEED_CACHE = join(tmpdir(), `irontrellis-fuzz-seeds-${SEED_VERSION.split('/')[1]}-${process.getuid?.() ?? 'u'}`);
+// A test run under scripts/with-tmp-guard.mjs gets a fresh, empty TMPDIR; the guard names the outer temp folder in
+// IRONTRELLIS_CACHE_TMPDIR so this cache still outlives the run (and is not counted as a test's leftover).
+export const SEED_CACHE = join(process.env.IRONTRELLIS_CACHE_TMPDIR || tmpdir(), `irontrellis-fuzz-seeds-${SEED_VERSION.split('/')[1]}-${process.getuid?.() ?? 'u'}`);
 export async function storeSeeds(cacheDir = SEED_CACHE) {
   const manifest = join(cacheDir, 'MANIFEST.json');
   const ready = () => { try { const m = readJson(manifest); return m.version === SEED_VERSION && m.layout === SEED_LAYOUT; } catch { return false; } };

@@ -1,17 +1,17 @@
 # Migrating from Continuity
 
-IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. This page is for anyone moving Continuity code, or history files written in the Continuity era, to IronTrellis 1.0.0-rc.2.
+IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. This page is for anyone moving Continuity code, or history files written in the Continuity era, to IronTrellis 1.0.0-rc.3.
 
 Two things move, and they move separately:
 
 - **Your code** moves by renaming packages and changing a few calls (sections 1 and 2).
-- **Your history files** stay as they are until you convert them. A new package name or domain version does not migrate a signed history: each file keeps its own profile and compatibility rules. 1.0.0-rc.2 opens older files read only, and converts one to format 2 only when you ask, as an explicit, signed step (section 3).
+- **Your history files** stay as they are until you convert them. A new package name or domain version does not migrate a signed history: each file keeps its own profile and compatibility rules. This release opens older files read only, and converts one to format 2 only when you ask, as an explicit, signed step (section 3).
 
 Keep the source archive, and verify every supported transition with the implementation you choose.
 
 ## Format 2, the target
 
-1.0.0-rc.2 writes history format 2, and publishing 1.0.0-rc.2 releases format 2. Histories written by 1.0.0-rc.2 keep their verdicts: later versions read them exactly as 1.0.0-rc.2 does, or refuse them, and rule fixes after 1.0.0-rc.2 come as a new format. That includes a history you migrate with 1.0.0-rc.2: the target is a format-2 history it writes.
+This release writes history format 2, which was released with 1.0.0-rc.2. Histories written by 1.0.0-rc.2 keep their verdicts: later versions must read them exactly as 1.0.0-rc.2 does, or refuse them, and rule fixes after 1.0.0-rc.2 come as a new format. That holds for a history you migrate with this release too: the target is a format-2 history it writes.
 
 Format 2 as released means challenge profile g3, the default. (A challenge profile fixes exactly what a session signs.) The other profile, `frozen-r2.3`, only verifies the frozen conformance vectors.
 
@@ -35,7 +35,7 @@ irontrellis --history team-v2.jsonl verify
 
 ## 1. Moving your code
 
-| Continuity | IronTrellis 1.0.0-rc.2 |
+| Continuity | IronTrellis 1.0.0-rc.3 |
 |---|---|
 | `@ramex-labs/continuity`: the local owner, runtime and execution APIs | `@ramex-labs/irontrellis/local` and the documented core entry points |
 | The Continuity engine and store | The core's root entry point and `/store`, under the supported history profile |
@@ -46,9 +46,9 @@ irontrellis --history team-v2.jsonl verify
 | MCP Registry entries `io.github.zerohourzulu/continuity-gateway` and `…/continuity-evidence` | `io.github.zerohourzulu/irontrellis-gateway` and `…/irontrellis-evidence` |
 | `ContinuityError` and `ContinuityErrorCode` | `IronTrellisError` and `IronTrellisErrorCode`; the old names remain as deprecated aliases until the release after 1.0 |
 
-The gateway's `/http`, `/cooperative`, `/tasks` and `/access-http` entry points are part of this release. The MCP client and server libraries are pinned to **2.2.0**.
+The gateway's `/http`, `/cooperative`, `/tasks` and `/access-http` entry points are part of this release. The MCP client and server libraries are pinned to **2.3.0**.
 
-If you build, fork or repackage these packages, keep their workspace dependencies, `publishConfig`, the `default` export entries and the full `1.0.0-rc.2` version spelling. Keep the repository's NOTICE and the required third-party notices too. An older suggestion to discard dependency notices doesn't apply to this package set.
+If you build, fork or repackage these packages, keep their workspace dependencies, `publishConfig`, the `default` export entries and the full `1.0.0-rc.3` version spelling. Keep the repository's NOTICE and the required third-party notices too. An older suggestion to discard dependency notices doesn't apply to this package set.
 
 ## 2. Changing callers
 
@@ -65,14 +65,14 @@ Change callers deliberately; not every habit from Continuity carries over.
 
 ### Deliberate departures from Continuity Core 0.2.2
 
-Each of these changes an answer in a specific case; everything else is checked against the frozen reference by the differential tests and the legacy vectors.
+Each of these changes an answer in a specific case; outside them, the differential tests and the legacy vectors compare answers with the frozen reference.
 
 * `RESPONSIBLE` answers instead of throwing on unsorted grants.
 * In format 2, declared limits (`maxEvents`, `maxStateRecords`) and the capacity reserve never refuse a control event (revocation, termination, unappointment, epoch advance); the hard limits (1,048,576 state records, 1 GiB) refuse every event, control events included.
 * On an owner handle, `observe()` defaults to the handle's `now` clock, where the reference used the head's time; the decision methods already used that clock, and now also accept `at`.
 * The 128-event cap on administrative producers is gone; the 1 MiB input bound remains.
 * Denials in format 1 and format 2 cite only the evidence relevant to the request, except `INVALID_DELEGATION`; legacy histories keep the reference's whole-history evidence.
-* Outside legacy histories, receipt creation, record admission and verification from a state have no history-length bound; portable receipt verification keeps the reference's 4,096-event bound unless every history it is given is format 1.
+* Outside legacy histories, receipt creation, record admission and verification from a state have no history-length bound; portable receipt verification keeps the reference's 4,096-event bound for legacy histories only.
 
 ## 3. Converting a history
 
@@ -105,7 +105,9 @@ flowchart TD
   class fenced forge
 ```
 
-A re-run with the same plan resumes. `--status` reports the phase, whether the outputs verify, and the next step. The library call is `migrateHistory` (see [API](API.md) §3). The legacy-to-format-1 `migrateHistory` contract in [the migration and store reference](reference/api-migration-store.md) is historical; don't follow it.
+A re-run with the same plan resumes. It must use exactly the plan's overrides (`--accept-unpinned-source`, `--no-next-key`, `--reuse-existing-key`): a re-run that adds or drops one is refused with `PLAN_MISMATCH` and writes nothing, so an override is never applied without its notice and your comment. `--status` reports the phase, whether the outputs verify, and the next step. The library call is `migrateHistory` (see [API](API.md) §3). The legacy-to-format-1 `migrateHistory` contract in [the migration and store reference](reference/api-migration-store.md) is historical; don't follow it.
+
+A re-run also keeps the plan's next key. The plan records the next key the first run committed to; a re-run that gives a different one (or none) is refused with `PLAN_MISMATCH`. To change it, start a new migration. A plan written by 1.0.0-rc.2 through 1.0.0-rc.2.3 doesn't record its next key, so a re-run of one resumes only when you give no next-key option and the next-key file its first run wrote (`<target>.owner-next-key.json`) is still there; the migration then commits to exactly that file's key. With a next-key option, or without that file, it's refused with `PLAN_MISMATCH`: start a new migration. A refused re-run writes nothing and removes nothing.
 
 ### Sources that are refused
 
@@ -119,13 +121,17 @@ Among the sources `migrate` refuses with `MIGRATION_UNSUPPORTED`:
 | A source already fenced to another target | `SOURCE_FENCED` |
 | A format-2 history | `SOURCE_FORMAT_2` |
 
-The first three stay readable and verifiable, read only ([known issue 15](records/KNOWN-ISSUES-r2.5.md) covers the rotation and witness cases).
+The first three stay readable and verifiable, read only ([known issue 15](records/KNOWN-ISSUES-r3.md) covers the rotation and witness cases).
 
 ### The source pin
 
 The source's pinned head must match the file, unless you deliberately accept an unpinned legacy source with `--accept-unpinned-source`. That choice carries a risk: unsigned legacy control events could have been changed before the migration, and signing the converted history does not retroactively authenticate them. Compare the source against independently trusted copies before you accept it.
 
 An existing target, or conflicting custody state, calls for the documented refusal and recovery procedure, not an overwrite.
+
+### Which times the migrated history answers about
+
+Like any history, the migrated one answers questions about times from its last event onward. A migration without overrides adds no event, so the target ends at the source's head and answers from that time, as the source did. When the migration used an override (`--accept-unpinned-source`, for example), its disposition record follows the transcribed events, and that record's time is the migration time: a question about an earlier time is `INDETERMINATE` (`CAUSAL_TIME_INVALID`), and `authorize` and `why` add a note naming the source history's head, which still answers about earlier times. The note goes by that recorded time, not the current head: after later writes, a time between the migration and those writes is `INDETERMINATE` for the ordinary reason, without the note.
 
 ### Keep the archive
 
@@ -156,7 +162,7 @@ Unsupported continuation and duty record profiles must fail explicitly. Successf
 - chain deployment parity;
 - a safe recovery from every lost credential.
 
-Chain anchoring, for its part, isn't verified by 1.0.0-rc.2 itself: its anchor check produces no report, and the separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](records/KNOWN-ISSUES-r2.5.md)).
+Chain anchoring, for its part, isn't verified by this release itself (`verify` checks Rekor receipts and local anchor logs only): the outbox's anchor check produces no report, and the separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](records/KNOWN-ISSUES-r3.md)).
 
 Keep the backup, custody and witness procedures from [OPERATOR](OPERATOR.md) and [SECURITY](SECURITY.md) alongside the conversion plan. To see where any file stands, start with `irontrellis migrate --status --history <file>`.
 

@@ -85,6 +85,8 @@ export async function runCampaign(options) {
   const state = await target.setup(ctx);
   const bases = target.seedInputs(state);
   const failures = new Map();
+  // Tallies of the `tally:` features a target reports per input (the format-2 differential: compared vs left unanswered).
+  const tallies = {};
   const deadline = options.minutes === undefined ? Infinity : Date.now() + options.minutes * 60_000;
   const limit = options.iterations ?? Infinity;
   if (limit === Infinity && deadline === Infinity) throw new Error('give --iterations or --minutes');
@@ -112,6 +114,7 @@ export async function runCampaign(options) {
       result ??= await checkOnce(target, state, input, iterationTimeoutMs);
       if (result.hang && target.reset) await target.reset(state);
       for (const feature of result.features) {
+        if (feature.startsWith('tally:')) { tallies[feature.slice(6)] = (tallies[feature.slice(6)] ?? 0) + 1; continue; }
         if (features.has(feature)) continue;
         features.add(feature);
         if (queue.length < MAX_QUEUE) {
@@ -135,7 +138,7 @@ export async function runCampaign(options) {
       }
       if (Date.now() - lastLog > 15_000) {
         lastLog = Date.now();
-        log(`[${name}] ${done} iterations, ${(done / ((Date.now() - began) / 1000)).toFixed(1)}/s, ${features.size} outcome classes, ${failures.size} failure keys`);
+        log(`[${name}] ${done} iterations, ${(done / ((Date.now() - began) / 1000)).toFixed(1)}/s, ${features.size} outcome classes, ${failures.size} failure keys${Object.keys(tallies).length ? ` ${JSON.stringify(tallies)}` : ''}`);
         persist();
       }
     }
@@ -147,7 +150,7 @@ export async function runCampaign(options) {
   const seconds = (Date.now() - began) / 1000;
   return {
     target: name, seed, start, iterations: done, seconds: Math.round(seconds * 10) / 10, execPerSecond: Math.round((done / Math.max(seconds, 0.001)) * 10) / 10,
-    features: features.size, python: ctx.python !== undefined, failures: [...failures.values()],
+    features: features.size, python: ctx.python !== undefined, ...(Object.keys(tallies).length ? { tallies } : {}), failures: [...failures.values()],
   };
 }
 

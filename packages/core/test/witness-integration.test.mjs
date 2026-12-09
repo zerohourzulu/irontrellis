@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFakeWitness } from "./helpers/fake-witness.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const { TRELLIS_FORMAT } = await import("../src/events.ts");
@@ -33,7 +34,7 @@ const policyOf = (witnesses, extra = {}) => ({ witnesses: witnesses.map((w) => (
 const SUFFIXES = ["", ".head", ".anchors", ".witness.json"];
 
 async function setup(witnesses, extra = {}, events = 3) {
-  const directory = mkdtempSync(join(tmpdir(), "wint-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "wint-")));
   const historyFile = join(directory, "history.jsonl");
   const domain = createLocalDomain();
   const owner = await createLocalOwner({ historyFile, domain, owner: "owner", controller: "controller", now, witness: policyOf(witnesses, extra) });
@@ -53,6 +54,9 @@ const restore = (historyFile, snap) => {
   }
 };
 const rollbackWith = (reason) => (error) => error.code === "ROLLBACK_DETECTED" && error.detail?.reason === reason;
+// CHECKPOINT-OUTCOME-01: the write committed, then a step after it (the witness delivery) found the problem: COMMITTED_WITH_FINDING
+// naming the committed event, with the finding's code and the original error as `cause`. A refusal before a write keeps its code.
+const committedWith = (check) => (error) => error?.code === "COMMITTED_WITH_FINDING" && error.detail?.committed === true && typeof error.detail?.eventId === "string" && check(error.cause);
 const headsOf = (w, historyId) => w.heads(historyId).map((s) => s.statement.head.position);
 /** A fetch that runs `hook(url, init)` before the request goes out. */
 const intercepting = (hook) => async (url, init) => { await hook(url, init); return globalThis.fetch(url, init); };
@@ -128,7 +132,7 @@ test("async mode with an asynchronous-only signer: an owner write waits while th
       return sign(hash);
     },
   });
-  const directory = mkdtempSync(join(tmpdir(), "wint-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "wint-")));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const historyFile = join(directory, "history.jsonl");
   const owner = await createLocalOwner({ historyFile, domain: createLocalDomain(), owner: "owner", controller: "controller", now, signer, nextKey: false, witness: policyOf([w], { mode: "async" }) });
@@ -225,7 +229,7 @@ test("STALE_PREVIOUS that is not a prefix: sticky WITNESS_AHEAD, no statement fo
     }),
   });
   const before = w.state.statements.length;
-  await assert.rejects(b.createAgent({ id: "agent:rolled-back" }), rollbackWith("WITNESS_AHEAD"));
+  await assert.rejects(b.createAgent({ id: "agent:rolled-back" }), committedWith(rollbackWith("WITNESS_AHEAD")));
   assert.equal(raced, true);
   const fromB = w.state.statements.slice(before).filter((s) => s.statement.head.position === 5 && s.statement.head.hash !== w.latest(id).hash);
   assert.equal(fromB.length, 1, "the one statement B signed while the witness still agreed with its file");
@@ -346,7 +350,7 @@ test("equivocation (§9.1): two diverged copies written with the same owner key;
   t.after(() => w.close());
   const h = await setup([w], { mode: "sync" }, 2);
   const id = h.historyId();
-  const copyDir = mkdtempSync(join(tmpdir(), "wint-copy-"));
+  const copyDir = tracked(mkdtempSync(join(tmpdir(), "wint-copy-")));
   const copyFile = join(copyDir, "history.jsonl");
   for (const suffix of [...SUFFIXES, ".owner-key.json"]) if (existsSync(h.historyFile + suffix)) writeFileSync(copyFile + suffix, readFileSync(h.historyFile + suffix), { mode: 0o600 });
   const a = h.owner;
@@ -362,7 +366,7 @@ test("equivocation (§9.1): two diverged copies written with the same owner key;
       }),
     }),
   });
-  await assert.rejects(b.createAgent({ id: "agent:branch-b" }), (e) => rollbackWith("WITNESS_FORK")(e) && Number.isSafeInteger(e.detail.equivocationIndex));
+  await assert.rejects(b.createAgent({ id: "agent:branch-b" }), committedWith((e) => rollbackWith("WITNESS_FORK")(e) && Number.isSafeInteger(e.detail.equivocationIndex)));
   assert.equal(w.histories.get(id).equivocations, 1);
   assert.equal(w.entries.at(-1).kind, "EQUIVOCATION");
   const statements = w.state.statements.length;
@@ -417,7 +421,7 @@ test("the C5 race (§9.1): the file is rolled back between the witness check and
       }),
     }),
   });
-  await assert.rejects(b.createAgent({ id: "agent:rolled-back" }), rollbackWith("WITNESS_FORK"));
+  await assert.rejects(b.createAgent({ id: "agent:rolled-back" }), committedWith(rollbackWith("WITNESS_FORK")));
   assert.equal(raced, true);
   assert.equal(w.histories.get(id).equivocations, 1, "the conflicting statement is recorded as evidence");
   assert.equal(w.entries.at(-1).kind, "EQUIVOCATION");
@@ -582,7 +586,7 @@ test("A-24.1 / A-176.2: at maxUnwitnessedEvents a power-reducing event and a STA
   const w = await startFakeWitness();
   t.after(() => w.close());
   // Format 2 (a STATE_CHECKPOINT is a format-2 event): this test makes its own handle with the default format.
-  const directory = mkdtempSync(join(tmpdir(), "wint-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "wint-")));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const historyFile = join(directory, "history.jsonl");
   const owner = await createLocalOwnerDefault({ historyFile, domain: createLocalDomainDefault(), owner: "owner", controller: "controller", now, witness: policyOf([w], { mode: "async", maxUnwitnessedEvents: 4 }) });
@@ -625,7 +629,7 @@ test("A-176.2 (DEVIATIONS r2.2 83): at maxUnwitnessedEvents a STATE_CHECKPOINT s
     const body = { version: "irontrellis-human-attestation/1", audience: domain, subject: pub(subject), profile: "phl:ceremony/1", attesterKeyId: attester.keyId, evidenceDigest: `0x${"cd".repeat(32)}`, notBefore, expiresAt };
     return { ...body, signature: await signHashWith(attester)(humanAttestationHash({ ...body, signature: "" })) };
   };
-  const directory = mkdtempSync(join(tmpdir(), "wint-lapsed-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "wint-lapsed-")));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const historyFile = join(directory, "history.jsonl");
   const domain = createLocalDomainDefault();
@@ -657,7 +661,7 @@ test("split view: a witness that cannot prove its log consistent is fatal, recor
   t.after(() => w.close());
   const h = await setup([w], { mode: "sync" }, 2);
   w.splitView();
-  await assert.rejects(h.owner.createAgent({ id: "agent:x" }), (e) => e.code === "WITNESS_SPLIT_VIEW");
+  await assert.rejects(h.owner.createAgent({ id: "agent:x" }), committedWith((e) => e?.code === "WITNESS_SPLIT_VIEW"));
   assert.throws(() => h.owner.capacity(), (e) => e.code === "WITNESS_SPLIT_VIEW");
   assert.match(Object.values(readWitnessState(witnessStatePathFor(h.historyFile)).witnesses)[0].splitView.message, /split view/);
   assert.throws(() => h.open(), (e) => e.code === "WITNESS_SPLIT_VIEW", "recorded: later processes refuse too");
@@ -710,9 +714,21 @@ test("a tampered receipt or the wrong verifier key never counts as witnessed", a
   t.after(() => w.close());
   const h = await setup([w], { mode: "sync" }, 1);
   w.tamper = "proof";
-  await h.owner.createAgent({ id: "agent:x" });
+  // CHECKPOINT-OUTCOME-01 (Astra-Sec, vm-final-01 review): an answer that does not verify is a finding, not a pending
+  // delivery: the write is committed and raises COMMITTED_WITH_FINDING (before, sync mode returned plain success).
+  const caught = await h.owner.createAgent({ id: "agent:x" }).then(() => undefined, (e) => e);
+  assert.deepEqual([caught?.code, caught?.detail?.committed, caught?.detail?.step, caught?.detail?.finding?.cause], ["COMMITTED_WITH_FINDING", true, "the witness delivery", "WITNESS_INVALID_RESPONSE"], String(caught));
+  assert.ok(h.owner.exportHistory().some((e) => e.id === caught.detail.eventId), "the write is recorded");
+  // QUORUM-REFUSAL (Astra-Sec 20261109T121433Z, (a)): the refused witness keeps its historical contribution (the heads it
+  // verified before the refused position), so only the forged-answer write counts as unwitnessed.
   assert.equal(h.owner.witnessStatus().unwitnessedEvents, 1);
   assert.equal(h.owner.witnessStatus().witnesses[0].lastError.code, "WITNESS_INVALID_RESPONSE");
+  assert.equal(h.owner.witnessStatus().witnesses[0].headRefused?.position, caught.detail.position, "the refusal is visible");
+  // ... but no fresh-gate credit: the next consequential write is refused before it is appended.
+  const length = h.owner.exportHistory().length;
+  await assert.rejects(h.owner.grant({ id: "grant:after-forged", to: "agent:x", actions: ["read"], resources: ["r"], expiresAt: Date.now() + 86400000 }),
+    (e) => e.code === "WITNESS_REJECTED" && e.detail?.reason === "HEAD_REFUSED" && e.detail.gate?.kind === "coverage");
+  assert.equal(h.owner.exportHistory().length, length);
   await assert.rejects(h.owner.flush(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.cause === "WITNESS_INVALID_RESPONSE");
   let report = await verifyHistoryWithWitnesses(h.historyFile);
   assert.ok(report.failures.some((f) => f.startsWith("REMOTE_WITNESS_INVALID")));
@@ -784,7 +800,7 @@ test("addWitness and removeWitness bind and unbind in the history; a witness sho
   const w1 = await startFakeWitness({ name: "one", seed: 1 });
   const w2 = await startFakeWitness({ name: "two", seed: 2 });
   t.after(() => Promise.all([w1.close(), w2.close()]));
-  const directory = mkdtempSync(join(tmpdir(), "wint-add-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "wint-add-")));
   const historyFile = join(directory, "history.jsonl");
   const domain = createLocalDomain();
   const owner = await createLocalOwner({ historyFile, domain, owner: "owner", controller: "controller", now });

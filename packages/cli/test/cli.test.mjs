@@ -3,11 +3,17 @@
 // the core API on the demo history. Build first (`pnpm build`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
+import { runBounded } from "./support/bounded-child.mjs";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tracked } from "./support/tmp.mjs";
+import { isolateHome } from "./support/home-env.mjs";
+// MR-464 (the suite guard): this file's CLIs, hooks and servers run with their own home, never the real profile.
+isolateHome();
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const BIN = resolve(here, "../bin/irontrellis.mjs");
@@ -19,7 +25,7 @@ const { LEGACY, olderHistory } = await import("./older-formats.mjs");
 const VENDORED_FIXTURE = resolve(here, "../../reference-0.2/tests/fixtures/handover-history.jsonl");
 
 const run = (args, options = {}) => {
-  const result = spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ...options.env }, cwd: options.cwd });
+  const result = spawnSyncBounded(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ...options.env }, cwd: options.cwd }, 60_000);
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 };
 const json = (args, options) => {
@@ -28,18 +34,14 @@ const json = (args, options) => {
   try { value = JSON.parse(r.stdout); } catch (error) { assert.fail(`not one JSON document (${error.message}):\n${r.stdout}\n${r.stderr}`); }
   return { ...r, value };
 };
-/** The CLI as a child process that does not block the test (for lock tests). */
-const runAsync = (args, options = {}) => new Promise((resolveRun) => {
-  const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", ...options.env } });
-  let stdout = "", stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  child.on("close", (code) => resolveRun({ code, stdout, stderr }));
-});
+/** The CLI as a child process that does not block the test (for lock tests). MR-475 item 3: bound to the test (killed with its
+ * process group past 120 s; the wait then rejects naming the command). */
+const runAsync = (args, options = {}) => runBounded(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", ...options.env } })
+  .then(({ code, stdout, stderr }) => ({ code, stdout, stderr }));
 const ok = (r, message) => assert.equal(r.code, 0, `${message ?? "expected exit 0"}\n${r.stdout}\n${r.stderr}`);
 
 const tempDir = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-")));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   return dir;
 };
@@ -234,10 +236,11 @@ test("the scenario through the CLI: init → structure → grants → decisions 
   assert.equal(blocked.value.error.context.reason, "BEHIND_PIN");
   const blockedHuman = run(["status"], { env });
   assert.equal(blockedHuman.code, 1);
-  assert.match(blockedHuman.stderr, /^error: ROLLBACK_DETECTED — The history file does not contain its pinned head/);
+  // MR-170/MR-173 (f22 step 4, FLIPS-02 §3 item 6): the text line names the subreason, "error: CODE [SUBREASON] — sentence".
+  assert.match(blockedHuman.stderr, /^error: ROLLBACK_DETECTED \[BEHIND_PIN\] — The history file does not contain its pinned head/);
 
   // --accept-rollback re-pins the file as it is, attested with the owner key; the witness keeps failing until its log is archived.
-  const accepted = json(["verify", "--accept-rollback"], { env });
+  const accepted = json(["verify", "--accept-rollback", "--reason", "test: re-pin after a deliberate truncation"], { env });
   assert.equal(accepted.code, 1);
   assert.equal(accepted.value.report.eventCount, 6);
   assert.equal(accepted.value.report.pinnedHeadStatus, "MATCHES");
@@ -292,16 +295,18 @@ test("verify fails on a missing pin; --allow-unpinned accepts it; --accept-rollb
   assert.equal(reader.code, 1);
   assert.equal(reader.value.error.code, "ROLLBACK_DETECTED");
   assert.equal(reader.value.error.context.reason, "PIN_MISSING");
-  assert.match(reader.value.error.message, /pinned head file .* is missing; .*verify --accept-rollback/);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(reader.value.error.message, /pinned head file is missing; .*verify --accept-rollback/);
+  assert.match(reader.value.error.fields.pinPath, /\.head$/);
   assert.equal(json(["revoke", "g1"], { env }).value.error.code, "ROLLBACK_DETECTED");
 
-  const allowed = json(["verify", "--allow-unpinned"], { env });
+  const allowed = json(["verify", "--allow-unpinned", "--reason", "test: verify after the pin was deleted"], { env });
   ok(allowed);
   assert.equal(allowed.value.ok, true);
   assert.ok(allowed.value.notes.some((n) => n.startsWith("PIN_MISSING:") && n.includes("allowUnpinned")));
   assert.ok(!existsSync(`${history}.head`), "--allow-unpinned is read-only");
 
-  const repinned = json(["verify", "--accept-rollback"], { env });
+  const repinned = json(["verify", "--accept-rollback", "--reason", "test: re-pin after the pin was deleted"], { env });
   ok(repinned);
   assert.equal(repinned.value.report.pinnedHeadStatus, "MATCHES");
   assert.equal(repinned.value.report.pinnedAttestation, "VERIFIED", "the re-pin is attested with the owner key");
@@ -319,7 +324,7 @@ test("verify fails on a missing pin; --allow-unpinned accepts it; --accept-rollb
   assert.equal(unattested.code, 1);
   assert.equal(unattested.value.report.pinnedAttestation, "MISSING");
   assert.deepEqual(unattested.value.failures.map((f) => f.split(":")[0]), ["PIN_ATTESTATION_MISSING"]);
-  ok(json(["verify", "--allow-unpinned"], { env }));
+  ok(json(["verify", "--allow-unpinned", "--reason", "test: verify with an unattested pin"], { env }));
   const status = json(["status"], { env });
   assert.equal(status.code, 1);
   assert.equal(status.value.error.code, "ROLLBACK_DETECTED");
@@ -328,7 +333,7 @@ test("verify fails on a missing pin; --allow-unpinned accepts it; --accept-rollb
   assert.equal(plainRepin.code, 1);
   assert.equal(plainRepin.value.error.code, "REPIN_REFUSED");
   assert.equal(plainRepin.value.error.context.reason, "PIN_UNATTESTED");
-  const repin = json(["repin", "--accept-rollback"], { env });
+  const repin = json(["repin", "--accept-rollback", "--reason", "test: attest an unattested pin"], { env });
   ok(repin);
   assert.equal(repin.value.pinnedAttestation, "VERIFIED");
   assert.equal(repin.value.acceptedRollback, true);
@@ -344,8 +349,11 @@ test("verify fails on a missing pin; --allow-unpinned accepts it; --accept-rollb
   assert.match(run(["verify"], { env }).stdout, /pinned head\s+MALFORMED \(the pin file cannot be parsed/);
   const refused = run(["status"], { env });
   assert.equal(refused.code, 1);
-  assert.match(refused.stderr, /^error: ROLLBACK_DETECTED — The pinned head file .* is malformed/);
-  ok(json(["verify", "--accept-rollback"], { env }));
+  // MR-170/MR-173 (f22 step 4, FLIPS-02 §3 item 6): the text line names the subreason, "error: CODE [SUBREASON] — sentence".
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(refused.stderr, /^error: ROLLBACK_DETECTED \[PIN_MALFORMED\] — The pinned head file is malformed/);
+  assert.match(refused.stderr, /^  pinPath: ".*\.head"$/m);
+  ok(json(["verify", "--accept-rollback", "--reason", "test: re-pin over a malformed pin"], { env }));
   ok(json(["verify"], { env }));
 
   // repin needs the owner key and a format-2 history (older formats are read only, SPEC §16.1).
@@ -402,7 +410,10 @@ test("R1: every reader refuses a truncated history with an unattested pin; write
   const human = run(readerCommands[0], { env });
   assert.equal(human.code, 1);
   assert.doesNotMatch(human.stdout, /ALLOW/);
-  assert.match(human.stderr, /^error: ROLLBACK_DETECTED — The pinned head file .* carries no owner attestation, so it cannot rule out a truncation/);
+  // MR-170/MR-173 (f22 step 4, FLIPS-02 §3 item 6): the text line names the subreason, "error: CODE [SUBREASON] — sentence".
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(human.stderr, /^error: ROLLBACK_DETECTED \[PIN_UNATTESTED\] — The pinned head file carries no owner attestation, so it cannot rule out a truncation/);
+  assert.match(human.stderr, /^  pinPath: ".*\.head"$/m);
   // The next owner-keyed write does not launder it, and neither does repin; nothing is written.
   const pinText = readFileSync(`${history}.head`, "utf8"), fileText = readFileSync(history, "utf8");
   const grant = json(["grant", "g3", "--to", "a2", "--actions", "read", "--resources", "r:9", "--expires", "+1h"], { env });
@@ -410,18 +421,21 @@ test("R1: every reader refuses a truncated history with an unattested pin; write
   assert.equal(grant.value.error.context.reason, "PIN_UNATTESTED");
   const refused = run(["repin"], { env });
   assert.equal(refused.code, 1);
-  assert.match(refused.stderr, /^error: REPIN_REFUSED — The pinned head file .* carries no owner attestation.* repin did not attest this head.*repin --accept-rollback/s);
+  // MR-170/MR-173 (f22 step 4, FLIPS-02 §3 item 6): the text line names the subreason, "error: CODE [SUBREASON] — sentence".
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(refused.stderr, /^error: REPIN_REFUSED \[PIN_UNATTESTED\] — The pinned head file carries no owner attestation.* repin did not attest this head.*repin --accept-rollback/s);
+  assert.match(refused.stderr, /^  pinPath: ".*\.head"$/m);
   assert.equal(readFileSync(`${history}.head`, "utf8"), pinText);
   assert.equal(readFileSync(history, "utf8"), fileText);
   const verify = json(["verify"], { env });
   assert.equal(verify.code, 1);
   assert.ok(verify.value.failures.some((f) => f.startsWith("PIN_ATTESTATION_MISSING")));
   // The operator accepts the file deliberately: the pin is attested and records the acceptance; readers answer again.
-  const accepted = json(["repin", "--accept-rollback"], { env });
+  const accepted = json(["repin", "--accept-rollback", "--reason", "test: accept the truncated history deliberately"], { env });
   ok(accepted);
   assert.equal(accepted.value.acceptedRollback, true);
   assert.equal(accepted.value.pin.previousPin.attestation, undefined);
-  assert.match(run(["repin", "--accept-rollback"], { env }).stdout, /REPINNED/);
+  assert.match(run(["repin", "--accept-rollback", "--reason", "test: accept the truncated history deliberately"], { env }).stdout, /REPINNED/);
   ok(json(["authorize", "--actor", "a2", "--action", "read", "--resource", "r:1"], { env }), "the operator accepted the cut file");
   // A pin carrying the owner's genuine attestation of the removed revocation is PIN_ATTESTED_NOT_PREFIX; an altered one is
   // PIN_ATTESTATION_INVALID.
@@ -455,12 +469,16 @@ test("R2: readers refuse an older copy restored with its own attested pin when <
     assert.equal(r.code, 1, `${args[0]} must refuse:\n${r.stdout}`);
     assert.equal(r.value.error.context.reason, "ANCHOR_LOG_ROLLBACK", args[0]);
   }
-  assert.match(run(readerCommands[0], { env }).stderr, /^error: ROLLBACK_DETECTED — The anchor log .*h\.jsonl\.anchors holds an owner-attested head at position \d+ that this history file does not contain/);
+  // MR-170/MR-173 (f22 step 4, FLIPS-02 §3 item 6): the text line names the subreason, "error: CODE [SUBREASON] — sentence".
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  const anchorRefusal = run(readerCommands[0], { env }).stderr;
+  assert.match(anchorRefusal, /^error: ROLLBACK_DETECTED \[ANCHOR_LOG_ROLLBACK\] — The anchor log holds an owner-attested head at position \d+ that this history file does not contain/);
+  assert.match(anchorRefusal, /^  anchorLogPath: ".*h\.jsonl\.anchors"$/m);
   const refused = json(["repin"], { env });
   assert.equal(refused.value.error.code, "REPIN_REFUSED");
   assert.equal(refused.value.error.context.reason, "ANCHOR_LOG_ROLLBACK");
   // Accepted deliberately: the pin records it; verify and readers keep failing until the log is archived.
-  const accepted = json(["repin", "--accept-rollback"], { env });
+  const accepted = json(["repin", "--accept-rollback", "--reason", "test: accept the restored copy deliberately"], { env });
   assert.equal(accepted.code, 1, "verify still fails on the witness");
   assert.equal(accepted.value.acceptedRollback, true);
   assert.equal(accepted.value.anchorLogStatus, "ROLLBACK");
@@ -471,7 +489,8 @@ test("R2: readers refuse an older copy restored with its own attested pin when <
   writeFileSync(`${history}.anchors`, "{torn");
   const unreadable = run(readerCommands[0], { env });
   assert.equal(unreadable.code, 1);
-  assert.match(unreadable.stderr, /^error: ANCHOR_LOG_UNREADABLE — The anchor log .* cannot be read/);
+  // MR-170/MR-173 (f22 step 4, FLIPS-02 §3 item 6): the text line names the subreason, "error: CODE [SUBREASON] — sentence".
+  assert.match(unreadable.stderr, /^error: ANCHOR_LOG_UNREADABLE \[ANCHOR_LOG_UNREADABLE\] — The anchor log .* cannot be read/);
 });
 
 // ------------------------------------------------------------------ damaged and empty files (M6)
@@ -489,7 +508,8 @@ test("a damaged file is INVALID_HISTORY with the store's reason; HISTORY_EMPTY o
     assert.match(r.value.error.message, /incomplete record/, args.join(" "));
   }
   const human = run(["status"], { env });
-  assert.match(human.stderr, /^error: INVALID_HISTORY — The history file is damaged, out of order or fails a signature or hash check: history file has an incomplete record\./);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(human.stderr, /^error: INVALID_HISTORY \[INCOMPLETE_RECORD\] — The history file is damaged, out of order or fails a signature or hash check: the history file has an incomplete record \(its last line is cut off\)\./);
   const verify = json(["verify"], { env });
   assert.equal(verify.code, 1);
   assert.equal(verify.value.error.code, "INVALID_HISTORY");
@@ -526,10 +546,14 @@ test("writes retry under a held lock, parallel writers take turns, and an unrele
   assert.equal(busy.value.error.code, "HISTORY_CONFLICT");
   // A-184.1: a lock path is compared after canonicalising both sides (on macOS a tmpdir path may run through a symlink).
   assert.equal(realpathSync(busy.value.error.context.lockPath), realpathSync(lock));
-  assert.ok(busy.value.error.message.includes(busy.value.error.context.lockPath), busy.value.error.message);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.equal(busy.value.error.fields.lockPath, busy.value.error.context.lockPath);
+  assert.ok(!busy.value.error.message.includes(busy.value.error.context.lockPath), busy.value.error.message);
   assert.match(busy.value.error.message, /retried 5 times, and nothing was written/);
   const busyHuman = run(["agent", "create", "alex"], { env });
-  assert.match(busyHuman.stderr, new RegExp(`^error: HISTORY_CONFLICT — Another process holds the writer lock ${realpathSync(lock).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(pid ${process.pid}`));
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(busyHuman.stderr, new RegExp(`^error: HISTORY_CONFLICT — Another process holds the history's writer lock \\(pid ${process.pid}`));
+  assert.equal(realpathSync(JSON.parse(/^  lockPath: (".*")$/m.exec(busyHuman.stderr)[1])), realpathSync(lock));
   // anchor waits on the store's own lock timeout and names the lock too.
   const anchorBusy = json(["anchor"], { env });
   assert.equal(anchorBusy.value.error.code, "STORE_BUSY");
@@ -562,12 +586,21 @@ test("input errors name the argument and the limit; engine refusals carry the en
   const long = json(["agent", "create", "x".repeat(129)], { env });
   assert.equal(long.value.error.code, "INVALID_INPUT");
   assert.match(long.value.error.message, /<id> is 129 characters long; identifiers are limited to 128/);
-  assert.match(json(["agent", "create", "x".repeat(100_000)], { env }).value.error.message, /100000 characters long/);
+  // MR-464: the operating system bounds a whole command line (Windows: 32,767 characters, CreateProcess), so the count is shown
+  // with the longest argument this platform passes: 100,000 characters on Linux and macOS; on Windows, once the premise holds (a
+  // 100,000-character command line is not started at all), 30,000.
+  if (process.platform === "win32") {
+    const tooLong = spawnSyncBounded(process.execPath, [BIN, "agent", "create", "x".repeat(100_000), "--json"], { encoding: "utf8", env: { ...process.env, ...env } }, 60_000);
+    assert.ok(tooLong.error !== undefined && tooLong.status === null, "the premise: Windows does not start a 100,000-character command line: " + (tooLong.error?.code ?? tooLong.status));
+  }
+  const huge = process.platform === "win32" ? 30_000 : 100_000;
+  assert.match(json(["agent", "create", "x".repeat(huge)], { env }).value.error.message, new RegExp(huge + " characters long"));
   assert.match(json(["grant", "g", "--to", "b".repeat(200), "--actions", "read", "--resources", "r", "--expires", "+1h"], { env }).value.error.message, /--to is 200 characters long/);
   assert.match(json(["grant", "g", "--to", "bea", "--actions", "read,read", "--resources", "r", "--expires", "+1h"], { env }).value.error.message, /--actions lists "read" more than once/);
   assert.match(json(["grant", "g", "--to", "bea", "--actions", "read", "--resources", "r", "--expires", "+1h", "--max-amount", "9".repeat(80)], { env }).value.error.message, /--max-amount .* limited to 2\^256 - 1/);
   const human = run(["grant", "g", "--to", "bea", "--actions", actions, "--resources", "r", "--expires", "+1h"], { env });
-  assert.equal(human.stderr, "error: INVALID_INPUT — An argument is not valid: --actions has 33 values; a list is limited to 32.\n");
+  // MR-170/MR-173 (f22 step 4, FLIPS-02 §3 item 6): text mode adds the effect sentence and a "Next:" line.
+  assert.equal(human.stderr, "error: INVALID_INPUT — An argument is not valid: --actions has 33 values; a list is limited to 32. Nothing was changed.\n  Next: Correct the argument or file the detail names, then run the command again.\n");
   // 32 values are accepted.
   ok(json(["grant", "g32", "--to", "bea", "--actions", Array.from({ length: 32 }, (_, i) => `a${i}`).join(","), "--resources", "r", "--expires", "+1h"], { env }));
   // An engine refusal names what the engine found.
@@ -592,7 +625,7 @@ test("init refuses an existing owner key unless --reuse-existing-key", (t) => {
   assert.match(refused.value.error.message, /not adopted silently.*--reuse-existing-key/);
   assert.equal(refused.value.error.context.keyPath, `${history}.owner-key.json`);
   assert.ok(!existsSync(history));
-  const reused = json(["init", "--reuse-existing-key"], { env });
+  const reused = json(["init", "--reuse-existing-key", "--reason", "test: adopt the key file the test placed"], { env });
   ok(reused);
   assert.deepEqual(reused.value.ownerKeys, [JSON.parse(readFileSync(`${history}.owner-key.json`, "utf8")).keyId]);
 });
@@ -677,11 +710,12 @@ test("migrate re-records the legacy handover fixture; the archive keeps answerin
   assert.equal(unpinned.value.error.context.reason, "SOURCE_UNPINNED");
   assert.match(unpinned.value.error.message, /no pinned head.*Continuity-written histories never have a pin.*--accept-unpinned-source/);
   assert.ok(!existsSync(target) && !existsSync(`${target}.owner-key.json`));
-  const migrated = json(["migrate", source, target, "--accept-unpinned-source"]);
+  const migrated = json(["migrate", source, target, "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head"]);
   ok(migrated);
-  assert.equal(migrated.value.eventCount, 26);
+  // 4ge: the 26 transcribed events plus the --accept-unpinned-source disposition, appended after them.
+  assert.equal(migrated.value.eventCount, 26 + 1);
   assert.equal(migrated.value.sourceHead.position, 25);
-  assert.equal(migrated.value.targetHead.position, 25);
+  assert.equal(migrated.value.targetHead.position, 25 + 1);
   // A-41.3: the target's historyId (recordHash(0)) for hook and gateway configs.
   assert.equal(migrated.value.historyId, JSON.parse(readFileSync(target, "utf8").split("\n")[0]).recordHash);
   // The target genesis commits the new owner key to a next key (default), written beside the target.
@@ -694,9 +728,15 @@ test("migrate re-records the legacy handover fixture; the archive keeps answerin
   assert.match(migrated.value.stateRoot, /^0x[0-9a-f]{64}$/);
   // The fence (SPEC §16.2 step 6): the source is read only and names the target; a re-run with the same plan resumes and reports the same head.
   assert.equal(existsSync(`${source}.migrated`), true);
-  assert.equal(json(["migrate", source, join(dir, "elsewhere.jsonl"), "--accept-unpinned-source"]).value.error.context.reason, "SOURCE_FENCED");
-  const rerun = json(["migrate", source, target, "--accept-unpinned-source"]);
+  assert.equal(json(["migrate", source, join(dir, "elsewhere.jsonl"), "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head"]).value.error.context.reason, "SOURCE_FENCED");
+  // 4ge R9: the first run finalized the target's record of its disposition log; a re-run (the history exists, with its
+  // id) reads that record and leaves it byte for byte as it is (no PENDING record over it, no lost earlier logs).
+  const bindingPath = `${target}.dispositions-binding.json`, bindingBefore = readFileSync(bindingPath, "utf8");
+  assert.equal(JSON.parse(bindingBefore).pending, undefined);
+  assert.equal(JSON.parse(bindingBefore).historyId, migrated.value.historyId);
+  const rerun = json(["migrate", source, target, "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head"]);
   ok(rerun);
+  assert.equal(readFileSync(bindingPath, "utf8"), bindingBefore, "the re-run leaves the final record as it is");
   assert.deepEqual(rerun.value.targetHead, migrated.value.targetHead);
   const planStatus = json(["migrate", "--status", `${target}.migration-plan.json`]);
   ok(planStatus);
@@ -709,20 +749,20 @@ test("migrate re-records the legacy handover fixture; the archive keeps answerin
   // An owner key file already at the target's key path is not adopted silently.
   const second = join(dir, "second.jsonl");
   copyFileSync(`${target}.owner-key.json`, `${second}.owner-key.json`);
-  const keyExists = json(["migrate", fresh(), second, "--accept-unpinned-source"]);
+  const keyExists = json(["migrate", fresh(), second, "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head"]);
   assert.equal(keyExists.value.error.code, "KEY_EXISTS");
   assert.match(keyExists.value.error.message, /--reuse-existing-key/);
-  const reused = json(["migrate", fresh(), second, "--accept-unpinned-source", "--reuse-existing-key"]);
+  const reused = json(["migrate", fresh(), second, "--accept-unpinned-source", "--reuse-existing-key", "--reason", "test: unpinned legacy fixture; adopt the key file the test placed"]);
   ok(reused);
   assert.equal(reused.value.ownerKeyId, migrated.value.ownerKeyId);
   // --no-next-key migrates without a commitment (owner commit-next-key adds one later); the flags exclude each other.
   const bare = join(dir, "bare-migrated.jsonl");
-  const uncommitted = json(["migrate", fresh(), bare, "--accept-unpinned-source", "--no-next-key"]);
+  const uncommitted = json(["migrate", fresh(), bare, "--accept-unpinned-source", "--reason", "test: legacy fixture migrated without a next key", "--no-next-key"]);
   ok(uncommitted);
   assert.equal(uncommitted.value.nextKeyCommitted, false);
   assert.equal(existsSync(`${bare}.owner-next-key.json`), false);
   assert.equal(Object.hasOwn(core.openHistoryStore(bare).state().events[0].data, "nextKeyDigests"), false);
-  assert.equal(json(["migrate", fresh(), join(dir, "x.jsonl"), "--accept-unpinned-source", "--no-next-key", "--next-public-key", `0x${"11".repeat(32)}`]).value.error.code, "USAGE");
+  assert.equal(json(["migrate", fresh(), join(dir, "x.jsonl"), "--accept-unpinned-source", "--reason", "test: reach the USAGE refusal of two next-key flags", "--no-next-key", "--next-public-key", `0x${"11".repeat(32)}`]).value.error.code, "USAGE");
 
   const status = json(["--history", target, "status"]);
   ok(status);
@@ -734,11 +774,18 @@ test("migrate re-records the legacy handover fixture; the archive keeps answerin
   assert.equal(verify.value.report.controlSignatures, "VERIFIED");
   assert.equal(verify.value.report.pinnedAttestation, "VERIFIED");
 
-  // Decisions are unchanged by migration.
+  // Decisions are unchanged by migration: the target's transcribed prefix (position 25) answers as the source does.
   const q = ["authorize", "--actor", "b:first-look", "--action", "record-review-progress", "--resource", "obligation:first-look", "--at", "30"];
-  const before = json(["--history", source, ...q]), afterwards = json(["--history", target, ...q]);
-  assert.equal(before.value.decision, afterwards.value.decision);
+  const before = json(["--history", source, ...q]);
   assert.equal(before.value.decision, "ALLOW");
+  const prefix = json(["--history", target, "why", ...q.slice(1, 7), "--position", "25", "--at", "30"]);
+  assert.equal(prefix.value.answer.authorization.decision, before.value.decision, "the transcribed prefix answers as the source");
+  // 4ge (Coordinator ruling, 5 Nov): the target answers from its migration time on (the --accept-unpinned-source
+  // disposition carries that time); a question about an earlier time is INDETERMINATE and says where to ask.
+  const afterwards = json(["--history", target, ...q]);
+  assert.deepEqual([afterwards.code, afterwards.value.decision, afterwards.value.evidence.code], [3, "INDETERMINATE", "CAUSAL_TIME_INVALID"]);
+  assert.match(afterwards.value.migrationNote, /^this history was migrated at \d{4}-\d{2}-\d{2}T[^;]+; it answers from then on\. Ask the source history \(its head 0x[0-9a-f]{64} at position 25\) about earlier times$/);
+  assert.match(run(["--history", target, ...q]).stdout, /this history was migrated at /);
   const legacyStatus = json(["--history", source, "status"]);
   assert.equal(legacyStatus.value.format, "continuity-event/0.2");
   assert.equal(legacyStatus.value.capacity.profile, "continuity-managed-capacity/1");
@@ -756,6 +803,19 @@ test("migrate re-records the legacy handover fixture; the archive keeps answerin
   const anchored = json(["--history", source, "anchor"]);
   assert.equal(anchored.value.error.code, "FORMAT_READ_ONLY");
   assert.equal(anchored.value.error.context.reason, "MIGRATED");
+  // 4ge (Astra's G3 R2, the Coordinator's refined rule): WHY's early causal-time failure gets the note as well...
+  const whyEarly = json(["--history", target, "why", ...q.slice(1, 7), "--at", "30"]);
+  assert.equal(whyEarly.value.epistemicStatus, "INDETERMINATE");
+  assert.match(whyEarly.value.migrationNote, /^this history was migrated at /);
+  // ...and the note is anchored on the RECORDED migration time: after a later write, a time between the migration and
+  // that write is INDETERMINATE for the ordinary reason, with no note pointing at the source.
+  const migratedAt = core.openHistoryStore(target).state().events.find((e) => e.type === "OVERRIDE_DISPOSITION_RECORDED").timestamp;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  ok(json(["--history", target, "agent", "create", "probe:later"]));
+  const between = json(["--history", target, ...q.slice(0, 7), "--at", String(migratedAt)]);
+  assert.deepEqual([between.value.decision, between.value.evidence.code, "migrationNote" in between.value], ["INDETERMINATE", "CAUSAL_TIME_INVALID", false]);
+  const earlier = json(["--history", target, ...q.slice(0, 7), "--at", String(migratedAt - 1)]);
+  assert.match(earlier.value.migrationNote, /^this history was migrated at /, "a time before the migration still gets the note");
 });
 
 // ------------------------------------------------------------------ help, errors, environment
@@ -764,12 +824,18 @@ test("--help works for every command and the command list is complete", () => {
   const all = [...COMMANDS, demo];
   const expected = [
     "init", "status", "verify", "export", "migrate", "agent create", "agent terminate", "role create", "appoint", "unappoint", "succession declare", "succeed",
-    "session admit", "epoch advance", "grant", "delegate", "prohibit", "revoke", "authorize", "why", "responsible", "survives", "handover", "anchor", "capacity", "demo", "repin",
-    "owner status", "owner commit-next-key", "owner rotate-key", "owner export-key-events", "witness add", "witness status", "witness sync", "witness remove",
-    "signer test", "signer ref", "signer list", "signer to-ssh", "doctor",
-    "budget declare", "budget update", "budget close", "budget show", "budget headroom", "checkpoint create", "checkpoint list", "checkpoint verify",
+    "session admit", "epoch advance", "grant", "delegate", "prohibit", "revoke", "authorize", "why", "responsible", "survives", "handover", "anchor", "anchor verify", "capacity", "demo", "repin",
+    "owner status", "owner commit-next-key", "owner rotate-key", "owner recover", "owner export-key-events", "witness add", "witness status", "witness sync", "witness remove",
+    "signer test", "signer ref", "signer list", "signer to-ssh", "doctor", "cosign", "upgrade",
+    "budget declare", "budget update", "budget close", "budget show", "budget headroom", "checkpoint create", "checkpoint ensure", "checkpoint list", "checkpoint verify", "checkpoint cosign", "checkpoint coverage",
     "counterparty register", "counterparty rotate", "counterparty retire", "counterparty receipts",
     "duty describe", "duty activate", "duty dispose", "duty contest", "duty inspect", "export verify",
+    "dispositions show", "dispositions record", "dispositions repair",
+    "quarantine rotation-batch", "inspect rotation-batch", "repair rotation-batch",
+    // f25: the briefing (every platform) and the shared operator-record store (Linux and macOS).
+    "brief", ...(process.platform === "win32" ? [] : ["operator-store init", "operator-store status"]),
+    // f24 (MR-464): the Windows helper approval commands, on Windows only (windows-commands.ts WINDOWS_COMMANDS).
+    ...(process.platform === "win32" ? ["windows approve-helper", "windows revoke-helper", "windows helper-status"] : []),
   ];
   assert.deepEqual(all.map((c) => c.name).sort(), expected.sort());
   const main = run(["--help"]);
@@ -791,7 +857,8 @@ test("errors: exit 1, `error: CODE — sentence` on stderr, one JSON document wi
   assert.equal(unknown.code, 1);
   assert.equal(unknown.stdout, "");
   assert.match(unknown.stderr, /^error: UNKNOWN_COMMAND — unknown command "bogus"/);
-  assert.deepEqual(json(["bogus"]).value, { error: { code: "UNKNOWN_COMMAND", message: 'unknown command "bogus"' } });
+  // MR-170/MR-173 (f22 step 4, LAYER-DESIGN-02 §4: keys added only): --json keeps code and message and adds nextStep and outcome.
+  assert.deepEqual(json(["bogus"]).value, { error: { code: "UNKNOWN_COMMAND", message: 'unknown command "bogus"', nextStep: "Run irontrellis --help for the command list.", outcome: "Nothing was changed." } });
 
   const noHistory = run(["status"], { env: { IRONTRELLIS_HISTORY: "" } });
   assert.equal(noHistory.code, 1);
@@ -925,10 +992,12 @@ test("pre-rotation: init commits a next key (or not, --no-next-key); owner statu
   assert.equal(rotated.value.preRotated, true);
   assert.equal(rotated.value.keyId, "owner:2");
   assert.equal(rotated.value.nextKeySource, usb);
-  assert.equal(rotated.value.nextKeyFile, next);
+  assert.equal(rotated.value.nextKeyFile, `${realpathSync(history)}.owner-next-key.json`);
   assert.equal(rotated.value.nextKeyCommitted, true);
   assert.deepEqual(rotated.value.warnings.map((w) => w.code), ["NEXT_KEY_ON_HOST"]);
-  const event = core.openHistoryStore(history).state().events.at(-1);
+  // ROTATED-RESUME-01: a key change is followed by one checkpoint, signed by this host's owner key.
+  assert.equal(core.openHistoryStore(history).state().events.at(-1).id, rotated.value.checkpointEventId);
+  const event = core.openHistoryStore(history).state().events.find((e) => e.id === rotated.value.eventId);
   assert.deepEqual(event.data.nextKeyAuthorizations.map((p) => p.keyId), ["owner:2"]);
   ok(run(["verify", "--history", history]));
   // The default path: the next key beside the history is taken; the output says the used copy now holds the owner key when it was elsewhere.
@@ -938,9 +1007,11 @@ test("pre-rotation: init commits a next key (or not, --no-next-key); owner statu
   assert.ok(again.stdout.includes(WARNING));
   // --no-next-key, then owner commit-next-key; a second commitment is refused.
   const bare = join(dir, "bare.jsonl");
-  const created = json(["init", "--history", bare, "--no-next-key"]);
+  const created = json(["init", "--history", bare, "--no-next-key", "--reason", "test: history without a next key, committed later"]);
   ok(created);
-  assert.equal(created.value.head.position, 1);
+  // 4ge: the genesis (0), the --no-next-key disposition recorded in the same first append (1).
+  assert.equal(created.value.head.position, 1 + 1);
+  assert.equal(core.openHistoryStore(bare, { inspect: true, witness: false }).state().events.find((e) => e.type === "OVERRIDE_DISPOSITION_RECORDED")?.data.path, "init --no-next-key");
   assert.equal(created.value.nextKeyCommitted, false);
   assert.equal(existsSync(`${bare}.owner-next-key.json`), false);
   assert.deepEqual(created.value.warnings.map((w) => w.code), ["NO_NEXT_KEY_COMMITMENT"]);
@@ -949,10 +1020,10 @@ test("pre-rotation: init commits a next key (or not, --no-next-key); owner statu
   ok(committed);
   assert.equal(committed.value.committed, true);
   assert.equal(committed.value.keyId, "owner:2");
-  assert.equal(committed.value.nextKeyFile, `${bare}.owner-next-key.json`);
-  assert.equal(committed.value.head.position, 2);
+  assert.equal(committed.value.nextKeyFile, `${realpathSync(bare)}.owner-next-key.json`);
+  assert.equal(committed.value.head.position, 2 + 1, "after the genesis, the principal, init's disposition record");
   assert.equal(committed.value.ownerKeysUnchanged, true);
-  const commitEvent = core.openHistoryStore(bare).state().events[2];
+  const commitEvent = core.openHistoryStore(bare).state().events[2 + 1]; // after init's disposition record
   assert.equal(commitEvent.type, "OWNER_KEYS_ROTATED", "a commitment-only rotation: the owner keys are kept");
   assert.deepEqual(commitEvent.data.ownerKeys.map((k) => k.keyId), ["owner:1"]);
   assert.match(run(["owner", "status", "--history", bare]).stdout, /next key +COMMITTED · 1 key · by the commitment-only rotation \(keys unchanged\)/);
@@ -986,7 +1057,7 @@ test("owner rotate-key: records the rotation, swaps the key file, later writes a
   assert.deepEqual(rotated.value.ownerKeys, ["owner:2"]);
   assert.equal(rotated.value.fromPosition, rotated.value.head.position + 1);
   assert.equal(rotated.value.reason, "scheduled rotation");
-  assert.equal(rotated.value.keyFile, `${history}.owner-key.json`);
+  assert.equal(rotated.value.keyFile, `${realpathSync(history)}.owner-key.json`);
   assert.equal(readFileSync(rotated.value.retiredKeyFile, "utf8"), before);
   ok(run(["agent", "create", "alex", "--history", history]));
   const status = json(["status", "--history", history]);

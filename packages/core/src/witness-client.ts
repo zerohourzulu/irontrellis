@@ -37,11 +37,12 @@
  * conflicts with a head the witness holds; the witness keeps accepting
  * statements that extend its latest head.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { canonicalEncode } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
 import { historyIdOfGenesis } from "./hash.ts";
 import { decodeBase64, encodeBase64 } from "./transparency/base64.ts";
-import type { WitnessEntry } from "./transparency/entry.ts";
+import { WITNESS_ENTRY_VERSION_2, type WitnessEntry } from "./transparency/entry.ts";
 import { verifyConsistency } from "./transparency/merkle.ts";
 import { NoteError, openNote, parseCheckpoint, parseVerifierKey } from "./transparency/note.ts";
 import { newNonce, verifyLatestNote, type LatestNote } from "./transparency/latest.ts";
@@ -52,8 +53,27 @@ import type { ContentHash, OwnerKeyEpoch, U53 } from "./types.ts";
 // ---------------------------------------------------------------- configuration
 
 /** The subset of WHATWG `fetch` the client uses; inject one for tests or custom transports. */
-export type WitnessFetch = (url: string, init: Readonly<{ method: string; headers: Readonly<Record<string, string>>; body?: string; signal?: AbortSignal }>) =>
+export type WitnessFetch = (url: string, init: Readonly<{ method: string; headers: Readonly<Record<string, string>>; body?: string; signal?: AbortSignal; redirect?: "manual" }>) =>
   Promise<Readonly<{ ok: boolean; status: number; text(): Promise<string> }>>;
+
+// During an approved reconfiguration the normal freshness check keeps its original witness
+// set and receipt tracker. Only read requests to the selected endpoint may use this phase.
+type RegistrationReadScope = Readonly<{ url: string; verifierKey?: string; start: (send: () => ReturnType<WitnessFetch>) => ReturnType<WitnessFetch> }>;
+const registrationReads = new AsyncLocalStorage<RegistrationReadScope>();
+export function withWitnessRegistrationReads<T>(scope: RegistrationReadScope, check: () => Promise<T>): Promise<T> {
+  return registrationReads.run(scope, check);
+}
+
+/** Fail closed if a policy reload introduces the proposed destination during an earlier witness check. */
+export async function withoutWitnessContact<T>(url: string, check: () => Promise<T>): Promise<T> {
+  let attempted = false;
+  const result = await registrationReads.run({ url, start: () => {
+    attempted = true;
+    throw new EngineError("CONTROL_AUTHORIZATION_INVALID", "The proposed witness became active before disclosure approval was armed.");
+  } }, check);
+  if (attempted) throw new EngineError("CONTROL_AUTHORIZATION_INVALID", "The witness policy changed during the opening check. Review a fresh attempt.");
+  return result;
+}
 
 export type RemoteWitnessConfig = Readonly<{
   /**
@@ -288,7 +308,8 @@ export type KeyEventDelivery = Readonly<{
   event: unknown; previousHead: Readonly<{ hash: ContentHash; position: U53 }>; eventHead: Readonly<{ hash: ContentHash; position: U53 }>;
   statement?: SignedHeadStatement; chain?: SignedHeadStatement;
 }>;
-export type WitnessInfo = Readonly<{ version: string; origin: string; verifierKey: string; software?: string }>;
+/** `recoverySigner`: the witness accepts a recovery's head statement signed by a key the recovery reveals (the witness recovery signer). */
+export type WitnessInfo = Readonly<{ version: string; origin: string; verifierKey: string; software?: string; recoverySigner?: boolean }>;
 
 export interface RemoteWitness {
   readonly url: string;
@@ -329,8 +350,10 @@ const failure = (code: "WITNESS_UNAVAILABLE" | "WITNESS_REJECTED" | "WITNESS_INV
 
 type Reply = Readonly<{ status: number; json: unknown; text: string }>;
 
-const sameStatementHead = (a: unknown, b: Readonly<{ hash: string; position: number }>): boolean =>
-  isRecord(a) && a.hash === b.hash && a.position === b.position;
+// 1.0.0-rc.3 (Astra-Sec task 4, finding 2): a head is {hash, position, canonicalTime}: when the expected head carries a time,
+// an answer with the same hash and position but another time is a different head (never ALREADY_WITNESSED for ours).
+const sameStatementHead = (a: unknown, b: Readonly<{ hash: string; position: number; canonicalTime?: number }>): boolean =>
+  isRecord(a) && a.hash === b.hash && a.position === b.position && (b.canonicalTime === undefined || a.canonicalTime === b.canonicalTime);
 
 const canonicalEqual = (a: unknown, b: unknown): boolean => {
   try {
@@ -341,8 +364,15 @@ const canonicalEqual = (a: unknown, b: unknown): boolean => {
 };
 
 const CONTENT_HASH = /^0x[0-9a-f]{64}$/;
+/**
+ * Well-formed owner key epochs (K1 #8): at least one; the first from position 0; `fromPosition` non-negative and strictly
+ * increasing; every epoch with at least one key, each a record of strings; a commitment, when present, of content hashes.
+ */
 const isEpochs = (value: unknown): value is OwnerKeyEpoch[] =>
-  Array.isArray(value) && value.every((epoch) => isRecord(epoch) && Number.isSafeInteger(epoch.fromPosition) && Array.isArray(epoch.keys) &&
+  Array.isArray(value) && value.length > 0 && isRecord(value[0]) && value[0].fromPosition === 0 &&
+  value.every((epoch, index) => isRecord(epoch) && Number.isSafeInteger(epoch.fromPosition) && (epoch.fromPosition as number) >= 0 &&
+    (index === 0 || (isRecord(value[index - 1]) && (epoch.fromPosition as number) > ((value[index - 1] as Record<string, unknown>).fromPosition as number))) &&
+    Array.isArray(epoch.keys) && epoch.keys.length > 0 &&
     (epoch.keys as unknown[]).every((key) => isRecord(key) && typeof key.keyId === "string" && typeof key.scheme === "string" && typeof key.credential === "string") &&
     (epoch.nextKeyDigests === undefined || (Array.isArray(epoch.nextKeyDigests) && epoch.nextKeyDigests.length > 0 && epoch.nextKeyDigests.every((digest) => typeof digest === "string" && CONTENT_HASH.test(digest)))));
 /** The epochs as this client keeps them (frozen, only the known fields). */
@@ -405,10 +435,21 @@ class RemoteWitnessClient implements RemoteWitness {
     let response: Awaited<ReturnType<WitnessFetch>>;
     let text: string;
     try {
-      response = await this.#fetch(`${this.url}${path}`, { method, headers, ...(payload === undefined ? {} : { body: payload }), signal: AbortSignal.timeout(timeout) });
+      // A witness is asked at its configured (or bound) URL only: a redirect is never followed (K1 #3), so it cannot move
+      // the conversation to another host or from https to plain http.
+      const send = () => this.#fetch(`${this.url}${path}`, { method, headers, ...(payload === undefined ? {} : { body: payload }), signal: AbortSignal.timeout(timeout), redirect: "manual" });
+      const opening = registrationReads.getStore();
+      if (opening?.url === this.url) {
+        if (opening.verifierKey !== undefined && (opening.verifierKey !== this.verifierKey || method !== "GET" || authorized || payload !== undefined))
+          throw new EngineError("WITNESS_UNAVAILABLE", "The protected opening check permits only reads from the approved witness.");
+        response = await opening.start(send);
+      } else response = await send();
       text = await response.text();
     } catch (error) {
       throw failure("WITNESS_UNAVAILABLE", this.url, `${method} ${path} failed: ${messageOf(error)}`, { cause: (error as { name?: string } | null)?.name });
+    }
+    if (response.status === 0 || (response.status >= 300 && response.status < 400)) {
+      throw failure("WITNESS_INVALID_RESPONSE", this.url, `${method} ${path} answered with a redirect (${response.status}); a witness is asked at its configured URL only, and a redirect is not followed`, { status: response.status, reason: "REDIRECT" });
     }
     if (typeof text !== "string" || text.length > MAX_RESPONSE_BYTES) throw failure("WITNESS_UNAVAILABLE", this.url, `${method} ${path}: response too large`);
     if (response.status >= 500 || response.status === 429 || response.status === 408) {
@@ -435,7 +476,8 @@ class RemoteWitnessClient implements RemoteWitness {
 
   #rejected(reply: Reply, what: string): EngineError {
     const { code, message, hint } = this.#errorOf(reply);
-    return failure("WITNESS_REJECTED", this.url, `${what}: ${code}: ${message}`, { status: reply.status, code, ...(hint === undefined ? {} : { hint }) });
+    return failure("WITNESS_REJECTED", this.url, `${what}: ${code}: ${message}`, { status: reply.status, code,
+      ...(what === "register" && [400, 401, 403].includes(reply.status) ? { registrationRefused: true } : {}), ...(hint === undefined ? {} : { hint }) });
   }
 
   #invalid(message: string, detail: Record<string, unknown> = {}): EngineError {
@@ -459,6 +501,8 @@ class RemoteWitnessClient implements RemoteWitness {
       throw this.#invalid(`checkpoint does not verify with the configured verifier key: ${error instanceof NoteError ? `${error.code}: ${error.message}` : messageOf(error)}`);
     }
     if (this.#origin !== undefined && checkpoint.origin !== this.#origin) throw this.#invalid(`checkpoint origin ${JSON.stringify(checkpoint.origin)} is not the witness origin ${JSON.stringify(this.#origin)}`);
+    // A witness origin keys per-witness records (side file, statements); "__proto__" would be dropped by assignment there.
+    if (checkpoint.origin === "__proto__") throw this.#invalid("the witness origin \"__proto__\" is refused");
     this.#origin ??= checkpoint.origin;
     return Object.freeze({ origin: checkpoint.origin, size: checkpoint.size, root: checkpoint.root, rootB64: encodeBase64(checkpoint.root), note });
   }
@@ -501,7 +545,11 @@ class RemoteWitnessClient implements RemoteWitness {
     let stored: StoredCheckpoint | undefined;
     try {
       stored = this.#tracker.get(checkpoint.origin);
-    } catch {
+    } catch (error) {
+      // MR-481: a side file that cannot be read refuses, named (WITNESS_UNREADABLE): the checkpoint an earlier process saw
+      // is never silently dropped, which would let a fork or rollback of the witness log against it pass unseen. Any other
+      // failure of the tracker keeps the earlier reading (no stored checkpoint).
+      if (error instanceof EngineError && error.code === "WITNESS_UNREADABLE") throw error;
       stored = undefined;
     }
     // A stored checkpoint must itself verify with the configured key; one that does not is ignored (the file is not trusted).
@@ -621,9 +669,13 @@ class RemoteWitnessClient implements RemoteWitness {
     return verdict.latest;
   }
 
-  /** The tree size of the reply's top-level checkpoint (verified and observed), for a `null` latest; `undefined` when absent. */
-  async #replySize(body: Record<string, unknown>): Promise<number | undefined> {
-    return typeof body.checkpoint === "string" ? (await this.#observe(body.checkpoint)).size : undefined;
+  /**
+   * The tree size of the reply's top-level checkpoint (verified and observed), for a `null` latest. Without one the
+   * latest note cannot be tied to a tree size: an invalid answer (K1 #5; it used to skip the check).
+   */
+  async #replySize(body: Record<string, unknown>): Promise<number> {
+    if (typeof body.checkpoint !== "string") throw this.#invalid("the answer names no latest head and carries no checkpoint: its latest note cannot be tied to a tree size", { reason: "LATEST_NOTE_MISMATCH" });
+    return (await this.#observe(body.checkpoint)).size;
   }
 
   // ---- methods
@@ -633,8 +685,11 @@ class RemoteWitnessClient implements RemoteWitness {
     if (reply.status !== 200) throw this.#rejected(reply, "witness info");
     const body = reply.json;
     if (!isRecord(body) || typeof body.origin !== "string" || typeof body.verifierKey !== "string" || typeof body.version !== "string") throw this.#invalid("malformed witness info");
-    if (body.verifierKey !== this.verifierKey) throw this.#invalid(`the witness serves verifier key ${body.verifierKey}, not the configured ${this.verifierKey}`);
-    return Object.freeze({ version: body.version, origin: body.origin, verifierKey: body.verifierKey, ...(typeof body.software === "string" ? { software: body.software } : {}) });
+    if (body.verifierKey !== this.verifierKey) throw this.#invalid(`the witness serves verifier key ${body.verifierKey}, not the configured ${this.verifierKey}`, { reason: "VERIFIER_KEY_MISMATCH", served: body.verifierKey, configured: this.verifierKey });
+    return Object.freeze({
+      version: body.version, origin: body.origin, verifierKey: body.verifierKey, ...(typeof body.software === "string" ? { software: body.software } : {}),
+      ...(body.recoverySigner === true ? { recoverySigner: true } : {}),
+    });
   }
 
   async checkpoint(): Promise<VerifiedCheckpoint> {
@@ -728,10 +783,11 @@ class RemoteWitnessClient implements RemoteWitness {
     }
     if (reply.status === 409 && code === "EQUIVOCATION") {
       // Evidence first (docs/reference/witness-protocol.md §9.7): a verifiable EQUIVOCATION leaf of this history, and the fresh latest; anything less is an invalid answer, not an alarm.
-      if (!isRecord(body) || body.receipt === undefined || (body.latest !== null && !isRecord(body.latest))) throw this.#invalid("EQUIVOCATION without its receipt and latest");
+      // A witness that records an equivocation holds a head at that position: a null latest cannot be honest (K1 #2).
+      if (!isRecord(body) || body.receipt === undefined || !isRecord(body.latest)) throw this.#invalid("EQUIVOCATION without its receipt and a latest head");
       const evidence = await this.#equivocation(body.receipt, historyId, signed);
-      const latest = body.latest === null ? null : await this.#witnessedHead(body.latest, historyId);
-      this.#fresh(body.latestNote, historyId, nonce, latest, latest === null ? await this.#replySize(body) : undefined);
+      const latest = await this.#witnessedHead(body.latest, historyId);
+      this.#fresh(body.latestNote, historyId, nonce, latest);
       return Object.freeze({ kind: "EQUIVOCATION" as const, receipt: evidence.receipt, index: evidence.index, message, latest, evidence: evidence.evidence });
     }
     return Object.freeze({ kind: "REJECTED" as const, code, message, status: reply.status, ...(hint === undefined ? {} : { hint }) });
@@ -749,7 +805,14 @@ class RemoteWitnessClient implements RemoteWitness {
     if (reply.status === 200 || reply.status === 201) {
       if (!isRecord(response) || !isEpochs(response.epochs) || (response.latest !== null && !isRecord(response.latest))) throw this.#invalid("malformed key-event response");
       const checked = await this.#receipt(response.receipt, (entry) => {
-        // The only owner key event is OWNER_KEYS_ROTATED: its leaf is ROTATED.
+        // The only owner key event is OWNER_KEYS_ROTATED: its leaf is ROTATED, or, for a recovery whose statement a key it
+        // reveals signed (the witness recovery signer), the version-2 HEAD that carries it and states its head.
+        if (entry.historyId === historyId && entry.kind === "HEAD" && (entry as { version?: unknown }).version === WITNESS_ENTRY_VERSION_2) {
+          const recovery = (entry as unknown as { recovery: { rotation: unknown; previousHead: unknown } }).recovery;
+          const stated = (entry.signedStatement as { statement?: { head?: unknown } }).statement?.head;
+          return canonicalEqual(recovery.rotation, body.event) && sameStatementHead(recovery.previousHead, body.previousHead) && sameStatementHead(stated, body.eventHead)
+            ? null : "expected the version-2 HEAD entry of this recovery";
+        }
         if (entry.kind !== "ROTATED" || entry.historyId !== historyId) return "expected the ROTATED entry of this key event";
         return canonicalEqual(entry.rotation, body.event) && sameStatementHead(entry.previousHead, body.previousHead) && sameStatementHead(entry.rotationHead, body.eventHead)
           ? null : "expected the ROTATED entry of this key event";
@@ -758,10 +821,14 @@ class RemoteWitnessClient implements RemoteWitness {
       if (response.superseded !== undefined) {
         const verified = await this.#receipt(response.superseded, (entry) =>
           entry.kind === "SUPERSEDED" && entry.historyId === historyId && canonicalEqual(entry.rotation, body.event) && canonicalEqual(entry.chain, body.chain) ? null : "expected the SUPERSEDED entry of this rotation");
+        // The range ends at the SUPERSEDED entry's own leaf (replay checks it; the client too, K1).
+        if ((verified.receipt.entry as unknown as { supersededToIndex?: unknown }).supersededToIndex !== verified.index) throw this.#invalid("the SUPERSEDED entry's supersededToIndex is not its own leaf index");
         superseded = Object.freeze({ receipt: verified.receipt, index: verified.index });
       }
       const latest = response.latest === null ? null : await this.#witnessedHead(response.latest, historyId);
-      this.#fresh(response.latestNote, historyId, nonce, latest, latest === null ? await this.#replySize(response) : undefined);
+      const note = this.#fresh(response.latestNote, historyId, nonce, latest, latest === null ? await this.#replySize(response) : undefined);
+      // The key event's own receipt is for the same tree size as the latest note (K1 #4).
+      if (checked.checkpoint.size !== note.treeSize) throw this.#invalid(`the key event's receipt is for tree size ${checked.checkpoint.size}, its latest note for ${note.treeSize}`, { reason: "LATEST_NOTE_MISMATCH" });
       return Object.freeze({ kind: "ACCEPTED" as const, receipt: checked.receipt, index: checked.index, epochs: epochsOf(response.epochs), latest, ...(superseded === undefined ? {} : { superseded }) });
     }
     if (reply.status === 404) return Object.freeze({ kind: "NOT_REGISTERED" as const });

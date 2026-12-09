@@ -1,0 +1,2313 @@
+{
+ "about": "f22 step 6 (LAYER-DESIGN-02 §8.1, MR-193): the closed refusal table of record. checked by scripts/refusal-scan.test.mjs; regenerate with node scripts/refusal-scan.mjs --write-registry, then review the diff.",
+ "pairs": {
+  "cli": {
+   "ANCHORS_NOT_FOUND": [
+    ""
+   ],
+   "ANCHOR_ATTEMPT_PENDING": [
+    ""
+   ],
+   "ANCHOR_DISCLOSURE_SUPERSEDED": [
+    ""
+   ],
+   "ANCHOR_DISCLOSURE_SUPERSEDE_FAILED": [
+    ""
+   ],
+   "ANCHOR_LOG_UNAVAILABLE": [
+    ""
+   ],
+   "ANCHOR_RECORD_PENDING": [
+    ""
+   ],
+   "ANCHOR_WRITER_CONFIRMATION_REQUIRED": [
+    ""
+   ],
+   "BRIEFING_NOT_ACKNOWLEDGED": [
+    "DAILY_LIMIT",
+    "HISTORY_UNREADABLE",
+    "NOTHING_SHOWN",
+    "STATE_UNREADABLE",
+    "STORE_NOT_PRIVATE",
+    "STORE_NOT_WRITABLE",
+    "STORE_NOT_YOURS",
+    "WINDOWS_RECORDS_NOT_SET_UP"
+   ],
+   "CONTINUITY_DIRECTORY_OPTION": [
+    ""
+   ],
+   "CONTROL_AUTHORIZATION_INVALID": [
+    "",
+    "ANCHOR_SIGNATURES_REQUIRED",
+    "ANCHOR_SIGNER_INELIGIBLE",
+    "DISPOSITION_SIGNATURE_REQUIRED",
+    "UPGRADE_COSIGNERS_REQUIRED"
+   ],
+   "COSIGN_BASE_CHANGED": [
+    ""
+   ],
+   "COSIGN_BASE_EVIDENCE_INVALID": [
+    ""
+   ],
+   "COSIGN_BASE_EVIDENCE_NOT_INDEPENDENT": [
+    ""
+   ],
+   "COSIGN_BASE_MISMATCH": [
+    "",
+    "LONGER_RECOVERY_COPY"
+   ],
+   "COSIGN_BASE_REQUIRED": [
+    ""
+   ],
+   "COSIGN_BASE_UNAVAILABLE": [
+    ""
+   ],
+   "COSIGN_CONFIRMATION_REQUIRED": [
+    ""
+   ],
+   "COSIGN_CONSENT_REQUIRED": [
+    ""
+   ],
+   "COSIGN_DECLINED": [
+    ""
+   ],
+   "COSIGN_DIR_UNSAFE": [
+    "",
+    "MISSING",
+    "NOT_A_DIRECTORY",
+    "NOT_OWNER",
+    "SYMLINK",
+    "TOO_MANY_FILES",
+    "WRITABLE_BY_OTHERS"
+   ],
+   "COSIGN_ENTRY_INVALID": [
+    "",
+    "(computed)",
+    "TOO_MANY_ENTRIES"
+   ],
+   "COSIGN_FILE_EXISTS": [
+    ""
+   ],
+   "COSIGN_NOT_ELIGIBLE": [
+    ""
+   ],
+   "COSIGN_OPERATION_INVALID": [
+    "",
+    "OPERATION_FORMAT_REQUIRED"
+   ],
+   "COSIGN_PREFIX_INVALID": [
+    ""
+   ],
+   "COSIGN_PREPARED_CHANGED": [
+    "",
+    "CHANGED_AFTER_DISPLAY"
+   ],
+   "COSIGN_PREPARED_INVALID": [
+    "",
+    "CHALLENGE_MISMATCH",
+    "MALFORMED",
+    "NOT_A_REGULAR_FILE",
+    "UNCOMPUTABLE"
+   ],
+   "COSIGN_QUORUM_MISMATCH": [
+    ""
+   ],
+   "COSIGN_SIGNER_CHANGED": [
+    ""
+   ],
+   "COSIGN_TIMEOUT": [
+    ""
+   ],
+   "DANGLING_LINK": [
+    ""
+   ],
+   "DEMO_FAILED": [
+    ""
+   ],
+   "DISPOSITION_IMPORT_UNCONFIRMED": [
+    ""
+   ],
+   "DISPOSITION_INPUT_INVALID": [
+    ""
+   ],
+   "DISPOSITION_LOG_AMBIGUOUS": [
+    ""
+   ],
+   "DISPOSITION_LOG_BINDING_INCOMPLETE": [
+    ""
+   ],
+   "DISPOSITION_LOG_BINDING_UNCERTAIN": [
+    ""
+   ],
+   "DISPOSITION_LOG_BINDING_UNREADABLE": [
+    ""
+   ],
+   "DISPOSITION_LOG_CHANGED": [
+    ""
+   ],
+   "DISPOSITION_LOG_UNAVAILABLE": [
+    ""
+   ],
+   "EIO": [
+    ""
+   ],
+   "ELOOP": [
+    ""
+   ],
+   "FAILED": [
+    ""
+   ],
+   "FILE_EXISTS": [
+    ""
+   ],
+   "FILE_NOT_FOUND": [
+    ""
+   ],
+   "FILE_UNWRITABLE": [
+    ""
+   ],
+   "FORMAT_READ_ONLY": [
+    "",
+    "CONTINUITY_0_3",
+    "FORMAT_1",
+    "LEGACY",
+    "MIGRATED"
+   ],
+   "HELPER_APPROVAL_FAILED": [
+    "ACCOUNT_UNKNOWN",
+    "CALLS_UNAVAILABLE",
+    "INVALID_ARGUMENT",
+    "NOTHING_TO_REVOKE",
+    "NOT_ELEVATED",
+    "OTHER",
+    "REGISTRY_WRITE_FAILED",
+    "STORE_NOT_ADMINISTRATORS"
+   ],
+   "HISTORY_CHANGED": [
+    ""
+   ],
+   "HISTORY_CONFLICT": [
+    ""
+   ],
+   "HISTORY_EMPTY": [
+    ""
+   ],
+   "HISTORY_NOT_FOUND": [
+    ""
+   ],
+   "HISTORY_REQUIRED": [
+    ""
+   ],
+   "INVALID_HISTORY": [
+    "",
+    "CONTINUITY_DIRECTORY_INVALID",
+    "DUPLICATE_KEY",
+    "LINE_ENDING",
+    "NOT_CANONICAL"
+   ],
+   "INVALID_INPUT": [
+    "",
+    "CHECKLIST_INVALID"
+   ],
+   "KEY_MISMATCH": [
+    ""
+   ],
+   "KEY_UNAVAILABLE": [
+    "",
+    "OUTSIDE_PROFILE"
+   ],
+   "MIGRATED_INTENT": [
+    ""
+   ],
+   "NEXT_KEY_NOT_FOUND": [
+    ""
+   ],
+   "NO_WITNESS": [
+    ""
+   ],
+   "OPERATOR_STORE_NOT_INITIALIZED": [
+    "ALREADY_PRESENT",
+    "GROUP_NOT_FOUND",
+    "GROUP_REQUIRED",
+    "NOT_ON_WINDOWS",
+    "NOT_ROOT",
+    "PATH_NOT_SAFE"
+   ],
+   "OVERRIDE_HISTORY_MOVED": [
+    ""
+   ],
+   "OVERRIDE_NEEDS_VERSION_2_3": [
+    "",
+    "VERSION_SET"
+   ],
+   "OVERRIDE_REASON_INVALID": [
+    "(computed)"
+   ],
+   "OVERRIDE_REASON_REQUIRED": [
+    ""
+   ],
+   "OWNER_KEY_REQUIRED": [
+    ""
+   ],
+   "OWNER_WRITE_HEAP_TOO_SMALL": [
+    ""
+   ],
+   "READ_UNAVAILABLE": [
+    ""
+   ],
+   "RECOVERY_CONFIRMATION_REQUIRED": [
+    ""
+   ],
+   "RECOVERY_DECLINED": [
+    ""
+   ],
+   "REFERENCE_NOT_FOUND": [
+    ""
+   ],
+   "REPIN_REFUSED": [
+    "(computed)"
+   ],
+   "RUNTIME_NOT_CURRENT": [
+    ""
+   ],
+   "UNKNOWN_COMMAND": [
+    ""
+   ],
+   "UNSUPPORTED_FORMAT": [
+    ""
+   ],
+   "UPGRADE_CONFIRMATION_REQUIRED": [
+    ""
+   ],
+   "UPGRADE_DECLINED": [
+    ""
+   ],
+   "USAGE": [
+    ""
+   ],
+   "WITNESS_UNAVAILABLE": [
+    "UNREACHABLE"
+   ],
+   "WRITE_UNCONFIRMED": [
+    ""
+   ],
+   "WRITTEN_UNATTESTED": [
+    ""
+   ]
+  },
+  "core": {
+   "(Error)": [
+    "VAULT_ADDRESS_EXTRA",
+    "VAULT_ADDRESS_INVALID",
+    "VAULT_ADDRESS_SCHEME",
+    "VAULT_CA_FILE_INVALID",
+    "VAULT_FIELD_UNKNOWN",
+    "VAULT_KEY_INVALID",
+    "VAULT_KEY_VERSION_INVALID",
+    "VAULT_MOUNT_INVALID",
+    "VAULT_NAMESPACE_INVALID",
+    "VAULT_PLAIN_HTTP",
+    "VAULT_TIMEOUT_INVALID",
+    "VAULT_TOKEN_FILE_INVALID",
+    "VAULT_TOKEN_IN_REFERENCE"
+   ],
+   "ADAPTER_ACKNOWLEDGMENT_INVALID": [
+    ""
+   ],
+   "ADAPTER_IDENTITY_INVALID": [
+    ""
+   ],
+   "ADAPTER_INPUT_INVALID": [
+    ""
+   ],
+   "ADAPTER_PROFILE_UNKNOWN": [
+    ""
+   ],
+   "ADMISSION_FACT_BINDING": [
+    ""
+   ],
+   "ADMISSION_FACT_BINDING_REQUIRED": [
+    ""
+   ],
+   "ADMISSION_FACT_CHECKSUM": [
+    ""
+   ],
+   "ADMISSION_FACT_DOMAIN": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_BYTES": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_CHECKSUM": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_CONSTRUCTION_FAILED": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_DESCRIPTOR": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_ENVELOPE": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_KEY": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_RANGE": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_ROW": [
+    ""
+   ],
+   "ADMISSION_FACT_INDEX_VALUE": [
+    ""
+   ],
+   "ADMISSION_FACT_REFERENCE_OWNER_REQUIRED": [
+    ""
+   ],
+   "ADMISSION_FACT_SOURCE_DOMAIN": [
+    ""
+   ],
+   "AMBIGUOUS_KEY": [
+    ""
+   ],
+   "ANCHORS_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "ANCHOR_ATTEMPT_PENDING": [
+    ""
+   ],
+   "ANCHOR_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "ANCHOR_JOURNAL_MISSING": [
+    "JOURNAL_MISSING"
+   ],
+   "ANCHOR_LOG_REJECTED": [
+    "",
+    "NOT_CONNECTED",
+    "NOT_HTTPS",
+    "PUBLIC_LOG",
+    "REDIRECT",
+    "REKOR_V1_API",
+    "REMOTE_NOT_ALLOWED",
+    "TIMEOUT",
+    "UNREACHABLE"
+   ],
+   "ANCHOR_LOG_UNREADABLE": [
+    "",
+    "ANCHOR_LOG_UNREADABLE"
+   ],
+   "ANCHOR_RECEIPT_AVAILABLE": [
+    ""
+   ],
+   "ANCHOR_RECEIPT_INVALID": [
+    "",
+    "TOO_LARGE"
+   ],
+   "ANCHOR_WRITER_ACTIVE": [
+    ""
+   ],
+   "ANCHOR_WRITER_CONFIRMATION_REQUIRED": [
+    ""
+   ],
+   "ATTESTED_HEAD_COMMITMENT_MISMATCH": [
+    "",
+    "READER_PIN"
+   ],
+   "ATTESTED_STATE_ROOT_MISMATCH": [
+    "",
+    "ANCHOR_LOG",
+    "PIN",
+    "READER_PIN"
+   ],
+   "AUTHENTICATED_EVENT_MISMATCH": [
+    ""
+   ],
+   "BACKING_MEMBER_MISSING": [
+    ""
+   ],
+   "BOM": [
+    ""
+   ],
+   "BUDGET_PERIOD_BACKING_INVALID": [
+    ""
+   ],
+   "BUDGET_USAGE_WRITE_UNSUPPORTED": [
+    ""
+   ],
+   "CACHE_BUDGET_EXCEEDED": [
+    ""
+   ],
+   "CANONICAL_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "CAPACITY_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "CAPACITY_BATCH_UNSUPPORTED": [
+    ""
+   ],
+   "CAPACITY_CONTROL_ONLY": [
+    ""
+   ],
+   "CAPACITY_EVENT_LIMIT": [
+    ""
+   ],
+   "CAPACITY_EXCEEDED": [
+    ""
+   ],
+   "CAPACITY_EXPECTED_HEAD_REQUIRED": [
+    ""
+   ],
+   "CAPACITY_INCOMPATIBLE": [
+    ""
+   ],
+   "CAPACITY_INTENT_BODY_MISSING": [
+    ""
+   ],
+   "CAPACITY_MARK_BINDING": [
+    ""
+   ],
+   "CAPACITY_MARK_COUNT": [
+    ""
+   ],
+   "CAPACITY_MARK_TYPE": [
+    ""
+   ],
+   "CAPACITY_POLICY_MISSING": [
+    ""
+   ],
+   "CAPACITY_QUOTA_MISMATCH": [
+    ""
+   ],
+   "CAPACITY_RESERVED": [
+    ""
+   ],
+   "CAPACITY_SOURCE_MISMATCH": [
+    ""
+   ],
+   "CHALLENGE_PROFILE_READ_ONLY": [
+    ""
+   ],
+   "CHECKPOINT_MISMATCH": [
+    ""
+   ],
+   "CLOCK_AHEAD_OF_READER": [
+    ""
+   ],
+   "CLOCK_INVALID": [
+    ""
+   ],
+   "COMMITTED_BODY_REQUIRED": [
+    ""
+   ],
+   "COMMITTED_WITH_FINDING": [
+    ""
+   ],
+   "COMPACT_RECORD_STORE_CLOSE_FAILED": [
+    ""
+   ],
+   "CONTROL_AUTHORIZATION_INVALID": [
+    "",
+    "BAD_SIGNATURE",
+    "COMMITMENT_COSIGNERS_REQUIRED",
+    "DISPOSITION_SIGNATURE_REQUIRED",
+    "DUPLICATE_SIGNER",
+    "NEEDS_COSIGNERS",
+    "NOT_ELIGIBLE",
+    "PROOF_MISSING",
+    "REBIND_COSIGNERS_REQUIRED",
+    "ROTATION_COSIGNERS_REQUIRED",
+    "WITNESS_COSIGNERS_REQUIRED",
+    "WITNESS_DISCLOSURE_APPROVAL_REQUIRED"
+   ],
+   "COUNTERPARTY_SIGNATURE_INVALID": [
+    ""
+   ],
+   "COVERAGE_CLEAR_UNSUPPORTED": [
+    ""
+   ],
+   "COVERAGE_PATH_CAPACITY": [
+    ""
+   ],
+   "COVERAGE_REFERENCE_INVALID": [
+    ""
+   ],
+   "COVERAGE_REFERENCE_LIMIT": [
+    ""
+   ],
+   "CREDENTIAL_CLEAR_UNSUPPORTED": [
+    ""
+   ],
+   "DECLARATION_AUTHORIZATION_INVALID": [
+    ""
+   ],
+   "DEPTH_EXCEEDED": [
+    ""
+   ],
+   "DISPOSITION_INPUT_INVALID": [
+    ""
+   ],
+   "DISPOSITION_INTENT_UNKNOWN": [
+    ""
+   ],
+   "DISPOSITION_LINE_NOTICE_MISSING": [
+    ""
+   ],
+   "DISPOSITION_LINE_OTHER_HISTORY": [
+    ""
+   ],
+   "DISPOSITION_LINE_SIGNATURE_INVALID": [
+    ""
+   ],
+   "DISPOSITION_LINE_UNBOUND": [
+    ""
+   ],
+   "DISPOSITION_LOG_BUSY": [
+    ""
+   ],
+   "DISPOSITION_LOG_NOT_TORN": [
+    ""
+   ],
+   "DISPOSITION_LOG_REPAIR_PENDING": [
+    ""
+   ],
+   "DISPOSITION_LOG_TORN": [
+    ""
+   ],
+   "DISPOSITION_LOG_UNAVAILABLE": [
+    "",
+    "NO_HARD_LINKS"
+   ],
+   "DISPOSITION_LOG_UNCONFIRMED": [
+    ""
+   ],
+   "DISPOSITION_LOG_UNREADABLE": [
+    ""
+   ],
+   "DISPOSITION_NOT_RECORDED": [
+    ""
+   ],
+   "DISPOSITION_OUTCOME_EXISTS": [
+    ""
+   ],
+   "DISPOSITION_REASON_INVALID": [
+    ""
+   ],
+   "DISPOSITION_REASON_REQUIRED": [
+    ""
+   ],
+   "DISPOSITION_REASON_SECRET": [
+    ""
+   ],
+   "DISPOSITION_REASON_TOO_LONG": [
+    ""
+   ],
+   "DOMAIN_MISMATCH": [
+    ""
+   ],
+   "DUPLICATE_COMPACT_INDEX_KEY": [
+    ""
+   ],
+   "DUPLICATE_KEY": [
+    ""
+   ],
+   "DUTY_WRITER_REQUIRED": [
+    ""
+   ],
+   "EEXIST": [
+    ""
+   ],
+   "EFFECT_AUTHORIZATION_INVALID": [
+    ""
+   ],
+   "EFFECT_LIMIT": [
+    ""
+   ],
+   "EIO": [
+    ""
+   ],
+   "ELOOP": [
+    ""
+   ],
+   "ENOTREGULAR": [
+    ""
+   ],
+   "ENTITY_ADAPTER_PHASE": [
+    ""
+   ],
+   "ENTITY_BODY_BYTES": [
+    ""
+   ],
+   "ENTITY_CLEAR_UNSUPPORTED": [
+    ""
+   ],
+   "ENTITY_CLOSE_AND_PARENT_CLEANUP_FAILED": [
+    ""
+   ],
+   "ENTITY_CLOSE_FAILED": [
+    ""
+   ],
+   "ENTITY_COMPACTION_FAILED": [
+    ""
+   ],
+   "ENTITY_COMPACTION_PHASE": [
+    ""
+   ],
+   "ENTITY_CONSTRUCTION_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "ENTITY_CONSTRUCTION_CLEANUP_FAILED": [
+    ""
+   ],
+   "ENTITY_DELETE_MISSING": [
+    ""
+   ],
+   "ENTITY_DISCARD_UNSUPPORTED": [
+    ""
+   ],
+   "ENTITY_EVENT_PHASE": [
+    ""
+   ],
+   "ENTITY_FRAME_CLOSED": [
+    ""
+   ],
+   "ENTITY_FRAME_PHASE": [
+    ""
+   ],
+   "ENTITY_FRAME_POISONED": [
+    ""
+   ],
+   "ENTITY_ID_MISMATCH": [
+    ""
+   ],
+   "ENTITY_INDEX_COUNT": [
+    ""
+   ],
+   "ENTITY_INDEX_EVENT_OPEN": [
+    ""
+   ],
+   "ENTITY_INSTALLATION_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "ENTITY_ITERATOR_ALREADY_OPEN": [
+    ""
+   ],
+   "ENTITY_ITERATOR_STILL_OPEN": [
+    ""
+   ],
+   "ENTITY_KEY": [
+    ""
+   ],
+   "ENTITY_MEMBER_MISSING": [
+    ""
+   ],
+   "ENTITY_OBJECT_REQUIRED": [
+    ""
+   ],
+   "ENTITY_ORDER_MEMBER_MISSING": [
+    ""
+   ],
+   "ENTITY_OWNER_NOT_OPEN": [
+    ""
+   ],
+   "ENTITY_OWNER_UNAVAILABLE": [
+    ""
+   ],
+   "ENTITY_PORT_REENTRANCY": [
+    ""
+   ],
+   "ENTITY_READ_FAILED": [
+    ""
+   ],
+   "ENTITY_READ_PHASE": [
+    ""
+   ],
+   "ENTITY_REFERENCE_MEMBER_MISSING": [
+    ""
+   ],
+   "ENTITY_REFERENCE_SOURCE_MISSING": [
+    ""
+   ],
+   "ENTITY_REFUSAL_COMMITTED_CHANGE": [
+    ""
+   ],
+   "ENTITY_REFUSAL_DIRTY_CHANGE": [
+    ""
+   ],
+   "ENTITY_REFUSAL_FAILED": [
+    ""
+   ],
+   "ENTITY_REFUSAL_PHASE": [
+    ""
+   ],
+   "ENTITY_REJECT_FAILED": [
+    ""
+   ],
+   "ENTITY_SERIALIZER_FIELD_UNSUPPORTED": [
+    ""
+   ],
+   "ENTITY_SERIALIZER_MISSING": [
+    ""
+   ],
+   "ENTITY_SOURCE_VALUE_NOT_FROZEN": [
+    ""
+   ],
+   "ENTITY_WORKFILE_COUNT": [
+    ""
+   ],
+   "ENTITY_WORKFILE_EVENT_OPEN": [
+    ""
+   ],
+   "ENTITY_WORK_PARENT_CHANGED": [
+    ""
+   ],
+   "EVENT_DATA_INVALID": [
+    ""
+   ],
+   "EVENT_ID_DUPLICATE": [
+    ""
+   ],
+   "EVENT_TIME_REGRESSION": [
+    ""
+   ],
+   "EVIDENCE_POSITION_BACKING_REQUIRED": [
+    ""
+   ],
+   "EVIDENCE_POSITION_CLOSE": [
+    ""
+   ],
+   "FACTS_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "FACTS_CLOSE_FAILED": [
+    ""
+   ],
+   "FACTS_JUDGEMENT_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "FACTS_OPEN_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "FACTS_POLICY_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "FORK_COUNT": [
+    ""
+   ],
+   "FORK_DISCARDED": [
+    ""
+   ],
+   "FORK_LIST_INDEX": [
+    ""
+   ],
+   "FORK_MUTABLE_FAMILY_POLICY": [
+    ""
+   ],
+   "FORK_RANGE_BASE_REQUIRED": [
+    ""
+   ],
+   "FORK_SCALAR_POLICY": [
+    ""
+   ],
+   "FORMAT_READ_ONLY": [
+    "",
+    "(computed)",
+    "FORMAT_1",
+    "LEGACY",
+    "MIGRATED",
+    "RELAY_VERSION_REQUIRED",
+    "STORAGE_GENERATION_REQUIRED"
+   ],
+   "FORMAT_UNSUPPORTED": [
+    ""
+   ],
+   "GENESIS_DUPLICATE": [
+    ""
+   ],
+   "GENESIS_REQUIRED": [
+    ""
+   ],
+   "HEAD_MISMATCH": [
+    ""
+   ],
+   "HELD_FORMAT_BLOCK": [
+    ""
+   ],
+   "HELD_PROVISIONAL_ROLLBACK_FAILED": [
+    ""
+   ],
+   "HISTORICAL_ENTRIES_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "HISTORICAL_QUERY_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "HISTORY_CONFLICT": [
+    "",
+    "CHANGED_DURING_RUN",
+    "COMPANION_CHANGED_DURING_RUN"
+   ],
+   "HISTORY_EMPTY": [
+    ""
+   ],
+   "HISTORY_EXISTS": [
+    ""
+   ],
+   "HISTORY_FILE_LIMIT": [
+    ""
+   ],
+   "HISTORY_IDENTITY_MISMATCH": [
+    ""
+   ],
+   "HISTORY_LIMIT": [
+    ""
+   ],
+   "INDEXED_EVENT_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "INDEX_PREFIX_WIDTH": [
+    ""
+   ],
+   "INPUT_LIMIT": [
+    ""
+   ],
+   "INPUT_TOO_LARGE": [
+    ""
+   ],
+   "INSPECT_METADATA_CONSTRUCTION_FAILED": [
+    ""
+   ],
+   "INVALID_BODY_COUNT": [
+    ""
+   ],
+   "INVALID_HISTORY": [
+    "",
+    "(computed)",
+    "EVENTS_NOT_DATA",
+    "EXPORT_NOT_CONVERGED",
+    "EXPORT_NOT_REPLAYABLE",
+    "FILE_SHRANK",
+    "FILE_TOO_LARGE",
+    "HISTORY_REJECTED",
+    "LINE_TOO_LONG"
+   ],
+   "INVALID_INPUT": [
+    "",
+    "(computed)",
+    "ALREADY_AT_VERSION",
+    "ALREADY_IN_FORCE",
+    "AUTHORIZE_RESULT_INVALID",
+    "COSIGNED_DISPOSITION",
+    "COSIGN_TIMEOUT",
+    "CREDENTIAL_REUSE",
+    "DISPOSITIONS_INCOMPLETE",
+    "DISPOSITIONS_REQUIRED",
+    "DISPOSITION_ALREADY_RECORDED",
+    "DUPLICATE_DISPOSITION",
+    "DUPLICATE_KEY",
+    "DUPLICATE_PATH",
+    "EMPTY_DISPOSITIONS",
+    "INSECURE_HTTP",
+    "INSPECT_ONLY",
+    "KEY_ID_USED",
+    "KEY_REBIND",
+    "MIXED_PATHS",
+    "NEXT_KEY_NOT_NEW",
+    "NOTHING_REVEALED",
+    "NOT_A_GENESIS_PATH",
+    "NOT_A_HISTORY_PATH",
+    "NOT_A_MIGRATE_PATH",
+    "NOT_IN_FORCE",
+    "NOT_THE_INTENT_LINE",
+    "NO_BOUND_WITNESS_SELECTED",
+    "NO_DISPOSITION_LOG",
+    "NO_LOSS",
+    "NO_NEW_COMMITMENT",
+    "NO_SUCCESSION_IN_PROGRESS",
+    "OBSERVED_AT_AHEAD",
+    "OPERATION_ENDED",
+    "OTHER_TARGET",
+    "OVERRIDE_NOT_USED",
+    "POLICY_RESET",
+    "POLICY_UNSATISFIABLE_AT_CREATION",
+    "PREPARED_EVENT_CHANGED",
+    "PUBLIC_KEY_CASE",
+    "RECOVERY_NEEDS_VERSION_2_3",
+    "RELAY_STEP_CLOSED",
+    "SEPARATE_APPEND",
+    "USE_ADMISSION_RECONCILE",
+    "USE_WITNESS_METHODS",
+    "VERSION_SET",
+    "WITNESS_DISCLOSURE_APPROVAL_REQUIRED",
+    "WITNESS_LOSS_HEAD_CHANGED",
+    "WITNESS_LOSS_SELECTION_CHANGED",
+    "WITNESS_VERIFIER_MISMATCH"
+   ],
+   "INVALID_JSON": [
+    ""
+   ],
+   "INVALID_KEY": [
+    ""
+   ],
+   "INVALID_NUMBER": [
+    ""
+   ],
+   "INVALID_SIGNATURE": [
+    ""
+   ],
+   "INVALID_SIGNER": [
+    ""
+   ],
+   "INVALID_TRANSITION": [
+    ""
+   ],
+   "KEY_EXISTS": [
+    "",
+    "REUSE_MISMATCH"
+   ],
+   "KEY_MISMATCH": [
+    ""
+   ],
+   "KEY_UNAVAILABLE": [
+    "",
+    "BAD_SIGNATURE",
+    "FIDO_KEY",
+    "FOREIGN_OWNER",
+    "KEY_NOT_COMMITTED",
+    "KEY_NOT_HELD",
+    "KEY_NOT_IN_AGENT",
+    "NEXT_KEY_REQUIRED",
+    "NO_HARD_LINKS",
+    "OUTSIDE_PROFILE",
+    "PLANNED_KEY_MISSING",
+    "PLANNED_NEXT_KEY_MISSING",
+    "PUBLIC_KEY_MISMATCH",
+    "PUBLIC_KEY_ONLY",
+    "REFERENCE_INVALID",
+    "SYMLINK",
+    "UNKNOWN_SIGNER",
+    "UNSAFE_PARENT"
+   ],
+   "LOADED_MULTIPLE_CLEANUP_FAILURES": [
+    ""
+   ],
+   "LOADED_PRIMARY_AND_CLEANUP_FAILURE": [
+    ""
+   ],
+   "LOADED_PROMOTION_CLEANUP_FAILURES": [
+    ""
+   ],
+   "LOADED_SOURCE_AND_CLEANUP_FAILURE": [
+    ""
+   ],
+   "LOADED_SOURCE_CLEANUP_FAILURES": [
+    ""
+   ],
+   "LOGICAL_COMPACTION_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "LOGICAL_COMPACTION_OLD_CLOSE_FAILED": [
+    ""
+   ],
+   "LOGICAL_COUNT_LIMITS": [
+    ""
+   ],
+   "LOGICAL_COUNT_VALUE": [
+    ""
+   ],
+   "LOGICAL_DELTA_PACKET": [
+    ""
+   ],
+   "LOGICAL_INDEX_CHECKSUM": [
+    ""
+   ],
+   "LOGICAL_INDEX_CLOSE_FAILED": [
+    ""
+   ],
+   "LOGICAL_INDEX_COMMIT_DELETE": [
+    ""
+   ],
+   "LOGICAL_INDEX_COMPACTION_BINDING": [
+    ""
+   ],
+   "LOGICAL_INDEX_COMPACTION_PHASE": [
+    ""
+   ],
+   "LOGICAL_INDEX_CONSTRUCTION_FAILED": [
+    ""
+   ],
+   "LOGICAL_INDEX_DELETE": [
+    ""
+   ],
+   "LOGICAL_INDEX_ENVELOPE": [
+    ""
+   ],
+   "LOGICAL_INDEX_PHASE": [
+    ""
+   ],
+   "LOGICAL_INDEX_ROW_MISSING": [
+    ""
+   ],
+   "LOGICAL_INDEX_ROW_RANGE": [
+    ""
+   ],
+   "LOGICAL_INDEX_SEQUENCE_RANGE": [
+    ""
+   ],
+   "LOGICAL_INDEX_VACANT_ROW": [
+    ""
+   ],
+   "LOGICAL_PENDING_ITERATOR_FAILED": [
+    ""
+   ],
+   "LOGICAL_PENDING_RETIRE_FAILED": [
+    ""
+   ],
+   "LOGICAL_PENDING_SPILL_FAILED": [
+    ""
+   ],
+   "LONE_SURROGATE": [
+    ""
+   ],
+   "MALFORMED_CHECKPOINT": [
+    ""
+   ],
+   "MALFORMED_LATEST_NOTE": [
+    ""
+   ],
+   "MALFORMED_NOTE": [
+    ""
+   ],
+   "MATERIALIZATION_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "MEMORY_INPUTS_AND_REFUSAL_FAILED": [
+    ""
+   ],
+   "MIGRATION_MARKER_INVALID": [
+    ""
+   ],
+   "MIGRATION_UNSUPPORTED": [
+    "",
+    "PLAN_MISMATCH",
+    "TARGET_DIVERGED",
+    "UNEXPECTED_AMOUNT_FIELD"
+   ],
+   "NEW_CANONICAL_BODY_MISSING": [
+    ""
+   ],
+   "NONCE_INDEX_UNBOUND": [
+    ""
+   ],
+   "NONCE_INTENT_MISSING": [
+    ""
+   ],
+   "NONCE_RECORD_MISSING": [
+    ""
+   ],
+   "NONCE_SELECTOR_MISMATCH": [
+    ""
+   ],
+   "OBSERVATION_AUTHORIZATION_INVALID": [
+    ""
+   ],
+   "OBSERVATION_DUPLICATE": [
+    ""
+   ],
+   "OPERATION_CONFLICT": [
+    ""
+   ],
+   "OUTCOME_REFERENCE_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "OUTCOME_REFERENCE_SOURCE_MISSING": [
+    ""
+   ],
+   "OWNED_READ_REFUSAL_AND_COMMIT_FAILED": [
+    ""
+   ],
+   "OWNER_CLEAR_UNSUPPORTED": [
+    ""
+   ],
+   "OWNER_LEDGER_CLOSE_FAILED": [
+    ""
+   ],
+   "OWNER_LEDGER_OPERATION_AND_SAMPLE_FAILED": [
+    ""
+   ],
+   "OWNER_LEDGER_READ_AND_VALIDATION_FAILED": [
+    ""
+   ],
+   "OWNER_LEDGER_SCOPE_AND_CLEANUP_FAILED": [
+    ""
+   ],
+   "OWNER_LEDGER_SCOPE_FAILED": [
+    ""
+   ],
+   "OWNER_VALUE_REQUIRED": [
+    ""
+   ],
+   "OWNER_VIEW_EXPIRED": [
+    ""
+   ],
+   "PACKED_PROJECTION_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "PAGED_ROWS_CONSTRUCTION_FAILED": [
+    ""
+   ],
+   "PERIOD_SELECTOR_ROW_MISSING": [
+    ""
+   ],
+   "PINNED_IDENTITY_REPLACEMENT": [
+    ""
+   ],
+   "POLICY_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "POLICY_EVIDENCE_UNAVAILABLE": [
+    ""
+   ],
+   "POLICY_TIMEOUT": [
+    ""
+   ],
+   "POLICY_UNAVAILABLE": [
+    ""
+   ],
+   "POSITION_MARK_DOMAIN": [
+    ""
+   ],
+   "POSITION_MARK_MODE_REQUIRED": [
+    ""
+   ],
+   "POSITION_MARK_MODE_REQUIRES_EMPTY": [
+    ""
+   ],
+   "POSITION_PARTITION_MISSING": [
+    ""
+   ],
+   "PREFIX_REJECTED": [
+    ""
+   ],
+   "PREPARATION_FAILED": [
+    ""
+   ],
+   "PROFILE_MISMATCH": [
+    ""
+   ],
+   "PROJECTION_HEAD_MISMATCH": [
+    ""
+   ],
+   "PUBLIC_HANDLE_CONSTRUCTION_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "PUBLIC_HANDLE_DRAIN_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "PUBLIC_OPERATION_AND_RETIRED_CLOSE_FAILED": [
+    ""
+   ],
+   "PUBLIC_RETIRED_CLOSE_FAILED": [
+    ""
+   ],
+   "READER_PIN_CONFLICT": [
+    ""
+   ],
+   "READER_PIN_NOT_QUALIFIED": [
+    ""
+   ],
+   "READER_PIN_POSITION": [
+    ""
+   ],
+   "READER_PIN_STATE_CHANGED": [
+    ""
+   ],
+   "READ_UNAVAILABLE": [
+    "",
+    "FACTS_CLOSED",
+    "FACTS_UNAVAILABLE",
+    "PROJECTION_UNSUPPORTED",
+    "ROTATION_BATCH_INCOMPLETE",
+    "ROTATION_BATCH_UNKNOWN",
+    "ROTATION_FILE_CHANGED",
+    "ROTATION_PUBLICATION_BLOCKED",
+    "SESSION_ACTIVE_BORROW",
+    "SESSION_PENDING_COMMAND",
+    "SESSION_RAW_ESCAPE",
+    "SIGNED_PREFIX_UNAVAILABLE",
+    "SNAPSHOT_RECORD_MISMATCH",
+    "WORK_FILE_IO",
+    "WORK_FILE_MISMATCH",
+    "WORK_SPACE_UNAVAILABLE"
+   ],
+   "RECEIPT_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "RECEIPT_COUNT_BINDING": [
+    ""
+   ],
+   "RECEIPT_INVALID": [
+    ""
+   ],
+   "RECEIPT_REPLAY_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "RECEIPT_REPLAY_CLOSE_FAILED": [
+    ""
+   ],
+   "RECEIPT_UNAVAILABLE": [
+    ""
+   ],
+   "RECONCILIATION_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "RECORD_AUTHORIZATION_INVALID": [
+    ""
+   ],
+   "RECORD_ROW_CACHE_OPTIONS": [
+    ""
+   ],
+   "RECORD_ROW_CACHE_STATE": [
+    ""
+   ],
+   "REFERENCE_POSITION_INVALID": [
+    ""
+   ],
+   "REFERENCE_POSITION_MISSING": [
+    ""
+   ],
+   "REFUSAL_AUTHORIZATION_INVALID": [
+    ""
+   ],
+   "REFUSAL_NOT_REPRODUCED": [
+    ""
+   ],
+   "REJECTED_REPLAY_ENTITY_CLOSE_FAILED": [
+    ""
+   ],
+   "REKOR_CONSISTENCY_INVALID": [
+    ""
+   ],
+   "REKOR_TILE_INVALID": [
+    ""
+   ],
+   "REKOR_TILE_UNAVAILABLE": [
+    ""
+   ],
+   "RELAY_AUTHORIZATION_INVALID": [
+    ""
+   ],
+   "RELAY_MEMBERSHIP_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "REMAINING_BODY_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "REPIN_REFUSED": [
+    "(computed)"
+   ],
+   "REPLAY_AND_COMBINED_CLOSE_FAILED": [
+    ""
+   ],
+   "REPLAY_AND_ENTITY_CLOSE_FAILED": [
+    ""
+   ],
+   "REPLAY_RESULT_AND_ENTITY_CLOSE_FAILED": [
+    ""
+   ],
+   "RESIDENT_ROWS_CLOSE_FAILED": [
+    ""
+   ],
+   "RESIDENT_SPILL_COMPACTION_FAILED": [
+    ""
+   ],
+   "RESIDENT_SPILL_OPEN_FAILED": [
+    ""
+   ],
+   "ROLLBACK_DETECTED": [
+    "",
+    "ANCHOR_LOG_ROLLBACK",
+    "BEHIND_PIN",
+    "PIN_ATTESTATION_INVALID",
+    "PIN_ATTESTED_NOT_PREFIX",
+    "PIN_MALFORMED",
+    "PIN_MISSING",
+    "PIN_UNATTESTED",
+    "SIGNED_PREFIX_CHANGED",
+    "WITNESS_AHEAD",
+    "WITNESS_FORK"
+   ],
+   "ROOT_KNOWN_ALREADY_INITIALIZED": [
+    ""
+   ],
+   "ROOT_UNDO_ALREADY_INITIALIZED": [
+    ""
+   ],
+   "RUNTIME_NOT_CURRENT": [
+    ""
+   ],
+   "SELECTOR_INDEX_REDISTRIBUTE_FAILED": [
+    ""
+   ],
+   "SESSION_FENCED": [
+    ""
+   ],
+   "SESSION_INVALID": [
+    ""
+   ],
+   "SESSION_LIST_MATERIALIZATION_UNSUPPORTED": [
+    ""
+   ],
+   "SESSION_MULTIPLE_CLEANUP_FAILURES": [
+    ""
+   ],
+   "SESSION_PRIMARY_AND_CLEANUP_FAILURE": [
+    ""
+   ],
+   "SHADOW_EVENTS_ALREADY_BOUND": [
+    ""
+   ],
+   "SHADOW_HASHES_ALREADY_BOUND": [
+    ""
+   ],
+   "SIDE_LOG_NOT_PRIVATE": [
+    ""
+   ],
+   "SIGNED_EVENT_REJECTED": [
+    ""
+   ],
+   "SIGNER_FAILED": [
+    "",
+    "ATTESTATION_INVALID",
+    "BACKEND_ERROR",
+    "PLAN_COMMITMENT_SIGNATURE_INVALID",
+    "POSSESSION_NOT_PROVEN",
+    "SIGNATURE_INVALID"
+   ],
+   "SIGNER_INVALID": [
+    ""
+   ],
+   "SLAB_POOL_CLEAR_FAILED": [
+    ""
+   ],
+   "SLAB_POOL_CLOSE_FAILED": [
+    ""
+   ],
+   "SLAB_POOL_GROW_FAILED": [
+    ""
+   ],
+   "SLAB_POOL_SETTLE_FAILED": [
+    ""
+   ],
+   "SNAPSHOT_STALE": [
+    ""
+   ],
+   "SOURCE_INDEX_CLOSE_FAILED": [
+    ""
+   ],
+   "SOURCE_INDEX_COMPACTION_FAILED": [
+    ""
+   ],
+   "SOURCE_INDEX_CONSTRUCTION_FAILED": [
+    ""
+   ],
+   "SOURCE_INDEX_MUTATION_DURING_READ": [
+    ""
+   ],
+   "SOURCE_INDEX_OPERATION_AND_FAILURE_FAILED": [
+    ""
+   ],
+   "SOURCE_INDEX_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "STATE_ROOT_MISMATCH": [
+    ""
+   ],
+   "STORE_BUSY": [
+    "",
+    "INCOMPLETE_TAIL_LIVE_WRITER"
+   ],
+   "STORE_DISCARDED_RUNTIME_CLOSE_FAILED": [
+    ""
+   ],
+   "STORE_OPERATION_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "STORE_PROVISIONAL_RUNTIME_CLOSE_FAILED": [
+    ""
+   ],
+   "STORE_READER_RANGE": [
+    ""
+   ],
+   "SUCCESSION_BACKING_REQUIRES_EMPTY_STATE": [
+    ""
+   ],
+   "TIMESTAMP_INVALID": [
+    "",
+    "DER_MALFORMED",
+    "TOO_LARGE"
+   ],
+   "TRANSFER_CHUNK_INVALID": [
+    ""
+   ],
+   "TRANSFER_CONFLICT": [
+    ""
+   ],
+   "TRANSFER_INCOMPLETE": [
+    ""
+   ],
+   "TRANSFER_INVALID": [
+    ""
+   ],
+   "TRANSFER_STORAGE_INVALID": [
+    ""
+   ],
+   "TRANSFER_STORAGE_LIMIT": [
+    ""
+   ],
+   "TRANSITION_INVALID": [
+    ""
+   ],
+   "TRANSITION_REJECTED": [
+    "",
+    "(computed)",
+    "ATTESTATION_EXPIRY",
+    "ATTESTATION_HORIZON",
+    "CAPACITY_CONTROL_ONLY",
+    "CAPACITY_EXCEEDED",
+    "CAPACITY_RESERVED",
+    "COMMITMENT_EXISTS",
+    "CONTROL_AUTHORIZATION_INVALID",
+    "COUNTERPARTY_SIGNATURE_INVALID",
+    "DECLARATION_AUTHORIZATION_INVALID",
+    "EFFECT_AUTHORIZATION_INVALID",
+    "EFFECT_LIMIT",
+    "EVENT_DATA_INVALID",
+    "EVENT_ID_DUPLICATE",
+    "EVENT_TIME_REGRESSION",
+    "GENESIS_DUPLICATE",
+    "GENESIS_REQUIRED",
+    "HOST_PRECONDITION_REFUSED",
+    "INVALID_INPUT",
+    "OBSERVATION_AUTHORIZATION_INVALID",
+    "OBSERVATION_DUPLICATE",
+    "OWNER_RECONCILE_INELIGIBLE",
+    "PROJECTION_HEAD_MISMATCH",
+    "RECORD_AUTHORIZATION_INVALID",
+    "RECOVERY_NEEDS_CURRENT_KEY_WITH_WITNESSES",
+    "RECOVERY_NOT_CLASSIFIED",
+    "RECOVERY_NOT_ENABLED",
+    "REFUSAL_AUTHORIZATION_INVALID",
+    "REFUSAL_NOT_REPRODUCED",
+    "RELAY_ADMISSION",
+    "RELAY_AUTHORIZATION_INVALID",
+    "RETENTION_INACTIVE",
+    "SESSION_FENCED",
+    "SESSION_TIME_HORIZON",
+    "STATE_ROOT_MISMATCH",
+    "SUCCESSION_DRY_RUN",
+    "SUCCESSION_IN_PROGRESS",
+    "TRANSITION_INVALID",
+    "UNSUPPORTED_EVENT_SCHEMA",
+    "UNSUPPORTED_EVENT_TYPE",
+    "UNSUPPORTED_VERSION"
+   ],
+   "UNDO_DISABLED": [
+    ""
+   ],
+   "UNSUPPORTED_EVENT_SCHEMA": [
+    ""
+   ],
+   "UNSUPPORTED_EVENT_TYPE": [
+    ""
+   ],
+   "UNSUPPORTED_OPERATION": [
+    ""
+   ],
+   "UNSUPPORTED_STATUS": [
+    ""
+   ],
+   "UNSUPPORTED_VERSION": [
+    ""
+   ],
+   "UNVERIFIED_NOTE": [
+    ""
+   ],
+   "WITNESS_INVALID_RESPONSE": [
+    "",
+    "HEAD_REFUSED",
+    "LATEST_NOTE_MISMATCH",
+    "REGISTRATION_DENIED"
+   ],
+   "WITNESS_REJECTED": [
+    "",
+    "HEAD_REFUSED",
+    "RECOVERY_SIGNER_UNSUPPORTED",
+    "RECOVERY_SUPERSEDE_GAP",
+    "REGISTRATION_REFUSED"
+   ],
+   "WITNESS_SPLIT_VIEW": [
+    ""
+   ],
+   "WITNESS_UNAVAILABLE": [
+    "",
+    "NOT_CHECKED",
+    "ROTATION_ABORTED",
+    "ROTATION_NEEDS_WITNESSES",
+    "ROTATION_OUTCOME_UNKNOWN",
+    "ROTATION_PENDING"
+   ],
+   "WITNESS_UNREADABLE": [
+    "",
+    "OUTSIDE_PROFILE",
+    "WITNESS_POLICY_UNREADABLE",
+    "WITNESS_STATE_UNREADABLE"
+   ],
+   "WORKFILE_INPUTS_AND_REFUSAL_FAILED": [
+    ""
+   ],
+   "WORK_FILE_CLOSE_FAILED": [
+    ""
+   ],
+   "WORK_FILE_COMPACTION_FAILED": [
+    ""
+   ],
+   "WORK_FILE_CREATE_AND_CLEANUP_FAILED": [
+    ""
+   ],
+   "WRITER_EXPIRED": [
+    ""
+   ],
+   "WRITE_UNCONFIRMED": [
+    "",
+    "POST_APPEND_VERIFICATION_FAILED",
+    "SESSION_PENDING_COMMAND"
+   ]
+  },
+  "hooks": {
+   "CONFIG_INVALID": [
+    ""
+   ],
+   "CONTROL_AUTHORIZATION_INVALID": [
+    ""
+   ],
+   "EEXIST": [
+    ""
+   ],
+   "FORMAT_READ_ONLY": [
+    "(computed)"
+   ],
+   "HOOK_ACCOUNT_UNSUPPORTED": [
+    ""
+   ],
+   "HOOK_INPUT_INVALID": [
+    ""
+   ],
+   "HOOK_NODE_OTHER_FILE": [
+    ""
+   ],
+   "HOOK_NODE_OTHER_PATH": [
+    ""
+   ],
+   "HOOK_PATH_LINKED": [
+    ""
+   ],
+   "HOOK_PATH_OUTSIDE_PROFILE": [
+    ""
+   ],
+   "HOOK_PATH_UNC": [
+    ""
+   ],
+   "HOOK_PATH_UNREADABLE": [
+    ""
+   ],
+   "HOOK_PATH_UNRESOLVED": [
+    ""
+   ],
+   "HOOK_REFUSED": [
+    ""
+   ],
+   "NOT_A_REGULAR_FILE": [
+    ""
+   ],
+   "OWNER_WRITE_HEAP_TOO_SMALL": [
+    ""
+   ],
+   "PRIVATE_FILE_REFUSED": [
+    ""
+   ],
+   "TOO_LARGE": [
+    ""
+   ]
+  },
+  "mcp-evidence": {
+   "CONFIG_UNAVAILABLE": [
+    ""
+   ],
+   "DUPLICATE_KEY": [
+    ""
+   ],
+   "FRAME_LIMIT": [
+    ""
+   ],
+   "GATEWAY_CONFIGURATION_UNAVAILABLE": [
+    ""
+   ],
+   "INCOMPLETE_FRAME": [
+    ""
+   ],
+   "INPUT_LIMIT": [
+    ""
+   ],
+   "INVALID_ARGUMENTS": [
+    ""
+   ],
+   "INVALID_FRAME": [
+    ""
+   ],
+   "INVALID_JSON": [
+    ""
+   ],
+   "INVALID_JSON_NUMBER": [
+    ""
+   ],
+   "INVALID_UTF8": [
+    ""
+   ],
+   "JSON_BYTES_EXCEEDED": [
+    ""
+   ],
+   "JSON_DEPTH_EXCEEDED": [
+    ""
+   ],
+   "JSON_NODES_EXCEEDED": [
+    ""
+   ],
+   "KEY_MISMATCH": [
+    ""
+   ],
+   "MESSAGE_RATE_LIMIT": [
+    ""
+   ],
+   "RUNTIME_NOT_CURRENT": [
+    ""
+   ],
+   "UNKNOWN_TOOL": [
+    ""
+   ],
+   "USAGE": [
+    ""
+   ]
+  },
+  "mcp-gateway": {
+   "ACCESS_NOT_CURRENT": [
+    ""
+   ],
+   "ADMISSION_MISMATCH": [
+    ""
+   ],
+   "CATALOG_CONFLICT": [
+    ""
+   ],
+   "CATALOG_LIMIT": [
+    ""
+   ],
+   "CLOCK_AHEAD_OF_READER": [
+    ""
+   ],
+   "CLOCK_INVALID": [
+    ""
+   ],
+   "COMMITTED_WITH_FINDING": [
+    "ROLLBACK_DETECTED",
+    "WITNESS_SPLIT_VIEW"
+   ],
+   "DEFECT_KEY_INVALID": [
+    ""
+   ],
+   "DELAYED": [
+    ""
+   ],
+   "DISPATCH_NOT_STARTED": [
+    ""
+   ],
+   "DISPATCH_STARTED": [
+    ""
+   ],
+   "DUPLICATE_KEY": [
+    ""
+   ],
+   "EVIDENCE_INVALID": [
+    ""
+   ],
+   "FILE_CHANGED": [
+    ""
+   ],
+   "FORMAT_READ_ONLY": [
+    "",
+    "STORAGE_GENERATION_REQUIRED"
+   ],
+   "FRAME_LIMIT": [
+    ""
+   ],
+   "GATEWAY_CONFIGURATION_UNAVAILABLE": [
+    ""
+   ],
+   "GATEWAY_UNAVAILABLE": [
+    ""
+   ],
+   "HISTORY_CHANGED_DURING_SNAPSHOT": [
+    ""
+   ],
+   "HISTORY_CONFLICT": [
+    "",
+    "CHANGED_DURING_RUN",
+    "COMPANION_CHANGED_DURING_RUN"
+   ],
+   "HISTORY_DIVERGED": [
+    ""
+   ],
+   "HISTORY_IDENTITY_MISMATCH": [
+    ""
+   ],
+   "HOST_ALREADY_OWNED": [
+    ""
+   ],
+   "HOST_LOCK_INVALID": [
+    ""
+   ],
+   "HOST_NOT_OWNED": [
+    ""
+   ],
+   "HOST_RECOVERY_UNVERIFIED": [
+    "",
+    "PLACE_UNPROVEN"
+   ],
+   "HOST_STILL_RUNNING": [
+    ""
+   ],
+   "INCOMPLETE_FRAME": [
+    ""
+   ],
+   "INDEX_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "INPUT_LIMIT": [
+    ""
+   ],
+   "INSPECTION_DENIED": [
+    ""
+   ],
+   "INSPECT_MEMORY_SCOPE_INVALID": [
+    ""
+   ],
+   "INTENT_NOT_OPEN": [
+    ""
+   ],
+   "INVALID_ARGUMENTS": [
+    ""
+   ],
+   "INVALID_CONFIG": [
+    "",
+    "RELAY_ANCHORING_REQUIRED"
+   ],
+   "INVALID_FRAME": [
+    ""
+   ],
+   "INVALID_HISTORY": [
+    ""
+   ],
+   "INVALID_INPUT": [
+    ""
+   ],
+   "INVALID_JSON": [
+    ""
+   ],
+   "INVALID_JSON_NUMBER": [
+    ""
+   ],
+   "INVALID_UTF8": [
+    ""
+   ],
+   "JSON_BYTES_EXCEEDED": [
+    ""
+   ],
+   "JSON_DEPTH_EXCEEDED": [
+    ""
+   ],
+   "JSON_NODES_EXCEEDED": [
+    ""
+   ],
+   "KEY_MISMATCH": [
+    ""
+   ],
+   "KEY_UNAVAILABLE": [
+    ""
+   ],
+   "LOCAL_CAPTURE_LIMIT": [
+    ""
+   ],
+   "LONE_SURROGATE": [
+    ""
+   ],
+   "MESSAGE_RATE_LIMIT": [
+    ""
+   ],
+   "NONCANONICAL_REPORT_BYTES": [
+    ""
+   ],
+   "NOT_A_JOB": [
+    ""
+   ],
+   "OPERATION_UNAVAILABLE": [
+    ""
+   ],
+   "OUTCOME_UNKNOWN": [
+    ""
+   ],
+   "OWNER_WRITE_HEAP_TOO_SMALL": [
+    "OWNER_WRITE_HEAP_TOO_SMALL"
+   ],
+   "PACKED_AND_CLOSE_FAILED": [
+    ""
+   ],
+   "PACK_DUPLICATE_OPERATION": [
+    ""
+   ],
+   "PACK_EXISTS": [
+    ""
+   ],
+   "PACK_FOREIGN_STORAGE": [
+    ""
+   ],
+   "PACK_INVALID": [
+    ""
+   ],
+   "PACK_ITEM_TOO_LARGE": [
+    ""
+   ],
+   "PACK_NAMESPACE_TOO_LARGE": [
+    "(computed)",
+    "HIGH_WATER_MISSING",
+    "PRUNE_RECEIPTS",
+    "TEMPORARY",
+    "TOTAL"
+   ],
+   "PACK_SEGMENT_FULL": [
+    ""
+   ],
+   "PACK_STALE": [
+    ""
+   ],
+   "PACK_TAMPERED": [
+    "",
+    "HIGH_WATER_INVALID",
+    "PACK_INDEX_MISSING",
+    "PRUNE_UNAUTHORIZED",
+    "RECEIPT_MISMATCH",
+    "RECEIPT_WITHOUT_INDEX",
+    "RECORD_INVALID"
+   ],
+   "PACK_UNKNOWN_ENTRY": [
+    ""
+   ],
+   "PAGE_BORROW_EXPIRED": [
+    ""
+   ],
+   "PAGE_BUSY": [
+    ""
+   ],
+   "PAGE_CALLBACK_ASYNC": [
+    ""
+   ],
+   "PAGE_CALLBACK_INVALID": [
+    ""
+   ],
+   "PAGE_CALLBACK_RETURN": [
+    ""
+   ],
+   "PAGE_CLOSED": [
+    ""
+   ],
+   "PAGE_INDEX_INVALID": [
+    ""
+   ],
+   "PAGE_KIND_INVALID": [
+    ""
+   ],
+   "PAGE_REENTRANT": [
+    ""
+   ],
+   "POLICY_CAPACITY_EXHAUSTED": [
+    ""
+   ],
+   "PRIVATE_FILE_INVALID": [
+    ""
+   ],
+   "PRIVATE_FILE_TOO_LARGE": [
+    ""
+   ],
+   "PRIVATE_TIMEOUT": [
+    ""
+   ],
+   "PROFILE_CODEC_UNSUPPORTED": [
+    "(computed)",
+    "UNSUPPORTED_CHAIN_DESTINATION_CODEC"
+   ],
+   "PROFILE_MISMATCH": [
+    ""
+   ],
+   "READ_UNAVAILABLE": [
+    "",
+    "FACTS_CLOSED",
+    "FACTS_UNAVAILABLE",
+    "OWNER_FAILED",
+    "PROJECTION_UNSUPPORTED",
+    "WORK_FILE_IO",
+    "WORK_FILE_MISMATCH",
+    "WORK_SPACE_UNAVAILABLE"
+   ],
+   "RECORD_CAPACITY": [
+    "",
+    "LIVE_ORPHANS",
+    "OPERATION_FILES"
+   ],
+   "RECORD_NAME_INVALID": [
+    ""
+   ],
+   "RELAY_COMMAND_ID_INVALID": [
+    ""
+   ],
+   "RELAY_LEGACY_RECORDS": [
+    ""
+   ],
+   "RELAY_POLICY_REQUIRED": [
+    ""
+   ],
+   "RELAY_REASON_INVALID": [
+    ""
+   ],
+   "RELAY_SIGNER": [
+    ""
+   ],
+   "RELAY_STORAGE_MISMATCH": [
+    ""
+   ],
+   "RELAY_UNKNOWN_INTENT": [
+    ""
+   ],
+   "RELAY_VERSION_REQUIRED": [
+    ""
+   ],
+   "RELAY_WRITER_REQUIRED": [
+    ""
+   ],
+   "REPORT_CODEC_INVALID": [
+    "(computed)"
+   ],
+   "RESERVED_KEY": [
+    ""
+   ],
+   "RESPONSE_LIMIT": [
+    ""
+   ],
+   "RESUME_HORIZON": [
+    ""
+   ],
+   "RUNTIME_NOT_CURRENT": [
+    ""
+   ],
+   "SHARED_INPUT_REFUSED": [
+    ""
+   ],
+   "SIDE_LOG_NOT_PRIVATE": [
+    ""
+   ],
+   "SNAPSHOT_INVALID": [
+    "",
+    "(computed)",
+    "BOUND_EXCEEDED",
+    "CONFIGURATION_INVALID",
+    "CONFIGURATION_REQUIRED",
+    "ENTRY_INVALID",
+    "EVIDENCE_INVALID",
+    "HEADER_INVALID",
+    "INDEX_MISSING",
+    "LINE_INVALID",
+    "MEMORY_OWNER_UNAVAILABLE",
+    "PACK_TAMPERED",
+    "PATH_LISTED_TWICE",
+    "PATH_OUTSIDE_LAYOUT",
+    "PROJECTION_UNSUPPORTED",
+    "REQUEST_MISMATCH",
+    "SEGMENT_MISSING",
+    "SLOT_MISMATCH",
+    "TRAILER_MISMATCH",
+    "TRAILER_MISSING",
+    "TRAILING_BYTES",
+    "UNLISTED_ENTRY"
+   ],
+   "SNAPSHOT_MISMATCH": [
+    "",
+    "COMPANION_SET_MISMATCH",
+    "HISTORY_MANIFEST_MISMATCH",
+    "PACKED_SET_MISMATCH"
+   ],
+   "SNAPSHOT_TARGET_INVALID": [
+    ""
+   ],
+   "SNAPSHOT_TOO_LARGE": [
+    ""
+   ],
+   "SNAPSHOT_UNSUPPORTED": [
+    "CONFIGURATION_REQUIRED",
+    "PACK_RECOVERY_NEEDED"
+   ],
+   "STOPPED": [
+    ""
+   ],
+   "STORAGE_UNAVAILABLE": [
+    "",
+    "(computed)",
+    "GENERATION_ANCHOR_INVALID",
+    "GENERATION_MISMATCH",
+    "GENERATION_PUBLISHED_ELSEWHERE",
+    "GENERATION_SCAN_LIMIT",
+    "GENERATION_UNPUBLISHED",
+    "GENERATION_UNRECORDED",
+    "PACK_TAMPERED",
+    "RECORDS_AHEAD_OF_HISTORY",
+    "RECORDS_UNVERIFIABLE",
+    "RECORD_HEAD_MISMATCH",
+    "STORAGE_ID_MISMATCH"
+   ],
+   "STRING_REQUIRED": [
+    ""
+   ],
+   "TEXT_OR_BYTES_REQUIRED": [
+    ""
+   ],
+   "TEZOS_IDENTIFIER_ALPHABET": [
+    ""
+   ],
+   "TEZOS_IDENTIFIER_CHECKSUM": [
+    ""
+   ],
+   "TEZOS_IDENTIFIER_KIND": [
+    ""
+   ],
+   "TEZOS_IDENTIFIER_LENGTH": [
+    ""
+   ],
+   "TEZOS_IDENTIFIER_PAYLOAD": [
+    ""
+   ],
+   "TEZOS_IDENTIFIER_PREFIX": [
+    ""
+   ],
+   "TOOL_CHANGED": [
+    ""
+   ],
+   "TRUST_ROOT_INVALID": [
+    "",
+    "(computed)",
+    "TEST_PROFILE_NOT_ALLOWED",
+    "TRUSTED_NODE_BARRIER_NOT_ALLOWED",
+    "UNSUPPORTED_CHAIN_DESTINATION_CODEC"
+   ],
+   "UNKNOWN_AUTHORITY": [
+    ""
+   ],
+   "UNKNOWN_TOOL": [
+    ""
+   ],
+   "UNSUPPORTED_RESULT": [
+    ""
+   ],
+   "UPSTREAM_INVALID_FRAME": [
+    ""
+   ],
+   "UPSTREAM_RATE_LIMIT": [
+    ""
+   ],
+   "UPSTREAM_REQUEST_LIMIT": [
+    ""
+   ],
+   "UPSTREAM_UNAVAILABLE": [
+    ""
+   ],
+   "USAGE": [
+    ""
+   ],
+   "WALK_CHANGED": [
+    ""
+   ],
+   "WITNESS_STATE_INVALID": [
+    ""
+   ],
+   "WRITE_UNCONFIRMED": [
+    ""
+   ],
+   "WRITTEN_PENDING": [
+    ""
+   ],
+   "WRITTEN_UNATTESTED": [
+    ""
+   ]
+  },
+  "witness": {
+   "INTERNAL": [
+    ""
+   ],
+   "INVALID_REQUEST": [
+    ""
+   ],
+   "NOT_FOUND": [
+    ""
+   ],
+   "PAYLOAD_TOO_LARGE": [
+    ""
+   ],
+   "RATE_LIMITED": [
+    ""
+   ],
+   "UNAUTHORIZED": [
+    ""
+   ]
+  }
+ },
+ "computed": {
+  "packages/cli/src/commands.ts#computedCliCode(error instanceof EngineError ? error.code : \"ANCHOR_LOG_UNAVAILABLE\")": {
+   "count": 1,
+   "reason": "anchor delivery uncertain after dispatch: passes on the engine refusal's own code (already in the registry under core), else this command's ANCHOR_LOG_UNAVAILABLE; text from describe() (MR-193) (marked with computedCliCode, MR-194)"
+  },
+  "packages/cli/src/commands.ts#computedCliCode(error.code)": {
+   "count": 1,
+   "reason": "anchor NOT_CONNECTED after dispatch: passes on the engine refusal's own code with its closed detail; text from describe() (MR-193) (marked with computedCliCode, MR-194)"
+  },
+  "packages/cli/src/history.ts#computedCliCode(code === \"STORE_CONFLICT\" ? \"HISTORY_CONFLICT\" : code)": {
+   "count": 1,
+   "reason": "write retries exhausted: passes on the engine refusal's code (codeOf), STORE_CONFLICT renamed HISTORY_CONFLICT; text is this command's own (MR-190) (marked with computedCliCode, MR-194)"
+  },
+  "packages/cli/src/overrides.ts#computedCliCode(error instanceof CliError ? error.code : \"DISPOSITION_LOG_UNAVAILABLE\")": {
+   "count": 1,
+   "reason": "disposition-log binding write: passes on this command's own CliError code, else DISPOSITION_LOG_UNAVAILABLE (marked with computedCliCode, MR-194)"
+  },
+  "packages/cli/src/overrides.ts#computedCliCode(typeof code === \"string\" ? code : \"DISPOSITION_LOG_UNAVAILABLE\")": {
+   "count": 1,
+   "reason": "disposition-log intent append: passes on the log writer's own code (a CliError or engine code), else DISPOSITION_LOG_UNAVAILABLE (marked with computedCliCode, MR-194)"
+  },
+  "packages/mcp-evidence/src/client.ts#reason": {
+   "count": 1,
+   "reason": "irontrellis-evidence-demo refusal line: reason is the demo's own closed code (USAGE or GATEWAY_CONFIGURATION_UNAVAILABLE)"
+  },
+  "packages/mcp-evidence/src/config.ts#errnoOf(error) ?? \"CONFIG_UNAVAILABLE\"": {
+   "count": 1,
+   "reason": "evidence configuration read: the closed errno (refusal-shape list), else CONFIG_UNAVAILABLE; the start refusal maps it to FILE_UNAVAILABLE"
+  },
+  "packages/mcp-evidence/src/server.ts#reason": {
+   "count": 1,
+   "reason": "evidence tool refusal: reason is a SAFE_CODES member or GATEWAY_UNAVAILABLE (Q1: closed to the client)"
+  },
+  "packages/mcp-evidence/src/server.ts#result.admission?.status ?? \"NOT_ADMITTED\"": {
+   "count": 1,
+   "reason": "evidence tool summary: the admission's own closed status, else NOT_ADMITTED"
+  },
+  "packages/mcp-evidence/src/setup.ts#reason": {
+   "count": 1,
+   "reason": "irontrellis-evidence-setup refusal line: reason is the setup's own closed code (USAGE or SETUP_FAILED)"
+  },
+  "packages/mcp-gateway/src/cli.ts#computedCode(codeOf(error) ?? \"INVALID_INPUT\")": {
+   "count": 1,
+   "reason": "gateway.json upstream/operation/tool check (wrapping wrapper, §6): passes on the inner refusal's code, else INVALID_INPUT"
+  },
+  "packages/mcp-gateway/src/cli.ts#computedCode(codeOf(error) ?? \"SETUP_FAILED\")": {
+   "count": 1,
+   "reason": "irontrellis-mcp-gateway setup (wrapping wrapper, §6): passes on the inner refusal's code, else SETUP_FAILED"
+  },
+  "packages/mcp-gateway/src/data.ts#computedCode(codeOf(error) ?? \"INVALID_INPUT\")": {
+   "count": 1,
+   "reason": "explained() (wrapping wrapper, §6): passes on the inner refusal's code (an errno is mapped by completeRefusal), else INVALID_INPUT"
+  },
+  "packages/mcp-gateway/src/data.ts#computedCode(problem[0])": {
+   "count": 2,
+   "reason": "privateFileCheck/privateFileRead: privateFileProblem's closed codes (PRIVATE_FILE_INVALID, PRIVATE_FILE_TOO_LARGE)"
+  },
+  "packages/mcp-gateway/src/gateway.ts#code": {
+   "count": 1,
+   "reason": "publicError for a Core refusal: code is a SAFE_CODES/CORE_REFUSALS key (checked before this literal)"
+  },
+  "packages/mcp-gateway/src/gateway.ts#computedCode(refusal)": {
+   "count": 1,
+   "reason": "confirmRelay: the relay check's own closed refusal code (RELAY_CODES)"
+  },
+  "packages/mcp-gateway/src/gateway.ts#reason": {
+   "count": 1,
+   "reason": "publicError: reason is a SAFE_CODES member or GATEWAY_UNAVAILABLE (Q1)"
+  },
+  "packages/mcp-gateway/src/operations.ts#code": {
+   "count": 2,
+   "reason": "relayIdentifier(value, code): each caller passes a literal relay code (typed GatewayCodeArg)"
+  },
+  "packages/mcp-gateway/src/ops-refusal-output.ts#(refused-literal )": {
+   "count": 4,
+   "reason": "the ops output step's own refusal objects, built from completeRefusal or the snapshot phase view by spread: rendered and judged by refusal-render.test.mjs on the ops surface; MR-221 L2 adds HOST_ALREADY_OWNED's, completeRefusal with the projection's fixed next step and its bounded holder and leftover"
+  },
+  "packages/mcp-gateway/src/ops-refusal-output.ts#done.reason": {
+   "count": 1,
+   "reason": "the relay refusal line, built from completeRefusal's closed reason (rendered on the ops relay-* rows)"
+  },
+  "packages/mcp-gateway/src/pack-format.ts#(factory-call GatewayError)": {
+   "count": 3,
+   "reason": "pack-format refusal(error): passes on the decoder's own GatewayError (PACK_INVALID and its subreasons) or maps a non-gateway error to PACK_INVALID"
+  },
+  "packages/mcp-gateway/src/shared-snapshot.ts#computedCode((evidence.family.barrier as Readonly<{ code: string }>).code)": {
+   "count": 1,
+   "reason": "shared snapshot barrier: the barrier result's own closed code (ANCHOR_BARRIER_* family)"
+  }
+ },
+ "messageFlow": {
+  "packages/cli/src/commands.ts#refusalShape.ownData(error, \"message\")": {
+   "count": 1,
+   "reason": "M5 (FABLE-REVIEW-01): irontrellis upgrade's INVALID_HISTORY wrapper (commands.ts upgradeFailure) prints Core's plain reason text only when it matches the H2 G5 pattern (lower-case words, an optional \"record N: \", never a path, a quote or record content), else a fixed sentence; found by the scan's one-variable hop, where the wrapper used to print Core's whole message (and WRITE_UNCONFIRMED's, now dropped)."
+  },
+  "packages/cli/src/overrides.ts#error.message": {
+   "count": 2,
+   "reason": "passes on the message of this command's own CliError (authored here, path-free since MR-190), never a Core or runtime message (other errors give their closed code)"
+  },
+  "packages/hooks/src/config.ts#error.message": {
+   "count": 1,
+   "reason": "passes on the message of the hook's own HookConfigError from validateConfig (authored in config.ts: the field and the rule it breaks); any other error gives its closed cause (causeToken)"
+  },
+  "packages/mcp-gateway/src/refusal-complete.ts#ownData(error, \"message\")": {
+   "count": 3,
+   "reason": "M5 (FABLE-REVIEW-01): build() reads an error's own message three times: twice only to take it as a closed code token (an Error whose message is its code, and anchor-profile's ProfileCodecError message as its subreason; anything that is not a CODE token never leaves), and once for the INVALID_HISTORY row, which prints Core's plain reason text only when it matches HISTORY_TEXT (the H2 G5 rule: lower-case words, an optional \"record N: \", never a path, a quote or record content)."
+  },
+  "packages/mcp-gateway/src/snapshot-public-error.ts#own(primary, 'message')": {
+   "count": 1,
+   "reason": "M5 (FABLE-REVIEW-01): publicRefusalDiagnostic passes Core's message to coreFinding, whose INVALID_HISTORY row (verify, inspect, snapshot) prints it only when it matches the H2 G5 pattern (lower-case words, an optional \"record N: \", never a path, a quote or record content); every other row ignores it."
+  },
+  "packages/witness/src/cli.ts#error.message": {
+   "count": 1,
+   "reason": "passes on parseListen's own ConfigError text (authored in config.ts: \"listen must be host:port\"); any other error gives its closed cause (causeToken)"
+  },
+  "packages/witness/src/config.ts#error.message": {
+   "count": 1,
+   "reason": "passes on the message of the witness's own ConfigError from normalizeConfig (authored in config.ts: the key and the rule it breaks); any other error gives its closed cause (causeToken)"
+  },
+  "packages/witness/src/witness.ts#String(error)": {
+   "count": 1,
+   "reason": "keeps a non-Error rejection as the witness's internal failure state (new Error(String(error))); writeWitnessError reports any such error as INTERNAL without its text (G10)"
+  }
+ },
+ "plainErrors": {
+  "core": 119,
+  "cli": 2,
+  "mcp-gateway": 17,
+  "hooks": 0,
+  "witness": 11,
+  "mcp-evidence": 5
+ }
+}

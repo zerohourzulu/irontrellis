@@ -1,0 +1,292 @@
+{
+ "recordedWith": "Historical writer builds listed in corpus/release-writers/writers.json",
+ "order": 1,
+ "observations": {
+  "writers/11fd74c0": {
+   "writer-verify": {
+    "head": "0x5e71d721b37bd4fd78a113c1722788c0c81a234adc3f08285e8bc60cc56403b2",
+    "position": 5,
+    "stateRoot": "0x7ddbf170171bf6933a991f41d4f2c6f5df58bae177476da9c9a80a29d7cee406",
+    "ok": true,
+    "types": [
+     "DEPLOYMENT_INITIALIZED",
+     "PRINCIPAL_CREATED",
+     "AGENT_CREATED",
+     "COUNTERPARTY_REGISTERED",
+     "OVERRIDE_DISPOSITION_RECORDED",
+     "STATE_CHECKPOINT"
+    ],
+    "versions": {
+     "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+     "authorizationProofVersion": "irontrellis-authorization-proof/2",
+     "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+     "eventSchemaVersion": "irontrellis-event/2",
+     "historyHashAlgorithm": "sha256",
+     "overrideDispositionVersion": "irontrellis-override-disposition/1",
+     "projectionVersion": "irontrellis-projection/2",
+     "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+     "receiptSchemaVersion": "irontrellis-receipt/2",
+     "recordChainVersion": "irontrellis-record/2",
+     "refusalAccountingVersion": "irontrellis-refusal-accounting/1",
+     "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+     "signatureScheme": "ed25519",
+     "stateDerivationVersion": "irontrellis-state/2"
+    }
+   }
+  },
+  "writers/50bc50e3": {
+   "writer-verify": {
+    "head": "0xf13aa39bcc31c1f8dfe1fa4b52fe51d5daf5897e2f5642f045a0bd246a63215e",
+    "position": 3,
+    "stateRoot": "0xf8712e39fff9abe9a01fd69be47935794f8a24a98247915430ddc2b94038a7ec",
+    "ok": true,
+    "types": [
+     "DEPLOYMENT_INITIALIZED",
+     "PRINCIPAL_CREATED",
+     "AGENT_CREATED",
+     "STATE_CHECKPOINT"
+    ],
+    "versions": {
+     "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+     "authorizationProofVersion": "irontrellis-authorization-proof/2",
+     "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+     "eventSchemaVersion": "irontrellis-event/2",
+     "historyHashAlgorithm": "sha256",
+     "projectionVersion": "irontrellis-projection/2",
+     "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+     "receiptSchemaVersion": "irontrellis-receipt/2",
+     "recordChainVersion": "irontrellis-record/2",
+     "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+     "signatureScheme": "ed25519",
+     "stateDerivationVersion": "irontrellis-state/2"
+    }
+   }
+  },
+  "writers/7d11d0c1": {
+   "writer-verify": {
+    "head": "0x10d0a27035cf1579100da6b11e6f90a7c513c54877fff5cde0dbe5c3f4aa9032",
+    "position": 11,
+    "stateRoot": "0x7b6b88c72c372b2cccdc4d23c1c36db1b0187e59302abeb8f1e5d3e27e9d6bb4",
+    "ok": true,
+    "types": [
+     "DEPLOYMENT_INITIALIZED",
+     "PRINCIPAL_CREATED",
+     "AGENT_CREATED",
+     "RUNTIME_SESSION_ADMITTED",
+     "REQUEST_REFUSED",
+     "REQUEST_REFUSED",
+     "REQUEST_REFUSED",
+     "REQUEST_REFUSED",
+     "REQUEST_REFUSED",
+     "REQUEST_REFUSED",
+     "REFUSALS_RATE_LIMITED",
+     "STATE_CHECKPOINT"
+    ],
+    "versions": {
+     "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+     "authorizationProofVersion": "irontrellis-authorization-proof/2",
+     "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+     "eventSchemaVersion": "irontrellis-event/2",
+     "historyHashAlgorithm": "sha256",
+     "projectionVersion": "irontrellis-projection/2",
+     "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+     "receiptSchemaVersion": "irontrellis-receipt/2",
+     "recordChainVersion": "irontrellis-record/2",
+     "refusalAccountingVersion": "irontrellis-refusal-accounting/1",
+     "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+     "signatureScheme": "ed25519",
+     "stateDerivationVersion": "irontrellis-state/2"
+    }
+   }
+  },
+  "writers/b35b184c": {
+   "writer-verify": {
+    "head": "0x244bfccd89833fbc8adef9ae0ef167f8b606fa83356084921f7c75fcdaca43f0",
+    "position": 4,
+    "stateRoot": "0x6efa5d443a3ed98527b458d1d369bfa2cf0bdea0b390e45acca0cdd2a3c201ef",
+    "ok": true,
+    "types": [
+     "DEPLOYMENT_INITIALIZED",
+     "PRINCIPAL_CREATED",
+     "AGENT_CREATED",
+     "STORAGE_GENERATION_ADVANCED",
+     "STATE_CHECKPOINT"
+    ],
+    "versions": {
+     "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+     "authorizationProofVersion": "irontrellis-authorization-proof/2",
+     "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+     "eventSchemaVersion": "irontrellis-event/2",
+     "historyHashAlgorithm": "sha256",
+     "overrideDispositionVersion": "irontrellis-override-disposition/1",
+     "projectionVersion": "irontrellis-projection/2",
+     "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+     "receiptSchemaVersion": "irontrellis-receipt/2",
+     "recordChainVersion": "irontrellis-record/2",
+     "recordRetentionVersion": "irontrellis-record-retention/1",
+     "refusalAccountingVersion": "irontrellis-refusal-accounting/1",
+     "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+     "signatureScheme": "ed25519",
+     "stateDerivationVersion": "irontrellis-state/2",
+     "storageGenerationVersion": "irontrellis-storage-generation-event/1"
+    }
+   }
+  },
+  "writers/v1.0.0-rc.2": {
+   "writer-verify": {
+    "head": "0x69b68b9035c78fa27aec92e56a41334e9378a83da0420c921708bf9c60394bfe",
+    "position": 3,
+    "stateRoot": "0x8717adcd1d8b473d6268a25332ef1c9e570143a44ea00edbc735a75289acf875",
+    "ok": true,
+    "types": [
+     "DEPLOYMENT_INITIALIZED",
+     "PRINCIPAL_CREATED",
+     "AGENT_CREATED",
+     "STATE_CHECKPOINT"
+    ],
+    "versions": {
+     "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+     "authorizationProofVersion": "irontrellis-authorization-proof/2",
+     "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+     "eventSchemaVersion": "irontrellis-event/2",
+     "historyHashAlgorithm": "sha256",
+     "projectionVersion": "irontrellis-projection/2",
+     "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+     "receiptSchemaVersion": "irontrellis-receipt/2",
+     "recordChainVersion": "irontrellis-record/2",
+     "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+     "signatureScheme": "ed25519",
+     "stateDerivationVersion": "irontrellis-state/2"
+    }
+   }
+  },
+  "writers/v1.0.0-rc.2.1": {
+   "writer-verify": {
+    "head": "0x9e9288f0d1faa5a30e5eaabe991ea23f720599908aa93469c57ade4c5dea2d67",
+    "position": 3,
+    "stateRoot": "0xb0848e6e7162b15bb16dd2251fad0a1ece011e9dc27b55f47ded59eff9de7cd8",
+    "ok": true,
+    "types": [
+     "DEPLOYMENT_INITIALIZED",
+     "PRINCIPAL_CREATED",
+     "AGENT_CREATED",
+     "STATE_CHECKPOINT"
+    ],
+    "versions": {
+     "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+     "authorizationProofVersion": "irontrellis-authorization-proof/2",
+     "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+     "eventSchemaVersion": "irontrellis-event/2",
+     "historyHashAlgorithm": "sha256",
+     "projectionVersion": "irontrellis-projection/2",
+     "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+     "receiptSchemaVersion": "irontrellis-receipt/2",
+     "recordChainVersion": "irontrellis-record/2",
+     "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+     "signatureScheme": "ed25519",
+     "stateDerivationVersion": "irontrellis-state/2"
+    }
+   }
+  },
+  "writers/v1.0.0-rc.2.2": {
+   "writer-verify": {
+    "head": "0x259b337bc50101327f2b82ab9a33af37b2d181c34c256936e0d4ab089e1eb6e7",
+    "position": 3,
+    "stateRoot": "0x404144eab746ca5e3dffd7900bd23c8bf4826e042168e444a146466ae2392009",
+    "ok": true,
+    "types": [
+     "DEPLOYMENT_INITIALIZED",
+     "PRINCIPAL_CREATED",
+     "AGENT_CREATED",
+     "STATE_CHECKPOINT"
+    ],
+    "versions": {
+     "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+     "authorizationProofVersion": "irontrellis-authorization-proof/2",
+     "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+     "eventSchemaVersion": "irontrellis-event/2",
+     "historyHashAlgorithm": "sha256",
+     "projectionVersion": "irontrellis-projection/2",
+     "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+     "receiptSchemaVersion": "irontrellis-receipt/2",
+     "recordChainVersion": "irontrellis-record/2",
+     "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+     "signatureScheme": "ed25519",
+     "stateDerivationVersion": "irontrellis-state/2"
+    }
+   }
+  },
+  "writers/v1.0.0-rc.2.3": {
+   "writer-verify": {
+    "head": "0x7111909a3614aeb0669dbefe4010ea8c78c6c992baaaafe0974a7ee589474e52",
+    "position": 3,
+    "stateRoot": "0xb350b9199326b62df29038ec8c3421f515392dd4bb05ba8a727953d1871c8052",
+    "ok": true,
+    "types": [
+     "DEPLOYMENT_INITIALIZED",
+     "PRINCIPAL_CREATED",
+     "AGENT_CREATED",
+     "STATE_CHECKPOINT"
+    ],
+    "versions": {
+     "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+     "authorizationProofVersion": "irontrellis-authorization-proof/2",
+     "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+     "eventSchemaVersion": "irontrellis-event/2",
+     "historyHashAlgorithm": "sha256",
+     "projectionVersion": "irontrellis-projection/2",
+     "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+     "receiptSchemaVersion": "irontrellis-receipt/2",
+     "recordChainVersion": "irontrellis-record/2",
+     "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+     "signatureScheme": "ed25519",
+     "stateDerivationVersion": "irontrellis-state/2"
+    }
+   }
+  },
+  "legacy/core02-packet-r1": {
+   "portable-writer-head": {
+    "ok": true,
+    "head": {
+     "canonicalTime": 25,
+     "hash": "0x926212fcc391169c5934cecca2f546a759335451ff1837a148ac9e62de264725",
+     "position": 25
+    },
+    "stateRoot": null
+   }
+  },
+  "continuity-0.3/e6/portable": {
+   "portable-writer-head": {
+    "ok": true,
+    "head": {
+     "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+     "position": 14,
+     "canonicalTime": 100
+    },
+    "stateRoot": null
+   }
+  },
+  "format-1/authority-v1": {
+   "portable-writer-head": {
+    "ok": true,
+    "head": {
+     "hash": "0x7d598415801df95d77d11c51e020cb46160d56578e466d1746add19a0a4c1dc9",
+     "position": 53,
+     "canonicalTime": 145
+    },
+    "stateRoot": null
+   }
+  },
+  "format-1/authority-v1-original": {
+   "portable-writer-head": {
+    "ok": true,
+    "head": {
+     "hash": "0xe61a2200aa98cb5ffde3d6b7cc4fc9e41971161fa27aa2857e731eb0771bc94f",
+     "position": 53,
+     "canonicalTime": 145
+    },
+    "stateRoot": null
+   }
+  }
+ }
+}

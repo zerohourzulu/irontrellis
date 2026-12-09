@@ -8,10 +8,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const A = await import("../src/adapter.ts");
-const { setTransferLimitsForTests } = await import("../src/adapter-storage.ts");
+const { setTransferLimitsForTests } = await import("#test-seams");
 const { createLocalDomain, createLocalOwner } = await import("../src/owner.ts");
 const { createHistoryStore, openHistoryStore } = await import("../src/store.ts");
 const { TRELLIS_FORMAT } = await import("../src/events.ts");
@@ -23,7 +24,7 @@ const code = (value) => (error) => {
   return true;
 };
 const temp = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-adapter-storage-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-adapter-storage-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };

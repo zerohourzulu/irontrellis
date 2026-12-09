@@ -9,6 +9,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, statfsSync, statSync
 import { freemem, tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const { createHistoryStore: createHistoryStoreStrict, openHistoryStore: openHistoryStoreStrict } = await import("../src/store.ts");
@@ -33,7 +34,7 @@ const genesis = {
   },
 };
 const workspace = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-large-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-large-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };

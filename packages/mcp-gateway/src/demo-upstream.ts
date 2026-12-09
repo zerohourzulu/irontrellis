@@ -61,6 +61,13 @@ const output = new Transform({
         if (b.duplicate) return callback(null, '{"jsonrpc":"2.0","id":' + JSON.stringify(response.id) + ',"result":{},"result":{"content":[]}}\n');
         if (b.oversized) return callback(null, JSON.stringify({ jsonrpc: "2.0", id: response.id, result: { content: [{ type: "text", text: "x".repeat(70000) }] } }) + "\n");
       }
+      // `flood`: that many unsolicited notifications ahead of a tool reply (the upstream frame rate, GATEWAY-RATE-01).
+      const flood = control().flood;
+      if (typeof flood === "number" && response.result?.content !== undefined) {
+        let lines = "";
+        for (let n = 0; n < Math.min(flood, 4096); n++) lines += JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: n } }) + "\n";
+        return callback(null, lines + chunk.toString());
+      }
     } catch { /* pass through */ }
     callback(null, chunk);
   },

@@ -17,7 +17,7 @@ flowchart LR
 
 ## Try it
 
-From the 1.0.0-rc.2 workspace:
+From the repository workspace:
 
 ```sh
 node integrations/protected-evidence-mcp/setup.mjs /absolute/path/to/a-new-demo-directory
@@ -55,7 +55,7 @@ The developer owns the application, the tool list and the MCP connection. This w
 
 ## What it is built on
 
-This integration is part of 1.0.0-rc.2 but is not published to npm: its package is marked private. It uses the format-2 Core, with one `historyFile`, native Ed25519 runtime credentials and awaited owner writes, and it accepts only the IronTrellis tool and configuration names. Core's frozen protocol literals inside hashed records are unchanged, and some still carry the Continuity name; the new SHA-256 policy identities make no claim to equal earlier digests.
+This integration is part of this release but is not published to npm: its package is marked private. It uses the format-2 Core, with one `historyFile`, native Ed25519 runtime credentials and awaited owner writes, and it accepts only the IronTrellis tool and configuration names. Core's frozen protocol literals inside hashed records are unchanged, and some still carry the Continuity name; the new SHA-256 policy identities make no claim to equal earlier digests.
 
 Its tests use the default owner policy, under which owner keys are classed as declared (`DECLARED`). Core also ships the attestation policy for PHL, Proof of Human Lineage (`humanFloor: "ATTESTED"`), but these integration tests don't establish that additional policy coverage.
 

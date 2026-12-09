@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.join(ROOT, "python", "src"))
 from irontrellis import transparency as t  # noqa: E402
 from irontrellis.__main__ import main as cli_main  # noqa: E402
 from irontrellis.canonical import CanonicalError, _parse_int, canonical_encode, json_loads_with_bigints, to_plain  # noqa: E402
-from irontrellis.events import validate_event  # noqa: E402
+from irontrellis.events import Format2Unsupported, validate_event  # noqa: E402
 from irontrellis.replay import REPLAY_VERSION, replay_portable  # noqa: E402
 from irontrellis.store import StoreError, replay_history_bytes  # noqa: E402
 
@@ -53,10 +53,21 @@ def b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def unsupported(error: Format2Unsupported) -> dict:
+    """A format-2 input that needs a feature the Python package does not implement yet: no verdict to compare (KNOWN-ISSUES 50)."""
+    return {"unsupported": error.feature, "position": error.position}
+
+
 def replay_outcome(events) -> dict:
-    result = replay_portable(REPLAY_VERSION, events)
+    try:
+        result = replay_portable(REPLAY_VERSION, events)
+    except Format2Unsupported as error:
+        return unsupported(error)
     if result.accepted:
-        return {"status": "ACCEPTED", "head": to_plain(result.head), "eventCount": result.event_count}
+        out = {"status": "ACCEPTED", "head": to_plain(result.head), "eventCount": result.event_count}
+        if result.state_root is not None:
+            out.update(stateRoot=result.state_root, projectionHead=result.projection_head)
+        return out
     return {"status": "REJECTED", "code": result.code, "position": result.position}
 
 
@@ -68,7 +79,11 @@ def op_replay(request: dict) -> dict:
     except Exception as error:  # noqa: BLE001 - the invariant is exactly that this never happens
         out["direct"] = crash(error)
     try:
+        # The node adapter parses a format-2 request line strictly (A-34); this worker's line has the same depth around `events`.
+        adapter.strict_format2_check(LINE[0], request)
         out["adapter"] = {"ok": True, "result": adapter.handle({"op": "replay", "operationVersion": request.get("operationVersion", REPLAY_VERSION), "events": request["events"]})}
+    except Format2Unsupported as error:
+        out["adapter"] = unsupported(error)
     except Exception as error:  # the adapter reports these as {"ok": false}
         out["adapter"] = {"ok": False, "error": f"{type(error).__name__}: {error}"[:200]}
     return out
@@ -76,7 +91,10 @@ def op_replay(request: dict) -> dict:
 
 def op_adapter(request: dict) -> dict:
     try:
+        adapter.strict_format2_check(LINE[0], request.get("request"), 1)  # {"op":"adapter","request":…} adds one container
         return {"ok": True, "result": adapter.handle(request["request"])}
+    except Format2Unsupported as error:
+        return unsupported(error)
     except Exception as error:
         return {"ok": False, "error": f"{type(error).__name__}: {error}"[:300]}
 
@@ -138,6 +156,8 @@ def op_canonical(request: dict) -> dict:
 def op_event(request: dict) -> dict:
     try:
         result = validate_event(request["event"], request["format"], request["position"])
+    except Format2Unsupported as error:
+        return unsupported(error)
     except Exception as error:  # noqa: BLE001
         return crash(error)
     if result.ok:
@@ -217,6 +237,7 @@ def op_transparency(request: dict) -> dict:
         return crash(error)
 
 
+LINE = [""]  # the request line being served (the strict format-2 grammar reads the text, not the parsed value)
 OPS = {"replay": op_replay, "adapter": op_adapter, "store": op_store, "cli": op_cli, "canonical": op_canonical, "event": op_event, "transparency": op_transparency}
 
 
@@ -229,6 +250,7 @@ def main() -> None:
         if line.strip() == "":
             continue
         try:
+            LINE[0] = line.rstrip("\n")
             request = json.loads(line, parse_int=_parse_int)  # `-0` is JavaScript's -0 (the harness sends it faithfully)
             op = OPS.get(request.get("op"))
             response = {"ok": True, "result": op(request) if op else {"unsupported": request.get("op")}}

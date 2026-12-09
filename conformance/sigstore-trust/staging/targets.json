@@ -1,0 +1,170 @@
+{
+ "signatures": [
+  {
+   "keyid": "aa61e09f6af7662ac686cf0c6364079f63d3e7a86836684eeced93eace3acd81",
+   "sig": "3045022046c7150945122f1fbef3e5be57ee58828b44486fc2d52d0e80f6e421b75ed5d60221009685376962b0092c8157e60ec543656fce41d21e54d9e48b480935115436fbac"
+  },
+  {
+   "keyid": "61f9609d2655b346fcebccd66b509d5828168d5e447110e261f0bcc8553624bc",
+   "sig": "30450221008525e5a89b1b52504a2d060dc0a246c987374dd6aebd0cb0a6c82dce46d0e40002203119d9e530df056e23d4a9ce59b2a4e447d551a435a63e94a0dc8b3817be8bde"
+  },
+  {
+   "keyid": "9471fbda95411d10109e467ad526082d15f14a38de54ea2ada9687ab39d8e237",
+   "sig": ""
+  },
+  {
+   "keyid": "0374a9e18a20a2103736cb4277e2fdd7f8453642c7d9eaf4ad8aee9cf2d47bb5",
+   "sig": ""
+  }
+ ],
+ "signed": {
+  "_type": "targets",
+  "delegations": {
+   "keys": {
+    "5e3a4021b11a425fd0a444f1670457ce5b15bbe036144f2417426f7f4b9721da": {
+     "keytype": "ecdsa",
+     "keyval": {
+      "public": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVfei1dXQRVeArCMcTDgxJtYg+Fs7\nV87DjhQbGlRJPyC7SW5TbNNkmvpmi4LeTv6moLVZ7T2nVqiRZbSkD+cf8w==\n-----END PUBLIC KEY-----\n"
+     },
+     "scheme": "ecdsa-sha2-nistp256",
+     "x-tuf-on-ci-online-uri": "azurekms://npm-tuf-delegate.vault.azure.net/keys/npm-tuf-delegate-2024-08/e2772c1d01ca400da571096889f1660e"
+    }
+   },
+   "roles": [
+    {
+     "keyids": [
+      "5e3a4021b11a425fd0a444f1670457ce5b15bbe036144f2417426f7f4b9721da"
+     ],
+     "name": "registry.npmjs.org",
+     "paths": [
+      "registry.npmjs.org/*"
+     ],
+     "terminating": true,
+     "threshold": 1
+    }
+   ]
+  },
+  "expires": "2036-06-29T08:21:59Z",
+  "spec_version": "1.0",
+  "targets": {
+   "ctfe.pub": {
+    "custom": {
+     "sigstore": {
+      "status": "Active",
+      "uri": "https://ctfe.sigstage.dev/test",
+      "usage": "CTFE"
+     }
+    },
+    "hashes": {
+     "sha256": "bd7a6812a1f239dfddbbb19d36c7423d21510da56d466ba5018401959cd66037"
+    },
+    "length": 775
+   },
+   "ctfe_2022.pub": {
+    "custom": {
+     "sigstore": {
+      "status": "Active",
+      "uri": "https://ctfe.sigstage.dev/2022",
+      "usage": "CTFE"
+     }
+    },
+    "hashes": {
+     "sha256": "910d899c7763563095a0fe684c8477573fedc19a78586de6ecfbfd8f289f5423"
+    },
+    "length": 178
+   },
+   "ctfe_2022_2.pub": {
+    "custom": {
+     "sigstore": {
+      "status": "Active",
+      "uri": "https://ctfe.sigstage.dev/2022-2",
+      "usage": "CTFE"
+     }
+    },
+    "hashes": {
+     "sha256": "7054b4f15f969daca1c242bb9e77527abaf0b9acf9818a2a35144e4b32b20dc6"
+    },
+    "length": 178
+   },
+   "ctfe_2026_1.pub": {
+    "custom": {
+     "sigstore": {
+      "status": "Active",
+      "uri": "https://log2026-1.ctfe.sigstage.dev",
+      "usage": "CTFE"
+     }
+    },
+    "hashes": {
+     "sha256": "ced129f08e198eed3b29d7f87644cf754dbd7dea6b0d0db7f6af712e426a3321"
+    },
+    "length": 178
+   },
+   "fulcio.crt.pem": {
+    "custom": {
+     "sigstore": {
+      "status": "Active",
+      "uri": "https://fulcio.sigstage.dev",
+      "usage": "Fulcio"
+     }
+    },
+    "hashes": {
+     "sha256": "0e6b0442485ad552bea5f62f11c29e2acfda35307d7538430b4cc1dbef49bff1"
+    },
+    "length": 741
+   },
+   "fulcio_intermediate.crt.pem": {
+    "custom": {
+     "sigstore": {
+      "status": "Active",
+      "uri": "https://fulcio.sigstage.dev",
+      "usage": "Fulcio"
+     }
+    },
+    "hashes": {
+     "sha256": "782868913fe13c385105ddf33e827191386f58da40a931f2075a7e27b1b6ac7b"
+    },
+    "length": 790
+   },
+   "rekor.pub": {
+    "custom": {
+     "sigstore": {
+      "status": "Active",
+      "uri": "https://rekor.sigstage.dev",
+      "usage": "Rekor"
+     }
+    },
+    "hashes": {
+     "sha256": "1d80b8f72505a43e65e6e125247cd508f61b459dc457c1d1bcb78d96e1760959"
+    },
+    "length": 178
+   },
+   "signing_config.json": {
+    "hashes": {
+     "sha256": "bf52f4aa7dc05849a6c8c760f5ae2ea4047b03b59505d9280efe02a1ec63c6e8"
+    },
+    "length": 220
+   },
+   "signing_config.v0.2.json": {
+    "hashes": {
+     "sha256": "7cd0090164c5c85e46d78ac44a28cca2e423967aa184c4d43c2108683ca26f62"
+    },
+    "length": 1215
+   },
+   "signing_config_rekor_v2.v0.2.json": {
+    "hashes": {
+     "sha256": "14452cddce0d882c7ee7124653ba03a6684afaca12be9e9561ee198cf46734ad"
+    },
+    "length": 1703
+   },
+   "trusted_root.json": {
+    "hashes": {
+     "sha256": "44deb991d4bbf2150751ccee235d9810bce4434383c26d8898c1bcadbace6ed8"
+    },
+    "length": 12722
+   }
+  },
+  "version": 28,
+  "x-tuf-on-ci-expiry-period": 3650,
+  "x-tuf-on-ci-signing-period": 365
+ }
+}

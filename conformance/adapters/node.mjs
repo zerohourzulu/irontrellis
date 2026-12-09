@@ -24,7 +24,7 @@ import { join } from 'node:path';
 
 const core = await import('../../packages/core/dist/index.js');
 // The TEST-ONLY capacity hook is not on a public subpath (step 5b review); this in-tree adapter loads its module file.
-const { setCapacityLimitsForTests } = await import('../../packages/core/dist/capacity.js');
+const { setCapacityLimitsForTests } = await import('../../packages/core/test/support/seams-live.mjs');
 const store = await import('../../packages/core/dist/store.js');
 const signerLib = await import('../../packages/core/dist/signer.js');
 

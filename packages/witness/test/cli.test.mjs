@@ -44,7 +44,11 @@ test("init, verifier-key, token create, check-log", () => {
     assert.equal(keyFile.version, "irontrellis-witness-key/1");
     assert.match(keyFile.privateKey, /^PRIVATE\+KEY\+cli\.witness\+/);
     assert.equal(run(["init", "--data", data, "--name", "cli.witness"]).status, 1, "refuses an initialized directory");
-    assert.equal(run(["init", "--data", join(dir, "bad"), "--name", "has space"]).status, 1);
+    // K1 #22: a bad flag value is a usage error (exit 2), and nothing is created.
+    assert.equal(run(["init", "--data", join(dir, "bad"), "--name", "has space"]).status, 2);
+    assert.equal(run(["init", "--data", join(dir, "bad"), "--name", "ok", "--origin", " leading"]).status, 2);
+    assert.equal(existsSync(join(dir, "bad")), false, "nothing created for a usage error");
+    assert.equal(run(["serve", "--data", join(dir, "bad"), "--listen", "nonsense"]).status, 2);
     const custom = JSON.parse(run(["init", "--data", join(dir, "custom"), "--name", "c", "--origin", "example.com/log", "--json"]).stdout);
     assert.equal(custom.origin, "example.com/log");
 

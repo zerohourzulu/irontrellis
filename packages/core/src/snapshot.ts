@@ -18,14 +18,25 @@
  * `stateRoot` in the base is informational: the reader never compares it (SPEC §7.5 step 3 forbids using a stored root
  * in place of the recomputation); it lets an operator see what the writer believed.
  */
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { parseStrictJson } from "./strict-json.ts";
 import { EngineError } from "./errors.ts";
+import { historyReadMark, historyReadObservationEnabled } from "./history-read-observation.ts";
 import type { RecordInput } from "./state-rebuild.ts";
-import { replaceFileSync } from "./platform.ts";
+import { openNewFileAtName, isNotRegularFileError, openRegularFileForAppendSync, openRegularFileSync, replaceFileSync, writeAllSync } from "./platform.ts";
 import type { ContentHash, EventType, ReplayState } from "./types.ts";
 import type { MutableReplayState } from "./state.ts";
 import { stateRecordsOf } from "./state-records.ts";
+
+/**
+ * A snapshot or journal that cannot be read is treated as absent (the store replays the history and rebuilds it), except
+ * one that is not a regular file (a FIFO, a device, a directory): that is refused (READ_UNAVAILABLE), since the store
+ * would otherwise block on it, now or when it appends the next journal line.
+ */
+const notRegularSideFile = (error: unknown, path: string): undefined => {
+  if (isNotRegularFileError(error)) throw new EngineError("READ_UNAVAILABLE", `cannot read the snapshot file ${path}: it is not a regular file`, { cause: "ENOTREGULAR", path });
+  return undefined;
+};
 
 export const SNAPSHOT_VERSION = "irontrellis-snapshot/2";
 /** Journal lines before the base is rewritten at the head (the §14 budget assumes ≤ 256 events after the snapshot). */
@@ -38,6 +49,12 @@ export type RecordChange = Readonly<{ kind: string; key: string; record: Readonl
 export type SnapshotBase = Readonly<{ version: typeof SNAPSHOT_VERSION; position: number; stateRoot: ContentHash; records: readonly RecordInput[] }>;
 export type JournalLine = Readonly<{ position: number; type: EventType; recordHash: ContentHash; set: readonly RecordInput[]; delete: readonly Readonly<{ kind: string; key: string }>[] }>;
 export type SnapshotFiles = Readonly<{ base: SnapshotBase; journal: readonly JournalLine[] }>;
+// Test-live provenance only; no added fields or owners allocated in published execution.
+let observedSnapshotOwners: WeakMap<SnapshotFiles, string> | undefined;
+function observeSnapshotView(files: SnapshotFiles, entry: string): void {
+  if (!historyReadObservationEnabled()) return;
+  historyReadMark("cache", "store-cache", observedSnapshotOwners?.get(files), entry);
+}
 
 const isRecordInput = (value: unknown): value is RecordInput =>
   value !== null && typeof value === "object" && typeof (value as RecordInput).kind === "string" && typeof (value as RecordInput).key === "string" &&
@@ -58,11 +75,15 @@ let snapshotMaxBytes = SNAPSHOT_MAX_BYTES_DEFAULT;
 export const setSnapshotMaxBytes = (bytes?: number): number => (snapshotMaxBytes = bytes === undefined ? SNAPSHOT_MAX_BYTES_DEFAULT : bytes);
 /** The base file, or `undefined` when absent, too large (A-44.2) or not a well-formed `irontrellis-snapshot/2` (closed schema; strict JSON, A-34). */
 export function readSnapshotBase(historyPath: string): SnapshotBase | undefined {
+  historyReadMark("read", "state", historyPath, "snapshot/readSnapshotBase/entry", snapshotPathFor(historyPath));
   let text: string;
   try {
-    if (statSync(snapshotPathFor(historyPath)).size > snapshotMaxBytes) return undefined;
-    text = readFileSync(snapshotPathFor(historyPath), "utf8");
-  } catch { return undefined; }
+    const fd = openRegularFileSync(snapshotPathFor(historyPath));
+    try {
+      if (fstatSync(fd).size > snapshotMaxBytes) return undefined;
+      text = readFileSync(fd, "utf8");
+    } finally { closeSync(fd); }
+  } catch (error) { return notRegularSideFile(error, snapshotPathFor(historyPath)); }
   let parsed: unknown;
   try { parsed = parseStrictJson(text); } catch { return undefined; }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
@@ -73,8 +94,12 @@ export function readSnapshotBase(historyPath: string): SnapshotBase | undefined 
 }
 /** The usable journal lines after `base.position`: contiguous from `base.position + 1`, each well-formed; stops at the first gap or defect. */
 export function readJournal(historyPath: string, base: SnapshotBase): readonly JournalLine[] {
+  historyReadMark("read", "journal", historyPath, "snapshot/readJournal/entry", journalPathFor(historyPath));
   let text: string;
-  try { text = readFileSync(journalPathFor(historyPath), "utf8"); } catch { return []; }
+  try {
+    const fd = openRegularFileSync(journalPathFor(historyPath));
+    try { text = readFileSync(fd, "utf8"); } finally { closeSync(fd); }
+  } catch (error) { return notRegularSideFile(error, journalPathFor(historyPath)) ?? []; }
   const lines: JournalLine[] = [];
   let expected = base.position + 1;
   for (const raw of text.split("\n")) {
@@ -94,11 +119,16 @@ export function readJournal(historyPath: string, base: SnapshotBase): readonly J
 }
 /** Both files, or `undefined` when there is no usable base. */
 export function readSnapshotFiles(historyPath: string): SnapshotFiles | undefined {
+  historyReadMark("cache", "store-cache", historyPath, "snapshot/readSnapshotFiles/entry");
   const base = readSnapshotBase(historyPath);
-  return base === undefined ? undefined : { base, journal: readJournal(historyPath, base) };
+  if (base === undefined) return undefined;
+  const files = { base, journal: readJournal(historyPath, base) };
+  if (historyReadObservationEnabled()) (observedSnapshotOwners ??= new WeakMap()).set(files, historyPath);
+  return files;
 }
 /** The record set at `position` (base + journal lines through it), or `undefined` when the files do not reach it. */
 export function recordsAt(files: SnapshotFiles, position: number): readonly RecordInput[] | undefined {
+  observeSnapshotView(files, "snapshot/recordsAt/entry");
   if (position < files.base.position) return undefined;
   const lastJournal = files.journal.at(-1)?.position ?? files.base.position;
   if (position > lastJournal) return undefined;
@@ -115,38 +145,43 @@ export function recordsAt(files: SnapshotFiles, position: number): readonly Reco
 }
 /** The record hash the journal (or the base's records) claims for `position`, when known. */
 export function journalRecordHash(files: SnapshotFiles, position: number): ContentHash | undefined {
+  observeSnapshotView(files, "snapshot/journalRecordHash/entry");
   return files.journal.find((line) => line.position === position)?.recordHash;
 }
 
 const plainRecords = (state: ReplayState): RecordInput[] => stateRecordsOf(state).map((entry) => ({ kind: entry.kind, key: entry.key, record: entry.record }));
-const writeAtomic = (path: string, text: string): void => {
+const writeAtomic = (path: string, text: string, beforePublish?: () => void): void => {
   const temporary = `${path}.tmp-${process.pid}-${Date.now()}`;
-  const fd = openSync(temporary, "wx", 0o600);
-  try { writeSync(fd, text); } finally { closeSync(fd); }
+  const fd = openNewFileAtName(temporary, 0o600); // MR-483: never through a link at the name (Windows CREATE_NEW)
+  try { writeAllSync(fd, text); } finally { closeSync(fd); }
+  beforePublish?.(); // a test's cut point: the new file is complete and not yet published (SPEC-HEAP-SELF-RAISE-05 T28)
   try { replaceFileSync(temporary, path); } catch (error) { try { unlinkSync(temporary); } catch { /* best effort */ } throw error; }
 };
 /** Writes the base at the state's head and empties the journal (a compaction, the first snapshot, or a rebuild after a fallback). */
-export function writeSnapshotBase(historyPath: string, state: ReplayState, afterBase?: () => void): void {
+export function writeSnapshotBase(historyPath: string, state: ReplayState, afterBase?: () => void, beforePublish?: () => void): void {
   const root = state.stateRoots[state.head.position];
   if (root === undefined) throw new EngineError("INVALID_INPUT", "snapshot: the state has no root at its head");
-  writeSnapshotBaseRecords(historyPath, state.head.position, root, plainRecords(state), afterBase);
+  writeSnapshotBaseRecords(historyPath, state.head.position, root, plainRecords(state), afterBase, beforePublish);
 }
 /** Writes the base from a record set at `position` and empties the journal. */
-export function writeSnapshotBaseRecords(historyPath: string, position: number, stateRoot: ContentHash, records: readonly RecordInput[], afterBase?: () => void): void {
+export function writeSnapshotBaseRecords(historyPath: string, position: number, stateRoot: ContentHash, records: readonly RecordInput[], afterBase?: () => void, beforePublish?: () => void): void {
+  historyReadMark("open", "state-temporary", historyPath, "snapshot/writeSnapshotBaseRecords/entry");
   const base: SnapshotBase = { version: SNAPSHOT_VERSION, position, stateRoot, records };
-  writeAtomic(snapshotPathFor(historyPath), `${JSON.stringify(base)}\n`);
+  writeAtomic(snapshotPathFor(historyPath), `${JSON.stringify(base)}\n`, beforePublish);
   afterBase?.(); // a test's cut point between the base and the journal truncation (T3)
   writeAtomic(journalPathFor(historyPath), "");
 }
 /** Appends one journal line for the event at `position` (its record changes as `applyStateRecords` recorded them). */
 export function appendJournalLine(historyPath: string, position: number, type: EventType, recordHash: ContentHash, changes: readonly RecordChange[]): void {
+  historyReadMark("open", "journal", historyPath, "snapshot/appendJournalLine/entry", journalPathFor(historyPath));
   const line: JournalLine = {
     position, type, recordHash,
     set: changes.filter((c) => c.record !== undefined).map((c) => ({ kind: c.kind, key: c.key, record: c.record! })),
     delete: changes.filter((c) => c.record === undefined).map((c) => ({ kind: c.kind, key: c.key })),
   };
-  const fd = openSync(journalPathFor(historyPath), "a", 0o600);
-  try { writeSync(fd, `${JSON.stringify(line)}\n`); } finally { closeSync(fd); }
+  let fd: number;
+  try { fd = openRegularFileForAppendSync(journalPathFor(historyPath), 0o600); } catch (error) { notRegularSideFile(error, journalPathFor(historyPath)); throw error; }
+  try { writeAllSync(fd, `${JSON.stringify(line)}\n`); } finally { closeSync(fd); }
 }
 /** Removes both files (a store that found them unusable and cannot rebuild them yet). */
 export function removeSnapshot(historyPath: string): void {

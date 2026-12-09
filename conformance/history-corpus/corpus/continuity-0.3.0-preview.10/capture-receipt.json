@@ -1,0 +1,37 @@
+{
+  "argv": [
+    "work/zk-proof-phase-2026-10-14/retained-node-runtime/bin/node",
+    "work/rc3-cli-doc-20261120/corpus-tree/conformance/history-corpus/generate/capture-published-directory.mjs",
+    "work/rc3-cli-doc-20261120/row40-amend/published-sdk/package",
+    "/private/tmp/irontrellis-row40-directory-recapture",
+    "work/rc3-cli-doc-20261120/corpus-tree/conformance/history-corpus/corpus/continuity-0.3.0-preview.10.2/e6"
+  ],
+  "exit": 0,
+  "stdoutSha256": "479b4f1b8492435eba87b9022d84fafb240fc5658aef75d26620d43b377c24af",
+  "node": "24.19.0",
+  "writerInputTarSha256": "2affd7cc9442515871377ff599bf32d9de9e61e935e5964cfaa402ff88d82ac0",
+  "driverSha256": "0f2e28524538d183747112ccb610accd26b7533d54f24f1538f29a066928641a",
+  "writer": {
+    "package": "@ramex-labs/continuity",
+    "version": "0.3.0-preview.10",
+    "migrationId": "6a5331e4-f3fb-4342-897e-345ce2fd625f",
+    "instance": "190714ce-2f34-4b4b-b833-02f3f7c9266c",
+    "head": {
+      "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+      "position": 14,
+      "canonicalTime": 100
+    },
+    "count": 15,
+    "dispatchReady": true
+  },
+  "files": {
+    "binding.json": "e35df81a9eed39f5d511591dcf37ff85beb10e6ea2178f673b9b17e880310335",
+    "history.jsonl": "a2c77705caf017d25c8b8be0ec7c1929bdcbf6b28720730698541eb026957674",
+    "plan.json": "83f477aba754e848a92bed656500c765de97f323d8904dc0771c5934390c56c2",
+    "store/manifest.json": "7c17e072273266837c64eb5b3a2534b757053bf195e95d0e035e73e11c9e44e7",
+    "store/migration-plan.json": "befdfeb5b91b1455e08857c5415d0b2e428ae40a3652479e5d2f2d82f4f50c7a",
+    "store/segments/c213b84c4efbf3f973c55ea62e02d630971a27ae7c53db1bdc966633a21ff016.jsonl": "c213b84c4efbf3f973c55ea62e02d630971a27ae7c53db1bdc966633a21ff016",
+    "store/source-original.bin": "bf405f920a893504f49e286883ca50a73b75c4d4f3112a544139147860e0fd5c",
+    "writer.json": "71ce6804c149543bac791e2ac41a4c4025c9afe1957a87c9ff33d0fe389455f0"
+  }
+}

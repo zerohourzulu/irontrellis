@@ -24,6 +24,7 @@ nodeCrypto.randomUUID = ids.next;
 syncBuiltinESMExports();
 
 import { referenceCore as refCore, referenceCore03, viemAccounts } from "./reference.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 const refOwner = await referenceCore03("local-owner.ts");
 const refSimulation = await referenceCore03("simulation.ts");
@@ -218,7 +219,7 @@ const REFERENCE_CRASH = "Inconsistent internal responsibility projection inputs.
 
 for (const review of [false, true]) {
   test(`${review ? "E6 with attempts" : "E1"}: the reference SDK and the port write byte-identical legacy histories, and each engine answers identically on both files`, async (t) => {
-    const dirs = { theirs: mkdtempSync(join(tmpdir(), "interop-ref-")), mine: mkdtempSync(join(tmpdir(), "interop-port-")) };
+    const dirs = { theirs: tracked(mkdtempSync(join(tmpdir(), "interop-ref-"))), mine: tracked(mkdtempSync(join(tmpdir(), "interop-port-"))) };
     t.after(() => { for (const dir of Object.values(dirs)) rmSync(dir, { recursive: true, force: true }); });
     const ref = await scenario(theirs, dirs.theirs, review), port = await scenario(mine, dirs.mine, review);
     const files = { theirs: readFileSync(ref.config.historyFile, "utf8"), mine: readFileSync(port.config.historyFile, "utf8") };
@@ -267,7 +268,7 @@ for (const review of [false, true]) {
   });
 
   test(`${review ? "E6 with attempts" : "E1"}: the reference runtime continues a port-written history and the port continues a reference-written one`, async (t) => {
-    const dirs = { theirs: mkdtempSync(join(tmpdir(), "interop-ref-")), mine: mkdtempSync(join(tmpdir(), "interop-port-")) };
+    const dirs = { theirs: tracked(mkdtempSync(join(tmpdir(), "interop-ref-"))), mine: tracked(mkdtempSync(join(tmpdir(), "interop-port-"))) };
     t.after(() => { for (const dir of Object.values(dirs)) rmSync(dir, { recursive: true, force: true }); });
     const ref = await scenario(theirs, dirs.theirs, review), port = await scenario(mine, dirs.mine, review);
     // Swap engines for a continuation: b (now the reviewer, key 1003) runs a fresh operation and records a receipt on the other engine's file.

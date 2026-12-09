@@ -37,12 +37,13 @@
  *   other = hook failed, action proceeds unless "failClosed": true.
  */
 import { json, objOrUndefined, str, type HookEvent, type InstallEntry, type Protocol, type Reply, type ToolDecision } from "./types.ts";
+import { GUARD_EVENTS } from "../../bin/guard-events.mjs";
 
 export const CURSOR_EVENTS = Object.freeze(["sessionStart", "beforeShellExecution", "beforeMCPExecution", "preToolUse", "afterFileEdit", "beforeSubmitPrompt", "stop", "sessionEnd"]);
 
 const SHELL_TOOL = "Shell";
 
-const TOOL_EVENTS = Object.freeze(["beforeShellExecution", "beforeMCPExecution", "preToolUse"]);
+const TOOL_EVENTS = GUARD_EVENTS.cursor; // MR-465: the one list (bin/guard-events.mjs); their entries are failClosed
 
 const parse = (eventName: string, payload: Readonly<Record<string, unknown>>): HookEvent => {
   const sessionId = str(payload.conversation_id) ?? str(payload.session_id);
@@ -110,16 +111,16 @@ export const cursor: Protocol = Object.freeze({
   replyFailOpen: (message: string): Reply => ({ stdout: "", stderr: message, exitCode: 1 }), // as before: a non-blocking error
   replyError: (message: string, blocking: boolean): Reply => ({ stdout: blocking ? json({ permission: "deny", user_message: message, agent_message: message }) : "", stderr: message, exitCode: blocking ? 2 : 1 }),
   install: (command: string): InstallEntry => {
-    const hook = (event: string, timeout: number, extra: Record<string, unknown> = {}) => [{ command: `${command} cursor ${event}`, timeout, ...extra }];
+    const hook = (event: string, timeout: number) => [{ command: `${command} cursor ${event}`, timeout, ...(TOOL_EVENTS.includes(event) ? { failClosed: true } : {}) }];
     return {
       path: ".cursor/hooks.json",
       content: {
         version: 1,
         hooks: {
           sessionStart: hook("sessionStart", 30),
-          beforeShellExecution: hook("beforeShellExecution", 30, { failClosed: true }),
-          beforeMCPExecution: hook("beforeMCPExecution", 30, { failClosed: true }),
-          preToolUse: hook("preToolUse", 30, { failClosed: true }),
+          beforeShellExecution: hook("beforeShellExecution", 30),
+          beforeMCPExecution: hook("beforeMCPExecution", 30),
+          preToolUse: hook("preToolUse", 30),
           stop: hook("stop", 30),
           sessionEnd: hook("sessionEnd", 10),
         },
@@ -129,6 +130,8 @@ export const cursor: Protocol = Object.freeze({
   defaultPolicy: () => ({
     sideEffecting: [
       { tool: "Shell", action: "run-shell", resource: "repo:${project}" },
+      // MR-478: the lower-case spelling of Cursor's shell tool (protect.ts SHELL_TOOLS) is a run-shell too, never unmapped.
+      { tool: "shell", action: "run-shell", resource: "repo:${project}" },
       { tool: "Write", action: "write-file", resource: "repo:${project}" },
       { tool: "Edit", action: "write-file", resource: "repo:${project}" },
       { tool: "Delete", action: "write-file", resource: "repo:${project}" },

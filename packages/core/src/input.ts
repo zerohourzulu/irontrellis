@@ -43,6 +43,7 @@ export type IronTrellisErrorCode =
   | "ROLLBACK_DETECTED"
   | "CONTROL_AUTHORIZATION_INVALID"
   | "KEY_UNAVAILABLE"
+  | "KEY_MISMATCH"
   | "CAPACITY_CONTROL_ONLY"
   | "HISTORY_FILE_LIMIT"
   | "MIGRATION_UNSUPPORTED"
@@ -65,8 +66,19 @@ export type IronTrellisErrorCode =
   | "HISTORY_IDENTITY_MISMATCH"
   /** Addendum A-20.3: a valid owner attestation (pin or anchor log) over a state root the history does not have — key misuse evidence. */
   | "ATTESTED_STATE_ROOT_MISMATCH"
+  /** CHECKPOINT-READER-PINS (Astra-Sec 20261110T205535Z (a)): a valid, qualified owner attestation (a cached reader pin) whose head commitment — its canonical time — this history does not have at that position, found after a successful full replay; key misuse evidence (`detail`: reason READER_PIN, position, keyId, attestedCanonicalTime, canonicalTime). */
+  | "ATTESTED_HEAD_COMMITMENT_MISMATCH"
   /** The API refuses to write a checkpoint whose root disagrees with its own state (a self-check that must never fire). */
   | "CHECKPOINT_MISMATCH"
+  /** Version set 2.3: an override's covered event was written but its OVERRIDE_DISPOSITION_RECORDED was not (a self-check that must never fire; `detail.eventIds`). */
+  | "DISPOSITION_NOT_RECORDED"
+  /**
+   * CHECKPOINT-OUTCOME-01: the write was COMMITTED (it is in the history; never retry it, a retry is a duplicate), and a
+   * step after it found a problem that must not be silenced: rollback or tamper evidence, a self-check, an unknown
+   * failure. `mayHaveCommitted` is true; `detail: {committed: true, eventId, position, finding: {code, reason?}}`; the
+   * original error is `cause`. Benign failures after a commit are not this error: they are reported on the result.
+   */
+  | "COMMITTED_WITH_FINDING"
   | "DUTY_WRITER_REQUIRED"
   /** SPEC §5.2: a hard limit (state records, file bytes) or the declared `maxStateRecords`. */
   | "CAPACITY_EXCEEDED"
@@ -111,10 +123,28 @@ export class IronTrellisError extends Error {
 export const ContinuityError = IronTrellisError;
 export type ContinuityError = IronTrellisError;
 
-export function requireCondition(value: unknown, code: IronTrellisErrorCode = "INVALID_INPUT"): asserts value {
-  if (!value) throw new IronTrellisError(code);
+export function requireCondition(value: unknown, code: IronTrellisErrorCode = "INVALID_INPUT", detail?: unknown): asserts value {
+  // MR-346: an optional detail (INVALID_HISTORY's closed reason); without one, the refusal is exactly as before.
+  if (!value) throw detail === undefined ? new IronTrellisError(code) : new IronTrellisError(code, false, undefined, detail);
 }
 
+/**
+ * Whether assigning `key` on a fresh copy whose prototype is `proto` creates an own data field and runs no code (Astra-Sec
+ * B3-ARRAY-GUARD-01): a null prototype; Object.prototype (its own prototype is immutably null); or Array.prototype while its
+ * prototype is still Object.prototype. The topology is read with Object.getPrototypeOf only, which runs no trap on these
+ * ordinary objects; only then may `in` look, and only along that standard chain. Anything else (a Proxy or other object
+ * placed above Array.prototype) is never touched by `in` or by assignment: the field is defined instead.
+ */
+function assignable(proto: object | null, key: string | number): boolean {
+  if (proto === null) return true;
+  if (proto === Object.prototype) return !(key in Object.prototype);
+  if (proto === Array.prototype) return Object.getPrototypeOf(Array.prototype) === Object.prototype && !(key in Array.prototype);
+  return false;
+}
+function defineField(target: object, key: string | number, value: unknown): void {
+  if (assignable(Object.getPrototypeOf(target), key)) (target as Record<string | number, unknown>)[key] = value;
+  else Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+}
 /** Copy `input` from own data descriptors only; any accessor, proxy, symbol key, cycle or exotic shape is refused unread. */
 export function captureData(input: unknown, maxBytes = 16_384, maxNodes = 2048, maxDepth = 16): unknown {
   let nodes = 0;
@@ -137,7 +167,7 @@ export function captureData(input: unknown, maxBytes = 16_384, maxNodes = 2048, 
         for (let i = 0; i < length.value; i++) {
           const d = Object.getOwnPropertyDescriptor(value, String(i));
           requireCondition(d !== undefined && d.enumerable && Object.hasOwn(d, "value"));
-          result.push(copy(d.value, depth + 1));
+          defineField(result, i, copy(d.value, depth + 1));
         }
         return result;
       }
@@ -145,7 +175,9 @@ export function captureData(input: unknown, maxBytes = 16_384, maxNodes = 2048, 
       for (const key of keys as string[]) {
         const d = Object.getOwnPropertyDescriptor(value, key);
         requireCondition(d !== undefined && d.enumerable && Object.hasOwn(d, "value"));
-        result[key] = copy(d.value, depth + 1);
+        // Defined, never assigned: assignment consults Object.prototype (its legacy __proto__ setter, or any planted
+        // accessor), which would drop, take or refuse the field.
+        defineField(result, key, copy(d.value, depth + 1));
       }
       return result;
     } finally {

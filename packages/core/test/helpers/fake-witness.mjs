@@ -3,21 +3,22 @@
 // real RFC 6962 Merkle tree, real C2SP signed-note checkpoints, real receipts, real head-statement verification against
 // owner key epochs (ownerKeysAt / verifyRotationEvent). It exists so the client can be tested without the server
 // package (core cannot depend on it); packages/witness/test/differential.test.mjs drives this fake and the real server
-// with the same random request sequences and requires identical answers. Test knobs: `down`, `tamper`, `splitView()`,
+// with the same random request sequences and requires identical answers. Test knobs: `down`, `tamper`, `rejectHeads`, `malformedHeads`, `splitView()`,
 // `wrongKey()`, `statements` (every signed statement received, accepted or not), `requests`. Like the server, a `nonce`
 // query parameter on the history routes adds the signed `latestNote` (docs/reference/witness-protocol.md §9.8) to every reply that carries
 // log state, and EQUIVOCATION evidence is capped (one entry per position, 64 per history).
 import { createServer } from "node:http";
 
 const transparency = await import("../../src/transparency/index.ts");
-const { ownerKeysAt, verifyRotationEvent } = await import("../../src/owner-keys.ts");
+const { ownerKeysAt, recoverySignerKey, verifyRotationEvent } = await import("../../src/owner-keys.ts");
+const { signerClass } = await import("../../src/owner-policy.ts");
 const { validateEvent } = await import("../../src/events.ts");
 const { historyIdOfGenesis } = await import("../../src/hash.ts");
 const { canonicalEncode } = await import("../../src/canonical.ts");
 
 const {
   MerkleTree, entryLeafHash, validateSignedHeadStatement, verifySignedHeadStatement, buildReceipt, signNote, formatCheckpoint, noteSignerFromSeed, verifierKey,
-  encodeBase64, parseSignerKey, WITNESS_ENTRY_VERSION, formatLatestNote, isValidNonce, validateKeyEventBundle,
+  encodeBase64, parseSignerKey, WITNESS_ENTRY_VERSION, WITNESS_ENTRY_VERSION_2, recoveryHeadOf, formatLatestNote, isValidNonce, validateKeyEventBundle,
 } = transparency;
 
 const canonical = (value) => canonicalEncode(value);
@@ -32,6 +33,7 @@ const refKey = (ref) => `${ref.position}:${ref.hash}`;
 const wireEpochs = (epochs) => epochs.map((epoch) => ({
   fromPosition: epoch.fromPosition, keys: epoch.keys.map((key) => ({ keyId: key.keyId, scheme: key.scheme, credential: key.credential })),
   ...(epoch.nextKeyDigests === undefined ? {} : { nextKeyDigests: [...epoch.nextKeyDigests] }),
+  ...(epoch.policy === undefined ? {} : { policy: epoch.policy }), // on the wire when the epoch has one, as the server (DEVIATIONS 36)
 }));
 const seedOf = (n) => { const seed = new Uint8Array(32); seed[0] = n & 0xff; seed[1] = (n >> 8) & 0xff; seed[31] = 7; return seed; };
 
@@ -51,7 +53,7 @@ export async function startFakeWitness(options = {}) {
   const entries = [];
   const histories = new Map();
   const state = {
-    down: false, tamper: undefined, statements: [], keyEventsReceived: [], requests: [], registrations: 0, alternate: undefined, cappedEquivocations: 0,
+    down: false, tamper: undefined, rejectHeads: undefined, malformedHeads: false, acceptHeads: undefined, statements: [], keyEventsReceived: [], requests: [], registrations: 0, alternate: undefined, cappedEquivocations: 0,
     /** Answer every nonce with this latest note instead ("strip": leave it out; a function: (history, nonce) => note text). */
     latestNote: undefined,
   };
@@ -115,6 +117,7 @@ export async function startFakeWitness(options = {}) {
       historyId, domain: genesis.data.domain, registeredIndex: index, epochs: [{
         fromPosition: 0, keys: genesis.data.ownerKeys.map((key) => ({ keyId: key.keyId, scheme: key.scheme, credential: key.credential })),
         ...(genesis.data.nextKeyDigests === undefined ? {} : { nextKeyDigests: [...genesis.data.nextKeyDigests] }),
+        ...(genesis.data.ownerPolicy === undefined ? {} : { policy: genesis.data.ownerPolicy }), // epoch 0 carries the genesis policy (A-100.1)
       }],
       latest: undefined, heads: new Map(), equivocations: 0, lastEquivocationIndex: undefined, equivocationsByPosition: new Map(),
       keyEvents: new Map(), superseded: new Map(), supersedes: 0, lastSupersedeIndex: undefined, supersededEpochs: new Set(),
@@ -234,25 +237,96 @@ export async function startFakeWitness(options = {}) {
     const existing = history.keyEvents.get(event.id);
     if (existing !== undefined) {
       const entry = entries[existing.index];
-      const [recorded, recordedHead] = [entry.rotation, entry.rotationHead];
-      if (canonical(recorded) === canonical(event) && sameRef(recordedHead, eventHead) && sameRef(entry.previousHead, previousHead)) return { status: 200, body: replyOf(existing.index) };
+      // A recovery is recorded by its version-2 HEAD leaf (the witness recovery signer), any other key event by ROTATED.
+      const [recorded, recordedHead, recordedPrevious] = entry.version === WITNESS_ENTRY_VERSION_2
+        ? [entry.recovery.rotation, entry.signedStatement.statement.head, entry.recovery.previousHead] : [entry.rotation, entry.rotationHead, entry.previousHead];
+      if (canonical(recorded) === canonical(event) && sameRef(recordedHead, eventHead) && sameRef(recordedPrevious, previousHead)) return { status: 200, body: replyOf(existing.index) };
       return error(400, INVALID, `a different key event with event id ${event.id} is already recorded`);
     }
     if (eventHead.position !== previousHead.position + 1) return error(400, INVALID, "the event head must follow previousHead");
     const current = history.epochs.at(-1);
     if (eventHead.position < current.fromPosition) return error(400, INVALID, "key event out of order");
-    const verdict = verifyRotationEvent(event, { domain: history.domain, previousHead, epochs: history.epochs, algorithm: "sha256" });
+    const verdict = verifyRotationEvent(event, { domain: history.domain, previousHead, epochs: history.epochs,
+      ...(history.domain.version === "2" ? { historyId: history.historyId } : {}), algorithm: "sha256" });
     if (!verdict.ok) return error(400, INVALID, verdict.reason);
     const recordKeyEvent = () => {
       const at = (head) => ({ hash: head.hash, position: head.position });
       const index = append({ version: WITNESS_ENTRY_VERSION, kind: "ROTATED", historyId: history.historyId, rotation: event, previousHead: at(previousHead), rotationHead: at(eventHead), receivedAt: clock() });
-      history.epochs = verdict.epochs.map((epoch) => ({ fromPosition: epoch.fromPosition, keys: epoch.keys.map((key) => ({ keyId: key.keyId, scheme: key.scheme, credential: key.credential })), ...(epoch.nextKeyDigests === undefined ? {} : { nextKeyDigests: [...epoch.nextKeyDigests] }) }));
+      // The epoch keeps the owner approval policy as written, like the server (packages/witness state.ts recordEpoch, A-100.1):
+      // without it a later rotation would be judged against the default {threshold: 1} (found by the known-issue-22 tests).
+      history.epochs = verdict.epochs.map((epoch) => ({ fromPosition: epoch.fromPosition, keys: epoch.keys.map((key) => ({ keyId: key.keyId, scheme: key.scheme, credential: key.credential })), ...(epoch.nextKeyDigests === undefined ? {} : { nextKeyDigests: [...epoch.nextKeyDigests] }), ...(epoch.policy === undefined ? {} : { policy: epoch.policy }) }));
       history.keyEvents.set(event.id, { index });
       return index;
     };
     const latest = latestRef(history);
     const held = history.heads.get(eventHead.position);
     const holdsEventHead = held !== undefined && held.hash === eventHead.hash;
+    // The witness recovery signer, like the server (decideRecoveryKeyEvent): an attachment by a key the rotation reveals.
+    const epochAtHead = history.epochs.findLast((epoch) => epoch.fromPosition <= eventHead.position);
+    const recoverySignerOf = (signed) => {
+      if (validateSignedHeadStatement(signed) !== null || ownerKeysAt(history.epochs, eventHead.position).some((key) => key.keyId === signed.keyId)) return undefined;
+      return recoverySignerKey(epochAtHead, event, signed.keyId);
+    };
+    const delivered = [["statement", request.statement], ["chain", request.chain]].filter(([, signed]) => signed !== undefined).map(([name, signed]) => ({ name, signed, key: recoverySignerOf(signed) }));
+    if (delivered.some((item) => item.key !== undefined)) {
+      state.recoveryKeyEvents = (state.recoveryKeyEvents ?? 0) + 1;
+      for (const item of delivered) {
+        if (item.key === undefined) {
+          const problem = statementProblem(history, item.signed, eventHead, item.name);
+          if (problem !== null) return problem;
+          continue;
+        }
+        const { statement } = item.signed;
+        if (statement.historyId !== history.historyId || canonical(statement.domain) !== canonical(history.domain)) return error(400, "INVALID_STATEMENT", `${item.name}: another history or domain`);
+        const computed = recoveryHeadOf(previousHead, event);
+        if (computed === undefined || computed.hash !== eventHead.hash || computed.position !== eventHead.position) return error(400, INVALID, "eventHead is not the head the rotation produces after previousHead");
+        if (statement.head.hash !== computed.hash || statement.head.position !== computed.position || statement.head.canonicalTime !== computed.canonicalTime) {
+          return error(400, "INVALID_STATEMENT", `${item.name} by a recovery signer must state exactly the head the rotation produces`);
+        }
+        if (!sameRef(statement.previous, previousHead)) return error(400, "RECOVERY_SUPERSEDE_GAP", `${item.name} by a recovery signer must extend previousHead`);
+        if (!verifySignedHeadStatement(item.signed, (position) => (position === eventHead.position ? [item.key] : [])).ok) return error(400, "SIGNATURE_INVALID", `${item.name} does not verify with the revealed key`);
+        if (signerClass(epochAtHead?.policy, epochAtHead?.keys ?? [], item.key, statement.head.canonicalTime) !== "HUMAN") return error(400, "WITNESS_SIGNER_UNQUALIFIED", `${item.name}: the recovery signer is not HUMAN`);
+      }
+      if (holdsEventHead) return { status: 201, body: replyOf(recordKeyEvent()) };
+      const recovery = delivered.filter((item) => item.key !== undefined);
+      const appendRecoveryHead = (signed) => {
+        const head = signed.statement.head;
+        const index = append({ version: WITNESS_ENTRY_VERSION_2, kind: "HEAD", historyId: history.historyId, signedStatement: signed, recovery: { rotation: event, previousHead: { hash: previousHead.hash, position: previousHead.position } }, receivedAt: clock() });
+        history.heads.set(head.position, { hash: head.hash, index });
+        history.latest = { position: head.position, index };
+        history.superseded.delete(refKey(head));
+        history.epochs = verdict.epochs.map((epoch) => ({ fromPosition: epoch.fromPosition, keys: epoch.keys.map((key) => ({ keyId: key.keyId, scheme: key.scheme, credential: key.credential })), ...(epoch.nextKeyDigests === undefined ? {} : { nextKeyDigests: [...epoch.nextKeyDigests] }), ...(epoch.policy === undefined ? {} : { policy: epoch.policy }) }));
+        history.keyEvents.set(event.id, { index });
+        return index;
+      };
+      if (latest !== undefined && sameRef(previousHead, latest)) return { status: 201, body: replyOf(appendRecoveryHead((recovery.find((item) => item.name === "statement") ?? recovery[0]).signed)) };
+      const lastHeld = history.heads.get(previousHead.position);
+      if (latest === undefined || lastHeld === undefined || lastHeld.hash !== previousHead.hash) {
+        return logError(history, nonce, 400, "RECOVERY_SUPERSEDE_GAP", "the witness does not hold the head the recovery extends (the last good head must be previousHead)", { latest: latestOf(history) });
+      }
+      const chain = recovery.find((item) => item.name === "chain");
+      if (chain === undefined) return logError(history, nonce, 409, "STALE_PREVIOUS", "the delivered statement does not extend the latest head", { latest: latestOf(history) });
+      if (!verdict.preRotated) return logError(history, nonce, 409, "SUPERSEDE_REFUSED", "only a pre-rotated rotation can supersede heads", { latest: latestOf(history) });
+      if (history.supersededEpochs.has(current.fromPosition)) return logError(history, nonce, 409, "SUPERSEDE_REFUSED", "at most one supersede per owner key rotation", { latest: latestOf(history) });
+      const superseded = [...history.heads.entries()].filter(([, value]) => value.index > lastHeld.index).map(([position, value]) => ({ position, hash: value.hash, index: value.index })).sort((a, b) => a.index - b.index);
+      if (superseded.length === 0) return logError(history, nonce, 409, "SUPERSEDE_REFUSED", "nothing to supersede", { latest: latestOf(history) });
+      const at = (head) => ({ hash: head.hash, position: head.position });
+      const latestHead = history.heads.get(history.latest.position);
+      const supersededIndex = append({
+        version: WITNESS_ENTRY_VERSION, kind: "SUPERSEDED", historyId: history.historyId, rotation: event, previousHead: at(previousHead), rotationHead: at(eventHead), chain: chain.signed,
+        supersededFromIndex: lastHeld.index, supersededToIndex: tree.size,
+        supersededLatest: { position: history.latest.position, hash: latestHead.hash, index: history.latest.index }, supersededCount: superseded.length, receivedAt: clock(),
+      });
+      for (const head of superseded) {
+        history.heads.delete(head.position);
+        history.superseded.set(refKey(head), head.index);
+      }
+      history.latest = { position: previousHead.position, index: lastHeld.index };
+      history.supersedes += 1;
+      history.lastSupersedeIndex = supersededIndex;
+      history.supersededEpochs.add(current.fromPosition);
+      return { status: 201, body: replyOf(appendRecoveryHead(chain.signed), { superseded: receiptOf(supersededIndex) }) };
+    }
     if (holdsEventHead && (request.chain === undefined || sameRef(eventHead, latest))) return { status: 201, body: replyOf(recordKeyEvent()) };
     if (!holdsEventHead) {
       for (const [name, signed] of [["statement", request.statement], ["chain", request.chain]]) {
@@ -277,7 +351,7 @@ export async function startFakeWitness(options = {}) {
     const last = chain.statement.previous;
     if (last === null) return error(400, "INVALID_STATEMENT", "chain.previous must name the last good head");
     if (last.position > previousHead.position) return error(400, "INVALID_STATEMENT", "chain.previous must not be after the head before the rotation");
-    if (!verdict.preRotated) return error(409, "SUPERSEDE_REFUSED", "only a pre-rotated rotation can supersede heads");
+    if (!verdict.preRotated) return logError(history, nonce, 409, "SUPERSEDE_REFUSED", "only a pre-rotated rotation can supersede heads", { latest: latestOf(history) });
     const lastHeld = history.heads.get(last.position);
     if (lastHeld === undefined || lastHeld.hash !== last.hash) return logError(history, nonce, 409, "SUPERSEDE_REFUSED", "chain.previous is not a head this witness holds", { latest: latestOf(history) });
     if (history.supersededEpochs.has(current.fromPosition)) return logError(history, nonce, 409, "SUPERSEDE_REFUSED", "at most one supersede per owner key rotation", { latest: latestOf(history) });
@@ -313,7 +387,8 @@ export async function startFakeWitness(options = {}) {
 
   const route = (method, path, query, body, headers) => {
     if (method === "GET" && path === "/healthz") return { status: 200, body: { ok: true } };
-    if (method === "GET" && path === "/v1/witness") return { status: 200, body: { version: "irontrellis-witness/1", origin, verifierKey: vkey, software: "fake-witness 0" } };
+    // `recoverySigner` like the server (the witness recovery signer); `recoverySigner: false` plays an older witness.
+    if (method === "GET" && path === "/v1/witness") return { status: 200, body: { version: "irontrellis-witness/1", origin, verifierKey: vkey, software: "fake-witness 0", ...(options.recoverySigner === false ? {} : { recoverySigner: true }) } };
     if (method === "GET" && path === "/v1/checkpoint") return { status: 200, text: checkpointOf(tree.size) };
     if (method === "POST" && path === "/v1/admin/key-events") {
       if (options.token !== undefined && headers.authorization !== `Bearer ${options.token}`) return error(401, "UNAUTHORIZED", "importing a key-event bundle needs the admin token");
@@ -371,8 +446,11 @@ export async function startFakeWitness(options = {}) {
     let raw = "";
     request.setEncoding("utf8");
     request.on("data", (chunk) => { raw += chunk; });
-    request.on("end", () => {
+    request.on("end", async () => {
+      // onRequest (one-shot): awaited before this request is answered, e.g. to change the witness binding mid-check.
+      if (state.onRequest !== undefined) { const hook = state.onRequest; state.onRequest = undefined; try { await hook(request.method, request.url); } catch { /* the test asserts its own effects */ } }
       const url = new URL(request.url, "http://localhost");
+      options.observeRequest?.(request.method, url.pathname, request.headers, raw);
       state.requests.push(`${request.method} ${url.pathname}`);
       if (state.down) {
         response.writeHead(503, { "content-type": "application/json" });
@@ -386,9 +464,17 @@ export async function startFakeWitness(options = {}) {
         return;
       }
       let result;
-      try { result = route(request.method, url.pathname, url.searchParams, body, request.headers); } catch (failure) {
+      // CHECKPOINT-OUTCOME-01 knobs: refuse, or answer malformed, every head statement (POST /v1/histories/:id/heads) only.
+      const headRoute = request.method === "POST" && /^\/v1\/histories\/[^/]+\/heads$/.test(url.pathname);
+      // acceptHeads n (with rejectHeads): pass the next n head statements to the real route, then refuse.
+      const passing = headRoute && state.acceptHeads !== undefined && state.acceptHeads > 0;
+      if (passing) state.acceptHeads -= 1;
+      if (headRoute && state.rejectHeads !== undefined && !passing) result = error(422, state.rejectHeads, "this test witness refuses every head statement");
+      else if (headRoute && state.malformedHeads && !passing) result = { status: 200, body: { status: "MAYBE" } };
+      else try { result = route(request.method, url.pathname, url.searchParams, body, request.headers); } catch (failure) {
         result = error(500, "INTERNAL", String(failure?.stack ?? failure));
       }
+      await options.afterRoute?.(request.method, url.pathname, result.status);
       if (result.text !== undefined) {
         response.writeHead(result.status, { "content-type": "text/plain; charset=utf-8" });
         response.end(result.text);
@@ -410,10 +496,18 @@ export async function startFakeWitness(options = {}) {
     entries,
     histories,
     get size() { return tree.size; },
+    /** One-shot async hook run before the next request is answered. */
+    set onRequest(value) { state.onRequest = value; },
     set down(value) { state.down = value; },
     get down() { return state.down; },
     /** "proof" | "entry" | undefined: corrupt the receipts this witness returns. */
     set tamper(value) { state.tamper = value; },
+    /** An error code: refuse every head statement with it (422; the client's REJECTED answer). `undefined`: accept again. */
+    set rejectHeads(value) { state.rejectHeads = value; },
+    /** With rejectHeads: accept this many more head statements first (then refuse). */
+    set acceptHeads(value) { state.acceptHeads = value; },
+    /** true: answer every head statement 200 with a malformed body (the client's WITNESS_INVALID_RESPONSE). */
+    set malformedHeads(value) { state.malformedHeads = value; },
     /** Sign a latest note for any fields (tests forging or replaying freshness answers). */
     signLatestNote(fields) { return signNote(formatLatestNote({ origin, ...fields }), signer); },
     /** Serve a different log from now on: every leaf re-hashed with a changed first entry (a split view against earlier checkpoints). */

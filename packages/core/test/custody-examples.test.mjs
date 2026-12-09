@@ -9,7 +9,9 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { scratchDir } from "./helpers/ssh-agent.mjs";
+const WIN_SKIP_SHELLFAKE = process.platform === "win32" && "the fake gcloud and aws programs are #! scripts, which Windows cannot start as programs";
 
 const EXAMPLES = resolve(fileURLToPath(new URL("../../../examples/signers/", import.meta.url)));
 const custody = await import("../src/custody/index.ts");
@@ -26,7 +28,7 @@ test("examples/signers/file-signer.mjs: prints its public key, signs as a histor
   const keyFile = join(dir, "secure-owner-1.json");
   const local = signerLib.createOwnerKeyFile(keyFile, "owner:1");
   const script = join(EXAMPLES, "file-signer.mjs");
-  const printed = spawnSync(process.execPath, [script, "--key", keyFile, "--public-key"], { encoding: "utf8" });
+  const printed = spawnSyncBounded(process.execPath, [script, "--key", keyFile, "--public-key"], { encoding: "utf8" }, 60_000);
   assert.equal(printed.status, 0, printed.stderr);
   assert.equal(printed.stdout.trim(), local.credential);
   const argv = [process.execPath, script, "--key", keyFile];
@@ -38,7 +40,9 @@ test("examples/signers/file-signer.mjs: prints its public key, signs as a histor
   assert.equal(report.ok, true, report.failures.join("; "));
   assert.equal(report.pinnedAttestation, "VERIFIED");
   const other = signerLib.createOwnerKeyFile(join(dir, "other.json"), "owner:9");
-  await assert.rejects(custody.referenceSigner(refFor("owner:1", other.credential, argv)).signHash(HASH), (e) => e.code === "KEY_UNAVAILABLE" && /this program holds/.test(e.message));
+  // MR-493 (batch 13): a refusal carries none of the signer's own text; the owner-run signer test (ownerDiagnostic) shows it.
+  await assert.rejects(custody.referenceSigner(refFor("owner:1", other.credential, argv)).signHash(HASH), (e) => e.code === "KEY_UNAVAILABLE" && /does not hold the key the key reference names/.test(e.message) && !/this program holds/.test(e.message));
+  await assert.rejects(custody.referenceSigner(refFor("owner:1", other.credential, argv)).signHash(HASH, { purpose: "signer-test", ownerDiagnostic: true }), (e) => e.code === "KEY_UNAVAILABLE" && /this program holds/.test(e.message));
 });
 
 /** A fake CLI (node script) that records its argv and signs with `seedFile` the way the real one is documented to. */
@@ -59,7 +63,7 @@ ${body}
   return file;
 }
 
-test("examples/signers/gcp-kms-sign.mjs against a fake gcloud (not live Cloud KMS): get-public-key and asymmetric-sign with the raw 32 bytes, no digest", async (t) => {
+test("examples/signers/gcp-kms-sign.mjs against a fake gcloud (not live Cloud KMS): get-public-key and asymmetric-sign with the raw 32 bytes, no digest", { skip: WIN_SKIP_SHELLFAKE }, async (t) => {
   const dir = scratchDir(t, "itex-");
   const seed = Buffer.alloc(32, 5);
   writeFileSync(join(dir, "kms-seed.hex"), seed.toString("hex"));
@@ -72,7 +76,7 @@ if (args[0] === "kms" && args[1] === "asymmetric-sign") {
 process.exit(9);`);
   const script = join(EXAMPLES, "gcp-kms-sign.mjs");
   const version = "projects/p1/locations/global/keyRings/irontrellis/cryptoKeys/owner-1/cryptoKeyVersions/1";
-  const printed = spawnSync(process.execPath, [script, "--version-name", version, "--gcloud", gcloud, "--public-key"], { encoding: "utf8" });
+  const printed = spawnSyncBounded(process.execPath, [script, "--version-name", version, "--gcloud", gcloud, "--public-key"], { encoding: "utf8" }, 60_000);
   assert.equal(printed.status, 0, printed.stderr);
   const publicKey = printed.stdout.trim();
   assert.match(publicKey, /^0x[0-9a-f]{64}$/);
@@ -86,7 +90,7 @@ process.exit(9);`);
   assert.ok(!signCall.includes("--digest-algorithm"));
 });
 
-test("examples/signers/aws-kms-sign.mjs against a fake aws CLI (not live AWS KMS): ECC_NIST_EDWARDS25519, ED25519_SHA_512 with MessageType RAW", async (t) => {
+test("examples/signers/aws-kms-sign.mjs against a fake aws CLI (not live AWS KMS): ECC_NIST_EDWARDS25519, ED25519_SHA_512 with MessageType RAW", { skip: WIN_SKIP_SHELLFAKE }, async (t) => {
   const dir = scratchDir(t, "itex-");
   writeFileSync(join(dir, "kms-seed.hex"), Buffer.alloc(32, 6).toString("hex"));
   const aws = fakeCli(dir, "aws", `
@@ -99,7 +103,7 @@ if (args[1] === "sign") {
 process.exit(9);`);
   const script = join(EXAMPLES, "aws-kms-sign.mjs");
   const keyId = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
-  const printed = spawnSync(process.execPath, [script, "--key-id", keyId, "--aws", aws, "--public-key"], { encoding: "utf8" });
+  const printed = spawnSyncBounded(process.execPath, [script, "--key-id", keyId, "--aws", aws, "--public-key"], { encoding: "utf8" }, 60_000);
   assert.equal(printed.status, 0, printed.stderr);
   const publicKey = printed.stdout.trim();
   const signer = custody.referenceSigner(refFor("owner:1", publicKey, [process.execPath, script, "--key-id", keyId, "--region", "us-east-1", "--aws", aws]));
@@ -111,5 +115,7 @@ process.exit(9);`);
   // The AWS CLI failing (a denied kms:Sign): SIGNER_FAILED with its message.
   const denied = fakeCli(dir, "aws-denied", `process.stderr.write("An error occurred (AccessDeniedException) when calling the Sign operation"); process.exit(254);`);
   const refused = custody.referenceSigner(refFor("owner:1", publicKey, [process.execPath, script, "--key-id", keyId, "--aws", denied]));
-  await assert.rejects(refused.signHash(HASH), (e) => e.code === "SIGNER_FAILED" && /AccessDeniedException/.test(e.message));
+  // MR-493 (batch 13): AWS's own error text only through the owner-run diagnostic; an ordinary refusal says how many bytes it wrote.
+  await assert.rejects(refused.signHash(HASH), (e) => e.code === "SIGNER_FAILED" && /bytes of error output/.test(e.message) && !/AccessDeniedException/.test(e.message));
+  await assert.rejects(refused.signHash(HASH, { purpose: "signer-test", ownerDiagnostic: true }), (e) => e.code === "SIGNER_FAILED" && /AccessDeniedException/.test(e.message));
 });

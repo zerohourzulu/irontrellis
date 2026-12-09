@@ -2,6 +2,7 @@
 // ASM-3 over random authority forests on the raw path (`evaluateAuthorityPath`); ASM-2, ASM-4 and ASM-5 over a replayed
 // format-2 history and every request of a small grid (`authorizeState`). Builder tests (A-116.6), not conformance vectors.
 import test from "node:test";
+import * as seamsLive from "#test-seams";
 import assert from "node:assert/strict";
 
 const core = await import("../src/index.ts");
@@ -56,12 +57,12 @@ const forest = (rand) => {
  */
 const evaluateScoped = (corpus, revoked, request) => {
   let algebra;
-  A.observeAlgebraForTests((found) => { algebra = found; });
+  seamsLive.observeAlgebraForTests((found) => { algebra = found; });
   try {
     const result = evaluateRaw(corpus, revoked, request);
     return { allow: algebra === true, result };
   } finally {
-    A.observeAlgebraForTests(undefined);
+    seamsLive.observeAlgebraForTests(undefined);
   }
 };
 /** A-133.7: the final decision differs from the pre-preflight verdict only by OUTPUT_LIMIT_EXCEEDED. */
@@ -243,13 +244,13 @@ test("ASM-1 family (c), A-135: admitted usage at MAX on the winner a-main, then 
     // Admitted usage at MAX on a-main (injected: the vectors authorization/v2r/allow-*-overflow reach it by admission).
     r.state.usageCounters.set("a-main", Object.freeze({ authorityId: "a-main", admittedTransactionCount: 1, admittedCumulativeAmount: MAX }));
     let algebra;
-    A.observeAlgebraForTests((found) => { algebra = found; });
+    seamsLive.observeAlgebraForTests((found) => { algebra = found; });
     try {
       const result = A.authorizeState(r.state, { domain: DOMAIN, expectedHistoryHead: r.head, policyVersion: genesis.data.policyVersion, rootRecognitionPolicy: genesis.data.rootRecognitionPolicy,
         request: { actorId: "bea", action: "pay", resource: "vendor", claimedAt: 500, amount: "1" }, consequential: false, evaluationTime: 500 });
       return { allow: algebra === true, result };
     } finally {
-      A.observeAlgebraForTests(undefined);
+      seamsLive.observeAlgebraForTests(undefined);
     }
   };
   const before = decide(events), after = decide(append(events, "AUTHORITY_REVOKED", { authorityId: "a-main", revokerId: "ops" }));

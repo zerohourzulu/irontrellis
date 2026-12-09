@@ -6,11 +6,11 @@ The gateway has an optional, privileged API integration that uses such evidence 
 
 Core authorization and replay remain unchanged. A wait, an unavailable report or a stop does not turn an admitted operation into a Core refusal.
 
-## What 1.0.0-rc.2 does and does not do
+## What this release does and does not do
 
 The example above is what the barrier is designed for. Before relying on anything else on this page, read what this release actually does.
 
-| Question | In 1.0.0-rc.2 |
+| Question | In this release |
 | --- | --- |
 | Is the barrier built? | Yes, as a host API: `createGateway({ …, anchoring })`. There is no CLI option and no `gateway.json` field for it. |
 | Does the release produce anchor reports? | No. It includes no qualified finality-report producer. Both `verifyAnchor` functions of the [anchor outbox](../../anchor-outbox/README.md) (the outbox's own and its observed connector's) return `report: null`, so eligible reports can only come from an external producer. |
@@ -97,7 +97,7 @@ The installer owns these options and callbacks. Do not expose the gateway handle
 
 **Directories.** `reportDirectory` and the stop file's parent must already be canonical, owner-only directories, without symlink traversal. Keep them outside agent write access. Report files are owner-only regular files with one hard link, read without following symlinks and checked for changes during reading. These are host custody requirements, not consensus proofs.
 
-**Timers.** A bounded wait expiring leaves the operation undispatched; a later job `run` may try again. Neither timer establishes finality. Setting `resumeUndispatched` to false disables this integration's narrow resumption of an existing undispatched admission.
+**Timers.** A bounded wait expiring leaves the operation undispatched; a later job `run` may try again. The `waitMs` bound counts from the start of the run, not from the start of the wait: the admission, its signing and the upstream connection come first, so a slow admission leaves less of the wait, and one that takes longer than `waitMs` ends the run at once with `DELAYED`. Neither timer establishes finality. Setting `resumeUndispatched` to false disables this integration's narrow resumption of an existing undispatched admission.
 
 **Resume horizon.** The only supported `resumeHorizon` kind is `HEAD_POSITIONS`. Its nonnegative safe-integer `limit` bounds `current.head.position - admissionHead.position` on a resumed operation. An omitted horizon imposes no additional horizon. There is no host-time horizon option in this implementation. The configured value is surfaced in status; a limit failure is `RESUME_HORIZON`, with no new dispatch.
 
@@ -114,8 +114,8 @@ Any other pair, including the production id on Shadownet, is `TRUST_ROOT_INVALID
 
 | | PRODUCTION | TEST |
 | --- | --- | --- |
-| Needs an opt-in to open | No | Yes, `allowTestProfile: true`; without it, `TRUST_ROOT_INVALID` with the reason `TEST_PROFILE_NOT_ALLOWED` in its detail |
-| Barrier mode | `CONSENSUS_VERIFIED` only; `testBarrierMode: "TRUSTED_NODE"` is `TRUST_ROOT_INVALID` with the reason `TRUSTED_NODE_BARRIER_NOT_ALLOWED` in its detail | `CONSENSUS_VERIFIED` (the default, the production rule) or `TRUSTED_NODE` |
+| Needs an opt-in to open | No | Yes, `allowTestProfile: true`; without it, `TRUST_ROOT_INVALID` with the error's `reason` field `TEST_PROFILE_NOT_ALLOWED` (also the start of its detail) |
+| Barrier mode | `CONSENSUS_VERIFIED` only; `testBarrierMode: "TRUSTED_NODE"` is `TRUST_ROOT_INVALID` with the error's `reason` field `TRUSTED_NODE_BARRIER_NOT_ALLOWED` (also the start of its detail) | `CONSENSUS_VERIFIED` (the default, the production rule) or `TRUSTED_NODE` |
 | Separate node operators required | Yes | Under `CONSENSUS_VERIFIED`, yes; under `TRUSTED_NODE`, no |
 | On every open | — | A line on stderr naming the profile and barrier mode |
 | `classLabel` in status | `null` | "test network; no production finality claim", or under the trusted-node barrier "test network; trusted-node barrier; no production finality claim" |
@@ -213,6 +213,6 @@ No CLI setup, deployed contract, active node enrollment or live default is impli
 
 - Implementation: [`gateway.ts`](../src/gateway.ts), [`anchor-barrier.ts`](../src/anchor-barrier.ts), [`dispatch-files.ts`](../src/dispatch-files.ts) and [`anchor-profile`](../src/anchor-profile/index.ts).
 - Normative rules: the [anchoring profiles specification](../../../docs/spec/SPEC-IRONTRELLIS-ANCHORING-PROFILES-r2.md), §8 (finality labels and the barrier), §10 (profile classes), §14 (the report), §16 (resume and the barrier chain) and §19 (the trust root).
-- The limits above are [known issues](../../../docs/records/KNOWN-ISSUES-r2.5.md) 53, 54, 56 and 71.
+- The limits above are [known issues](../../../docs/records/KNOWN-ISSUES-r3.md) 53, 54, 56 and 71.
 
 *Last reviewed: 24 October 2026. This page is revisited at each release.*

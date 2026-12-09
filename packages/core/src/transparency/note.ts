@@ -14,6 +14,8 @@
  * canonical spelling is accepted).
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as nodeSign, verify as nodeVerify, type KeyObject } from "node:crypto";
+import {bytesToHex} from '../hash.ts';
+import {withNativeBuffers} from '../native-buffer-owner.ts';
 import { decodeBase64, encodeBase64 } from "./base64.ts";
 
 export type NoteSigner = Readonly<{ name: string; publicKey: Uint8Array; sign(bytes: Uint8Array): Uint8Array }>;
@@ -58,6 +60,7 @@ const isNoteText = (text: string): boolean => isWellFormed(text) && !CONTROL_EXC
 
 const isPublicKey = (key: unknown): key is Uint8Array => key instanceof Uint8Array && key.length === 32;
 
+
 const concat = (...parts: readonly Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let offset = 0;
@@ -68,13 +71,13 @@ const concat = (...parts: readonly Uint8Array[]): Uint8Array => {
   return out;
 };
 
-const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
+const hex = bytesToHex;
 
 const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, index) => byte === b[index]);
 
 /** keyHash over the algorithm-prefixed key (the Go `keyHash(name, key)`). */
 const keyHashOf = (name: string, encodedKey: Uint8Array): Uint8Array =>
-  new Uint8Array(createHash("sha256").update(UTF8.encode(name)).update(UTF8.encode("\n")).update(encodedKey).digest().subarray(0, 4));
+  withNativeBuffers([encodedKey],()=>new Uint8Array(createHash("sha256").update(name).update("\n").update(encodedKey).digest().subarray(0,4)));
 
 /** The 4-byte key hash of an Ed25519 note key: SHA-256(name || "\n" || 0x01 || publicKey)[0:4]. */
 export function noteKeyHash(name: string, publicKey: Uint8Array): Uint8Array {

@@ -10,7 +10,8 @@
  * A reference holds no secret; it names the key (its public key) and the signer.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
+import { readRegularFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
 import { resolve } from "node:path";
 import {
   OWNER_KEY_REF_VERSION, OWNER_NEXT_KEY_REF_VERSION, keyReference, listAgentIdentities, loadNextOwnerKeyFile, loadOwnerKeyFile, nextOwnerKeyPathFor, openHistoryStore, ownerKeyDigest,
@@ -19,7 +20,9 @@ import {
   type OwnerKeyReference, type Signer, type VaultKeyInfo,
 } from "@ramex-labs/irontrellis";
 import { UsageError, flag, need, num, positionals, str, type OptionSpec, type Parsed } from "./args.ts";
-import { CliError, historyPath, type Global } from "./history.ts";
+import { causeToken, withFields } from "./refusal-text.ts";
+import { inputError, vaultInputError } from "./input-rows.ts";
+import { CliError, historyPath, offerRecoveryUpgrade, openNewFileAtName, strayNote, strayOf, type Global } from "./history.ts";
 import { dim, rows, type Lines, type Style } from "./output.ts";
 
 const o = (name: string, kind: OptionSpec["kind"], help: string, extra: Partial<OptionSpec> = {}): OptionSpec => ({ name, kind, help, ...extra });
@@ -76,7 +79,7 @@ function signerSpecOf(p: Parsed): Readonly<Record<string, unknown>> | undefined 
     let argv: unknown;
     try { argv = JSON.parse(need(p, "signer-command")); } catch (error) {
       if (error instanceof UsageError) throw error;
-      throw new UsageError(`--signer-command: not a JSON array of strings (${error instanceof Error ? error.message : String(error)})`);
+      throw inputError("--signer-command", "SIGNER_COMMAND_INVALID", error);
     }
     const passEnv = str(p, "pass-env")?.split(",").map((name) => name.trim()).filter((name) => name !== "");
     return { kind, argv, ...(timeout === undefined ? {} : { timeoutMs: timeout }), ...(passEnv === undefined ? {} : { passEnv }) };
@@ -97,7 +100,7 @@ export async function inlineReference(p: Parsed, keyId: string, next = false): P
     let info: VaultKeyInfo;
     try { info = await readVaultKey(spec); } catch (error) {
       if (error instanceof UsageError) throw error;
-      if (error instanceof Error && !(error instanceof EngineError)) throw new UsageError(`--signer vault-transit: ${error.message.replace(/^vault-transit signer: /, "")}`);
+      if (error instanceof Error && !(error instanceof EngineError)) throw vaultInputError("--signer vault-transit", "VAULT_SIGNER_UNAVAILABLE", error);
       throw error;
     }
     if (info.type !== "ed25519") throw new CliError("KEY_UNAVAILABLE", `Vault key ${String(spec.key)} is a ${info.type} key; an IronTrellis owner key is ed25519 (vault write <mount>/keys/<name> type=ed25519)`);
@@ -114,7 +117,7 @@ export async function inlineReference(p: Parsed, keyId: string, next = false): P
   }
   if (publicKey === undefined) throw new UsageError("--signer needs --public-key <key> (ssh-add -L prints it for an agent key)");
   // The flags make the reference: a defect in them is a usage error, not an unreadable key.
-  try { return keyReference({ keyId, publicKey, signer: spec, next }); } catch (error) { throw new UsageError(`--signer ${String(spec.kind)}: ${error instanceof Error ? error.message.replace(/^the key reference is not a valid key reference: /, "") : String(error)}`); }
+  try { return keyReference({ keyId, publicKey, signer: spec, next }); } catch (error) { throw spec.kind === "vault-transit" ? vaultInputError(`--signer ${String(spec.kind)}`, "KEY_REFERENCE_INVALID", error) : inputError(`--signer ${String(spec.kind)}`, "KEY_REFERENCE_INVALID", error); }
 }
 
 /**
@@ -124,9 +127,10 @@ export async function inlineReference(p: Parsed, keyId: string, next = false): P
  */
 export function readReferenceFile(path: string, flagName: string): OwnerKeyReference {
   const file = resolve(path);
-  if (!existsSync(file)) throw new CliError("REFERENCE_NOT_FOUND", `--${flagName}: no key reference at ${file}`);
+  if (!existsSync(file)) throw withFields(new CliError("REFERENCE_NOT_FOUND", `--${flagName}: no key reference at the path given`), { file });
   try { return readKeyReferenceFile(file, "any"); } catch (error) {
-    throw new CliError("KEY_UNAVAILABLE", `--${flagName}: ${error instanceof Error ? error.message : String(error)}`, (error as { detail?: unknown }).detail);
+    // f22 step 6 (MR-193): the reader's closed detail is kept as the context; its message is not (the code's row explains it).
+    throw withFields(new CliError("KEY_UNAVAILABLE", `--${flagName}: the key reference file cannot be used (${causeToken(error)})`, (error as { detail?: unknown }).detail), { file });
   }
 }
 
@@ -134,7 +138,7 @@ export function readReferenceFile(path: string, flagName: string): OwnerKeyRefer
 export function publicKeyFlag(p: Parsed, name: string): string | undefined {
   const value = str(p, name);
   if (value === undefined) return undefined;
-  try { return parsePublicKey(value); } catch (error) { throw new UsageError(`--${name}: ${error instanceof Error ? error.message : String(error)}`); }
+  try { return parsePublicKey(value); } catch (error) { throw inputError(`--${name}`, "PUBLIC_KEY_INVALID", error); }
 }
 
 /** What `owner status` / `init` show for a key's custody. */
@@ -167,7 +171,7 @@ export const signerTest = command("signer test", "signer test (--ref <file> | --
       if (which !== "current" && which !== "next") throw new UsageError(`--key: "${which}" is not current or next`);
       const history = historyPath(g);
       const file = which === "current" ? ownerKeyPathFor(history) : nextOwnerKeyPathFor(history);
-      if (!existsSync(file)) throw new CliError("KEY_UNAVAILABLE", `no ${which === "current" ? "owner key" : "next-key"} file at ${file}`);
+      if (!existsSync(file)) throw withFields(new CliError("KEY_UNAVAILABLE", `no ${which === "current" ? "owner key" : "next-key"} file at the path given`), { file });
       signer = which === "current" ? loadOwnerKeyFile(file) : loadNextOwnerKeyFile(file);
       source = file;
       role = which;
@@ -178,15 +182,20 @@ export const signerTest = command("signer test", "signer test (--ref <file> | --
     const challenge = `0x${randomBytes(32).toString("hex")}` as const;
     const started = Date.now();
     // A reference signer verifies the answer against the key before returning it; a key file signs locally.
-    const signature = await signer.signHash(challenge, { purpose: "signer-test" });
+    // MR-493: the owner-run diagnostic (the hook refuses every signer command to the agent): a failure carries the signer's own output
+    // (redacted and bounded), shown as the field signerSaid; an ordinary refusal never shows it.
+    let signature: string;
+    try { signature = await signer.signHash(challenge, { purpose: "signer-test", ownerDiagnostic: true }); }
+    catch (error) { throw error instanceof Error && error.message !== "" ? withFields(error, { signerSaid: error.message }) : error; }
     const elapsedMs = Date.now() - started;
     // Against the history, when one is named: is this key in force, or the committed next key?
     let standing: string | null = null;
-    const history = g.history ?? process.env.IRONTRELLIS_HISTORY;
+    const history = role === undefined ? g.history ?? process.env.IRONTRELLIS_HISTORY : historyPath(g);
     if (history !== undefined && history !== "" && existsSync(resolve(history)) && signer.scheme === "ed25519") {
       const store = openHistoryStore(resolve(history), { inspect: true, witness: false, allowUnpinned: true });
       try {
         const state = store.state(), next = state.head.position + 1;
+        if (role !== undefined || ownerKeyInForce(state, next, signer)) await offerRecoveryUpgrade(g, state);
         const epoch = state.ownerKeyEpochs.at(-1);
         standing = ownerKeyInForce(state, next, signer) ? "an owner key in force"
           : epoch?.nextKeyDigests?.includes(ownerKeyDigest(signer)) === true ? "the committed next key"
@@ -287,20 +296,22 @@ export const signerToSsh = command("signer to-ssh", "signer to-ssh (--key curren
     // Loaded through the core loader first: the same 0600 and integrity checks as any key file.
     let signer: Signer;
     try { signer = loadOwnerKeyFile(file); } catch { signer = loadNextOwnerKeyFile(file); }
-    if (signer.custody?.holder !== "file") throw new CliError("KEY_UNAVAILABLE", `${file} is a key reference: the key is already held by ${signer.custody?.description ?? "a signer"}`);
-    const record = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; privateKey?: unknown; scheme?: unknown };
+    if (signer.custody?.holder !== "file") throw withFields(new CliError("KEY_UNAVAILABLE", `the file is a key reference: the key is already held by ${signer.custody?.description ?? "a signer"}`), { file });
+    const record = JSON.parse(readRegularFileSync(file, "utf8")) as { version?: unknown; privateKey?: unknown; scheme?: unknown };
     if ((record.version !== OWNER_KEY_VERSION && record.version !== OWNER_NEXT_KEY_VERSION) || record.scheme !== "ed25519" || typeof record.privateKey !== "string") {
-      throw new CliError("KEY_UNAVAILABLE", `${file} does not hold an Ed25519 key`);
+      throw withFields(new CliError("KEY_UNAVAILABLE", "the file does not hold an Ed25519 key"), { file });
     }
     const pair = keyPairFromPrivateKey("ed25519", signer.keyId, record.privateKey);
     const out = resolve(need(p, "out"));
     const text = openSshPrivateKey(Buffer.from(pair.privateKey.slice(2), "hex"), Buffer.from(pair.credential.slice(2), "hex"), `irontrellis ${signer.keyId}`);
     let fd: number;
-    try { fd = openSync(out, "wx", 0o600); } catch (error) {
+    // MR-483 item 4: the private key goes into the file at --out, never through a link there (Windows CREATE_NEW follows one).
+    try { fd = openNewFileAtName(out); } catch (error) {
       if ((error as { code?: unknown }).code === "EEXIST") throw new CliError("FILE_EXISTS", `--out: ${out} already exists; it is never overwritten`);
-      throw new CliError("FILE_UNWRITABLE", `--out: ${out} cannot be created (${error instanceof Error ? error.message : String(error)})`);
+      const stray = strayOf(error); // MR-483: the empty file Windows may have made at a link's target is named, never removed
+      throw withFields(new CliError("FILE_UNWRITABLE", `--out: the file cannot be created (${String((error as { code?: unknown } | null)?.code ?? "error")})${strayNote(stray)}`), { out, ...(stray === undefined ? {} : { strayTarget: stray }) });
     }
-    try { writeSync(fd, text); } finally { closeSync(fd); }
+    try { writeAllSync(fd, text); } finally { closeSync(fd); }
     const sshPublicKey = sshPublicKeyOf(pair.credential, `irontrellis ${signer.keyId}`);
     return {
       json: { written: out, from: file, keyId: signer.keyId, publicKey: pair.credential, sshPublicKey },

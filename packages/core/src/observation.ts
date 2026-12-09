@@ -1,3 +1,5 @@
+import { inheritReplayGeneration } from "./replay-generation.ts";
+import { withOwnedStateRead } from "./owned-state-read.ts";
 /**
  * Observations (port of Core 0.3 `observation.ts`): a frozen, read-only view of
  * one replayed history at one evaluation time. An observation answers
@@ -53,11 +55,11 @@ export function replayHistory(input: unknown): ReplayState {
   try {
     captured = captureData(input, 1_073_741_824, Number.MAX_SAFE_INTEGER, 64);
   } catch {
-    throw new IronTrellisError("INVALID_HISTORY");
+    throw new IronTrellisError("INVALID_HISTORY", false, undefined, { reason: "EVENTS_NOT_DATA" });
   }
-  requireCondition(Array.isArray(captured) && captured.length > 0, "INVALID_HISTORY");
+  requireCondition(Array.isArray(captured) && captured.length > 0, "INVALID_HISTORY", { reason: "EVENTS_NOT_DATA" });
   const result = replay(captured);
-  requireCondition(result.status === "ACCEPTED", "INVALID_HISTORY");
+  requireCondition(result.status === "ACCEPTED", "INVALID_HISTORY", { reason: "HISTORY_REJECTED", ...(result.status === "ACCEPTED" ? {} : { code: result.code }) });
   return result.state;
 }
 
@@ -78,7 +80,8 @@ const sameHead = (a: HistoryHead, b: HistoryHead): boolean => a.hash === b.hash 
  * pins the head it saw and, should the store move on, answers from a private
  * replay of that exact prefix, so an old observation stays old.
  */
-export function observeState(state: ReplayState, options: ObservationOptions = {}, defaultAt: number = state.head.canonicalTime): Observation {
+export function observeState(state: ReplayState, options: ObservationOptions = {}, defaultAt: number = state.head.canonicalTime): Observation { return withOwnedStateRead(state, () => observeStateOwned(state, options, defaultAt)); }
+function observeStateOwned(state: ReplayState, options: ObservationOptions = {}, defaultAt: number = state.head.canonicalTime): Observation {
   const o = record(options, [], ["at", "expectHead"]);
   const head = state.head, events = state.events;
   const at = Object.hasOwn(o, "at") ? time(o.at) : defaultAt;
@@ -91,7 +94,9 @@ export function observeState(state: ReplayState, options: ObservationOptions = {
     if (state.head.hash === head.hash && state.events.length === head.position + 1) return state;
     if (pinned === undefined) {
       const result = replay(events.slice(0, head.position + 1));
-      requireCondition(result.status === "ACCEPTED" && result.head.hash === head.hash, "INVALID_HISTORY");
+      requireCondition(result.status === "ACCEPTED", "INVALID_HISTORY", { reason: "HISTORY_REJECTED", ...(result.status === "ACCEPTED" ? {} : { code: result.code }) });
+      // MR-346, MR-352: the state's own events replay to a different head: a check callers guarantee (a bug).
+      requireCondition(result.head.hash === head.hash, "INVALID_HISTORY", { reason: "INTERNAL_INVARIANT" });
       pinned = result.state;
     }
     return pinned;
@@ -100,7 +105,7 @@ export function observeState(state: ReplayState, options: ObservationOptions = {
   const query = { authorizationDomain: genesis.domain, evaluationTime: at };
   // SPEC §13.6 (`core-0.3/src/observation.ts:110`): the public disclosure names the duty-policy extension once a policy is active.
   const extensions = (state.attemptDutyPolicies?.size ?? 0) > 0 ? [DUTY_POLICY_VERSION] : [];
-  return Object.freeze({
+  return inheritReplayGeneration(state, Object.freeze({
     head, evaluationTime: at, scope: "CAPTURED_HISTORY_ONLY" as const, eventCount: head.position + 1,
     authorize(action: Action): Decision {
       const evidence = authorizeState(view(), {
@@ -115,7 +120,7 @@ export function observeState(state: ReplayState, options: ObservationOptions = {
     responsible(action: Action) { const s = view(); return responsibleState(s, s, { ...query, request: actionRequest(action, at), disclosure: publicQueryDisclosure("RESPONSIBLE", s.format, extensions) }); },
     survives(agent: string) { const s = view(); return survivesState(s, { targetAgentId: identifier(agent), evaluationTime: at, disclosure: publicQueryDisclosure("SURVIVES", s.format, extensions) }); },
     inspectDutyPolicy(dutyId: string) { return inspectDutyPolicyState(view(), identifier(dutyId)); },
-  });
+  }));
 }
 
 /** A frozen observation of a caller-supplied history (no file, no owner handle). Default time is the head time. */

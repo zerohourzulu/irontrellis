@@ -9,25 +9,25 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
+import { tracked } from "./support/tmp.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url)), PKG = join(HERE, "..");
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts");
 const core = await import("../src/index.ts");
 const { LEGACY_FORMAT, TRELLIS_FORMAT } = await import("../src/events.ts");
 const { hasFormat1TestTooling } = await import("../src/format1-tooling.ts");
 const exportsMap = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8")).exports;
-const subpaths = Object.entries(exportsMap).filter(([name]) => name !== "./package.json");
-const loaded = Object.fromEntries(await Promise.all(subpaths.map(async ([name, target]) => [name, await import(join(PKG, target.default))])));
+// TEST-SEAMS-01: ./internal-format1 and ./test-seams resolve only under the irontrellis-test condition (no "default"); they are
+// not public subpaths, and "step TS-01" below pins that they are the only ones.
+const subpaths = Object.entries(exportsMap).filter(([name, target]) => name !== "./package.json" && typeof target === "object" && "default" in target);
+const loaded = Object.fromEntries(await Promise.all(subpaths.map(async ([name, target]) => [name, await import(pathToFileURL(join(PKG, target.default)).href)])));
 const code = (value) => (e) => e.code === value;
 /**
- * Test hooks that existed at import-7ab8f95 (the rc.1 API) and can neither write an older format nor relax a write guard,
- * fence, mark or signer; kept public by the coordinator's decision (step 5b review), recorded in DEVIATIONS r2.2.
- *   resetStoreCountersForTests: zeroes the store's diagnostic counters (fullReplays, resumes, snapshotRebuilds, rootRecomputations).
- *   setStoreCutHookForTests: a callback at the store's crash-cut points, all after the write's validation and format fence
- *     (the first is "before-append"); it can abort a write the way a crash does, never change what is written.
+ * Test hooks kept on a public subpath. Step 5b kept two rc.1 hooks (resetStoreCountersForTests, setStoreCutHookForTests);
+ * TEST-SEAMS-01 moved both behind the test-only `#test-seams`, so none is kept.
  */
-const KEPT_HOOKS = new Set(["resetStoreCountersForTests", "setStoreCutHookForTests"]);
+const KEPT_HOOKS = new Set();
 
 async function genesisOf(dir, format) {
   const historyFile = join(dir, `source-${(format ?? "format-2").replaceAll("/", "-")}-${Math.random().toString(36).slice(2)}.jsonl`);
@@ -39,7 +39,7 @@ async function genesisOf(dir, format) {
 const leftovers = (dir, base) => readdirSync(dir).filter((name) => name.startsWith(base));
 
 test("step 5c §0: every public subpath that exports the store writers refuses a legacy and a format-1 genesis and leaves no file", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-surface-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-surface-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const older = { legacy: await genesisOf(dir, LEGACY_FORMAT), format1: await genesisOf(dir, TRELLIS_FORMAT) }, current = await genesisOf(dir, undefined);
   const writers = subpaths.filter(([name]) => name !== "./internal-format1" && ("openHistoryStore" in loaded[name] || "createHistoryStore" in loaded[name]));
@@ -69,7 +69,7 @@ test("step 5c §0: no public subpath exports an internal or test-only name, exce
 });
 
 test("step 5c P1-b: the public create reads one plain-data snapshot; a getter that flips the format, a Proxy, an accessor or an exotic record is refused before any write", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-surface-flip-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-surface-flip-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const current = await genesisOf(dir, undefined), format1 = await genesisOf(dir, TRELLIS_FORMAT);
   const v2 = current[0].data.versions.eventSchemaVersion, v1 = format1[0].data.versions.eventSchemaVersion;
@@ -97,7 +97,7 @@ test("step 5c P1-b: the public create reads one plain-data snapshot; a getter th
 });
 
 test("step 5c P2 (JOB75-01): a refused fresh public store leaves neither the history nor its .writer-lock or .head", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-surface-fresh-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-surface-fresh-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const fresh = join(dir, "fresh.jsonl"), genesis = (await genesisOf(dir, TRELLIS_FORMAT))[0];
   assert.throws(() => core.openHistoryStore(fresh).append(genesis), code("INVALID_INPUT"));
@@ -120,11 +120,11 @@ test("step 5c §3 (defence in depth): a vm context's global is not read for the 
 });
 
 // ---------------------------------------------------------------- step 5d (the reviews of 0bcdc69)
-const dist = async (file) => import(join(PKG, "dist", file));
+const dist = async (file) => import(pathToFileURL(join(PKG, "dist", file)).href);
 const PUBLIC_WRITERS = [".", "./store", "./adapter"];
 
 test("step 5d P0-1: the public store reads its options once; a getter or a Proxy cannot open an existing format-1 file writable, and the file is unchanged", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-surface-ro-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-surface-ro-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const historyFile = join(dir, "format1.jsonl");
   const writer = await core.createLocalOwner({ historyFile, domain: core.createLocalDomain({ format: TRELLIS_FORMAT }), owner: "o", controller: "c", now: () => 1, format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true });
@@ -148,7 +148,7 @@ test("step 5d P0-1: the public store reads its options once; a getter or a Proxy
 });
 
 test("step 5d P0-1 (b): a format-2-only store refuses an older format whatever readOnlyFormats says", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-surface-fence-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-surface-fence-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const historyFile = join(dir, "format1.jsonl");
   const writer = await core.createLocalOwner({ historyFile, domain: core.createLocalDomain({ format: TRELLIS_FORMAT }), owner: "o", controller: "c", now: () => 1, format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true });
@@ -167,10 +167,17 @@ test("step 5d P1-1: no public subpath exports a value identical to an internal o
   collect("internal-format1", await dist("internal-format1.js"));
   collect("format1-tooling", await dist("format1-tooling.js"));
   collect("store-fence", await dist("store-fence.js"));
-  collect("store", await dist("store.js"), ["openHistoryStore", "createHistoryStore", "witnessSessionOf"]);
-  collect("capacity", await dist("capacity.js"), ["setCapacityLimitsForTests"]);
-  collect("ssh-agent", await dist("custody/ssh-agent.js"), ["setAgentConnectorForTests"]);
-  collect("session-writes", await dist("session-writes.js"), ["resetRefusalRateLimitsForTests"]);
+  // TEST-SEAMS-01 (Astra-Sec 131736Z finding 2): the format-2 fence is in store.js's own writers, so ./store hands out exactly
+  // those (checked below); only witnessSessionOf stays internal.
+  collect("store", await dist("store.js"), ["witnessSessionOf"]);
+  const rawStore = await dist("store.js");
+  for (const writer of ["openHistoryStore", "createHistoryStore"]) assert.equal(loaded["./store"][writer], rawStore[writer], `./store.${writer} is store.js's own fenced writer`);
+  // TEST-SEAMS-01 commit 2: the test setters are module-private now (handed to the live seams only): not exported at all.
+  for (const [file, name] of [["capacity.js", "setCapacityLimitsForTests"], ["session-writes.js", "resetRefusalRateLimitsForTests"], ["owner.js", "setRotationFaultForTests"], ["owner.js", "KEY_CHANGE_TEST_SEAMS"], ["store.js", "STORE_TEST_SEAMS"]]) assert.equal(name in await dist(file), false, `dist/${file} no longer exports ${name}`);
+  // TEST-SEAMS-01: the live seams and their setters (objects, functions and the mark; a primitive such as SEAMS_LIVE = true
+  // would match every public `true`, so only values with an identity are collected).
+  const seams = await import("#test-seams");
+  collect("test-seams (live)", seams, Object.keys(seams).filter((k) => typeof seams[k] === "object" || typeof seams[k] === "function" || typeof seams[k] === "symbol"));
   collect("runtime-writes", await dist("runtime-writes.js"), ["signedTransition", "sessionOf"]);
   const found = {};
   for (const [name] of subpaths) {
@@ -211,7 +218,7 @@ test("step 5d P1-2: the exported type sets that enforcement reads are read-only 
 });
 
 test("step 5d P2-5: the genesis snapshot refuses a symbol key, a cycle, a non-enumerable property and a function, and copies a __proto__ key as data, never as a prototype", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-surface-snap-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-surface-snap-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const current = await genesisOf(dir, undefined);
   const withData = (data) => [{ ...current[0], data }, ...current.slice(1)];
@@ -233,7 +240,7 @@ test("step 5d P2-5: the genesis snapshot refuses a symbol key, a cycle, a non-en
     // A `__proto__` own key stays data: the event then fails validation as an unknown field, but no prototype is set.
     const proto = JSON.parse(`{"__proto__": {"polluted": true}}`);
     const file = `snap-${tag}-proto.jsonl`;
-    assert.throws(() => loaded[name].createHistoryStore(join(dir, file), withData({ ...current[0].data, ...proto })));
+    assert.throws(() => loaded[name].createHistoryStore(join(dir, file), withData({ ...current[0].data, ...proto })), (e) => e.code === "EVENT_DATA_INVALID" && /__proto__/.test(e.message));
     assert.equal({}.polluted, undefined, "Object.prototype untouched");
     assert.deepEqual(leftovers(dir, file), []);
   }
@@ -241,11 +248,24 @@ test("step 5d P2-5: the genesis snapshot refuses a symbol key, a cycle, a non-en
 
 test("step 5d P2-6: the §3 check on the built copies (the package's own mark and reader)", async () => {
   const { FORMAT1_TEST_TOOLING: mark } = await dist("internal-format1.js"), { hasFormat1TestTooling: has } = await dist("format1-tooling.js");
-  assert.notEqual(mark, FORMAT1_TEST_TOOLING, "the dist copy holds its own mark");
+  // TEST-SEAMS-01: the mark comes from #test-seams, one live instance per test process, so src and dist hold the same one; a
+  // published install holds none (scripts/test-seams-pack.test.mjs runs the packed package).
+  assert.equal(mark, FORMAT1_TEST_TOOLING, "src and dist share the live seams' mark");
+  assert.equal(typeof mark, "symbol");
   const seen = [];
   const global = vm.runInContext("globalThis", vm.createContext(new Proxy({}, { getOwnPropertyDescriptor: (_t, k) => { seen.push(k); return { value: true, writable: true, enumerable: true, configurable: true }; } })));
   assert.equal(has(global), false);
   assert.equal(seen.includes(mark), false);
   assert.equal(has({ [mark]: true }), true);
-  assert.equal(has({ [FORMAT1_TEST_TOOLING]: true }), false, "the source copy's mark does not unlock the dist copy");
+  assert.equal(has({ undefined: true }), false, "the key \"undefined\" is not the mark");
+  assert.equal(has({ [Symbol.for(mark.description)]: true }), false, "the registry key built from its description is not the mark");
+});
+
+test("step TS-01 (TEST-SEAMS-01): only ./internal-format1 and ./test-seams are conditional, each with the irontrellis-test condition alone; #test-seams maps types → dist/seams-inert.d.ts, irontrellis-test → test/support, default → dist/seams-inert.js", () => {
+  const pkg = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8"));
+  const conditional = Object.entries(pkg.exports).filter(([name, target]) => name !== "./package.json" && !(typeof target === "object" && "default" in target));
+  assert.deepEqual(conditional, [["./internal-format1", { "irontrellis-test": "./dist/internal-format1.js" }], ["./test-seams", { "irontrellis-test": "./test/support/seams-live.mjs" }]]);
+  assert.deepEqual(pkg.imports, { "#test-seams": { types: "./dist/seams-inert.d.ts", "irontrellis-test": "./test/support/seams-live.mjs", default: "./dist/seams-inert.js" } });
+  assert.deepEqual(Object.keys(pkg.imports["#test-seams"]), ["types", "irontrellis-test", "default"], "the test condition is tried before default");
+  assert.equal(pkg.files.some((f) => f.startsWith("test") || f.startsWith("src")), false, "test/ and src/ are never published");
 });

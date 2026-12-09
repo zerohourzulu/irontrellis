@@ -126,7 +126,7 @@ test("format 2: projection rows and heads agree with the architect's SPEC ORACLE
   // IRONTRELLIS_RC1_DIST: packages/core/dist of a built 1.0.0-rc.1 tree, which lib.mjs loads (conformance/v2/README.md). No
   // default path: unset, the test skips and says why; set to a folder without index.js, it fails.
   const dist = process.env.IRONTRELLIS_RC1_DIST;
-  if (dist === undefined || dist === "") { t.skip("IRONTRELLIS_RC1_DIST is not set (packages/core/dist of a built 1.0.0-rc.1 tree; conformance/v2/README.md)"); return; }
+  if (dist === undefined || dist === "") { t.skip("IRONTRELLIS_RC1_DIST is not set (packages/core/dist of a built 1.0.0-rc.1 tree; conformance/v2/README.md); runs at the final head in skips-01 PLAN.md run P (the pinned rc.1 tarball 5d62eca6; receipt mac-core-rc1-oracle.tap)"); return; }
   const lib = join(V2, "generate", "lib.mjs");
   assert.ok(existsSync(join(dist, "index.js")), `IRONTRELLIS_RC1_DIST=${dist} has no index.js`);
   assert.ok(existsSync(lib), lib);

@@ -1,3 +1,6 @@
+import {ownedPublicHandle,closeFailedOwnedConstruction} from "./owned-public-handle.ts";
+import {withOwnedStateRead} from "./owned-state-read.ts";
+import {receiptCountAndFirstForIntent} from "./receipt-lookup.ts";
 /**
  * Signed duty operations (port of Core 0.3 `runtime.ts`): obligations created
  * from an actual recorded operation, acknowledgment and receipt, and their
@@ -9,11 +12,21 @@ import { AdministrativeProducerError, type AdministrativeEventType } from "./adm
 import { IronTrellisError, identifier, record, requireCondition, time } from "./input.ts";
 import { configuration, currentState, openStore, type LocalOwnerOptions, type WriteResult } from "./owner.ts";
 import { guardedSigner, type SignHash } from "./execution.ts";
-import { derivedId, sessionWrites } from "./session-writes.ts";
+import { derivedId, sessionWrites, type RefusalLimiter } from "./session-writes.ts";
 import { sessionOf, signedTransition } from "./runtime-writes.ts";
 import type { CanonicalEvent, ObligationRecord } from "./types.ts";
 
-export type LocalRuntimeOptions = LocalOwnerOptions & Readonly<{ session: string; signHash: SignHash }>;
+/** The hooks' shared refusal bucket (`refusalLimiter: "history"`): its path and its state, for status and doctor. */
+export { refusalBucketPathFor, refusalBucketStatus, type RefusalBucketStatus } from "./refusal-counts.ts";
+export type LocalRuntimeOptions = LocalOwnerOptions & Readonly<{
+  session: string; signHash: SignHash;
+  /**
+   * A-23.2's per-actor bucket for this handle's refusals: `"process"` (the default) this process's own; `"history"` the
+   * history's bucket file `<history>.refusals.bucket`, shared by every process opened so (the hooks: one process per
+   * call), so fresh processes of one actor record at most `refusalPolicy.maxPerMinute` refusals a minute between them.
+   */
+  refusalLimiter?: RefusalLimiter;
+}>;
 export type Obligation = Readonly<{ id: string; operation: string; description: string; deadline: number; succession: string; reviewAuthority: string }>;
 export type Assignment = Readonly<{ id: string; obligation: string }>;
 
@@ -54,11 +67,14 @@ export function producerFailure(error: unknown): unknown {
 export function openLocalRuntime(options: LocalRuntimeOptions) {
   const config = configuration(options), sessionId = identifier(options.session), signer = options.signHash;
   requireCondition(typeof signer === "function");
+  const limiter = options.refusalLimiter ?? "process";
+  requireCondition(limiter === "process" || limiter === "history");
   const store = openStore(config);
+  try{const ownership=ownedPublicHandle(store);
   const session = sessionOf(store, config, sessionId);
   const signed = (id: string, type: AdministrativeEventType, data: Readonly<Record<string, unknown>>) => signedTransition(store, config, sessionId, signer, id, type, data);
-  const writes = sessionWrites(store, config, sessionId, session, guardedSigner(signer, session));
-  return Object.freeze({
+  const writes = sessionWrites(store, config, sessionId, session, guardedSigner(signer, session),ownership.ownPending, limiter);
+  const handle=Object.freeze({
     ...writes,
     async obligate(input: Obligation): Promise<WriteResult> {
       const r = record(input, ["id", "operation", "description", "deadline", "succession", "reviewAuthority"]);
@@ -66,24 +82,26 @@ export function openLocalRuntime(options: LocalRuntimeOptions) {
       const text = description(r.description), deadline = time(r.deadline);
       const state = currentState(store, config);
       // `operation` names the intent: its raw id, or (format 2, A-37.2) the operation id run() derived it from.
+      const obligation=withOwnedStateRead(state,()=>{
       const named = identifier(r.operation);
       const operation = state.intentDeclarations.has(named) || state.format !== "irontrellis-event/2" ? named : derivedId("intent", session.agentId, named);
       const intent = state.intentDeclarations.get(operation)?.data, admission = state.intentAdmissions.get(operation), consumption = state.intentConsumptions.get(operation);
-      const receipts = [...state.receiptCommitments.values()].filter((receipt) => receipt.intentId === operation);
-      requireCondition(intent !== undefined && admission !== undefined && consumption !== undefined && receipts.length === 1 && intent.termsCommitment !== undefined &&
+      const receipts = receiptCountAndFirstForIntent(state,operation);
+      requireCondition(intent !== undefined && admission !== undefined && consumption !== undefined && receipts.count === 1 && intent.termsCommitment !== undefined &&
         admission.runtimeSessionId === sessionId, "RECEIPT_UNAVAILABLE");
       const obligation: ObligationRecord = {
-        obligationId: id, sourceIntentId: operation, causalReceiptContentHash: receipts[0]!.receiptContentHash, durableRoleId: intent.roleId, creationRoleTenureId: intent.roleTenureId,
+        obligationId: id, sourceIntentId: operation, causalReceiptContentHash: receipts.first!.receiptContentHash, durableRoleId: intent.roleId, creationRoleTenureId: intent.roleTenureId,
         description: text, trigger: consumption.eventId, deadline, status: "OPEN", beneficiaryId: config.owner, termsCommitment: intent.termsCommitment,
         performanceAssigneeId: session.agentId, successionRuleId: succession,
         ...(intent.counterpartyId === undefined ? {} : { counterpartyId: intent.counterpartyId }),
         transitionPolicies: [{ fromStatus: "OPEN", toStatus: "OUTCOME_UNKNOWN", action: "record-collection-disposition", acceptedAttesterIds: [intent.adapterProfile.profileId], requiredAuthorityIds: [reviewAuthority] }],
       };
+      return obligation;});
       return signed(`obligation:${id}:create`, "OBLIGATION_CREATED", { record: obligation, actorId: session.agentId });
     },
     async assign(input: Assignment): Promise<WriteResult> {
       const r = record(input, ["id", "obligation"]), id = identifier(r.id), obligation = identifier(r.obligation);
-      const duty = currentState(store, config).obligations.get(obligation);
+      const state=currentState(store,config),duty=withOwnedStateRead(state,()=>state.obligations.get(obligation));
       requireCondition(duty !== undefined, "TRANSITION_REJECTED");
       // The original assignee is part of the creation record. A repeat checks the original transition rather than using the newly changed assignee.
       return signed(`assignment:${id}`, "OBLIGATION_PERFORMANCE_ASSIGNED", {
@@ -91,5 +109,7 @@ export function openLocalRuntime(options: LocalRuntimeOptions) {
       });
     },
   });
+  return ownership.bind(handle,["counterpartyState","headroom","inspectDutyPolicy"]);
+  }catch(primary){return closeFailedOwnedConstruction(store,primary);}
 }
 export type LocalRuntime = ReturnType<typeof openLocalRuntime>;

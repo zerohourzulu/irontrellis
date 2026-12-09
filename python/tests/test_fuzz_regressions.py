@@ -154,13 +154,13 @@ def _format1_genesis_in_legacy_lines(tmp_path):
     """The reverse mismatch: a format-1 history re-encoded as legacy lines (tagged tuples, keccak chain)."""
     from irontrellis import LEGACY_FORMAT, hash_canonical, read_history
     from irontrellis.events import hash_algorithm_of
-    from irontrellis.store import LINE_VERSIONS, encode_tagged
+    from irontrellis.store import LINE_VERSIONS, legacy_line_v1
 
     events = read_history(str(REPO_ROOT / "conformance" / "v1" / "histories" / "handover-v1.jsonl")).events
     version, previous, lines = LINE_VERSIONS[LEGACY_FORMAT], None, []
     for event in events:
         record_hash = hash_canonical({"version": version, "previousHash": previous, "event": event}, hash_algorithm_of(LEGACY_FORMAT))
-        lines.append(json.dumps({"version": version, "previousHash": previous, "event": encode_tagged(event), "recordHash": record_hash}, separators=(",", ":")))
+        lines.append(legacy_line_v1(version, previous, event, record_hash))  # the legacy writer's line form (F1C)
         previous = record_hash
     path = tmp_path / "history.jsonl"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

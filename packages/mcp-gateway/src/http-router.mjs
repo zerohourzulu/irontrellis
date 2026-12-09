@@ -6,6 +6,7 @@ import {check,id,data} from './data.js';
 import {parseStrictJson} from './strict-json.js';
 import {createRequestAssertion,fingerprint} from './http-private.mjs';
 import {body,boundary,bodyHeaders,selectedHeaders,resource,metadataUrl,challenge,json,listener,listen,stop,serverOptions,limiter,MAX_BODY,MAX_RESPONSE} from './http-common.mjs';
+import {strangerCounter,flushStrangerCount,flushEachHour} from './operator-refusals.js';
 
 /** Thin canonical HTTPS router. Configuration contains no Core signer or history. */
 export async function serveGatewayRouter(options){
@@ -19,7 +20,9 @@ export async function serveGatewayRouter(options){
   bindings.set(binding.id,binding);routes.set(binding.id,Object.freeze({...raw.backend,url}));
  }
  const verifier=await createAccessVerifier({issuer,keys:options.keys,resource:canonical.href,bindings,isActive:options.isActive,now});
- const transport=listener(handle,()=>metadata);
+ // f25 P7: the router's refusals (every caller is a stranger until verified) are counted only, flushed hourly and at close.
+ const counter=strangerCounter('irontrellis-mcp-gateway'),stopHourly=flushEachHour(counter);
+ const transport=listener(handle,()=>metadata,counter);
  const server=createServer({...serverOptions,...options.tls,minVersion:'TLSv1.3',requestCert:false},transport.request);
  async function forward(req,bytes,access){
   const route=routes.get(access.binding.id),headers={...selectedHeaders(req),host:canonical.host,authorization:req.headers.authorization,'content-length':String(bytes.length)};
@@ -51,6 +54,6 @@ export async function serveGatewayRouter(options){
   check(parsed&&typeof parsed==='object'&&!Array.isArray(parsed));access.assertCurrent();limits(access.binding,parsed);
   return {response:await forward(req,bytes,access),guard:access.assertCurrent};
  }
- try{await listen(server,{port:options.port??0,host:options.host??'127.0.0.1'});return Object.freeze({resourceUrl:canonical.href,metadataUrl:metadata,port:server.address().port,async close(){transport.close();await stop(server);}});}
- catch(error){transport.close();await stop(server);throw error;}
+ try{await listen(server,{port:options.port??0,host:options.host??'127.0.0.1',counter});return Object.freeze({resourceUrl:canonical.href,metadataUrl:metadata,port:server.address().port,async close(){transport.close();await stop(server);stopHourly();flushStrangerCount(counter);}});}
+ catch(error){transport.close();await stop(server);stopHourly();flushStrangerCount(counter);throw error;}
 }

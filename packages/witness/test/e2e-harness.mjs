@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BIN, core, packageRoot, t } from "./helpers.mjs";
+import { tracked } from "./support/tmp.mjs";
 import { FORMAT1_TEST_TOOLING } from "@ramex-labs/irontrellis/internal-format1"; // A-206.1: the dist copy's mark, as `core`
 
 export { core, t, BIN };
@@ -31,7 +32,7 @@ export const freshProcess = () => session.resetWitnessViews();
 
 /** Per-test scratch space; `cleanup()` kills every child and server started through it, then removes the directory. */
 export function scratch(prefix = "itw-e2e-") {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), prefix))));
   const closers = [];
   return {
     dir,
@@ -324,6 +325,17 @@ export function ownerOn(historyFile, options = {}) {
 }
 
 export const rollbackWith = (reason) => (error) => error?.code === "ROLLBACK_DETECTED" && (reason === undefined || error.detail?.reason === reason);
+/**
+ * CHECKPOINT-OUTCOME-01: a write whose append committed and whose witness delivery then found `code` (and `reason`, or the
+ * cause behind it) is reported as COMMITTED_WITH_FINDING naming that finding: never plain success, never a plain refusal
+ * (the event IS in the history). The library form.
+ */
+export const committedWithFinding = (code, { reason, cause } = {}) => (error) => error?.code === "COMMITTED_WITH_FINDING" && error.detail?.committed === true &&
+  error.detail?.finding?.code === code && (reason === undefined || error.detail.finding.reason === reason) && (cause === undefined || error.detail.finding.cause === cause);
+/** The CLI form: exit 4 and the JSON error naming the committed event and the finding. */
+export const cliCommittedWithFinding = (result, code, { reason, cause } = {}) => result.code === 4 && result.json?.error?.code === "COMMITTED_WITH_FINDING" &&
+  result.json.error.context?.committed === true && result.json.error.context.finding?.code === code &&
+  (reason === undefined || result.json.error.context.finding.reason === reason) && (cause === undefined || result.json.error.context.finding.cause === cause);
 
 /** A witness config entry for the library policy. */
 export const witnessConfig = (server, url = server.url, extra = {}) => ({ url, verifierKey: server.verifierKey, token: server.token, ...extra });

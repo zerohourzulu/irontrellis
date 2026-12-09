@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFakeWitness } from "./helpers/fake-witness.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const { TRELLIS_FORMAT } = await import("../src/events.ts");
@@ -34,7 +35,7 @@ const config = (w, extra = {}) => ({ url: w.url, verifierKey: w.verifierKey, ...
 const SUFFIXES = ["", ".head", ".anchors", ".witness.json"];
 
 async function setup(policy, events = 2) {
-  const directory = mkdtempSync(join(tmpdir(), "wreview-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "wreview-")));
   const historyFile = join(directory, "history.jsonl");
   const domain = createLocalDomain();
   const owner = await createLocalOwner({ historyFile, domain, owner: "owner", controller: "controller", now, witness: policy });
@@ -57,6 +58,9 @@ const editSideFile = (historyFile, change) => {
   writeFileSync(path, JSON.stringify(change(JSON.parse(readFileSync(path, "utf8")))), { mode: 0o600 });
 };
 const rollbackWith = (reason) => (error) => error?.code === "ROLLBACK_DETECTED" && error.detail?.reason === reason;
+// CHECKPOINT-OUTCOME-01: the write committed, then a step after it (the witness delivery) found the problem: COMMITTED_WITH_FINDING
+// naming the committed event, with the finding's code and the original error as `cause`. A refusal before a write keeps its code.
+const committedWith = (check) => (error) => error?.code === "COMMITTED_WITH_FINDING" && error.detail?.committed === true && typeof error.detail?.eventId === "string" && check(error.cause);
 const headsOf = (w, historyId) => w.heads(historyId).map((s) => s.statement.head.position);
 
 /**
@@ -359,7 +363,7 @@ test("M1 (review): the file is swapped for an owner-signed fork between an owner
   assert.equal(forkState.eventHistoryHashes[x.position], x.hash, "x is a prefix of F (so a witness check alone cannot tell)");
   const before = w.state.statements.length, size = w.size, latest = w.latest(id);
   armed = true;
-  await assert.rejects(owner.createAgent({ id: "agent:honest" }), rollbackWith("FILE_CHANGED_UNDER_WRITER"));
+  await assert.rejects(owner.createAgent({ id: "agent:honest" }), committedWith(rollbackWith("FILE_CHANGED_UNDER_WRITER")));
   assert.equal(swapped, true);
   assert.equal(w.state.statements.length, before, "nothing was signed or sent after the swap");
   assert.equal(w.size, size, "the witness log is unchanged");
@@ -510,7 +514,7 @@ test("N2 (re-review): a bound witness without a registration receipt (bound offl
   const w = await startFakeWitness({ name: "n2", seed: 91 });
   const relay = await startRelay(w);
   t.after(async () => { await relay.close(); await w.close(); });
-  const directory = mkdtempSync(join(tmpdir(), "wreview-n2-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "wreview-n2-")));
   const historyFile = join(directory, "history.jsonl");
   const domain = createLocalDomain();
   const created = await createLocalOwner({ historyFile, domain, owner: "owner", controller: "controller", now });

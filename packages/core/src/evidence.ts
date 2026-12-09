@@ -4,7 +4,7 @@
  * directory. No caller paths, arbitrary adapter or tool dispatch.
  */
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
-import { FORMAT1_TEST_TOOLING, hasFormat1TestTooling } from "./format1-tooling.ts";
+import { hasFormat1TestTooling, withFormat1TestTooling } from "./format1-tooling.ts";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { TransactionAdapter } from "./coordinators.ts";
@@ -44,7 +44,7 @@ export function openLocalEvidenceTool(options: EvidenceToolOptions) {
     // A caller naming format 1 or legacy keeps that writer (SPEC §16.1; `LocalOwnerOptions.format`); `refusals` steers the automatic REQUEST_REFUSED.
     ...(options.format === undefined ? {} : { format: options.format }), ...(options.refusals === undefined ? {} : { refusals: options.refusals }),
     // A-185.3: the internal-format1 test-tooling mark travels with the options it was given.
-    ...(hasFormat1TestTooling(options) ? { [FORMAT1_TEST_TOOLING]: true } : {}),
+    ...(hasFormat1TestTooling(options) ? withFormat1TestTooling({}) : {}),
     ...(additionalPolicy === undefined ? {} : { additionalPolicy }),
   };
   const validated = createPacketExecutor({ inputDirectory, outputDirectory, selection, termsCommitment, resource, domain: config.domain, intentId: "configuration-validation" });

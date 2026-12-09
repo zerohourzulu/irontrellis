@@ -1,10 +1,10 @@
 # Custody signer protocol and CLI contracts
 
-> Reference from `CUSTODY.md` at `00ca4c0` (SHA-256 `cd491c6547c2a2de0a0153060cc77539eb80aedd95d028b5d9f287f1632e66ab`). Established scope: the retained field, byte, code, limit and ordered-check contracts below. Not established: a new engine audit, deployment test or broader edition coverage.
+This page is the exact reference for keeping an owner key in an external signer instead of a key file next to the history: key references, the ssh-agent signers (OpenSSH, 1Password, gpg-agent with a YubiKey, Windows), pre-rotation with keys held elsewhere, the command signer, HashiCorp Vault Transit, and how to add a signer backend. Read it when you set up or debug one of them. The advice on which to choose is in [CUSTODY.md](../CUSTODY.md).
 
-Source section numbers are retained for cross-reference with [CUSTODY.md](../CUSTODY.md). Operational guidance stays in the narrative page. Format-2 owner-policy rules remain in the unchanged [owner-policy reference](owner-policy.md).
+> **Where this page comes from.** The exact details below (fields, bytes, codes, limits and the order of checks) were moved here from an earlier edition of [CUSTODY.md](../CUSTODY.md) (that file's SHA-256: `cd491c6547c2a2de0a0153060cc77539eb80aedd95d028b5d9f287f1632e66ab`). Moving them was not a new audit of the engine or a deployment test, and it does not extend them to other editions.
 
-<!-- source: CUSTODY.md:38-56; exact text except relative Markdown links -->
+Section numbers (§) follow [CUSTODY.md](../CUSTODY.md), which keeps the how-to guidance. Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
 
 ## 3. Key references
 
@@ -20,57 +20,48 @@ An owner key file, a next-key file or an archived retired key file may hold a **
 }
 ```
 
-`irontrellis-owner-next-key-ref/1` marks a next key, as with key files, so neither loader takes the other's file. A reference holds no secret, but it decides which program signs as the owner, so it is kept like a key file: mode 0600, and (POSIX) owned by the user that runs IronTrellis; any other file is refused with `KEY_UNAVAILABLE`. Key files and references are never opened through a symbolic link (`O_NOFOLLOW`; reason `SYMLINK`): whoever can write the directory could otherwise point `<history>.owner-key.json` at another of the owner's references. A reference handed to the CLI (`--owner-key-ref`, `--next-key-ref`, `signer test --ref`) passes the same checks before it is copied. An external signer (anything without a synchronous local key) is asked for a control signature only when its key is an owner key in force (`CONTROL_AUTHORIZATION_INVALID` otherwise, nobody asked). Nothing is contacted when a reference is loaded; the signer is asked only when a signature is needed.
+`irontrellis-owner-next-key-ref/1` marks a next key, as with key files, so neither loader takes the other's file. A reference holds no secret, but it decides which program signs as the owner, so it is kept like a key file:
+
+- mode 0600, and (POSIX) owned by the user that runs IronTrellis; any other file is refused with `KEY_UNAVAILABLE`;
+- key files and references are never opened through a symbolic link (`O_NOFOLLOW`; reason `SYMLINK`): whoever can write the directory could otherwise point `<history>.owner-key.json` at another of the owner's references;
+- a reference handed to the CLI (`--owner-key-ref`, `--next-key-ref`, `signer test --ref`) passes the same checks before it is copied.
+
+An external signer (anything without a synchronous local key) is asked for a control signature only when its key is an owner key in force (`CONTROL_AUTHORIZATION_INVALID` otherwise, nobody asked). Nothing is contacted when a reference is loaded; the signer is asked only when a signature is needed.
 
 **Every signature a signer returns is verified locally** against the reference's `publicKey` before IronTrellis uses it. A wrong signature (a compromised or misconfigured signer, another key, a truncated answer) is `SIGNER_FAILED` and never written. Signatures are plain Ed25519 over the same 32-byte hashes as with a key file: the history, the wire formats and the verifiers (the Python one included) see no difference.
 
 Failures, for every signer: **`KEY_UNAVAILABLE`**: the signer does not hold the key (removed from the agent, a locked 1Password vault, a card not inserted, the command's `KEY_UNAVAILABLE` answer); **`SIGNER_FAILED`**: anything else (no agent at the socket, a refusal or a declined approval, a timeout, a crash, garbage, a wrong signature). `detail.reason` names the case (`KEY_NOT_IN_AGENT`, `FIDO_KEY`, `KEY_NOT_FOUND`, `PUBLIC_KEY_MISMATCH`, `VERSION_UNAVAILABLE`, `VERSION_MISMATCH`, `UNREACHABLE`, `REFUSED`, `PERMISSION_DENIED`, `NO_TOKEN`, `TLS`, `TIMEOUT`, `EXIT`, `MALFORMED`, `SIGNATURE_INVALID`, …). A control event whose signature fails is not appended.
 
-<!-- source: CUSTODY.md:68-72; exact text except relative Markdown links -->
-
-Name references kept away from the history `*.owner-key-ref.json` / `*.owner-next-key-ref.json`: the hook's protective rules cover those names (§9).
+Give references kept away from the history names ending in `.owner-key-ref.json` or `.owner-next-key-ref.json`: the hook's protective rules cover those names ([CUSTODY.md §9](../CUSTODY.md#9-hooks-and-gateways)).
 
 ## 4. The ssh-agent signer
 
 IronTrellis speaks the SSH agent protocol itself (no `ssh` binary involved): it asks the agent for its key list, finds the `ssh-ed25519` key whose public key the reference names, and sends `SSH_AGENTC_SIGN_REQUEST` over the 32-byte hash. An `ssh-ed25519` signature is a plain Ed25519 signature over exactly those bytes (RFC 8709), so it is used as is, once verified. The agent is found at the reference's `socket`, else `$SSH_AUTH_SOCK`, else (Windows) the named pipe `\\.\pipe\openssh-ssh-agent`. The default timeout is 60 s (`timeoutMs` in the reference, `--signer-timeout-ms` on the command line): enough for a person to approve.
 
-<!-- source: CUSTODY.md:81-83; exact text except relative Markdown links -->
-
 **How many signatures.** Each owner write asks for two signatures (the event's control authorization, then the pin attestation of its head), and with remote witnesses one head statement per write and occasionally a cache seal per witness. A rotation also asks the next key for its proof and seals the prepared-rotation record. With a signer that asks a person each time, approve for the session where it offers that (1Password does).
 
 ### 4.1 OpenSSH agent (Linux, macOS)
 
-<!-- source: CUSTODY.md:93-95; exact text except relative Markdown links -->
-
-* **Confirm each use**: `ssh-add -c` makes the agent ask before every signature through `ssh-askpass` (`$SSH_ASKPASS`). Without an askpass program, and on a headless host, the agent refuses every request (`SIGNER_FAILED`, reason `REFUSED`): that is what our tests exercise, since this build machine has no display. With a desktop askpass it asks per signature: see "How many signatures".
+* **Confirm each use**: `ssh-add -c` makes the agent ask before every signature through `ssh-askpass` (`$SSH_ASKPASS`). Without an askpass program, and on a headless host, the agent refuses every request (`SIGNER_FAILED`, reason `REFUSED`): that is what our tests exercise, since they run on a machine without a display. With a desktop askpass it asks per signature: see "How many signatures".
 * **macOS**: the system agent (launchd sets `SSH_AUTH_SOCK`) works as is; `ssh-add --apple-use-keychain` stores the passphrase in the login keychain. Secure Enclave keys (`sk-` or ECDSA P-256 keys from third-party agents) are not Ed25519 and cannot hold an owner key.
 * **Not supported**: FIDO keys (`sk-ssh-ed25519@openssh.com`; they sign a structure with flags and a counter, not the hash: refused with a clear message, reason `FIDO_KEY`), every non-Ed25519 key type, and keys added with destination constraints (`ssh-add -h`: the agent refuses to sign data that is not an SSH login, `REFUSED`). Do not forward the owner's agent (`ssh -A`) to hosts the agent can reach.
 
-<!-- source: CUSTODY.md:97-97; exact text except relative Markdown links -->
-
 ### 4.2 1Password SSH agent
 
-<!-- source: CUSTODY.md:102-104; exact text except relative Markdown links -->
-
+1. In 1Password, create an **SSH Key** item of type **Ed25519** (or import one), and turn on the SSH agent (Settings → Developer → Use the SSH agent).
 2. The socket: macOS `~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock`, Linux `~/.1password/agent.sock`, Windows the OpenSSH pipe `\\.\pipe\openssh-ssh-agent` (stop the Windows OpenSSH Authentication Agent service first).
 3. Copy the item's public key (`ssh-ed25519 AAAA…`) and create the reference: `irontrellis signer ref --out … --signer ssh-agent --agent-socket ~/.1password/agent.sock --public-key "ssh-ed25519 AAAA…"`, or `init --signer ssh-agent --agent-socket … --public-key …`.
 4. `irontrellis signer test --ref …`: 1Password asks for approval; declining is `SIGNER_FAILED` (`REFUSED`), a locked vault or a key not offered by the agent (`~/.config/1Password/ssh/agent.toml` limits which keys are) is `KEY_UNAVAILABLE`.
-
-<!-- source: CUSTODY.md:108-110; exact text except relative Markdown links -->
 
 ### 4.3 gpg-agent with a YubiKey (OpenPGP Ed25519)
 
 A YubiKey 5 (firmware 5.2.3 or later) holds an Ed25519 key in its OpenPGP applet; gpg-agent offers the card's **authentication** key over the ssh-agent protocol. The private key never leaves the card; with a touch policy, every signature needs a touch.
 
-<!-- source: CUSTODY.md:121-125; exact text except relative Markdown links -->
-
 A card that is not inserted is `KEY_UNAVAILABLE` (gpg-agent does not list the key); a touch that does not come within the timeout is `SIGNER_FAILED` (`TIMEOUT` or `REFUSED`). Raise `--signer-timeout-ms` if the card also asks for its PIN. A second YubiKey kept elsewhere is a good home for the **next** key: commit to its public key (`--next-public-key`), and bring it (with a reference: `signer ref --next --agent-socket …`) only for the rotation.
 
 ### 4.4 Windows
 
-The Windows OpenSSH agent (`Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent`, then `ssh-add`) and the 1Password agent both listen on `\\.\pipe\openssh-ssh-agent`, which IronTrellis uses when neither the reference nor `SSH_AUTH_SOCK` names a socket. Named-pipe access follows the pipe's ACL: the agent service serves the user that runs it. (The pipe code path is tested against a fake agent; the build machine is Linux.)
-
-<!-- source: CUSTODY.md:127-135; exact text except relative Markdown links -->
+The Windows OpenSSH agent (`Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent`, then `ssh-add`) and the 1Password agent both listen on `\\.\pipe\openssh-ssh-agent`, which IronTrellis uses when neither the reference nor `SSH_AUTH_SOCK` names a socket. Named-pipe access follows the pipe's ACL: the agent service serves the user that runs it. (The pipe code path is tested against a fake agent, because the tests run on Linux.)
 
 ## 5. Pre-rotation with keys held elsewhere
 
@@ -81,8 +72,6 @@ The next key never needs to exist as a file near the history:
 * **Rotate** with the next key's signer: `irontrellis owner rotate-key --next-key-ref <file>` (API `rotateOwnerKey({ nextKeyFile: <reference> })`). The committed key's signer signs the rotation's proof of possession; the promoted reference becomes `<history>.owner-key.json` (the key stays in its signer), the old owner key's reference is archived as `<history>.owner-key.<keyId>.retired.json`, and the new owner key set commits to a fresh next key: `--new-next-public-key <key>`, `--new-next-key-ref <file>`, or by default a new next-key file (move it offline).
 
 A rotation is crash-safe with references exactly as with key files (the staged reference files are completed or removed on the next open; tested for every crash window of the two-phase rotation with both keys in an ssh-agent). A retired key held by a signer can still sign a copy of the history cut back before the rotation: take it out of the signer once every bound witness has recorded the rotation.
-
-<!-- source: CUSTODY.md:137-168; exact text except relative Markdown links -->
 
 ## 6. The command signer
 
@@ -117,13 +106,9 @@ Vault's Transit engine holds Ed25519 keys that never leave it (unless a key is c
   "namespace": "team-a", "tokenFile": "/home/owner/.irontrellis/owner.vault-token", "caFile": "/etc/irontrellis/vault-ca.pem", "timeoutMs": 30000 }
 ```
 
-<!-- source: CUSTODY.md:193-195; exact text except relative Markdown links -->
-
 `init --signer vault-transit` (and `signer ref`, `signer test`) reads the key from Vault when `--public-key` or `--vault-key-version` is left out, and pins the latest version (or the version holding `--public-key`). `--vault-addr` defaults to `$VAULT_ADDR`; the other flags: `--vault-mount` (default `transit`), `--vault-key-version`, `--vault-namespace`, `--vault-ca-file`, `--vault-token-file`. For a next key held in Vault, write its reference with `signer ref --next --key-id owner:2 --signer vault-transit … --vault-token-file <its own token file>` and commit with `--next-key-ref` (or commit its public key alone and bring the reference for the rotation).
 
 **Least privilege**: the owner's token needs `update` on `<mount>/sign/<key>` and `read` on `<mount>/keys/<key>` (IronTrellis reads the key before every signature to check the pinned version's public key), nothing else. A periodic token renewed by a Vault Agent sidecar writing to `tokenFile` works as is (the file is read on every signature). Two keys a single token can sign with are one holder: `NEXT_KEY_SAME_SIGNER`. Give the next key its own policy and token (`tokenFile`), and keep that token file where only the rotation ceremony can read it.
-
-<!-- source: CUSTODY.md:286-300; exact text except relative Markdown links -->
 
 ## 13. Adding a signer backend
 
@@ -141,3 +126,4 @@ type SignerBackend = {
 
 and throws `EngineError("KEY_UNAVAILABLE", …)` when it does not hold the key and `EngineError("SIGNER_FAILED", …)` otherwise (anything else becomes `SIGNER_FAILED`). `referenceSigner` does the rest (the local verification, the error mapping, `custody` for status). A backend shipped with IronTrellis goes in `packages/core/src/custody/<kind>.ts` and is listed in `BUILT_IN` in `custody/registry.ts` (`vault-transit` was added this way; the CLI's `--signer` accepts the kinds it knows the flags of, `signer ref` builds references for them). A host application registers its own with `registerSignerBackend(backend)` before loading a reference that names it; a reference naming an unknown kind is `KEY_UNAVAILABLE` ("which this installation does not know").
 
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

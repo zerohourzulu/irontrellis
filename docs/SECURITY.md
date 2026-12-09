@@ -8,7 +8,7 @@ Read this page with [Custody](CUSTODY.md), [Witness](WITNESS.md), [Operator](OPE
 
 ## A short example
 
-Ada runs a coding agent under the IronTrellis hook (`irontrellis-hook`), on her laptop, as her own OS user. She grants it `write-file` on the project for a week. During that week:
+Ada runs a coding agent under the IronTrellis hook (`irontrellis-hook`), on her laptop, as her own OS user. She grants it `write-file` on the project for a week: a grant on the project's label (`repo:<project>`), which lets a file tool write to any path her OS user can write, because this release has no folder-scoped grant. During that week:
 
 1. The agent edits files. IronTrellis finds each edit allowed, and the hook records nothing for them.
 2. The agent runs `npm test`. It holds no `run-shell` grant, so the hook answers DENY and records the refusal, signed with the agent's session key.
@@ -56,7 +56,7 @@ A bound remote witness supplies evidence from another trust domain. Before signi
 
 Deterministic results require the same verified history, request, evaluation time and supported profile.
 
-Publishing 1.0.0-rc.2 releases history format 2. A history it writes keeps its verdicts: later versions read it exactly as 1.0.0-rc.2 does, or refuse it, and rule fixes after 1.0.0-rc.2 come as a new format. Format 2 as released means challenge profile `g3`; the `frozen-r2.3` profile only verifies the frozen conformance vectors.
+History format 2 was released with 1.0.0-rc.2. A history it writes keeps its verdicts: later versions must read it exactly as 1.0.0-rc.2 does, or refuse it, and rule fixes after 1.0.0-rc.2 come as a new format. Format 2 as released means challenge profile `g3`; the `frozen-r2.3` profile only verifies the frozen conformance vectors.
 
 Conformance and differential tests provide evidence for their listed cases. Neither those tests nor the scoped Lean models establish that the production implementation is formally verified.
 
@@ -70,6 +70,8 @@ The host process, its operating system, filesystem, clock and crypto runtime are
 
 Hooks see only the calls routed through them. Subagents without hooks, unmediated scripts and credentials already available to an agent remain outside the check. The gateway sees only its routed calls, and its upstream programs run with the gateway's OS privileges. Exactly-once coordination is local to its supported execution path; it is not a universal claim about a remote business operation.
 
+On Windows a key rotation also starts Windows PowerShell ([what it runs](reference/operator-integrations-platforms.md#windows-specific-contracts)).
+
 ### One OS user is not a boundary
 
 **A shell grant under the default shared-user layout can expose owner authority.** Keeping state outside the project, and matching protected paths or command strings, are useful tripwires, not isolation. Quoting normalization cannot cover arbitrary scripts, aliases, variable expansion or every host setting.
@@ -78,9 +80,22 @@ Use a different OS identity for the agent, or a signer the agent cannot read or 
 
 A key reference prevents theft only if it removes key material from the host. It prevents unauthorized use only if the signer has its own access gate. Do not pass the owner's `SSH_AUTH_SOCK`, Vault token or KMS credentials into the agent's environment. `irontrellis doctor --as-agent` tests access from the agent's OS identity; it supplements an operational review rather than proving isolation.
 
+### Operator records are advisory
+
+IronTrellis keeps records about operators on each computer: sign-in briefings and their acknowledgements, every command's refusals and, on Windows, the publication helper's approvals. They are advisory and not signed, and they are not a security control: an account can change the records it wrote, and root or an administrator can change any ([limits](reference/operator-briefings.md#what-a-briefing-cannot-show)).
+
+| Records | Kept | Who can read them |
+|---|---|---|
+| One account's own (Linux and macOS) | `~/.irontrellis/operator-records/`, private to the account | That account, and root |
+| A shared store an administrator made (`irontrellis operator-store init --shared --group <group>`) | `/var/lib/irontrellis` or `/Library/Application Support/IronTrellis` | The group's members, who see each other's account names, the histories they worked on (by path), how they signed in and the codes they were refused with |
+| Windows | `%ProgramData%\IronTrellis\operator-records\` | Every account on the computer |
+| What is never in them | A password, a token, a key, a URL, a path that does not exist, any part of a command line; an override's comment appears only in the full text briefing | |
+
+The records name the account the operating system reports and how it signed in, never a name taken from variables such as `USER` or `SUDO_USER`; where the system names no account, they say so. Nothing of them goes into a history. The history keeps its own record of who used an override, for accountability: from version set 2.3, the account name, uid and host, marked unverified.
+
 ### The coding-agent hook needs the owner key beside the history
 
-When it admits a new session, the hook signs its events with the one owner key beside the history (`<history>.owner-key.json`, a key file or a reference to its signer), and it cannot collect co-signatures. So in 1.0.0-rc.2 it cannot be used with a multi-signature owner policy or offline owner keys, and the same-user warning above applies in full ([Custody](CUSTODY.md) §9).
+When it admits a new session, the hook signs its events with the one owner key beside the history (`<history>.owner-key.json`, a key file or a reference to its signer), and it cannot collect co-signatures. So in this release it cannot be used with a multi-signature owner policy or offline owner keys, and the same-user warning above applies in full ([Custody](CUSTODY.md) §9).
 
 ### Keys and what they sign
 
@@ -139,15 +154,15 @@ So those records stay unattested and unwitnessed until the next owner write (for
 
 Witness transport should protect traffic and registration tokens. A signed, nonce-bound answer prevents an older answer from being replayed as fresh, but cannot prevent network denial of service. A refused registration, inconsistent registration evidence and an unreachable service are distinct failures.
 
-An anchor receipt does not itself register a remote witness. The Rekor anchor is experimental and has not been exercised against a live log; do not treat it as a tested remote rollback service.
+An anchor receipt does not itself register a remote witness. A verified Rekor anchor shows only that the log accepted the hash under its key: no time, nothing about the history's content, no protection against split views ([the Rekor anchoring reference](reference/anchoring-rekor.md)).
 
-1.0.0-rc.2 doesn't verify chain anchors itself: its anchor check produces no report, and lists chain inclusion and finality as missing evidence. The MCP gateway's pre-dispatch barrier opens only on a report from an outside producer, and takes the mode that report declares, `CONSENSUS_VERIFIED` included, on its producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified ([known issues 54 and 71](records/KNOWN-ISSUES-r2.5.md)).
+This release doesn't verify chain anchors itself: `irontrellis verify` checks Rekor receipts offline and local anchor-log entries, and the anchor outbox's check produces no report and lists chain inclusion and finality as missing evidence. The MCP gateway's pre-dispatch barrier opens only on a report from an outside producer, and takes the mode that report declares, `CONSENSUS_VERIFIED` included, on its producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified ([known issues 54 and 71](records/KNOWN-ISSUES-r3.md)).
 
 ### Reading `verify`
 
 `verify` reports integrity, replay, pin, anchor and consulted-witness findings. Read its notes as well as its success flag: a carried earlier attestation or an unwitnessed tail limits the result.
 
-The Python verifier does not consult pins, anchor logs or remote witnesses, and does not implement format 2. It cannot replace the store's operational freshness checks.
+The Python verifier does not consult pins, anchor logs or remote witnesses, and covers part of format 2. It cannot replace the store's operational freshness checks.
 
 ## 4. Availability
 
@@ -185,7 +200,7 @@ Refusing these answers has two costs. First, an action that is granted, but whos
 
 ### Refusals are scoped evidence
 
-**The hook does not record its protective-rule refusals.** The protective rules guard IronTrellis's own files and control commands, and the hook checks them before it opens the history. So in 1.0.0-rc.2 such a refusal leaves no record: the call is still refused, but the history does not show the attempt. The hook records a refusal only when the grants decide DENY, when it refuses an INDETERMINATE answer (above), or when an agent without a current session tries a side-effecting call (through the hook's own connector session, when it has one), and only in format 2.
+**The hook does not record its protective-rule refusals (`PROTECTED_PATH`, `UNCHECKABLE_INPUT`, `PROTECTED_COMMAND` or `PROTECTION_FAILED`).** The protective rules guard IronTrellis's own files and control commands, and the hook checks them before it opens the history. So in this release such a refusal leaves no record, and is not counted either: the call is still refused, but the history does not show the attempt. The hook records a refusal only when the grants decide DENY, when it refuses an INDETERMINATE answer (above), or when an agent without a current session tries a side-effecting call (through the hook's own connector session, when it has one), and only in format 2.
 
 A hook's recorded refusal describes its mapping of a routed call, not necessarily an agent-signed request. A hook or gateway that cannot record in time still denies; bounded best-effort recording is not a complete census of all denied calls. Shared identifier namespaces can be occupied first by another session: use unpredictable or properly scoped identifiers, and keep replay's refusal handling.
 
@@ -229,6 +244,7 @@ Check each of these, and check them again when hosts or policies change:
 | Restore procedures | [Operator](OPERATOR.md) §2 |
 | Routed-call coverage | §2 above |
 | Handling of uncertain writes | §7 above, and [Operator](OPERATOR.md) §6 |
+| Published packages in production | Install from npm or from the release's package files, not from a source checkout: only the published packages ship with their test hooks inert ([changelog](../CHANGELOG.md), 1.0.0-rc.3, "Breaking: test hooks are no longer in the published packages") |
 
 ## 10. Reporting a vulnerability
 

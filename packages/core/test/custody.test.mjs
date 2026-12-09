@@ -3,18 +3,21 @@
 // crash windows of a rotation whose next key is external. Every signature a backend returns is verified locally.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chownSync, chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chownSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { commandSignerScript, fakeKey, haveOpenSsh, scratchDir, sshKeygen, startFakeAgent, startSshAgent } from "./helpers/ssh-agent.mjs";
 import { startFakeWitness } from "./helpers/fake-witness.mjs";
+const WIN_SKIP_SCRIPTPROG = process.platform === "win32" && "runs a #! script as the signer program; on Windows the program must be an executable";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
-const custody = { ...(await import("../src/custody/index.ts")), setAgentConnectorForTests: (await import("../src/custody/ssh-agent.ts")).setAgentConnectorForTests }; // the hook is not on a public subpath (step 5b review)
+const custody = { ...(await import("../src/custody/index.ts")), setAgentConnectorForTests: (await import("#test-seams")).setAgentConnectorForTests }; // the hook is test-only (TEST-SEAMS-01: live #test-seams; inert when published)
 const signerLib = await import("../src/signer.ts");
 const { TRELLIS_FORMAT } = await import("../src/events.ts");
 const { generateKeyPair, suiteFor } = await import("../src/crypto/suites.ts");
-const { createLocalOwner: createLocalOwnerDefault, openLocalOwner: openLocalOwnerDefault, createLocalDomain: createLocalDomainDefault, verifyHistory, verifyHistoryWithWitnesses, setRotationFaultForTests, RotationFault } = await import("../src/owner.ts");
+const { createLocalOwner: createLocalOwnerDefault, openLocalOwner: openLocalOwnerDefault, createLocalDomain: createLocalDomainDefault, verifyHistory, verifyHistoryWithWitnesses, RotationFault } = await import("../src/owner.ts"); const { setRotationFaultForTests } = await import("#test-seams");
 // These tests cover the format-1 (and legacy) owner API; the API writes format 2 by default (SPEC §19), so format 1 is named for every handle and domain made here.
 const createLocalOwner = (options) => createLocalOwnerDefault({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true, ...options });
 const openLocalOwner = (options) => openLocalOwnerDefault({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true, ...options });
@@ -48,6 +51,11 @@ async function history(t, dir, ownerRef, options = {}) {
 const grant = (owner, id = "g1") => owner.grant({ id, to: "bea", actions: ["read"], resources: ["r:1"], expiresAt: 9_000_000_000 });
 
 // ---------------------------------------------------------------- formats
+
+// MR-302 (3): a fault or cut armed by a test is cleared after it, even when the test fails or is refused before the fault fires,
+// so it cannot fire in a later test.
+import * as nodeTestHooks from "node:test";
+nodeTestHooks.afterEach(() => { setRotationFaultForTests(undefined); });
 
 test("public keys: 0x hex, bare hex and OpenSSH lines are accepted; FIDO and non-Ed25519 keys are refused with the reason", () => {
   const pair = generateKeyPair("ed25519", "k");
@@ -102,13 +110,13 @@ test("key references: written 0600 and exclusive, loaded without contacting the 
     writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
     assert.throws(() => signerLib.loadOwnerKeyFile(path), (e) => e.code === "KEY_UNAVAILABLE" && pattern.test(e.message), JSON.stringify(record));
   };
-  bad({ ...text, signer: { kind: "hsm-of-the-future" } }, /signer kind "hsm-of-the-future", which this installation does not know/);
-  bad({ ...text, extra: 1 }, /unknown field/);
+  bad({ ...text, signer: { kind: "hsm-of-the-future" } }, /names a signer kind this installation does not know \(known: /);
+  bad({ ...text, extra: 1 }, /it has 1 field this version does not know/); // MR-491: a count, never the name
   bad({ ...text, scheme: "eip191-personal-sign-keccak256" }, /scheme must be ed25519/);
   bad({ ...text, publicKey: "0x12" }, /not an Ed25519 public key/);
   bad({ ...text, signer: { kind: "ssh-agent", socket: 5 } }, /socket must be a non-empty path/);
   bad({ ...text, signer: { kind: "command", argv: ["relative/sign"] } }, /argv\[0\] must be an absolute path/);
-  bad({ ...text, signer: { kind: "command", argv: ["/bin/true"], shell: true } }, /unknown command signer field/);
+  bad({ ...text, signer: { kind: "command", argv: ["/bin/true"], shell: true } }, /command signer: it has 1 field this version does not know/);
 });
 
 test("the backend registry is extensible: a registered kind signs (verified locally), a built-in kind cannot be replaced", async (t) => {
@@ -144,7 +152,7 @@ test("ssh-agent (real OpenSSH agent): signs the 32-byte hash as plain Ed25519; a
   assert.equal(await signer.signHash(HASH), signature, "Ed25519 is deterministic");
   // Not in the agent: a clean KEY_UNAVAILABLE that names the key.
   agent.remove(`${key.file}.pub`);
-  await assert.rejects(signer.signHash(HASH), (e) => code("KEY_UNAVAILABLE", "KEY_NOT_IN_AGENT")(e) && e.message.includes(key.pub.split(" ").slice(0, 2).join(" ")) && /ssh-add/.test(e.message));
+  await assert.rejects(signer.signHash(HASH), (e) => code("KEY_UNAVAILABLE", "KEY_NOT_IN_AGENT")(e) && !e.message.includes(key.pub.split(" ").slice(0, 2).join(" ")) && /does not hold the key the key reference names/.test(e.message) && /ssh-add/.test(e.message)); // MR-493: the key the reference names is not shown
   // Confirm mode (ssh-add -c) with no way to ask (no ssh-askpass here): the agent refuses, as when a person declines in 1Password.
   agent.add(key.file, ["-c"]);
   await assert.rejects(signer.signHash(HASH), (e) => code("SIGNER_FAILED", "REFUSED")(e) && /refused to sign/.test(e.message));
@@ -159,7 +167,10 @@ test("ssh-agent (real OpenSSH agent): signs the 32-byte hash as plain Ed25519; a
   delete process.env.SSH_AUTH_SOCK;
   try {
     const noSocket = custody.referenceSigner(custody.keyReference({ keyId: "owner:1", publicKey: key.publicKey, signer: { kind: "ssh-agent" } }));
-    if (process.platform !== "win32") await assert.rejects(noSocket.signHash(HASH), code("SIGNER_FAILED", "NO_AGENT"));
+    // f22 step 6 (INVENTORY §5 #17): on Windows the agent is a named pipe that needs no SSH_AUTH_SOCK, so "no agent" is not
+    // reachable this way there; elsewhere the refusal is asserted.
+    if (process.platform === "win32") t.diagnostic("Windows: SIGNER_FAILED {NO_AGENT} not asserted (the agent is a named pipe; docs/PLATFORMS.md §3)");
+    else await assert.rejects(noSocket.signHash(HASH), code("SIGNER_FAILED", "NO_AGENT"));
   } finally { if (saved !== undefined) process.env.SSH_AUTH_SOCK = saved; }
 });
 
@@ -221,7 +232,7 @@ test("ssh-agent on Windows: the default is the OpenSSH named pipe \\\\.\\pipe\\o
 
 // ---------------------------------------------------------------- the command signer
 
-test("command signer: the protocol (JSON on stdin, {signature} on stdout), a minimal environment, and every failure: timeout, non-zero exit, garbage, a wrong signature, KEY_UNAVAILABLE", async (t) => {
+test("command signer: the protocol (JSON on stdin, {signature} on stdout), a minimal environment, and every failure: timeout, non-zero exit, garbage, a wrong signature, KEY_UNAVAILABLE", { skip: WIN_SKIP_SCRIPTPROG }, async (t) => {
   const dir = scratchDir(t);
   const pair = generateKeyPair("ed25519", "owner:1");
   const ref = (mode, extra = {}) => custody.keyReference({ keyId: "owner:1", publicKey: pair.credential, signer: { kind: "command", argv: [process.execPath, commandSignerScript(dir, pair.privateKey, mode)], ...extra } });
@@ -243,12 +254,12 @@ test("command signer: the protocol (JSON on stdin, {signature} on stdout), a min
   assert.equal(suiteFor("ed25519").verify(HASH, await custody.referenceSigner(plain).signHash(HASH), pair.credential), true);
   // Failures: nothing is returned, and the reason is in detail.
   const started = Date.now();
-  await assert.rejects(custody.referenceSigner(ref("sleep", { timeoutMs: 400 })).signHash(HASH), (e) => code("SIGNER_FAILED", "TIMEOUT")(e) && /did not answer within 400 ms/.test(e.message));
+  await assert.rejects(custody.referenceSigner(ref("sleep", { timeoutMs: 400 })).signHash(HASH), (e) => code("SIGNER_FAILED", "TIMEOUT")(e) && /did not answer in time \(its timeoutMs\)/.test(e.message));
   assert.ok(Date.now() - started < 5000, "the program is killed at the timeout");
-  await assert.rejects(custody.referenceSigner(ref("exit")).signHash(HASH), (e) => code("SIGNER_FAILED", "EXIT")(e) && e.detail.exitCode === 3 && /permission denied for key/.test(e.message));
+  await assert.rejects(custody.referenceSigner(ref("exit")).signHash(HASH), (e) => code("SIGNER_FAILED", "EXIT")(e) && e.detail.exitCode === 3 && !/permission denied for key/.test(e.message) && /it wrote \d+ bytes of error output/.test(e.message)); // MR-493: no signer output
   await assert.rejects(custody.referenceSigner(ref("garbage")).signHash(HASH), code("SIGNER_FAILED", "MALFORMED"));
-  await assert.rejects(custody.referenceSigner(ref("wrong")).signHash(HASH), (e) => code("SIGNER_FAILED", "SIGNATURE_INVALID")(e) && /does not verify against owner key owner:1/.test(e.message));
-  await assert.rejects(custody.referenceSigner(ref("key-unavailable")).signHash(HASH), (e) => code("KEY_UNAVAILABLE", "KEY_NOT_HELD")(e) && /no such key version/.test(e.message));
+  await assert.rejects(custody.referenceSigner(ref("wrong")).signHash(HASH), (e) => code("SIGNER_FAILED", "SIGNATURE_INVALID")(e) && /does not verify against the public key the key reference names/.test(e.message) && !e.message.includes("owner:1")); // MR-493
+  await assert.rejects(custody.referenceSigner(ref("key-unavailable")).signHash(HASH), (e) => code("KEY_UNAVAILABLE", "KEY_NOT_HELD")(e) && /does not hold the key the key reference names/.test(e.message) && !/no such key version/.test(e.message)); // MR-493
   const missing = custody.referenceSigner(custody.keyReference({ keyId: "owner:1", publicKey: pair.credential, signer: { kind: "command", argv: [join(dir, "no-such-program")] } }));
   await assert.rejects(missing.signHash(HASH), code("SIGNER_FAILED", "SPAWN"));
 });
@@ -478,4 +489,336 @@ test("a prepared rotation onto an external next key that is never committed leav
   const rotated = await reopened.rotateOwnerKey({ newNextPublicKey: generateKeyPair("ed25519", "y").credential });
   assert.equal(rotated.keyId, "owner:2");
   reopened.close();
+});
+
+// ---------------------------------------------------------------- MR-351 rows 43 and 44: the command signer's Windows paths
+// Row 43 runs the win32 branches with process.platform reporting "win32" (natively on a Windows host) and checks, on every
+// host, the PATH the real signer process is given. Row 44 starts a real signer that starts a grandchild and never answers:
+// at the timeout the whole tree must be gone (POSIX: the process group; Windows: taskkill /T, then the direct kill).
+const WIN = process.platform === "win32";
+async function asPlatform(value, fn) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...descriptor, value });
+  try { return await fn(); } finally { Object.defineProperty(process, "platform", descriptor); }
+}
+/** A signer program (run as [node, file, report]) that writes {signer, grandchild, path} to `report`; "path" then signs, "tree" never answers. */
+function reportingSigner(dir, seedHex, mode) {
+  const file = join(dir, `reporting-${mode}.mjs`);
+  writeFileSync(file, `import { spawn } from "node:child_process";
+import { createPrivateKey, sign } from "node:crypto";
+import { writeFileSync } from "node:fs";
+const report = process.argv[2], chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+// MR-412 (row 44): on Windows the grandchild is detached, outside the Node signer's kill-on-close job (libuv puts a Node process's
+// other children in that job, so they die with it whether or not the tree is stopped). A real signer's helper is outside it too.
+const grandchild = ${JSON.stringify(mode)} === "tree" || ${JSON.stringify(mode)} === "flood" ? spawn(process.execPath, ["-e", "setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000).unref()"], { stdio: "ignore", detached: process.platform === "win32" }).pid : undefined;
+writeFileSync(report, JSON.stringify({ signer: process.pid, grandchild, path: process.env.PATH }));
+const answer = () => {
+  const key = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(${JSON.stringify(seedHex.replace(/^0x/, ""))}, "hex")]), format: "der", type: "pkcs8" });
+  return JSON.stringify({ signature: sign(null, Buffer.from(request.message, "base64"), key).toString("base64") }) + "\\n";
+};
+// MR-415: "hold" answers nothing until it is killed; "late" writes a valid answer argv[3] ms after it started (past the timeout),
+// records that it wrote it, then waits to be killed. argv[3] is an absolute time (epoch ms), so a slow start does not move the write.
+// Every helper here ends itself after 60 s, so a cleanup miss cannot leave it running for long.
+setTimeout(() => process.exit(0), 60000).unref();
+if (${JSON.stringify(mode)} === "tree" || ${JSON.stringify(mode)} === "hold") setInterval(() => {}, 1000);
+else if (${JSON.stringify(mode)} === "flood") { setInterval(() => {}, 1000); process.stdout.on("error", () => {}); process.stdout.write("x".repeat(70000)); } // MR-417: past 64 KiB
+else if (${JSON.stringify(mode)} === "late") {
+  setInterval(() => {}, 1000);
+  // The parent has closed its end by then: the write fails (EPIPE) and the signer lives on, as one that ignores it would, so
+  // only the direct kill can stop it.
+  process.stdout.on("error", () => {});
+  setTimeout(() => process.stdout.write(answer(), (error) => writeFileSync(report + ".late", JSON.stringify({ wrote: true, at: Date.now(), error: error?.code ?? null }))), Math.max(0, Number(process.argv[3]) - Date.now()));
+} else process.stdout.write(answer());
+`);
+  return file;
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+async function gone(pid, ms = 5000) { const end = Date.now() + ms; while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 50)); return !alive(pid); }
+
+test("MR-351 row 43: on Windows the command signer's PATH is the system folders unless its path field (;-separated absolute folders) says otherwise", async (t) => {
+  const pair = generateKeyPair("ed25519", "owner:1");
+  const program = "C:\\Program Files\\signer\\signer.exe";
+  const reference = (extra) => { try { return custody.keyReference({ keyId: "owner:1", publicKey: pair.credential, signer: { kind: "command", argv: [program], ...extra } }); } catch (error) { return error; } };
+  await asPlatform("win32", () => {
+    // The default PATH: SystemRoot's System32 and SystemRoot, never the caller's PATH.
+    assert.deepEqual(custody.commandEnvironment({ kind: "command", argv: [program] }, { SystemRoot: "D:\\Win", PATH: "C:\\agent\\bin" }), { SystemRoot: "D:\\Win", PATH: "D:\\Win\\System32;D:\\Win" });
+    assert.equal(custody.commandEnvironment({ kind: "command", argv: [program] }, { SYSTEMROOT: "E:\\W" }).PATH, "E:\\W\\System32;E:\\W");
+    assert.equal(custody.commandEnvironment({ kind: "command", argv: [program] }, {}).PATH, "C:\\Windows\\System32;C:\\Windows", "no SystemRoot: the default Windows folder");
+    // The path field: Windows separates folders with ";" (a drive letter has a colon), each a drive-letter or UNC path.
+    const ok = reference({ path: "C:\\Tools;\\\\server\\share\\bin" });
+    assert.equal(ok.signer?.path, "C:\\Tools;\\\\server\\share\\bin", String(ok.message));
+    assert.equal(custody.commandEnvironment(ok.signer, { PATH: "C:\\agent\\bin" }).PATH, "C:\\Tools;\\\\server\\share\\bin");
+    for (const path of ["C:\\Tools;relative\\bin", "C:\\Tools;\\rooted", "C:\\Tools;D:bin"]) assert.equal(reference({ path }).code, "KEY_UNAVAILABLE", path);
+  });
+  // Contrast: elsewhere ":" separates, and the fixed POSIX PATH is the default.
+  await asPlatform("linux", () => {
+    assert.equal(custody.commandEnvironment({ kind: "command", argv: ["/x"] }, { SystemRoot: "D:\\Win" }).PATH, custody.COMMAND_SIGNER_PATH);
+    assert.equal(custody.keyReference({ keyId: "owner:1", publicKey: pair.credential, signer: { kind: "command", argv: ["/x"], path: "/opt/a/bin:/usr/bin" } }).signer.path, "/opt/a/bin:/usr/bin");
+    assert.throws(() => custody.keyReference({ keyId: "owner:1", publicKey: pair.credential, signer: { kind: "command", argv: ["/x"], path: "C:\\Tools;D:\\Bin" } }), (e) => e.code === "KEY_UNAVAILABLE");
+  });
+  // Native, on this host: the signer process itself runs with that PATH.
+  const dir = scratchDir(t), report = join(dir, "path-report.json");
+  const signer = custody.referenceSigner(custody.keyReference({ keyId: "owner:1", publicKey: pair.credential, signer: { kind: "command", argv: [process.execPath, reportingSigner(dir, pair.privateKey, "path"), report] } }));
+  assert.equal(suiteFor("ed25519").verify(HASH, await signer.signHash(HASH), pair.credential), true);
+  const root = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows";
+  assert.equal(JSON.parse(readFileSync(report, "utf8")).path, WIN ? `${root}\\System32;${root}` : custody.COMMAND_SIGNER_PATH);
+});
+
+/** Row 44's setup: the cleanup (registered first), the scratch folder, a run of a tree signer and the refusal's expected bytes. */
+async function row44Harness(t) {
+  const pair = generateKeyPair("ed25519", "owner:1");
+  const pids = [];
+  const setTaskkillForTests = (await import("#test-seams")).testHook("setTaskkillForTests");
+  // MR-414, MR-415: the cleanup runs on failure too, and leaves no orphan. Every process this test started (each signer, its
+  // grandchild, each taskkill stand-in) is listed as soon as its pid is known, whichever assertion then fails; each one still alive
+  // is killed by PID here and must be gone.
+  // The stand-ins' pid files live outside the scratch folder: its own cleanup may remove it first (round 5: the hanging
+  // stand-in's pid file was gone, so it was never killed and the test process never exited).
+  const pidDir = mkdtempSync(join(tmpdir(), "it-row44-"));
+  const standInPids = [];
+  t.after(async () => {
+    setTaskkillForTests(undefined);
+    for (const file of standInPids) if (existsSync(file)) pids.push(Number(readFileSync(file, "utf8")));
+    const all = [...new Set(pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0))];
+    for (const pid of all) if (alive(pid)) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    for (const pid of all) assert.equal(await gone(pid), true, `cleanup: process ${pid} is gone (no orphan is left)`);
+    rmSync(pidDir, { recursive: true, force: true });
+  });
+  const dir = scratchDir(t); // after the cleanup above is registered
+  const stopped = (pid, ms) => gone(pid, ms);
+  const TIMEOUT_MS = 2000, LATE_MS = TIMEOUT_MS + 300;
+  const runTree = async (name, mode = "tree") => {
+    const report = join(dir, `${name}.json`);
+    const signer = custody.referenceSigner(custody.keyReference({ keyId: "owner:1", publicKey: pair.credential, signer: { kind: "command", argv: [process.execPath, reportingSigner(dir, pair.privateKey, mode), report, String(Date.now() + LATE_MS)], timeoutMs: TIMEOUT_MS } }));
+    const started = performance.now(), startedAt = Date.now();
+    let error;
+    // MR-453: a refusal that never comes fails here (not a hung run): the timeout, taskkill's bound and room for a slow host.
+    const limit = new Promise((_, reject) => { const id = setTimeout(() => reject(new Error(`no refusal within ${TIMEOUT_MS + 2000 + 6000} ms`)), TIMEOUT_MS + 2000 + 6000); id.unref?.(); });
+    await assert.rejects(Promise.race([signer.signHash(HASH), limit]), (e) => { error = e; return code("SIGNER_FAILED", "TIMEOUT")(e); });
+    const answeredAt = Date.now(), elapsed = performance.now() - started;
+    assert.ok(existsSync(report), "setup: the signer started and reported before the timeout");
+    const seen = JSON.parse(readFileSync(report, "utf8"));
+    pids.push(seen.signer, seen.grandchild); // listed for the cleanup before any assertion
+    assert.ok(Number.isSafeInteger(seen.signer) && (mode !== "tree" || Number.isSafeInteger(seen.grandchild)), JSON.stringify(seen));
+    return { seen, error, elapsed, answeredAt, startedAt, report };
+  };
+  // MR-415: the refusal is today's, byte for byte, where the tree was stopped. It is returned at once, except that on Windows it
+  // waits for taskkill's outcome, at most its 2,000 ms bound (`waitMs`; MR-453: so that it can say whether the tree was stopped).
+  const today = (r, detail = {}, waitMs = 0) => {
+    assert.equal(r.error.message, "the command signer the key reference names did not answer in time (its timeoutMs) and was stopped; nothing was signed");
+    assert.deepEqual(r.error.detail, { signer: "command", reason: "TIMEOUT", ...detail }); // MR-491: no program, no timeoutMs
+    assert.ok(r.elapsed < TIMEOUT_MS + waitMs + 1000, `the refusal is returned at the timeout${waitMs === 0 ? "" : " or when taskkill has ended"}, not after (${Math.round(r.elapsed)} ms)`);
+  };
+  return { pair, pids, pidDir, standInPids, setTaskkillForTests, dir, stopped, TIMEOUT_MS, runTree, today };
+}
+
+/**
+ * MR-460 (itrunner): whether taskkill /T /F stops a process of this account here within the product's 2,000 ms bound. On Windows a
+ * standard user in a non-interactive session (ssh, session 0) gets "Access denied" after about 5 s even for its own processes
+ * (MR-453); an administrator's taskkill answers in about 0.1 s. Probed once, on a throwaway process; always true off Windows.
+ */
+let taskkillProbe;
+async function taskkillStopsTreesHere(t) {
+  if (!WIN) return true;
+  if (taskkillProbe === undefined) {
+    const victim = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 30000).unref()"], { stdio: "ignore", detached: true, windowsHide: true });
+    await new Promise((done) => setTimeout(done, 300));
+    const root = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows", started = Date.now();
+    const answer = spawnSync(join(root, "System32", "taskkill.exe"), ["/T", "/F", "/PID", String(victim.pid)], { timeout: 2000, windowsHide: true, encoding: "utf8" });
+    const ms = Date.now() - started;
+    taskkillProbe = Object.freeze({ works: answer.status === 0 && ms < 2000, status: answer.status, ms, stderr: String(answer.stderr ?? "").trim().slice(0, 120) });
+    if (alive(victim.pid)) try { process.kill(victim.pid, "SIGKILL"); } catch { /* gone */ }
+    assert.equal(await gone(victim.pid), true, "probe cleanup: the throwaway process is gone");
+  }
+  t.diagnostic(`taskkill probe (this account, this session): ${JSON.stringify(taskkillProbe)}`);
+  return taskkillProbe.works;
+}
+/**
+ * MR-460 (itrunner): the refusal where taskkill could not stop the tree on this account (the MR-453/455 wording): the tree's result
+ * (tree-kill-timeout or tree-kill-failed), the signer's own end seen, and the next step; never "and was stopped".
+ */
+function treeNotStopped(error, base) {
+  assert.ok(["tree-kill-timeout", "tree-kill-failed"].includes(error.detail?.stop), `stop: ${error.detail?.stop}`);
+  assert.equal(error.detail.signerEnded, true, "the signer's own end was seen (the direct kill)");
+  const m = error.message;
+  assert.ok(m.startsWith(`${base}; the signer was stopped, but taskkill `), m);
+  assert.ok(m.includes(error.detail.stop === "tree-kill-timeout" ? "taskkill did not finish within 2000 ms, so the processes it started may still run" : "taskkill could not stop the processes it started ("), m);
+  // MR-491/MR-493 (batch 13; this Windows-only arm runs where taskkill cannot stop the tree, r17 itrunner): the program the reference
+  // names is not shown; the next step names it by its role.
+  assert.ok(m.endsWith("; nothing was signed. Next step: end any processes left from the signing program the key reference names (look in Task Manager, or run tasklist /v). For example, Windows does not let a standard user in a non-interactive session (a service, or ssh) stop a program's child processes this way"), m);
+  assert.ok(!m.includes(process.execPath), "the program path is not shown: " + m);
+  assert.doesNotMatch(m, /and was stopped/);
+}
+
+test("MR-351 row 44: a command signer that does not answer is stopped at its timeout with its whole process tree (POSIX: its process group; Windows: taskkill /T, then the direct kill)", async (t) => {
+  const { runTree, today, stopped, TIMEOUT_MS } = await row44Harness(t);
+  const treeStoppable = await taskkillStopsTreesHere(t); // MR-460: this account's premise, probed before the run
+  const tree = await runTree("tree");
+  assert.equal(await stopped(tree.seen.signer), true, "the signer process is gone");
+  if (treeStoppable) {
+    today(tree, {}, WIN ? 2000 : 0); // Windows: the refusal waits for taskkill /T (MR-453)
+    assert.equal(await stopped(tree.seen.grandchild), true, "the grandchild it started is gone too");
+  } else {
+    // A Windows account whose taskkill cannot stop its own tree (a standard user in session 0): the refusal says so, the signer
+    // itself is stopped, and the grandchild may still run, as the refusal says (this test's cleanup stops it).
+    treeNotStopped(tree.error, "the command signer the key reference names did not answer in time (its timeoutMs)");
+  }
+});
+
+// MR-493 (batch 13): the refusal where taskkill cannot stop the tree ran only where taskkill fails (a standard Windows account over ssh,
+// r17 itrunner), so its words were checked only there. FORCED here, on every platform: the Windows teardown (through the test seam),
+// a taskkill stand-in that is refused ("Access is denied"), then the direct kill. The refusal names neither the program nor anything
+// else from the key reference; the next step names the program by its role.
+test("MR-493 (forced, every platform): where taskkill cannot stop the tree, the refusal says so in its own words and shows no value from the key reference", async (t) => {
+  const setWindowsTeardown = (await import("#test-seams")).testHook("setWindowsTeardownForTests");
+  setWindowsTeardown(true);
+  t.after(() => setWindowsTeardown(false));
+  const { pidDir, standInPids, setTaskkillForTests, dir, runTree } = await row44Harness(t);
+  const file = join(dir, "taskkill-denied.mjs"), pidFile = join(pidDir, "taskkill-denied.pid");
+  writeFileSync(file, `import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], String(process.pid));\nprocess.stderr.write("ERROR: The process with PID 1 (child process of PID 2) could not be terminated.\\r\\nReason: Access is denied.\\r\\n");\nprocess.exit(1);\n`);
+  setTaskkillForTests(() => ({ file: process.execPath, args: [file, pidFile], env: {} }));
+  standInPids.push(pidFile);
+  const r = await runTree("denied", "hold");
+  assert.equal(r.error?.detail?.stop, "tree-kill-failed", String(r.error?.message));
+  const m = r.error.message;
+  assert.ok(m.startsWith("the command signer the key reference names did not answer in time (its timeoutMs); the signer was stopped, but taskkill could not stop the processes it started (Access is denied), so they may still run; nothing was signed. Next step: end any processes left from the signing program the key reference names ("), m);
+  assert.ok(m.endsWith(". For example, Windows does not let a standard user in a non-interactive session (a service, or ssh) stop a program's child processes this way"), m);
+  assert.ok(!m.includes(process.execPath) && !m.includes(dir), "no program path and no folder from the key reference: " + m);
+});
+
+// MR-426 (nit): the Windows arms are their own test, skipped elsewhere with the reason (a skip, not a pass).
+test("MR-351 row 44, Windows arms: output after the timeout, taskkill past its bound, taskkill missing", { skip: WIN ? false : "Windows only: these arms stand in for taskkill /T, which only the Windows arm of the timeout runs" }, async (t) => {
+  const { pids, pidDir, standInPids, setTaskkillForTests, dir, stopped, TIMEOUT_MS, runTree, today } = await row44Harness(t);
+  // MR-415: a stand-in for %SystemRoot%\\System32\\taskkill.exe (through the seam): it records its pid, then runs \`body\`; it kills nothing.
+  const standIn = (name, body) => {
+    const file = join(dir, `taskkill-${name}.mjs`), pidFile = join(pidDir, `taskkill-${name}.pid`);
+    writeFileSync(file, `import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], String(process.pid));\nsetTimeout(() => process.exit(0), 60000).unref();\n${body}\n`);
+    setTaskkillForTests(() => ({ file: process.execPath, args: [file, pidFile], env: { SystemRoot: process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "" } }));
+    standInPids.push(pidFile);
+    // Listed for the cleanup as soon as it ran: waits up to 3 s for its pid file (it starts at the timeout, with the refusal).
+    return async () => { const end = Date.now() + 3000; while (!existsSync(pidFile) && Date.now() < end) await new Promise((r) => setTimeout(r, 50)); if (!existsSync(pidFile)) return undefined; const pid = Number(readFileSync(pidFile, "utf8")); pids.push(pid); return pid; };
+  };
+  // Output after TIMEOUT is discarded: taskkill takes 1,200 ms and kills nothing, so the signer lives on and writes a valid
+  // answer 300 ms after the timeout. The call stays TIMEOUT; nothing is signed from that answer.
+  const slow = standIn("slow", "setTimeout(() => process.exit(0), 1200);");
+  const late = await runTree("late", "late");
+  await slow();
+  today(late, {}, 2000); // taskkill exited 0: today's refusal, which waited for it (MR-453)
+  assert.equal(await stopped(late.seen.signer), true, "when taskkill ended, the direct kill stopped the signer");
+  assert.ok(existsSync(late.report + ".late"), "the signer did write its answer after the timeout (else this arm proves nothing)");
+  const wrote = JSON.parse(readFileSync(late.report + ".late", "utf8"));
+  assert.ok(wrote.wrote === true && wrote.at >= late.startedAt + TIMEOUT_MS, `the answer came after the timeout (the refusal waited for taskkill): ${JSON.stringify(wrote)}, started at ${late.startedAt}, refused at ${late.answeredAt}`);
+  // taskkill past its bound: it never ends, so the signer is killed directly at 2,000 ms, and not before.
+  const hang = standIn("hang", "setInterval(() => {}, 1000);");
+  const bound = await runTree("bound", "hold");
+  const hangPid = await hang();
+  assert.ok(Number.isSafeInteger(hangPid), "setup: the hanging taskkill stand-in ran");
+  // MR-453: the refusal waits for the bound, and says taskkill did not finish (mr453-tree-kill-failed.test.mjs pins its words).
+  assert.deepEqual(bound.error.detail, { signer: "command", reason: "TIMEOUT", stop: "tree-kill-timeout", signerEnded: true });
+  assert.doesNotMatch(bound.error.message, /and was stopped/, "MR-453: the tree was not stopped, so the refusal does not say it was");
+  assert.ok(bound.elapsed >= TIMEOUT_MS + 2000 - 100, `1,500 ms into the 2,000 ms bound the signer is still waited for (the bound is not shorter): the refusal came at the bound (${Math.round(bound.elapsed)} ms)`);
+  assert.ok(bound.elapsed < TIMEOUT_MS + 2000 + 1000, `the refusal came at the bound, not later (${Math.round(bound.elapsed)} ms)`);
+  assert.equal(await stopped(bound.seen.signer, 4000), true, "past the 2,000 ms bound the direct kill stopped the signer");
+  // MR-417 (R3.ii): the hung taskkill itself is stopped at the bound too, not left running.
+  assert.equal(await stopped(hangPid, 3000), true, "past the bound the hung taskkill is stopped too");
+  // taskkill missing: the direct kill at once stops the signer, and the refusal says so (stop: "direct-kill"). Its grandchild
+  // may then survive: that is what taskkill /T is for; it is stopped by this test's cleanup.
+  setTaskkillForTests(() => ({ file: join(dir, "no-such-folder", "taskkill.exe"), args: [], env: {} }));
+  const fallback = await runTree("fallback");
+  today(fallback, { stop: "direct-kill" });
+  const signerStopped = await stopped(fallback.seen.signer);
+  assert.equal(signerStopped, true, "without taskkill: the signer process is still stopped");
+});
+
+// MR-417 (R3.i): the overflow refusal (MALFORMED, more than 64 KiB on stdout) stops the signer's whole tree as the timeout does
+// (POSIX: its process group; Windows: taskkill /T, then the direct kill), and on Windows records a direct kill when taskkill is
+// missing (stop: "direct-kill"). The refusal comes when the signer has closed.
+/** The overflow test's setup: the cleanup (registered first), the scratch folder and a run of a flooding signer. */
+async function floodHarness(t) {
+  const pair = generateKeyPair("ed25519", "owner:1");
+  const pids = [];
+  const setTaskkillForTests = (await import("#test-seams")).testHook("setTaskkillForTests");
+  t.after(async () => {
+    setTaskkillForTests(undefined);
+    const all = [...new Set(pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0))];
+    for (const pid of all) if (alive(pid)) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    for (const pid of all) assert.equal(await gone(pid), true, `cleanup: process ${pid} is gone (no orphan is left)`);
+  });
+  const dir = scratchDir(t);
+  const flood = async (name, detail = {}, judge) => {
+    const report = join(dir, `${name}.json`);
+    const signer = custody.referenceSigner(custody.keyReference({ keyId: "owner:1", publicKey: pair.credential, signer: { kind: "command", argv: [process.execPath, reportingSigner(dir, pair.privateKey, "flood"), report], timeoutMs: 20000 } }));
+    let error;
+    await assert.rejects(signer.signHash(HASH), (e) => { error = e; return code("SIGNER_FAILED", "MALFORMED")(e); });
+    assert.ok(existsSync(report), "setup: the signer started and reported before it wrote");
+    const seen = JSON.parse(readFileSync(report, "utf8"));
+    pids.push(seen.signer, seen.grandchild); // listed for the cleanup before any assertion
+    // MR-460: `judge` (an account whose taskkill cannot stop its tree) asserts the honest refusal instead of today's bytes.
+    if (judge !== undefined) judge(error);
+    else {
+      assert.equal(error.message, "the command signer the key reference names wrote more than 65536 bytes");
+      assert.deepEqual(error.detail, { signer: "command", reason: "MALFORMED", ...detail });
+    }
+    assert.equal(await gone(seen.signer), true, "the signer process is gone");
+    return seen;
+  };
+  return { dir, flood, setTaskkillForTests };
+}
+
+test("MR-351 row 44 (MR-417): a signer that writes more than 64 KiB is stopped with its whole process tree (MALFORMED)", async (t) => {
+  const { flood } = await floodHarness(t);
+  if (await taskkillStopsTreesHere(t)) { // MR-460: this account's premise, probed before the run
+    const tree = await flood("flood");
+    assert.equal(await gone(tree.grandchild), true, "the grandchild it started is gone too");
+  } else {
+    const tree = await flood("flood", {}, (error) => treeNotStopped(error, "the command signer the key reference names wrote more than 65536 bytes"));
+    assert.ok(Number.isSafeInteger(tree.grandchild), "setup: the grandchild ran (it may still run, as the refusal says; the cleanup stops it)");
+  }
+});
+
+// MR-426 (nit): the Windows arm is its own test, skipped elsewhere with the reason (a skip, not a pass).
+test("MR-351 row 44 (MR-417), Windows arm: an overflow with taskkill missing records the direct kill (stop: direct-kill)", { skip: WIN ? false : "Windows only: taskkill runs only in the Windows arm of the tree kill" }, async (t) => {
+  const { dir, flood, setTaskkillForTests } = await floodHarness(t);
+  setTaskkillForTests(() => ({ file: join(dir, "no-such-folder", "taskkill.exe"), args: [], env: {} }));
+  await flood("flood-fallback", { stop: "direct-kill" }); // its grandchild may survive: the cleanup stops it
+});
+
+// MR-416: the unref at the bound. A taskkill that hangs past its 2,000 ms bound must not keep the calling process alive: a child
+// process signs through a hanging stand-in, is refused at the timeout, and must then exit on its own (after the bound, not
+// before it). Without the unref it never exits. The cleanup kills the child, the signer and the stand-in by PID; each must be gone.
+test("MR-351 row 44 (MR-416): a taskkill that hangs past its 2,000 ms bound does not keep the process alive", { skip: WIN ? false : "Windows only: taskkill runs only in the Windows arm of the timeout" }, async (t) => {
+  const pair = generateKeyPair("ed25519", "owner:1");
+  const dir = scratchDir(t);
+  const pidDir = mkdtempSync(join(tmpdir(), "it-row44u-")); // outside the scratch folder, which its own cleanup may remove first
+  const standInPid = join(pidDir, "taskkill-hang.pid"), report = join(pidDir, "signer.json");
+  const pids = [];
+  t.after(async () => {
+    if (existsSync(standInPid)) pids.push(Number(readFileSync(standInPid, "utf8")));
+    if (existsSync(report)) pids.push(JSON.parse(readFileSync(report, "utf8")).signer);
+    const all = [...new Set(pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0))];
+    for (const pid of all) if (alive(pid)) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    for (const pid of all) assert.equal(await gone(pid), true, `cleanup: process ${pid} is gone (no orphan is left)`);
+    rmSync(pidDir, { recursive: true, force: true });
+  });
+  const standIn = join(dir, "taskkill-hang.mjs");
+  writeFileSync(standIn, `import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], String(process.pid));\nsetInterval(() => {}, 1000);\nsetTimeout(() => process.exit(0), 60000).unref();\n`);
+  const started = Date.now();
+  const child = spawn(process.execPath, ["--experimental-strip-types", join(import.meta.dirname, "support", "row44-unref-child.mjs"), standIn, standInPid, reportingSigner(dir, pair.privateKey, "hold"), report, pair.credential], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  pids.push(child.pid); // listed for the cleanup before any assertion
+  let out = "", err = "";
+  child.stdout.on("data", (chunk) => { out += chunk; });
+  child.stderr.on("data", (chunk) => { err += chunk; });
+  const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal, at: Date.now() })));
+  const LIMIT_MS = 2000 + 2000 + 8000; // the timeout, the bound, and room for a slow start
+  const result = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve(undefined), LIMIT_MS))]);
+  assert.ok(existsSync(standInPid), `setup: the taskkill stand-in ran (out: ${out} err: ${err})`);
+  const refused = /^refused SIGNER_FAILED TIMEOUT (\d+)$/m.exec(out);
+  assert.ok(refused, `setup: the signer was refused at its timeout (out: ${out} err: ${err})`);
+  assert.notEqual(result, undefined, `the process exits on its own past the bound, with taskkill still running (no exit within ${LIMIT_MS} ms)`);
+  assert.deepEqual({ code: result.code, signal: result.signal }, { code: 0, signal: null }, err);
+  // MR-453: the refusal itself now waits for the bound, so the exit is measured from the start: the timeout, then the bound.
+  assert.ok(result.at - started >= 2000 + 2000 - 100, `it exits at the bound, not before (${result.at - started} ms after the start; refused at ${refused[1]})`);
 });

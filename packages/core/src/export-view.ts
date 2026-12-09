@@ -32,15 +32,18 @@
  * `projectionRow` `null`, empty record lists, and refuse `inclusion` requests (no state root to prove against).
  */
 import { captureValue, compareProtocolStrings, isContentHash } from "./canonical.ts";
+import { markExportEvidenceState } from "./authority-evidence.ts";
 import { EngineError } from "./errors.ts";
+import { formatLabelMessage } from "./format-releases.ts";
 import { isFormat2, TRELLIS2_FORMAT } from "./events.ts";
 import { bytesToHex, eventHash as eventHashOf, hexToBytes, recordHashBytes, type RecordChain } from "./hash.ts";
 import { checkpointAuthorizationFailure, ownerKeyEpochAt, ownerKeysAt, resumeRootFailure, verifyHeadAttestationFacts, verifyRotationEvent } from "./owner-keys.ts";
 import { isAttestedPolicy } from "./owner-policy.ts";
+import { expectedIdentityOf, identityCredentials, identityMismatches, identityReport, type IdentityExpectations, type IdentityMismatch, type IdentityReport } from "./history-identity.ts";
 import { applyEvent, createReplayState, detectFormat, replay, replayFrom, type MutableReplayState } from "./replay.ts";
 import { HEAD_ATTESTATION_VERSION_2, verifyHeadAttestation } from "./signer.ts";
 import { leafOf, projectionRow, recordKey, rootAt, stateRecordsOf } from "./state-records.ts";
-import { rebuildReplayState, recomputeRoot, type RecordInput } from "./state-rebuild.ts";
+import { rebuildReplayStateForExport, recomputeRoot, type RecordInput } from "./state-rebuild.ts";
 import { MerkleTree, verifyInclusion } from "./transparency/merkle.ts";
 import type { AuthorizationDomain, CanonicalEvent, ContentHash, HistoryHead, OwnerKey, OwnerKeyEpoch, OwnerPolicy, ReplayState, StateRecordEntry, U53 } from "./types.ts";
 
@@ -131,7 +134,7 @@ const stateAt = (state: ReplayState, position: number): ReplayState => {
   // so the completed-replay rule "the whole migrated prefix was consumed" does not apply to the cut.
   for (let q = 0; q <= position; q += 1) {
     const result = applyEvent(prefix, state.events[q]);
-    if (!result.ok) throw new EngineError("INVALID_HISTORY", `exportView: the prefix through position ${position} does not replay (${result.code} at ${q})`);
+    if (!result.ok) throw new EngineError("INVALID_HISTORY", `exportView: the prefix through position ${position} does not replay (${result.code} at ${q})`, { reason: "EXPORT_NOT_REPLAYABLE", position: q, code: result.code });
   }
   return prefix;
 };
@@ -171,14 +174,15 @@ const referencedPositions = (state: ReplayState, fromState: ReplayState, records
   };
   // Pass 1: what the rebuild reads (stand-ins everywhere; a stand-in read by the rebuild is needed).
   const rebuildReads = new Set<number>();
-  try { rebuildReplayState(records, recording(rebuildReads), options); } catch { /* the stand-ins were insufficient: the reads say which */ }
+  try { rebuildReplayStateForExport(records, recording(rebuildReads), options); } catch { /* the stand-ins were insufficient: the reads say which */ }
   for (const position of rebuildReads) needed.add(position);
   const suffix = state.events.slice(from + 1, to + 1);
   for (let pass = 0; pass <= from + 1; pass += 1) {
     const read = new Set<number>();
     let reached = false, reason = "";
     try {
-      const rebuilt = rebuildReplayState(records, recording(read), options);
+      const rebuilt = rebuildReplayStateForExport(records, recording(read), options);
+      markExportEvidenceState(rebuilt);
       const result = replayFrom(rebuilt, suffix);
       reached = result.status === "ACCEPTED" && rebuilt.stateRoots[to] === toRoot;
       if (!reached) reason = result.status === "ACCEPTED" ? "root mismatch" : `${result.code} at ${result.position ?? "?"}`;
@@ -187,10 +191,10 @@ const referencedPositions = (state: ReplayState, fromState: ReplayState, records
     // A-53.2: the set is the dependency closure — every body the rebuild or a transition in the range reads, not only the
     // ones whose absence changes the result (a verifier refuses any read of a missing body: EXPORT_DEPENDENCIES_MISSING).
     if (reached && grown.length === 0) return needed;
-    if (grown.length === 0 && !reached) throw new EngineError("INVALID_HISTORY", `exportView: the rebuilt state at ${from} does not replay to the root at ${to} (${reason})`);
+    if (grown.length === 0 && !reached) throw new EngineError("INVALID_HISTORY", `exportView: the rebuilt state at ${from} does not replay to the root at ${to} (${reason})`, { reason: "EXPORT_NOT_CONVERGED" });
     for (const position of grown) needed.add(position);
   }
-  throw new EngineError("INVALID_HISTORY", `exportView: the referenced events of ${from}..${to} do not converge`);
+  throw new EngineError("INVALID_HISTORY", `exportView: the referenced events of ${from}..${to} do not converge`, { reason: "EXPORT_NOT_CONVERGED" });
 };
 
 /**
@@ -290,13 +294,14 @@ export function exportViewState(state: ReplayState, input: ExportViewInput, cont
 /** SPEC §15 / §17 over raw events: replays them (`INVALID_HISTORY` when rejected) and exports the view. */
 export function exportView(events: readonly unknown[], input: ExportViewInput, context: ExportViewContext = {}): ExportView {
   const result = replay(events);
-  if (result.status !== "ACCEPTED") throw new EngineError("INVALID_HISTORY", `exportView: the history does not replay (${result.code} at ${result.position ?? "?"})`);
+  if (result.status !== "ACCEPTED") throw new EngineError("INVALID_HISTORY", `exportView: the history does not replay (${result.code} at ${result.position ?? "?"})`, { reason: "EXPORT_NOT_REPLAYABLE", ...(result.position === undefined ? {} : { position: result.position }), code: result.code });
   return exportViewState(result.state, input, context);
 }
 
 // ---------------------------------------------------------------- verification (SPEC §15, addendum A-27)
 
-export type ExportVerificationOptions = Readonly<{
+/** `expectHistoryId` / `expectOwnerKeys` (KNOWN-ISSUES 69): the identity the history's owner published; see `ExportVerification.identity`. */
+export type ExportVerificationOptions = IdentityExpectations & Readonly<{
   /** The hash of the genesis event the verifier trusts (`eventHash(e₀)`): the view's `genesisEventHash` must equal it. */
   genesisEventHash?: ContentHash;
 }>;
@@ -318,6 +323,11 @@ export type ExportVerification = Readonly<{
   eventCount: U53;
   /** The owner key epochs established from the genesis through the view's `keyEvents` (A-27.1); empty without a genesis. */
   ownerKeyEpochs: readonly OwnerKeyEpoch[];
+  /**
+   * Decision 4cb: the history id of the genesis the view states (format 2) and, once the view verified, its first owner
+   * keys, compared with `expectHistoryId` / `expectOwnerKeys` when given; a mismatch is a failure listed first.
+   */
+  identity: IdentityReport;
 }>;
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -345,6 +355,7 @@ const canonicalEvent = (raw: unknown, what: string): CanonicalEvent => {
  * could not be checked for lack of an `include` option is a failure that names the option.
  */
 export function verifyExportView(view: unknown, options: ExportVerificationOptions = {}): ExportVerification {
+  const expected = expectedIdentityOf({ ...(options.expectHistoryId === undefined ? {} : { expectHistoryId: options.expectHistoryId }), ...(options.expectOwnerKeys === undefined ? {} : { expectOwnerKeys: options.expectOwnerKeys }) });
   const failures: string[] = [], notes: string[] = [];
   const fail = (reason: string): void => { failures.push(reason); };
   /** A-53.2: positions before `from` whose body the verification read but the view does not carry. */
@@ -353,14 +364,17 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
   const bad = (reason: string): ExportVerification => Object.freeze({
     ok: false, code: "INVALID_INPUT" as const, failures: Object.freeze([...failures, reason]), notes: Object.freeze(notes),
     from: Object.freeze({ position: 0, stateRoot: null, verified: false, authenticated: null }), to: Object.freeze({ position: 0, stateRoot: null, verified: false, authenticated: null }),
-    eventCount: 0, ownerKeyEpochs: Object.freeze([]),
+    eventCount: 0, ownerKeyEpochs: Object.freeze([]), identity: identityReport(expected, undefined, []),
   });
   // ---- shape (the closed record of §15 plus the additive include outputs)
   if (!isRec(view)) return bad("the view is not a record");
   for (const key of Object.keys(view)) if (!VIEW_KEYS.has(key)) return bad(`unknown view key ${key}`);
   for (const key of ["fromRecords", "toRecords", "inclusion", "referencedEvents", "keyEvents", "attestations"]) if (Object.hasOwn(view, key) && view[key] === null) return bad(`${key} is null (an evidence field is present iff selected, never null)`);
   const ascending = (list: readonly Rec[]): boolean => list.every((item, i) => i === 0 || (item.position as number) > (list[i - 1]!.position as number));
-  if (view.version !== EXPORT_VERSION) return bad(`version ${String(view.version)} is not ${EXPORT_VERSION}`);
+  if (view.version !== EXPORT_VERSION) {
+    const sentence = formatLabelMessage(view.version, EXPORT_VERSION, "view");
+    return bad(`version ${String(view.version)} is not ${EXPORT_VERSION}${sentence === undefined ? "" : `: ${sentence}`}`);
+  }
   if (!isRec(view.domain) || !isContentHash(view.genesisEventHash) || !isEnd(view.from) || !isEnd(view.to) || !isPosition(view.eventCount) || !Array.isArray(view.checkpointIds) || !Array.isArray(view.events) || !Array.isArray(view.checkpoints)) return bad("the view's required fields are malformed");
   const { from, to } = view, checkpointsListed = view.checkpoints as readonly unknown[];
   if (from.position > to.position || view.eventCount !== to.position - from.position + 1 || view.events.length !== view.eventCount) return bad("positions and eventCount disagree with the events listed");
@@ -533,7 +547,8 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
           try {
             // Without referencedEvents the exporter states no canonicalBytes: the byte measure B(from) is then taken as 0 (the
             // byte limits of A-3 cannot be judged at the range's start; noted), never computed by reading bodies the view lacks.
-            state = rebuildReplayState(fromRecords, events, { projectionHead: from.projectionHead, canonicalBytes: 0 });
+            state = rebuildReplayStateForExport(fromRecords, events, { projectionHead: from.projectionHead, canonicalBytes: 0 });
+            markExportEvidenceState(state);
             if (state.stateRoots[from.position] !== from.stateRoot) fail("the rebuilt state's root is not from.stateRoot");
             notes.push(`B(${from.position}) is not carried by the view (§15): the A-3 byte limits were not judged for the range`);
           } catch (error) {
@@ -660,11 +675,23 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
 
   const missingPositions = [...missing].sort((a, b) => a - b);
   if (missingPositions.length > 0) { fail(`EXPORT_DEPENDENCIES_MISSING: the bodies of positions ${missingPositions.join(", ")} are read but not carried (include.referencedEvents)`); toVerified = false; }
+  // Decision 4cb (KNOWN-ISSUES 69): the stated genesis gives the history id; the first owner keys only once the view verified.
+  const verified = failures.length === 0 && fromVerified && toVerified;
+  const statedId = format2 ? chainedRecordHash(null, view.genesisEventHash as ContentHash, 0) : null;
+  const foundKeys = verified ? (epochs.length === 0 ? [] : identityCredentials(epochs[0]!.keys)) : null;
+  const mismatches: IdentityMismatch[] = [];
+  if (expected?.historyId !== undefined) {
+    mismatches.push(...(statedId === null
+      ? [{ code: "HISTORY_ID_MISMATCH" as const, expected: expected.historyId, found: null, line: `HISTORY_ID_MISMATCH: the view does not establish a format-2 history id, so it is not the expected ${expected.historyId}` }]
+      : identityMismatches({ historyId: expected.historyId }, { historyId: statedId, ownerKeys: [] })));
+  }
+  if (expected?.ownerKeys !== undefined && foundKeys !== null) mismatches.push(...identityMismatches({ ownerKeys: expected.ownerKeys }, { historyId: statedId ?? "", ownerKeys: foundKeys }));
   return Object.freeze({
-    ok: failures.length === 0 && fromVerified && toVerified, ...(missingPositions.length > 0 ? { code: "EXPORT_DEPENDENCIES_MISSING" as const, missingPositions: Object.freeze(missingPositions) } : {}),
-    failures: Object.freeze(failures), notes: Object.freeze(notes),
+    ok: verified && mismatches.length === 0, ...(missingPositions.length > 0 ? { code: "EXPORT_DEPENDENCIES_MISSING" as const, missingPositions: Object.freeze(missingPositions) } : {}),
+    failures: Object.freeze([...mismatches.map((m) => m.line), ...failures]), notes: Object.freeze(notes),
     from: Object.freeze({ position: from.position, stateRoot: from.stateRoot, verified: fromVerified, authenticated: fromAuthenticated }),
     to: Object.freeze({ position: to.position, stateRoot: to.stateRoot, verified: toVerified, authenticated: toAuthenticated }),
     eventCount: view.eventCount, ownerKeyEpochs: Object.freeze(epochs),
+    identity: identityReport(expected, { historyId: statedId, ownerKeys: foundKeys }, mismatches),
   });
 }

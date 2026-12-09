@@ -4,19 +4,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLocalOwner, createLocalDomain, keyPairFromPrivateKey, signHashWith, sshPublicKeyOf } from "@ramex-labs/irontrellis";
+import { tracked } from "./support/tmp.mjs";
+import { expectedWord, runPrinted } from "./support/printed-command.mjs";
+import { homeEnv, isolateHome } from "./support/home-env.mjs";
+// MR-464 (the suite guard): this file's CLIs, hooks and servers run with their own home, never the real profile.
+isolateHome();
 
 const BIN = fileURLToPath(new URL("../bin/irontrellis.mjs", import.meta.url));
 // Public, synthetic test-only seeds. No user key or live service is used.
 const pair = (id, n) => keyPairFromPrivateKey("ed25519", id, `0x${n.toString(16).padStart(64, "0")}`);
 const publicKey = ({ keyId, scheme, credential }) => ({ keyId, scheme, credential });
-const run = (args) => spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+// 4ge: export verify --allow-unauthenticated-start keeps its comment in the per-user log: never the real one in a test.
+const HOME = tracked(mkdtempSync(join(tmpdir(), "irontrellis-verify-identity-home-")));
+test.after(() => rmSync(HOME, { recursive: true, force: true }));
+// MR-464: the whole home is the test's own folder (homeEnv), not only IRONTRELLIS_HOME.
+const run = (args) => spawnSyncBounded(process.execPath, [BIN, ...args], { encoding: "utf8", input: "", env: { ...process.env, NO_COLOR: "1", ...homeEnv(HOME), IRONTRELLIS_HOME: HOME } }, 60_000);
+const UNAUTHENTICATED = ["--allow-unauthenticated-start", "--reason", "test: check the transition of a partial view"];
 const json = (args) => { const r = run([...args, "--json"]); return { code: r.status, doc: JSON.parse(r.stdout), stderr: r.stderr }; };
-const verifyArgs = (history, ...rest) => ["verify", "--history", history, "--no-remote", ...rest];
+const verifyArgs = (history, ...rest) => ["verify", "--history", history, "--no-remote", "--reason", "test: offline identity check of a local history", ...rest];
 
 /** A history written by `owner` (with co-owner keys `co`); the same calls on the same domain give the same events but for the keys. */
 async function history(dir, name, owner, co = [], domain = createLocalDomain()) {
@@ -26,7 +37,7 @@ async function history(dir, name, owner, co = [], domain = createLocalDomain()) 
   await handle.flush(); handle.close();
   return file;
 }
-const tempDir = (t) => { const dir = mkdtempSync(join(tmpdir(), "irontrellis-4cb-")); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+const tempDir = (t) => { const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-4cb-"))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 
 test("4cb: verify states the identity it read; with the published history id and owner keys it confirms them", async (t) => {
   const dir = tempDir(t), o1 = pair("owner:1", 0x4cb01);
@@ -72,7 +83,7 @@ test("4cb: a wrong history id is refused before anything else is checked (HISTOR
   assert.match(run(verifyArgs(file, "--expect-history-id", wrong)).stdout, /This is not the history you named: its identity differs from the values you gave\./);
   // --accept-rollback re-pins (a write); a mismatch stops before it.
   const bytes = readFileSync(file), pin = readFileSync(`${file}.head`);
-  assert.equal(run(["verify", "--history", file, "--accept-rollback", "--expect-history-id", wrong]).status, 1);
+  assert.equal(run(["verify", "--history", file, "--accept-rollback", "--reason", "test: a wrong history id stops before the re-pin", "--expect-history-id", wrong]).status, 1);
   assert.deepEqual(readFileSync(file), bytes);
   assert.deepEqual(readFileSync(`${file}.head`), pin);
   // A malformed value is a usage error (exit 1, like every failure), not a verdict.
@@ -176,6 +187,46 @@ test("4cb: export verify checks the view's history id first and its first owner 
   assert.deepEqual(wrongKey.doc.identity.mismatches[0].found, [o1.credential]);
 });
 
+test("export verify --allow-unauthenticated-start is an override when used: notice, comment (required off a terminal), the disposition in the per-user log only, never a history (Astra G3 R2; the Coordinator's ruling)", async (t) => {
+  const dir = tempDir(t), o1 = pair("owner:1", 0x4cb52);
+  const file = join(dir, "h.jsonl"), home = join(dir, "home");
+  const handle = await createLocalOwner({ historyFile: file, domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => 1000, signer: { ...publicKey(o1), signHash: signHashWith(o1) } });
+  for (const id of ["bea", "cal", "dee"]) await handle.createAgent({ id });
+  await handle.flush(); handle.close();
+  const exported = run(["export", "--history", file, "--from", "2", "--records"]);
+  const view = join(dir, "range.json"); writeFileSync(view, exported.stdout);
+  const argv = (...a) => spawnSyncBounded(process.execPath, [BIN, "export", "verify", view, ...a, "--json"], { encoding: "utf8", input: "", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: home } }, 60_000);
+  const perUser = join(home, "dispositions.jsonl");
+  const lines = () => existsSync(perUser) ? readFileSync(perUser, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  // Off a terminal without --reason: refused before anything is logged, after the notice.
+  const bare = argv("--allow-unauthenticated-start");
+  assert.equal(bare.status, 1);
+  assert.equal(JSON.parse(bare.stdout).error.code, "OVERRIDE_REASON_REQUIRED");
+  assert.match(bare.stderr, /^NOTICE export\.verify\.allow-unauthenticated-start\/1/m);
+  assert.deepEqual(lines(), []);
+  // With the comment (the installed executable's argv): verified as a transition; intent then done in the per-user log.
+  const done = argv("--allow-unauthenticated-start", "--reason", "test: a partial view from a colleague");
+  assert.equal(done.status, 0, done.stderr);
+  const doc = JSON.parse(done.stdout);
+  assert.deepEqual([doc.ok, doc.dispositionLog], [true, perUser]);
+  const [intent, outcome] = lines();
+  assert.deepEqual([intent.kind, intent.path, intent.readOnly, intent.reason, "history" in intent], ["intent", "export verify --allow-unauthenticated-start", true, "test: a partial view from a colleague", false]);
+  assert.deepEqual([outcome.kind, outcome.result, outcome.details.fromPosition, outcome.details.view], ["outcome", "done", 2, view]);
+  assert.match(done.stderr, /it belongs to no history/);
+  // --reason alone (no override): a usage error.
+  assert.equal(JSON.parse(argv("--reason", "x").stdout).error.code, "USAGE");
+  // The command handler itself (parsed arguments, as Astra's control drives it): the same disposition.
+  const { COMMANDS } = await import("../dist/commands.js");
+  const before = lines().length;
+  const saved = process.env.IRONTRELLIS_HOME; process.env.IRONTRELLIS_HOME = home;
+  try {
+    const cmd = COMMANDS.find((c) => c.name === "export verify");
+    const result = await cmd.run({ positionals: [view], options: new Map([["allow-unauthenticated-start", true], ["reason", "test: handler path"]]) }, { history: undefined, json: true });
+    assert.deepEqual([result.json.ok, result.exit], [true, 0]);
+  } finally { if (saved === undefined) delete process.env.IRONTRELLIS_HOME; else process.env.IRONTRELLIS_HOME = saved; }
+  assert.deepEqual(lines().slice(before).map((l) => [l.kind, l.reason ?? l.result]), [["intent", "test: handler path"], ["outcome", "done"]]);
+});
+
 test("export verify: a view that starts after the genesis with no owner signature over its state there fails (START_NOT_AUTHENTICATED), a fabricated start too; --allow-unauthenticated-start checks the transition alone and never confirms the identity", async (t) => {
   const core = await import("@ramex-labs/irontrellis");
   const dir = tempDir(t), o1 = pair("owner:1", 0x4cb51);
@@ -199,11 +250,11 @@ test("export verify: a view that starts after the genesis with no owner signatur
   assert.deepEqual([refused.doc.from.verified, refused.doc.from.authenticated, refused.doc.to.verified], [true, null, true]);
   assert.match(run(["export", "verify", genuine]).stdout, /^FAILED {2}export view/m);
   // The transition alone, on request: exit 0, said plainly, and the identity is not confirmed even when both values match.
-  const transition = json(["export", "verify", genuine, "--allow-unauthenticated-start", "--expect-history-id", id, "--expect-owner-key", o1.credential]);
+  const transition = json(["export", "verify", genuine, ...UNAUTHENTICATED, "--expect-history-id", id, "--expect-owner-key", o1.credential]);
   assert.equal(transition.code, 0, transition.stderr);
   assert.equal(transition.doc.ok, true);
   assert.deepEqual([transition.doc.identity.confirmed, transition.doc.identity.ownerKeys], [false, null]);
-  const plain = run(["export", "verify", genuine, "--allow-unauthenticated-start"]);
+  const plain = run(["export", "verify", genuine, ...UNAUTHENTICATED]);
   assert.equal(plain.status, 0, plain.stderr);
   assert.match(plain.stdout, /^VERIFIED {2}export view/m);
   assert.match(plain.stdout, /Only the transition was checked \(--allow-unauthenticated-start\)/);
@@ -231,7 +282,7 @@ test("export verify: a view that starts after the genesis with no owner signatur
 // ---------------------------------------------------------------- post5-09: the re-check and what init publishes
 
 const { main } = await import("../dist/cli.js");
-const { IDENTITY_TEST_SEAMS } = await import("../dist/identity.js");
+const { IDENTITY_TEST_SEAMS } = await import("#test-seams");
 /** verify in this process (the test seams are module state), with --json. */
 async function verifyHere(args) {
   let stdout = "";
@@ -294,12 +345,13 @@ test("post5-09: irontrellis init ends with what to publish (also in --json), in 
   const { historyId, ownerKeys } = json(verifyArgs(file)).doc.identity;
   const tail = created.stdout.trimEnd().split("\n").slice(-4);
   assert.deepEqual(tail.slice(0, 3), ["Publish these where readers can check them independently of this file:", `  history id  ${historyId}`, `  owner key   ${ownerKeys[0]}`]);
-  assert.equal(tail[3], `A reader checks them with: irontrellis --history ${file} verify --expect-history-id ${historyId} --expect-owner-key ${ownerKeys[0]}`);
-  // The printed command, as printed, confirms the history.
-  const printed = tail[3].replace(/^A reader checks them with: irontrellis /, "").split(" ");
-  const confirmed = json([...printed, "--no-remote"]);
-  assert.equal(confirmed.code, 0, confirmed.stderr);
-  assert.equal(confirmed.doc.identity.confirmed, true);
+  // MR-464: the path as this platform's shell rule quotes it (a Windows path, with its backslashes, is PowerShell-quoted).
+  assert.equal(tail[3], `A reader checks them with: irontrellis --history ${expectedWord(file)} verify --expect-history-id ${historyId} --expect-owner-key ${ownerKeys[0]}`);
+  // The printed command, as printed, confirms the history: split into words by this platform's shell (/bin/sh, or PowerShell).
+  const printedLine = tail[3].replace(/^A reader checks them with: /, "");
+  const confirmedRun = runPrinted(`${printedLine} --no-remote --reason 'test: offline run of the printed reader command' --json`, { env: { ...process.env, NO_COLOR: "1", ...homeEnv(HOME), IRONTRELLIS_HOME: HOME, IT_NODE: process.execPath, IT_BIN: BIN }, define: { irontrellis: "bin" } });
+  assert.equal(confirmedRun.status, 0, confirmedRun.stderr);
+  assert.equal(JSON.parse(confirmedRun.stdout).identity.confirmed, true);
   const second = json(["--history", join(dir, "h2.jsonl"), "init"]);
   assert.equal(second.code, 0);
   const identity = json(verifyArgs(join(dir, "h2.jsonl"))).doc.identity;
@@ -313,9 +365,11 @@ test("post5-10: irontrellis init's reader command quotes a history path the shel
   const created = run(["--history", file, "init"]);
   assert.equal(created.status, 0, created.stderr);
   const line = created.stdout.trimEnd().split("\n").at(-1);
-  assert.ok(line.startsWith(`A reader checks them with: irontrellis --history '${file.replace(/'/g, "'\\''")}' verify `), line);
+  // MR-464: quoted by this platform's shell rule (POSIX '\\'', or PowerShell's doubled ''), and run by that shell.
+  assert.ok(line.startsWith(`A reader checks them with: irontrellis --history ${expectedWord(file)} verify `), line);
+  assert.ok(expectedWord(file).startsWith("'"), "the quote and the space make the path quoted on every platform");
   const command = line.replace(/^A reader checks them with: /, "");
-  const r = spawnSync("/bin/sh", ["-c", `irontrellis() { "$IT_NODE" "$IT_BIN" "$@"; }; ${command} --no-remote --json`], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", IT_NODE: process.execPath, IT_BIN: BIN } });
+  const r = runPrinted(`${command} --no-remote --reason 'test: offline run of the printed reader command' --json`, { env: { ...process.env, NO_COLOR: "1", IT_NODE: process.execPath, IT_BIN: BIN }, define: { irontrellis: "bin" } });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).identity.confirmed, true);
 });

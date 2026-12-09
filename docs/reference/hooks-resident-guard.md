@@ -4,13 +4,7 @@ This page belongs to the [hooks package](../../packages/hooks/README.md). Read i
 
 `irontrellis-hook daemon` keeps the history open in one long-running process of your own user, so a tool call no longer pays for a Node start and a verifying open of the history. The host then runs `irontrellis-hook-client <agent> <event>` in place of `irontrellis-hook <agent> <event>`: the same arguments, the same input, the same answers. The client never decides anything itself. Whenever the daemon can't answer (it isn't running, the socket isn't yours alone, a timeout, a reply it can't read), the client runs this package's `irontrellis-hook` and passes on its answer.
 
-| One allowed tool call on a 10,000-event history, as a host runs it (an 8-core arm64 Linux VM, Node 24.19, 1 Nov 2026) | Median |
-|---|---|
-| today's hook (`irontrellis-hook`) | 493 ms |
-| the daemon, with the Node client (`irontrellis-hook-client`) | 22 ms |
-| the daemon, with the C client (`contrib/irontrellis-hook-client.c`, which you build yourself) | 3.2 ms |
-
-On that machine the Node client is about 22 times faster than today's hook, but only the C client meets the 20 ms budget for a hook decision. An empty Node process alone took 15 ms there.
+Measured on a 10,000-event history, the daemon with the C client meets the 20 ms budget for a hook decision, and the daemon with the Node client does not. The check of the history's files described under "Fresh state" below adds a cost that grows with the history's size. The figures, the machine, the dates and what they do not show are on the [benchmark page](../BENCHMARKS.md#the-resident-guard).
 
 To try it:
 
@@ -20,8 +14,22 @@ To try it:
 
 What it keeps, and what it changes:
 
-* **Every answer is the hook's.** The same code decides every event. A test plays allow, deny and ask, the protective rules, malformed input, changes made by the owner outside the guard and an unreadable anchor log through the hook and through each client, and compares every reply byte for byte. It is a release gate.
-* **Fresh state.** The daemon reopens the history with the full verifying open whenever any file named like the history, or the witness policy file, changes, its own writes included.
+* **Every answer is the hook's.** The same code decides every event. A test plays allow, deny and ask, the protective rules, malformed input, changes made by the owner outside the guard and an unreadable anchor log through the hook and through each client, and compares every reply byte for byte. A release ships only if this test passes.
+* **Fresh state.** The daemon reopens the history with the full verifying open whenever one of these changes, its own writes included: the history, a side file a fresh open trusts (its pin, snapshot, journal, pin cache `.reader-pins`, anchor log, witness state, key files and refusal logs), or the witness policy file.
+  * **How it notices:** by content. It compares a SHA-256 of those files' bytes with the one it took when it last verified them. File times alone aren't enough, because they come from a coarse clock: an edit of the same size inside one clock tick can leave every file attribute unchanged.
+  * **How it reads:** without following links, without waiting on anything that isn't a regular file, and only up to a size cap: 1 GiB for the history, 1 MiB for the pin cache, 64 MiB for any other. To check the history, the daemon reads only the directory's file names and file attributes, never other content. Each look is bounded as above.
+  * **How often:** it looks four times for an event served from the open history (twice for eligibility, once before reuse, once after the decision) and hashes the trusted files once. For an event that needs a fresh open, it looks five times and hashes twice (before and after the open).
+* **Some histories always go to the hook.** The daemon doesn't answer, and the client runs the hook for that event, when:
+  * the configured history path or `IRONTRELLIS_WITNESS_POLICY` goes through a symbolic link anywhere along it (the verifying open follows the link, and the daemon's check would not);
+  * a file the verifying open would finish or reconcile sits beside the history: a key rotation that stopped half-way, or a staged owner key or next key;
+  * more than 256 retired owner key files sit beside the history, or more than 256 key-event bundles (`<history>.key-event-<position>.bundle.json`, counted on its own), or one of the retired key files is a link or has a name outside the format `<history>.owner-key.<key id>[-N].retired.json`. A history whose owner key was rotated keeps its retired key files, and up to 256 of them are hashed with the other trusted files, so a rotated history is still served from the open history; any change to a retired key file, or one added or removed, makes the next event reopen it. A key rotation normally leaves one retired key file and one key-event bundle, so each cap serves up to 256 rotations. The bundles are not hashed, because no open reads them;
+  * there is a file named like the history that the daemon doesn't recognize;
+  * the history's directory holds more than 4,096 entries, or more than 64 other files (not counting the history itself, its retired key files or its key-event bundles) are named like the history;
+  * a file the daemon must hash is over its cap, isn't a regular file, is a link, or changes while it is read;
+  * the owner key is a key reference (ssh-agent, a command, Vault or any other custody backend) rather than a plain local key file, or the key file can't be read: such a signer reads the daemon's own environment, which can differ from the client's.
+* **One window stays, the same one the hook has.** The history can change after the daemon checks it and before the decision is sent. The ordinary hook has the same window between its open and its reply. The daemon narrows it: after deciding, it checks the history's file attributes again, and if they changed, it drops the open history and doesn't send an allow; the client runs the hook instead. That second check uses file attributes, not content, so a same-size edit inside one clock tick, made in the moment between the decision and the reply, still isn't seen. Like the hook, the daemon is a guard against mistakes and ordinary misuse by the same user, not against a program of that user racing it on purpose.
 * **Engine settings are the daemon's own.** `IRONTRELLIS_WITNESS_POLICY`, `IRONTRELLIS_CHALLENGE_PROFILE` and `SSH_AUTH_SOCK` come from the daemon's environment. A client with other values is answered by the hook instead. A client sends only the variables the hook reads.
 * **Same user only, so no new boundary.** The daemon runs as you, so the hooks README's same-user limit applies in full, and it holds the owner key in memory for its whole life instead of for one call. Running it under a separate OS user, the real security gain, needs a peer-identity check that Node doesn't offer, so that mode is not in this release.
 * Unix sockets only, so not on Windows.
+
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

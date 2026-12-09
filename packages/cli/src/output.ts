@@ -13,6 +13,28 @@ import { createRequire } from "node:module";
 export const VERSION: string = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 export const TAGLINE = "agents change. the structure holds.";
 
+/**
+ * A word quoted, when it needs it, for the shell a printed command is pasted into, so the command can be copied as it is.
+ * POSIX: a POSIX shell, unchanged. Windows (MR-458 (c)4): PowerShell, the shell the docs and the coding agents (Codex, Cursor)
+ * use there. A PowerShell single-quoted string is literal (no $variable, $(...), backtick escape or %NAME% expansion), so the
+ * only character to treat is a single quote: it is written twice, and so are the curly single quotes, which PowerShell also
+ * reads as quotes. Backslashes stay as they are inside the quotes. A word is left bare only where the POSIX rule leaves it bare
+ * and PowerShell reads it as plain text: @ and the comma are quoted too (splatting, arrays). So a Windows word differs from
+ * before MR-458 only when it holds a quote, @ or a comma, or looks like a number; a drive path (C:\...) is quoted as before.
+ * Shared rule v2 (the cli and hooks quote alike): a word that starts like a PowerShell number (an optional sign, then a digit or
+ * ".digit": +7d, 7, 1kb, -5, .5) is quoted too, since in argument mode PowerShell reads +7d as the number 7 and 1kb as 1024 before
+ * a native program sees it; a plain number quoted is harmless. cmd.exe has no quoting that
+ * keeps every character literal (%NAME% expands even inside double quotes), so on Windows the printed commands are PowerShell's.
+ */
+export const shellWord = (p: string, platform: string = process.platform): string => platform === "win32"
+  ? (/^[A-Za-z0-9_%+=:./-]+$/.test(p) && !/^[+-]?\.?[0-9]/.test(p) ? p : powerShellQuoted(p))
+  : (/^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
+/** A word always quoted: POSIX '…' with '\'' for a quote (unchanged); Windows PowerShell '…' (see shellWord). */
+export const quotedShellWord = (p: string, platform: string = process.platform): string => platform === "win32"
+  ? powerShellQuoted(p) : `'${p.replace(/'/g, `'\\''`)}'`;
+/** MR-458 (c)4: a PowerShell single-quoted string; each single quote (straight or curly) is written twice. */
+const powerShellQuoted = (p: string): string => `'${p.replace(/['‘’‚‛]/g, (q) => q + q)}'`;
+
 /** ANSI-256 palette from the brand standard. */
 export const PALETTE = Object.freeze({ forge: 208, allow: 35, deny: 203, indeterminate: 178, open: 74, secondary: 245 });
 export type Tone = keyof typeof PALETTE;

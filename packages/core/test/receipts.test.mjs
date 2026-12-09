@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { referenceCore as ref, fixturesRoot as FIXTURES, cryptoVectorsPath } from "./reference.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 const { createReceipt, createReceiptState, verifyReceipt, verifyReceiptState, proposeReceiptRecord, proposeReceiptRecordState, receiptArtifactCommitment, receiptRecordDataForArtifact, validateReceiptArtifact, RECEIPT_VERIFICATION_VERSION, RECEIPT_RECORD_ADMISSION_VERSION } = await import("../src/receipts.ts");
 const { replay } = await import("../src/replay.ts");
@@ -177,7 +178,7 @@ const { tmpdir } = await import("node:os");
 const { join } = await import("node:path");
 
 test("format 1: a receipt over a 3,000-event history is created, verified and recorded at position 3,000 (no history-length bound)", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-long-receipt-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-long-receipt-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const domain = createLocalDomain({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true });
   const config = { historyFile: join(dir, "history.jsonl"), domain, owner: "operations", controller: "operator", now: () => 100, format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true };

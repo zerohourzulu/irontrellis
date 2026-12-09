@@ -19,6 +19,7 @@
  * Run alone with: node --test --experimental-strip-types test/candidate-index.test.mjs
  */
 import { test } from "node:test";
+import * as seamsLive from "#test-seams";
 import assert from "node:assert/strict";
 import { ACTIONS, RESOURCES, generateCandidateHistory } from "./helpers/candidate-history.mjs";
 
@@ -53,7 +54,7 @@ const FULL = process.env.IRONTRELLIS_INDEX_DIFF === "full";
  * state itself is also replayed from scratch.
  */
 const referenceDecisions = (state, events, at, replayFresh) => {
-  const previous = A.setCandidateIndexThresholdForTests(Infinity);
+  const previous = seamsLive.setCandidateIndexThresholdForTests(Infinity);
   try {
     let fresh = { ...state };
     if (replayFresh) {
@@ -63,7 +64,7 @@ const referenceDecisions = (state, events, at, replayFresh) => {
     }
     return GRID.flatMap((request) => at.map((t) => serialize(A.authorizeState(fresh, bodyFor(fresh, request, t)))));
   } finally {
-    A.setCandidateIndexThresholdForTests(previous);
+    seamsLive.setCandidateIndexThresholdForTests(previous);
   }
 };
 
@@ -79,12 +80,12 @@ function differential(events, threshold, from, label) {
     assert.ok(applied.ok, `${label}: event ${k - 1} ${applied.code}`);
     if (k < from) continue;
     const at = OFFSETS.map((dt) => grown.head.canonicalTime + dt);
-    const previous = A.setCandidateIndexThresholdForTests(threshold);
+    const previous = seamsLive.setCandidateIndexThresholdForTests(threshold);
     let actual;
     try {
       actual = GRID.flatMap((request) => at.map((t) => serialize(A.authorizeState(grown, bodyFor(grown, request, t)))));
     } finally {
-      A.setCandidateIndexThresholdForTests(previous);
+      seamsLive.setCandidateIndexThresholdForTests(previous);
     }
     const expected = referenceDecisions(grown, events.slice(0, k), at, k === events.length || k % 25 === 0);
     for (let i = 0; i < actual.length; i += 1) {

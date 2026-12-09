@@ -1,3 +1,6 @@
+import { evidenceContextFor } from "./authority-evidence.ts";
+import { inheritReplayGeneration, publicStateAnswers } from "./replay-generation.ts";
+import { entityRuntime } from "./entity-runtime.ts";
 /**
  * The replay reducer (spec 01 §D.5–D.6): one event at a time, in the exact
  * check order of the reference engine, over a `MutableReplayState`. Chain
@@ -8,7 +11,7 @@
  */
 import { CanonicalError } from "./canonical.ts";
 import { sessionTimeHorizonFailure } from "./session-time.ts";
-import { validateAdministrativeTransition, validateIntentAdmissionTransition } from "./authority.ts";
+import { advanceAuthorityMemo, validateAdministrativeTransition, validateIntentAdmissionTransition } from "./authority.ts";
 import { accountCapacity, capacityVerdict, formatTwoLineBytes } from "./capacity.ts";
 import { CONTROL_EVENT_TYPES } from "./types.ts";
 import { attestationExpiryFailure, controlQuorumFailure, controlRuleAt, controlSignatureFailure, ownerKeyEpochAt, ownerKeysAt, policyGuard, singleSignerTimeFailure } from "./owner-keys.ts";
@@ -16,8 +19,8 @@ import { credentialId, ownerPolicyFailure } from "./owner-policy.ts";
 import { declaredKeyFailure, formatOfSchemaVersion, isFormat2, isTrellis, LEGACY_FORMAT, TRELLIS_FORMAT, legacyProjection, validateEvent } from "./events.ts";
 import { invertTranscription } from "./transcription.ts";
 import { type HistoryHasher, RecordChain } from "./hash.ts";
-import { applyStateRecords, upperRecordDelta } from "./state-records.ts";
-import { applyTransition, createReplayState, EMPTY_HEAD, foreignCredentialIds, forkReplayState, forkShadowView, type AdministrativeValidation, type MutableReplayState, type ReplayHooks } from "./state.ts";
+import { applyStateRecords, eventRecord, measuredRecord, upperRecordDelta } from "./state-records.ts";
+import { acceptsOverrideDispositions, applyTransition, createReplayState, EMPTY_HEAD, foreignCredentialIds, forkReplayState, forkReplayStatePrivate, forkShadowView, type AdministrativeValidation, type MutableReplayState, type ReplayHooks } from "./state.ts";
 import type { CanonicalEvent, ContentHash, HistoryFormat, HistoryHead, OwnerKey, OwnerPolicy, ReplayCode, ReplayResult, ReplayState, U53 } from "./types.ts";
 
 export { createReplayState, EMPTY_HEAD, applyTransition, admissionControlIsCurrent, intentAdmissionIsCurrent, earlierEvidenceIsValid, constraintsAreAttenuated, forkReplayState } from "./state.ts";
@@ -26,11 +29,11 @@ export type { MutableReplayState, ReplayHooks, IntentAdmissionValidation, Admini
 export const REPLAY_VERSION = "continuity-replay/0.2";
 
 /** The engine's own validators; wrapped so the (cyclic) authority module is touched only at call time. */
-export const defaultReplayHooks: ReplayHooks = Object.freeze({
+export const defaultReplayHooks: ReplayHooks = Object.freeze({ ...publicStateAnswers<ReplayHooks>({
   validateIntentAdmissionTransition: (state, event, position, nextHead) => validateIntentAdmissionTransition(state, event, position, nextHead),
   validateAdministrativeTransition: (state, event, position, requirements): AdministrativeValidation =>
     validateAdministrativeTransition(state, event, position, requirements),
-});
+}) });
 
 /** Which format a raw history claims, read loosely from the genesis `versions.eventSchemaVersion`. */
 export const detectFormat = (events: readonly unknown[]): HistoryFormat | undefined => {
@@ -49,6 +52,11 @@ export type ApplyResult = Readonly<{ ok: true; event: CanonicalEvent; head: Hist
  * it submits, A-92.4). Replay never sets it; a submit checks the full rule.
  */
 export type ApplyOptions = Readonly<{ deferQuorum?: boolean }>;
+/**
+ * Known issue 22 (Astra 181224Z): states that took an unsigned preflight event (applyUnsignedPreflight). The public
+ * applyEvent refuses them, so a preflight state is never extended or read back as a replayed, verified one.
+ */
+const PREFLIGHT_STATES = new WeakSet<object>();
 const rejected = (code: ReplayCode, reason: string): ApplyResult => ({ ok: false, code, reason });
 
 /**
@@ -82,12 +90,24 @@ const controlAuthorizationFailure = (state: MutableReplayState, event: Canonical
  * signer, has a credential outside `foreign(σ(p))` (every session and counterparty credential of the state before the
  * event). The reason, or `undefined`. At row 0 the rule is vacuous (`σ(0)` has no records).
  */
-const foreignOwnerKeyFailure = (state: MutableReplayState, event: CanonicalEvent, position: U53): string | undefined => {
+const foreignOwnerKeyFailure = (state: ReplayState, event: CanonicalEvent, position: U53): string | undefined => {
   if (!policyGuard(event, ownerKeyEpochAt(state, position))) return undefined;
   const foreign = foreignCredentialIds(state);
   const index = (event.data.ownerKeys as readonly OwnerKey[]).findIndex((key) => foreign.has(credentialId(key)));
   return index < 0 ? undefined : `$.data.ownerKeys[${index}].credential: is a session or counterparty credential of this history; under an owner approval policy every owner key is a dedicated key (A-117.2)`;
 };
+
+/** State-dependent key declarations and policy settings, shared with recovery proof requests. */
+export function declaredOwnerDataFailure(state: ReplayState, event: CanonicalEvent, position: U53): string | undefined {
+  const rotation = event.type === "OWNER_KEYS_ROTATED";
+  return declaredKeyFailure(event) ?? (rotation ? foreignOwnerKeyFailure(state, event, position) : undefined) ??
+      (rotation && event.data.ownerPolicy !== undefined ? ownerPolicyFailure(event.data.ownerPolicy as OwnerPolicy, event.data.ownerKeys as readonly OwnerKey[], {
+        setting: {
+          domain: state.genesis.domain, timestamp: event.timestamp, nextKeyDigests: (event.data.nextKeyDigests ?? []) as readonly ContentHash[], genesis: false,
+          previous: ownerKeyEpochAt(state, position)?.policy, historyId: state.eventHistoryHashes[0]!, foreign: () => foreignCredentialIds(state),
+        },
+      }) : undefined);
+}
 
 /**
  * Validate and apply one raw event at the next position. Check order (spec 01
@@ -95,12 +115,49 @@ const foreignOwnerKeyFailure = (state: MutableReplayState, event: CanonicalEvent
  * EVENT_ID_DUPLICATE → EVENT_TIME_REGRESSION → control authorization (format 1)
  * → TRANSITION_INVALID. On failure the state is unchanged.
  */
+const applyEventBody = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}): ApplyResult => {
+  if (PREFLIGHT_STATES.has(state)) return rejected("TRANSITION_INVALID", "this state took an unsigned preflight event; it is not a replayed history state");
+  // Only `deferQuorum` is read from the options: no option skips the control-authorization check (Astra 181224Z).
+  return applyChecked(state, raw, hooks, options.deferQuorum === true, false);
+};
 export const applyEvent = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}): ApplyResult => {
+  const runtime = entityRuntime(state);
+  if (runtime === undefined) return applyEventBody(state, raw, hooks, options);
+  runtime.begin();
+  try {
+    const result = applyEventBody(state, raw, hooks, options);
+    if (result.ok) {
+      if (result.event.type === "STORAGE_GENERATION_ADVANCED")
+        runtime.packedItemGenerations.set(result.event.data.generationId as string, String(result.head.position));
+      // Maintain the bounded evidence selectors while the accepted event is still
+      // provisional. Legacy option-off owners retain their pinned lazy-build schedule.
+      if (runtime.ledger.stage3A) {
+        evidenceContextFor(state);
+        advanceAuthorityMemo(state, result.event);
+      }
+      runtime.commit();
+    } else runtime.reject(false);
+    return result;
+  } catch (error) { runtime.reject(); throw error; }
+};
+/**
+ * Writer-internal, NOT exported from the package (index.ts, local.ts): applies `raw` with every transition rule and NO
+ * control-authorization check (no signature read), so a writer can preflight a multi-step operation on a private fork
+ * before anyone signs (known issue 22: the whole-succession dry run, for every kind of signer). The state is marked: the
+ * public applyEvent refuses it afterwards. Every real append is checked in full.
+ */
+export const applyUnsignedPreflight = (state: MutableReplayState, raw: unknown): ApplyResult => {
+  PREFLIGHT_STATES.add(state);
+  return applyChecked(state, raw, defaultReplayHooks, false, true);
+};
+const applyChecked = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks, deferQuorum: boolean, unsignedPreflight: boolean): ApplyResult => {
   const position = state.events.length;
   // Inside a migrated prefix the transition sees the source's shadow: source domain, hashing and pre-event head (SPEC §16.2 step 3).
   const shadow = state.shadow !== undefined && position >= 1 && position <= state.shadow.until ? state.shadow : undefined;
   const migratedUntil = position > 0 ? state.genesis.migratedFrom?.position : undefined;
-  const validation = validateEvent(raw, state.format, position, shadow === undefined && migratedUntil === undefined ? undefined : { ...(shadow === undefined ? {} : { shadow: shadow.sourceFormat }), ...(migratedUntil === undefined ? {} : { migratedUntil }) });
+  // Version set 2.3 at this position (by the genesis or an earlier upgrade): two reason fields are comment strings.
+  const commentReasons = position > 0 && isFormat2(state.format) && acceptsOverrideDispositions(state);
+  const validation = validateEvent(raw, state.format, position, shadow === undefined && migratedUntil === undefined && !commentReasons ? undefined : { ...(shadow === undefined ? {} : { shadow: shadow.sourceFormat }), ...(migratedUntil === undefined ? {} : { migratedUntil }), ...(commentReasons ? { commentReasons } : {}) });
   if (!validation.ok) return validation;
   const event = validation.event;
   if (position > 0 && event.type === "DEPLOYMENT_INITIALIZED") return rejected("GENESIS_DUPLICATE", "a second genesis is not allowed");
@@ -113,8 +170,8 @@ export const applyEvent = (state: MutableReplayState, raw: unknown, hooks: Repla
     const horizon = sessionTimeHorizonFailure(state, event, position);
     if (horizon !== undefined) return rejected("TRANSITION_INVALID", horizon.reason);
   }
-  if (isTrellis(state.format) && CONTROL_EVENT_TYPES.has(event.type)) {
-    const failure = controlAuthorizationFailure(state, event, position, options.deferQuorum === true);
+  if (isTrellis(state.format) && CONTROL_EVENT_TYPES.has(event.type) && !unsignedPreflight) {
+    const failure = controlAuthorizationFailure(state, event, position, deferQuorum);
     if (failure !== undefined) return rejected(failure.code, failure.reason);
   }
   // Hash into a clone so a rejected transition leaves the running hasher untouched.
@@ -155,14 +212,7 @@ export const applyEvent = (state: MutableReplayState, raw: unknown, hooks: Repla
   // with A-117.2 for every owner key under G(e, p). A-91.2 / A-115.1 row 26: then the resulting owner approval policy's validity
   // (EVENT_DATA_INVALID), before HF1's rules.
   if (isFormat2(state.format)) {
-    const rotation = event.type === "OWNER_KEYS_ROTATED";
-    const failure = declaredKeyFailure(event) ?? (rotation ? foreignOwnerKeyFailure(state, event, position) : undefined) ??
-      (rotation && event.data.ownerPolicy !== undefined ? ownerPolicyFailure(event.data.ownerPolicy as OwnerPolicy, event.data.ownerKeys as readonly OwnerKey[], {
-        setting: {
-          domain: state.genesis.domain, timestamp: event.timestamp, nextKeyDigests: (event.data.nextKeyDigests ?? []) as readonly ContentHash[], genesis: false,
-          previous: ownerKeyEpochAt(state, position)?.policy, historyId: state.eventHistoryHashes[0]!, foreign: () => foreignCredentialIds(state),
-        },
-      }) : undefined);
+    const failure = declaredOwnerDataFailure(state, event, position);
     if (failure !== undefined) return rejected("EVENT_DATA_INVALID", failure);
   }
   // Capacity (SPEC §5.2 as amended by A-0.1/A-3) is the last replay check of format 2. Its verdict depends on the
@@ -180,7 +230,7 @@ export const applyEvent = (state: MutableReplayState, raw: unknown, hooks: Repla
     const atLower = capacityVerdict(state, event, lineBytes, undefined, lower);
     const atUpper = capacityVerdict(state, event, lineBytes, undefined, upper);
     if (atLower !== undefined || atUpper !== undefined) {
-      const fork = forkReplayState(state);
+      const fork = forkReplayStatePrivate(state);
       if (fork === undefined) {
         const verdict = atLower?.code === atUpper?.code ? atLower : atUpper;
         if (verdict !== undefined) return rejected(verdict.code, verdict.reason);
@@ -216,6 +266,13 @@ export const applyEvent = (state: MutableReplayState, raw: unknown, hooks: Repla
       return failure !== undefined ? rejected(failure.code, failure.reason)
         : rejected("EVENT_DATA_INVALID", "migratedFrom.sourceAttestation does not attest the source head's canonicalTime (A-40.2, A-80)");
     }
+  }
+  const ledger = entityRuntime(state)?.ledger;
+  // Before the first transition has written a body, its mandatory event row
+  // already establishes a lower bound on the event's L.
+  if (ledger?.boundedStaging && ledger.stagingCap === undefined && format2) {
+    const body = eventRecord(event, position, (hasher as RecordChain).lastEventHash!, hash);
+    ledger.noteRecordBody(measuredRecord(body, (text, use) => ledger.withScratch(text, [], use, "staging")).bytes);
   }
   const failure = applyTransition(target, applied, position, appliedHead, hooks);
   if (failure !== undefined) return rejected(failure.code, failure.reason);
@@ -264,19 +321,33 @@ export const incompleteMigration = (state: ReplayState): Readonly<{ code: Replay
 };
 
 /** Continue replaying `events` onto `state`; rejection positions are absolute. */
+const closeRejectedEntityOwner = <T extends ReplayResult>(state: MutableReplayState, result: T): T => {
+  try { entityRuntime(state)?.close(); }
+  catch (closeError) { throw new AggregateError([closeError], "REJECTED_REPLAY_ENTITY_CLOSE_FAILED", { cause: result }); }
+  return result;
+};
 export const replayFrom = (state: MutableReplayState, events: readonly unknown[], hooks: ReplayHooks = defaultReplayHooks): ReplayResult => {
   for (const raw of events) {
-    const result = applyEvent(state, raw, hooks);
-    if (!result.ok) return Object.freeze({ status: "REJECTED", code: result.code, position: state.events.length, reason: result.reason });
+    let result: ApplyResult;
+    try { result = applyEvent(state, raw, hooks); }
+    catch (error) {
+      try { entityRuntime(state)?.close(); }
+      catch (closeError) { throw new AggregateError([error, closeError], "REPLAY_AND_ENTITY_CLOSE_FAILED"); }
+      throw error;
+    }
+    if (!result.ok) return closeRejectedEntityOwner(state, Object.freeze({ status: "REJECTED", code: result.code, position: state.events.length, reason: result.reason }));
   }
-  if (state.events.length === 0) return Object.freeze({ status: "REJECTED", code: "GENESIS_REQUIRED" });
+  if (state.events.length === 0) return closeRejectedEntityOwner(state, Object.freeze({ status: "REJECTED", code: "GENESIS_REQUIRED" }));
   const incomplete = incompleteMigration(state);
-  if (incomplete !== undefined) return Object.freeze({ status: "REJECTED", ...incomplete, position: state.events.length });
+  if (incomplete !== undefined) return closeRejectedEntityOwner(state, Object.freeze({ status: "REJECTED", ...incomplete, position: state.events.length }));
   if (isFormat2(state.format)) {
-    return Object.freeze({
+    try{return Object.freeze({
       status: "ACCEPTED", state: state as ReplayState, head: state.head, eventCount: state.events.length,
       stateRoot: state.stateRoots.at(-1)!, projectionHead: state.genesis.projection === null ? null : state.projectionHeads.at(-1)!,
-    });
+    });}catch(error){
+      try{entityRuntime(state)?.close();}catch(closeError){throw new AggregateError([error,closeError],"REPLAY_RESULT_AND_ENTITY_CLOSE_FAILED");}
+      throw error;
+    }
   }
   return Object.freeze({ status: "ACCEPTED", state: state as ReplayState, head: state.head, eventCount: state.events.length });
 };
@@ -297,11 +368,11 @@ export type ProspectiveResult =
  * The returned `state` reads through to the argument: use it before the
  * argument changes (e.g. before the store appends), then drop it.
  */
-export const withProspectiveEvent = (state: ReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}): ProspectiveResult => {
-  let fork = forkReplayState(state);
+const prospectiveEvent = (state: ReplayState, raw: unknown, hooks: ReplayHooks, options: ApplyOptions, privateArrays: boolean): ProspectiveResult => {
+  let fork = privateArrays ? forkReplayStatePrivate(state) : forkReplayState(state);
   if (fork === undefined) {
     // Still inside a migrated legacy prefix: rebuild privately (rare, never for an accepted history).
-    fork = createReplayState(state.format);
+    fork = inheritReplayGeneration(state, createReplayState(state.format));
     for (const event of state.events) if (!applyEvent(fork, event, hooks).ok) return { ok: false, code: "TRANSITION_INVALID", reason: "the base state does not replay" };
     const result = applyEvent(fork, raw, hooks, options);
     return result.ok ? { ok: true, state: fork, event: result.event, head: result.head } : result;
@@ -309,9 +380,14 @@ export const withProspectiveEvent = (state: ReplayState, raw: unknown, hooks: Re
   const result = applyEvent(fork, raw, redirectedHooks(hooks, fork, state), options);
   return result.ok ? { ok: true, state: fork, event: result.event, head: result.head } : result;
 };
+export const withProspectiveEvent = (state: ReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}): ProspectiveResult =>
+  prospectiveEvent(state, raw, hooks, options, false);
+/** Internal synchronous use only: returned fork must not escape the owning operation. */
+export const withPrivateProspectiveEvent = (state: ReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}): ProspectiveResult =>
+  prospectiveEvent(state, raw, hooks, options, true);
 
 /** Replay a raw history from scratch; the format is detected from the genesis (unknown → legacy rules decide the rejection). */
 export const replay = (events: readonly unknown[], hooks: ReplayHooks = defaultReplayHooks): ReplayResult => {
   if (!Array.isArray(events)) return Object.freeze({ status: "REJECTED", code: "INVALID_INPUT", reason: "events must be an array" });
-  return replayFrom(createReplayState(detectFormat(events) ?? LEGACY_FORMAT), events, hooks);
+  return replayFrom(inheritReplayGeneration(events, createReplayState(detectFormat(events) ?? LEGACY_FORMAT)), events, hooks);
 };

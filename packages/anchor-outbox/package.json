@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-anchor-outbox",
-  "version": "1.0.0-rc.2.3",
+  "version": "1.0.0-rc.3",
   "description": "Durable local anchor outbox with replay-bound statements and single-callback fences.",
   "license": "Apache-2.0",
   "type": "module",
@@ -16,6 +16,9 @@
     },
     "./package.json": "./package.json"
   },
+  "imports": {
+    "#test-seams": { "types": "./src/seams-inert.ts", "irontrellis-test": "./test/support/seams-live.mjs", "default": "./dist/seams-inert.js" }
+  },
   "files": [
     "dist",
     "README.md",
@@ -25,7 +28,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test --experimental-strip-types \"test/**/*.test.mjs\""
+    "test": "node ../../scripts/with-test-seams.mjs --test --experimental-strip-types \"test/**/*.test.mjs\""
   },
   "dependencies": {
     "@ramex-labs/irontrellis": "workspace:*",

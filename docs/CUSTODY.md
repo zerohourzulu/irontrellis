@@ -8,9 +8,9 @@ So custody comes down to one question: **who can ask the key to sign?** Keep bot
 
 Your coding agent runs as your own OS user, and the owner key is a file in your home directory. The agent's shell can read that file, sign a grant to itself and append it. Replay accepts the grant, because the signature is valid.
 
-Move the key into an ssh-agent, and the agent can no longer copy it. But it can still ask the ssh-agent to sign, unless each use needs your approval or the agent cannot reach the socket. Moving a key into a signer stops theft; only a gate on the signer stops use.
+In an ssh-agent the key can no longer be copied, but the agent can still ask the ssh-agent to sign, unless each use needs your approval or the agent cannot reach the socket. A signer stops theft; only a gate on the signer stops use.
 
-**Established:** 1.0.0-rc.2 supports key files, ssh-agent, Vault Transit, command signers and programmatic signers. A signature returned through a key reference is verified locally before use. A programmatic signer's control signatures are checked before the append, but its pin attestation is written as returned: the next open refuses a bad one, and `verify` reports it (`PIN_ATTESTATION_INVALID`).
+**Established:** this release supports key files, ssh-agent, Vault Transit, command and programmatic signers. A signature returned through a key reference is verified locally before use. A programmatic signer's control signatures are checked before the append, but its pin attestation is written as returned: the next open refuses a bad one, and `verify` reports it (`PIN_ATTESTATION_INVALID`).
 
 **Not covered:** a guarantee that your OS accounts, approval settings, IAM, hardware or signer service are secure. Hooks are tripwires, not an OS boundary.
 
@@ -47,7 +47,7 @@ The next key can be an offline file, a public-key-only commitment, or a referenc
 
 ## 3. Use a reference safely
 
-A key reference is a small file that holds the public key and the instructions for reaching the signer, not the secret. Owner and next-key references have different versions. On POSIX systems the loaders require mode 0600 and the correct owner, and key and reference files are not opened through symbolic links.
+A key reference is a small file that holds the public key and how to reach the signer, not the secret. Owner and next-key references have different versions. On POSIX the loaders require mode 0600 and ownership by the user running the loader, and never open key and reference files through symbolic links. When an existing key is explicitly reused during creation, the checked parent directories and directory symlinks must be owned by that user or root, and not writable by others without the sticky bit. These checks resolve directory symlinks but are path-based, not atomic: protect the whole path from replacement by other users.
 
 ```mermaid
 sequenceDiagram
@@ -72,7 +72,7 @@ A test deliberately requests a signature. `KEY_UNAVAILABLE` means the signer doe
 
 ## 4. SSH-agent choices
 
-IronTrellis requests an ordinary Ed25519 signature over the 32 hash bytes. It does not use an SSH login signature, and it does not accept FIDO `sk-` keys. The socket configured in the reference takes precedence over `SSH_AUTH_SOCK`; Windows has its named-pipe path. Destination-constrained SSH keys cannot sign these requests.
+IronTrellis requests a plain Ed25519 signature over the 32 hash bytes, not an SSH login signature, and does not accept FIDO `sk-` keys. The socket configured in the reference takes precedence over `SSH_AUTH_SOCK`; Windows has its named-pipe path. Destination-constrained SSH keys cannot sign these requests.
 
 Plan for several approvals. One write may request a control approval, a pin attestation and witness statements; a rotation adds proofs and seals. The [SSH contract](reference/custody-signers.md#4-the-ssh-agent-signer) covers the supported key types, socket selection, refusal codes, approval behavior and test limitations.
 
@@ -96,45 +96,49 @@ A command signer is a program that IronTrellis starts to produce a signature, fo
 |---|---|
 | Start | No shell; it runs from the filesystem root, with absolute executable and file arguments |
 | Environment | Restricted; `PATH` is not inherited |
-| Timeout | Kills the process group |
-| Error text | Standard error is cut to three lines and redacted; an error the program reports itself is passed on as written |
+| Timeout | Kills the process group (the process tree on Windows, best effort) |
+| Error text | Standard error is cut to three lines and redacted; an error the program reports itself is redacted and bounded the same way |
 | Result | Verified locally before use |
 
-The request's `purpose` and `historyId` are advisory and must not authorize a signing decision. The [exact request and response contract](reference/custody-signers.md#6-the-command-signer) includes the environment rules and failure handling. The Google Cloud KMS and AWS KMS scripts are examples tested with fake CLIs, not validated against the live services.
+The request's `purpose` and `historyId` are advisory and must not authorize a signing decision. The [request and response contract](reference/custody-signers.md#6-the-command-signer) includes the environment rules and failure handling. The Google Cloud KMS and AWS KMS scripts are examples tested with fake CLIs, not against the live services.
 
 ## 7. Vault Transit
 
 Transit references pin both a public key and a key version, so a Vault-side rotation does not silently change the IronTrellis owner key. The token is read separately at signing time and is never stored in the reference. Give the current and next keys separate signing access: two keys available through one token are one holder.
 
-The [Vault reference](reference/custody-signers.md#7-hashicorp-vault-transit) keeps the HTTP requests, PureEdDSA parameters, token precedence, TLS rules, least-privilege policies and version-loss recovery. The test suite exercises this signer against a real Vault 1.20 dev server; those tests skip, and say why, where neither Docker with the Vault image nor a configured Vault address is available.
+The [Vault reference](reference/custody-signers.md#7-hashicorp-vault-transit) keeps the HTTP requests, PureEdDSA parameters, token precedence, TLS rules, least-privilege policies and version-loss recovery. Tests run this signer against a real Vault 1.20 dev server, and skip, saying why, without Docker's Vault image or a configured Vault address.
 
 ## 8. Separate OS users
 
-Let the agent read the history and pin, while the owner keys, references, sockets and tokens stay under another user. Do not run the agent as root. Container UID separation and unmounted signer credentials matter just as they do on a host.
+**In 1.0.0-rc.3 the coding-agent hook runs in the single-account setup only:** as the account that runs the agent's host ([separate OS users](reference/custody-separate-users.md)). Keeping the owner key under a separate OS account is supported for the MCP gateway (§9), and for the hook in a later release.
 
-Run `doctor` twice, because neither run alone proves separation:
+Never run the agent as root. Container UID separation and unmounted signer credentials matter as on a host.
+
+Run `doctor` twice; neither run alone proves separation:
 
 | Run | As | To see |
 |---|---|---|
 | `irontrellis doctor h.jsonl` | The owner | Which signers hold the keys |
 | `irontrellis doctor h.jsonl --as-agent` | The agent's actual account, in its environment | What the agent can reach |
 
-On POSIX, keep key and reference files at mode 0600, and expose only the history and pin through a read-only group. Recheck access after any file is replaced. On Windows, ACLs replace the POSIX mode checks: set explicit ACLs, and do not infer protection from POSIX modes.
+On POSIX, keep key and reference files at mode 0600. On Windows, set explicit ACLs: POSIX modes prove nothing there.
 
 ## 9. Hooks and gateways
 
-**The coding-agent hook needs the owner key beside the history, today.** When it admits a new session, the hook writes control events: it creates the agent if needed, admits the new session and, when it must, fences an earlier one. It signs them with the single owner key held at `<history>.owner-key.json`, which may be the key itself or a reference to the signer that holds it. It has no way to collect co-signatures, and `irontrellis-hook init` refuses an existing history whose owner key is not there.
+**The coding-agent hook needs the owner key beside the history.** At each new session it signs control events (the agent if needed, the session, a fence of an earlier one) with `<history>.owner-key.json`: the key itself, or a reference to its signer. It cannot collect co-signatures, and `irontrellis-hook init` refuses an existing history whose owner key is not there.
 
-So in 1.0.0-rc.2 the hook cannot be used with:
+Unlike the command line and the programming interface, the hook cannot be used with:
 
 - **a multi-signature owner policy:** under an owner approval policy that needs two or more signatures, its session starts are refused;
 - **offline owner keys:** without a usable key beside the history, it cannot admit a session.
 
-Either way no session is admitted, and every tool call is denied (`SESSION_NOT_FOUND`). If the key is held in a signer, the hook asks that signer to sign at each new session start, so plan for its approvals then (§4).
+Either way no session is admitted: every tool call is denied (`SESSION_NOT_FOUND`). A signer holding the key is asked at each new session start: plan for its approvals then (§4).
 
-Tool decisions read the history without requesting owner signatures. The protective rules catch named key and reference paths, signer commands, sockets and token paths, including some aliases. They do not stop arbitrary programs from using a reachable signer: never rely on a hook to hide a token. Reference and version literals, key paths and known signer paths are protected, but computed strings, and programs that open sockets without naming them, remain outside that detection.
+Tool decisions request no owner signature. The protective rules catch named key and reference paths, reference and version literals, signer commands, sockets, token paths and some aliases. They miss computed strings and programs that open sockets without naming them, and do not stop a program from using a reachable signer. Never rely on a hook to hide a token.
 
-The MCP gateway does not share this limit: once the owner has admitted its sessions, it records with their keys (its own session's, and its connector session's when configured) and needs no owner key to serve calls.
+The MCP gateway does not share this limit. The gateway serves calls with session keys and needs no owner key: keep it out of the case (its history file and private record directory) and bring it back only for owner writes such as revoke. Tested on Linux with real accounts. In 1.0.0-rc.3 the case belongs to one account; an owner write from a separate account needs an administrator to hand the case over, which this release does not automate or document.
+
+No value from a key file or key reference is shown in a refusal, except a key's id or public key, which name a key and are not secret: don't put secret text in a key id. The owner-run diagnostics (doctor, signer test) show signer paths and the signer's own output on purpose. In the single-account setup, the hook refuses them to the agent.
 
 ## 10. Recover according to what was written
 
@@ -150,7 +154,7 @@ flowchart TD
     class D,E recorded
 ```
 
-Lost-key recovery depends on the epoch's commitment and policy. Do not assume that every next key can bypass current-owner authorization. The [failure contract](reference/custody-diagnostics.md#signer-failures-and-recorded-writes) distinguishes missing keys, version loss and recorded writes, and the [owner-policy reference](reference/owner-policy.md) supplies the format-2 recovery conditions. Preserve the history as an archive when no permitted recovery remains.
+Lost-key recovery depends on the epoch's commitment and policy: not every next key can bypass current-owner authorization. The [failure contract](reference/custody-diagnostics.md#signer-failures-and-recorded-writes) distinguishes missing keys, version loss and recorded writes; the [owner-policy reference](reference/owner-policy.md) gives the format-2 recovery conditions. With no permitted recovery left, keep the history as an archive.
 
 ## 11. Audit with `doctor`
 
@@ -171,10 +175,10 @@ The second command must run as the agent's user, in its environment. `doctor` is
 
 ## 12. Move an existing key carefully
 
-Moving a key into a signer leaves its identity unchanged, and it does not undo a prior copy. If theft was possible, rotate instead. `irontrellis signer to-ssh` exports a current key for an SSH holder; protect that export immediately. A reference then selects the same public key. Prefer rotating onto a newly generated signer key when the old file's secrecy is uncertain.
+Moving a key into a signer leaves its identity unchanged and does not undo a prior copy: if theft was possible, rotate instead. `irontrellis signer to-ssh` exports a current key for an SSH holder (protect that export at once); a reference then selects the same public key. When the old file's secrecy is uncertain, rotate onto a new signer key.
 
 ## 13. Add a backend
 
 A backend validates references, describes and identifies the holder, and returns a raw signature or a mapped failure; the wrapper performs the local verification. See the [backend interface](reference/custody-signers.md#13-adding-a-signer-backend). Registering a backend does not establish its custody security.
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

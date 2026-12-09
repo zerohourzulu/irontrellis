@@ -1,12 +1,10 @@
 # Gateway, hook, witness and Windows command contracts
 
-Reference from master `00ca4c0` OPERATOR. See the [operator guide](../OPERATOR.md) for procedures and trust boundaries. Placeholders in command templates require deployment-specific values. No command or live service was exercised in this docs pass.
+This page is the exact reference for four parts of operating a history: the gateway's operator command (`irontrellis-mcp-ops`), the coding-agent hook's files and session commands, the witness commands and their outcomes, and the rules that differ on Windows. It is for an operator who knows the procedure from the [operator guide](../OPERATOR.md), which also explains the trust boundaries, and needs a flag, a file name or a code. Values in angle brackets are placeholders for your own deployment. The commands and services were not run again for this page.
 
-**Edition boundary:** Current control writes must target format 2; legacy/format-1 histories are read-only (`FORMAT_READ_ONLY`). Old creation and legacy→format-1 migration templates are historical, not current setup instructions; the current commands are `irontrellis init` and `irontrellis migrate` ([MIGRATION](../MIGRATION.md)).
+**Formats.** This release writes control events only to format-2 histories. It reads legacy and format-1 histories but refuses to write to them (`FORMAT_READ_ONLY`). Where a page shows how histories were once created or migrated from legacy to format 1, that is the earlier way, not how to set up a history today: use `irontrellis init` and `irontrellis migrate` ([MIGRATION](../MIGRATION.md)).
 
 ## Gateway operations
-
-<!-- Source OPERATOR.md:196-196; command-field-and-lifecycle-contracts-condensed -->
 
 | `irontrellis-mcp-ops` subcommand | Contract |
 |---|---|
@@ -16,11 +14,9 @@ Reference from master `00ca4c0` OPERATOR. See the [operator guide](../OPERATOR.m
 | `verify --directory <dir>` | Checks snapshot checksums and replays history against its copied pin |
 | `recover-dead-host --config <gateway.json>` | Removes the host lease of a provably dead local process |
 
-A snapshot's copy of `<history>.witness.json` has every registration `token` removed; `gateway.json` is copied as it is, and key files are never copied. Retained job results after crashes are `RECONCILIATION_ONLY` or `OUTCOME_UNKNOWN`; they do not authorize resending work under a new business key. Full package operations and recovery contracts remain in the gateway's `docs/OPERATIONS.md` and `docs/RECOVERY.md`.
+A snapshot's copy of `<history>.witness.json` has every registration `token` removed; `gateway.json` is copied as it is, and key files are never copied. Retained job results after crashes are `RECONCILIATION_ONLY` or `OUTCOME_UNKNOWN`; they do not authorize resending work under a new business key. The gateway package's own [OPERATIONS](../../packages/mcp-gateway/docs/OPERATIONS.md) and [RECOVERY](../../packages/mcp-gateway/docs/RECOVERY.md) pages give its full operations and recovery contracts.
 
 ## Hook files and session commands
-
-<!-- Source OPERATOR.md:200-213; path-field-and-command-contracts-condensed -->
 
 `irontrellis-hook init` creates `~/.irontrellis/projects/<first 16 hex of sha256(project path)>/` with mode 0700 and prints that path. `IRONTRELLIS_HOME` moves the home root. `--history <path>` moves the history-prefixed files.
 
@@ -39,23 +35,23 @@ Sessions of one agent are serialized while an earlier key is held. `irontrellis-
 
 ## Witness commands and policy
 
-<!-- Source OPERATOR.md:225-246; witness-command-policy-and-side-file-contracts-condensed -->
-
 ```sh
 irontrellis witness add https://witness.example.com --verifier-key '<selected verifier key>' --token <token> [--mode sync] [--quorum <n>] [--require-on-open] [--max-unwitnessed <n>]
 irontrellis witness status
 irontrellis witness sync
 ```
 
-`add` checks the selected verifier key, registration, prefix and availability of signatures for needed key events before writing. Refusals are `WITNESS_REJECTED`, `KEY_UNAVAILABLE`, `ROLLBACK_DETECTED` or `WITNESS_UNAVAILABLE`; `--allow-offline` binds an unreachable witness and registers later. `init --witness <url> --verifier-key <key> [--token <token>]` binds at creation. HTTPS is required except loopback or explicit `--allow-insecure-http`; current latest-answer freshness uses nonce-bound signatures (the baseline TLS wording is questioned separately).
+`add` checks the selected verifier key, registration, prefix and availability of signatures for needed key events before writing. Refusals are `WITNESS_REJECTED`, `KEY_UNAVAILABLE`, `ROLLBACK_DETECTED` or `WITNESS_UNAVAILABLE`; `--allow-offline` binds an unreachable witness and registers later. `init --witness <url> --verifier-key <key> [--token <token>]` binds at creation. HTTPS is required, except for a loopback address or with an explicit `--allow-insecure-http`. Whether an answer is the witness's latest is checked with signatures bound to a fresh nonce.
 
-`IRONTRELLIS_WITNESS_POLICY=<absolute path>` selects a minimum policy, e.g. `{ "witnesses": [{ "url": "…", "verifierKey": "…" }], "requireOnOpen": true }`. Each witness may also carry a token. Every open merges the minimum by adding witnesses/raising requirements; an unusable file is `WITNESS_UNREADABLE`, reason `WITNESS_POLICY_UNREADABLE`. POSIX requires an operator/root-owned 0600 or 0644 file in a directory the agent cannot write; Windows uses administrator-controlled ACLs. `async` is the default mode. `sync` submits before returning, after the local append; an unreachable witness does not fail the write and its statement stays queued, while rollback or split-view evidence throws. Inspect the returned state rather than infer every event is witnessed on return. See [WITNESS §5](../WITNESS.md#5-connect-a-history-and-choose-policy). `maxUnwitnessedEvents` defaults to 1000.
+`IRONTRELLIS_WITNESS_POLICY=<absolute path>` selects a minimum policy, e.g. `{ "witnesses": [{ "url": "…", "verifierKey": "…" }], "requireOnOpen": true }`. Each witness may also carry a token. Every open merges the minimum by adding witnesses/raising requirements; an unusable file is `WITNESS_UNREADABLE`, reason `WITNESS_POLICY_UNREADABLE`.
+
+POSIX requires an operator/root-owned 0600 or 0644 file in a directory the agent cannot write; Windows uses administrator-controlled ACLs.
+
+`async` is the default mode. `sync` submits before returning, after the local append; an unreachable witness does not fail the write and its statement stays queued, while rollback or split-view evidence throws. Inspect the returned state rather than infer every event is witnessed on return. See [WITNESS §5](../WITNESS.md#5-connect-a-history-and-choose-policy). `maxUnwitnessedEvents` defaults to 1000.
 
 `verify --no-remote` skips consultation; `--allow-unreachable-witness` accepts an outage as a note. `witness sync` needs an owner key. Side-file writes use `<history>.witness.json.lock`; malformed side state is `WITNESS_STATE_UNREADABLE`. `<history>.rotation.pending.json` stores a sealed prepared rotation and blocks writes with `ROTATION_PENDING`. `<history>.key-event-<position>.bundle.json` holds signed data, never a private key. Retired key archives can be needed even for a witness added later.
 
 ## Rotation outcomes and offline delivery
-
-<!-- Source OPERATOR.md:250-269; rotation-result-and-import-command-contracts-condensed -->
 
 | Outcome / command | Meaning |
 |---|---|
@@ -77,12 +73,15 @@ curl -X POST -H "Authorization: Bearer <admin token>" -H "content-type: applicat
 
 ## Windows-specific contracts
 
-<!-- Source OPERATOR.md:275-279; platform-command-and-byte-contracts-condensed -->
-
 - POSIX key/config/policy mode checks do not apply. Set inherited ACLs before key creation, e.g. `icacls … /inheritance:r /grant:r "<account>:(OI)(CI)F"`; policy writes are administrator-only and reads available to the agent.
 - `IRONTRELLIS_WITNESS_POLICY` must be drive-qualified or UNC. Gateway upstreams name an executable such as `node.exe`, not `.cmd`/`.bat`.
 - Witness shutdown handles Ctrl+C, Ctrl+Break and console close. Forced termination relies on fsync before acknowledgement plus torn-tail/stale-lock recovery. There is no SIGHUP; admin-token reload defaults to 5 seconds (`serve --reload-interval`).
 - Replacement retries Windows sharing violations for up to 3 seconds; a failed pin replacement is `WRITE_UNCONFIRMED`.
+- **Key rotations.** Windows does not let a program replace a file another program has open, so a key rotation with signed dispositions is published by `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` (`-NoProfile -NonInteractive -NoLogo -Command` and one constant text), started without a shell from `System32` with only `SystemRoot`, `PSModulePath`, a private `TEMP`/`TMP` and the files' identities. It runs with the user's own rights and makes Windows' one-step replace; a check that it can work (PowerShell in full language mode, a local NTFS disk, the right to replace, no access list of the file's own) runs before any witness is asked. A file in use is retried for up to 10 seconds. Every refusal is `READ_UNAVAILABLE` `[ROTATION_PUBLICATION_BLOCKED]` with a token and a stage ([REFUSALS](REFUSALS.md)). An antivirus exclusion should cover the history's folder. A reader that does not share deletion, such as the Python reader's `open()`, blocks a rotation while it has the file open. Windows writes a Warning-level script-block event (4104) for each helper run, and security software may flag it ([known issue 119](../records/KNOWN-ISSUES-r3.md)).
+- **The approval.** Before the first such rotation an administrator runs, in a terminal opened as administrator, `irontrellis windows approve-helper --history <file>` (`--once` for one rotation; `--account <name>` or `--any-account` for a service account). That step writes only the approval under `HKLM\SOFTWARE\IronTrellis\WindowsHelper\Approvals` and, when neither exists, creates `%ProgramData%\IronTrellis\operator-records`; it runs with the approving account's environment. The approval is tied to the helper text: a release that changes the helper asks again. `irontrellis windows revoke-helper` writes a dated tombstone, which takes effect at the next rotation and never stops one already under way; `irontrellis windows helper-status` and `irontrellis doctor` show the state, and doctor names the audit setting that makes Windows log an administrator's approval (Advanced Audit Policy > Detailed Tracking > Audit Process Creation (Success)). The approval is a record that an administrator knew about and allowed the helper, not a security control: the helper runs with the user's own rights and does only what that user could do. Without an approval a rotation is refused, naming the command, before any witness is asked. IronTrellis's own approval prompt is off in this release.
+- **Operator records.** Approvals, refusals and their use are also recorded, one file per Windows account, in `%ProgramData%\IronTrellis\operator-records`: every account can read every file and no account can change another's. The records are advisory and not tamper-evident, are kept per machine, and are not part of a history or its backups.
 - A CRLF-converted history still verifies; a byte-order mark is refused. A witness `log.jsonl` with CRLF is refused until restored to LF.
 
-Windows CI-tested status is conditional on the first green documented Windows job; production exercise is not claimed.
+Count these Windows rules as CI-tested only after the Windows CI job's first passing run ([PLATFORMS](../PLATFORMS.md)). They have not been tried in production.
+
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

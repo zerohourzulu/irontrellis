@@ -8,12 +8,14 @@
  * atomically with the append; any other signer attests asynchronously, and
  * the owner API waits for that attestation before a write returns.
  */
-import { closeSync, constants as fsConstants, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync, writeSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { closeSync, constants as fsConstants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, statSync, unlinkSync, type BigIntStats } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { createPrivateKey, sign as nodeSign } from "node:crypto";
 import { generateKeyPair, isContentHash, keyPairFromPrivateKey, signHashWith, suiteFor, type KeyPair } from "./crypto/suites.ts";
 import { EngineError } from "./errors.ts";
-import { ownerOnlyModeEnforced, syncDirectorySync } from "./platform.ts";
+import { hardLink, noHardLinksProbe } from "./hard-links.ts";
+import { isKnownFormatLabel, privateFormatLabelMessage } from "./format-releases.ts";
+import { openNewFileAtName, ownerOnlyModeEnforced, syncDirectorySync, writeAllSync } from "./platform.ts";
 import { SIGNATURE_SCHEMES, controlAuthorizationHash, controlEffect, controlEffectHash } from "./events.ts";
 import { hashCanonical } from "./hash.ts";
 import { canonicalEncode } from "./canonical.ts";
@@ -23,6 +25,9 @@ import {
 import type { SignContext } from "./custody/registry.ts";
 import type { HeadAttestation } from "./store.ts";
 import type { AuthorizationDomain, CanonicalEvent, ContentHash, HashAlgorithm, HexSignature, HistoryHead, OwnerKey, SignatureScheme, TrellisDomain } from "./types.ts";
+import { TEST_ENV } from "#test-seams";
+import { ownSeam } from "./seam-read.ts";
+import { checkNamedFilesInProfile, checkReferenceInProfile, profileHandleRefusal, profileReadHook, profileRecheck, profileRuleApplies, referenceRefusal } from "./custody/profile.ts";
 
 export const OWNER_KEY_VERSION = "irontrellis-owner-key/1";
 /**
@@ -58,7 +63,8 @@ export type { SignContext, SignerCustody };
  * so every owner code path is exercised with an async-only signer.
  */
 export const ASYNC_SIGNERS_TEST_ENV = "IRONTRELLIS_TEST_ASYNC_SIGNERS";
-const asyncOnlySigners = (): boolean => process.env[ASYNC_SIGNERS_TEST_ENV] === "1";
+// TEST-SEAMS-01 commit 2: read only through the live `#test-seams` (inert when published: a published build ignores it).
+const asyncOnlySigners = (): boolean => ownSeam(TEST_ENV, "envValue")?.(ASYNC_SIGNERS_TEST_ENV) === "1";
 
 const errnoCode = (error: unknown): string | undefined => (error as { code?: unknown } | null)?.code as string | undefined;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -125,12 +131,29 @@ const MAX_RETIRED_KEY_FILES = 256;
  * matches the key id and the public key against the history's owner keys.
  */
 export function retiredOwnerKeyFilesFor(historyFile: string): readonly string[] {
+  return retiredOwnerKeyFilesIn(historyFile, false);
+}
+/**
+ * MR-483 (the premise re-check): retiredOwnerKeyFilesFor for a caller that DECIDES on the answer (hooks protect.ts custodyOf: an
+ * empty list would leave a retired key's signer unprotected). A folder that cannot be listed (other than ENOENT; ENOTDIR) throws
+ * READ_UNAVAILABLE, named: what it holds is unknown, never "no retired keys".
+ */
+export function retiredOwnerKeyFilesForStrict(historyFile: string): readonly string[] {
+  return retiredOwnerKeyFilesIn(historyFile, true);
+}
+function retiredOwnerKeyFilesIn(historyFile: string, strict: boolean): readonly string[] {
   const directory = dirname(historyFile), prefix = `${basename(historyFile)}.owner-key.`;
   let names: string[];
-  try { names = readdirSync(directory); } catch { return []; }
+  try { names = readdirSync(directory); } catch (error) {
+    const code = errnoCode(error);
+    if (!strict || code === "ENOENT" || code === "ENOTDIR") return [];
+    throw new EngineError("READ_UNAVAILABLE", `the folder of the history ${historyFile} cannot be listed (${code ?? "unknown"}), so its retired owner key files are unknown`, { path: directory, cause: code });
+  }
   const suffixed = (name: string): boolean => /-[0-9]+\.retired\.json$/.test(name);
-  return names
-    .filter((name) => name.startsWith(prefix) && name.endsWith(".retired.json") && name.length > prefix.length + ".retired.json".length)
+  const retired = names.filter((name) => name.startsWith(prefix) && name.endsWith(".retired.json") && name.length > prefix.length + ".retired.json".length);
+  // MR-485 item 1: a strict caller is never given a truncated list: more than the limit is an incomplete inventory, refused.
+  if (strict && retired.length > MAX_RETIRED_KEY_FILES) throw new EngineError("READ_UNAVAILABLE", `the folder of the history ${historyFile} holds ${retired.length} retired owner key files, more than ${MAX_RETIRED_KEY_FILES}: the inventory would be incomplete`, { path: directory });
+  return retired
     .sort((a, b) => (suffixed(a) === suffixed(b) ? (a < b ? -1 : a > b ? 1 : 0) : suffixed(a) ? 1 : -1))
     .slice(0, MAX_RETIRED_KEY_FILES)
     .map((name) => join(directory, name));
@@ -167,21 +190,24 @@ function writeKeyText(path: string, text: string): void {
   const temporary = `${path}.tmp-${process.pid}-${(keyFileCounter += 1)}`;
   let fd: number;
   try {
-    fd = openSync(temporary, "wx", 0o600);
+    // MR-483: the key bytes go into the temporary file at its name, never through a link planted there (Windows CREATE_NEW).
+    fd = openNewFileAtName(temporary, 0o600);
   } catch (error) {
     throw new EngineError("KEY_UNAVAILABLE", `cannot create key file: ${messageOf(error)}`, { path });
   }
   try {
     try {
-      writeSync(fd, text);
+      writeAllSync(fd, text);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
     try {
-      linkSync(temporary, path);
+      hardLink(temporary, path);
     } catch (error) {
       if (errnoCode(error) === "EEXIST") throw new EngineError("KEY_EXISTS", `key file already exists: ${path}`, { keyPath: path });
+      // MR-411: a disk without hard links (confirmed by a probe beside the key file) gets a plain refusal; the errno stays in detail.
+      { const probe = noHardLinksProbe(error, path); if (probe.text !== undefined) throw new EngineError("KEY_UNAVAILABLE", `cannot create key file ${path}: ${probe.text}`, { path, reason: "NO_HARD_LINKS", errno: errnoCode(error), ...(probe.probeLeft.length === 0 ? {} : { probeLeft: probe.probeLeft }) }); if (probe.probeLeft.length > 0 && error instanceof Error) Object.assign(error, { probeLeft: probe.probeLeft }); }
       throw new EngineError("KEY_UNAVAILABLE", `cannot create key file: ${messageOf(error)}`, { path });
     }
   } finally {
@@ -199,9 +225,31 @@ function writeKeyText(path: string, text: string): void {
  * is present.
  */
 export function createNextOwnerKeyFile(path: string, keyId = "owner:next"): Signer {
+  return prepareNextOwnerKey(keyId).write(path);
+}
+
+/** Keep a prospective key in memory until the complete commitment is ready to stage. */
+export function prepareNextOwnerKey(keyId: string) {
   const pair = generateKeyPair("ed25519", keyId);
-  writeKeyRecord(path, OWNER_NEXT_KEY_VERSION, pair);
-  return signerFromKeyPair(pair, fileCustody(path));
+  return {
+    key: { keyId: pair.keyId, scheme: pair.scheme, credential: pair.credential },
+    write(path: string): Signer {
+      writeKeyRecord(path, OWNER_NEXT_KEY_VERSION, pair);
+      return signerFromKeyPair(pair, fileCustody(path));
+    },
+  };
+}
+
+/** Generate the replacement owner in memory, then exclusively stage those same bytes after approval. */
+export function prepareNewOwnerKey(keyId: string) {
+  const pair = generateKeyPair("ed25519", keyId);
+  return {
+    signer: signerFromKeyPair(pair),
+    write(path: string): Signer {
+      writeKeyRecord(path, OWNER_KEY_VERSION, pair);
+      return signerFromKeyPair(pair, fileCustody(path));
+    },
+  };
 }
 
 /**
@@ -240,13 +288,14 @@ export function createOwnerKeyFile(path: string, keyId = "owner:1"): Signer {
   const text = `${JSON.stringify({ version: OWNER_KEY_VERSION, keyId: pair.keyId, scheme: pair.scheme, credential: pair.credential, privateKey: pair.privateKey }, null, 2)}\n`;
   let fd: number;
   try {
-    fd = openSync(path, "wx", 0o600);
+    // MR-483: the owner private key goes into the file at the name, never through a link there (Windows CREATE_NEW follows one).
+    fd = openNewFileAtName(path, 0o600);
   } catch (error) {
     if (errnoCode(error) === "EEXIST") throw new EngineError("KEY_EXISTS", `owner key file already exists: ${path}`);
     throw new EngineError("KEY_UNAVAILABLE", `cannot create owner key file: ${messageOf(error)}`);
   }
   try {
-    writeSync(fd, text);
+    writeAllSync(fd, text);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -260,8 +309,8 @@ const MAX_KEY_FILE_BYTES = 64 * 1024;
 /**
  * Reads the key file at `path` as an owner key file (`kind` "owner": `OWNER_KEY_VERSION` key material or an
  * `OWNER_KEY_REF_VERSION` reference) or a next-key file ("next": `OWNER_NEXT_KEY_VERSION` / `OWNER_NEXT_KEY_REF_VERSION`).
- * On POSIX the file must be mode 0600 (no group or other access); a reference must also be owned by the user reading it
- * (it decides which program signs as the owner). Any defect is `KEY_UNAVAILABLE`.
+ * On POSIX the file must be mode 0600 (no group or other access) and owned by the user reading it. Any defect is
+ * `KEY_UNAVAILABLE`.
  */
 /**
  * Opens `path` for a key loader: never through a symbolic link (`O_NOFOLLOW` where the platform has it; elsewhere an
@@ -269,20 +318,40 @@ const MAX_KEY_FILE_BYTES = 64 * 1024;
  * other access) and size checks on that same descriptor, which is the one read. Returns the parsed JSON and the file's
  * owner uid. Any defect is `KEY_UNAVAILABLE`.
  */
-function readCheckedJson(path: string, what: string): Readonly<{ record: unknown; uid: number | undefined }> {
+function readCheckedJson(path: string, what: string, profile?: "reference" | "mixed"): Readonly<{ record: unknown; uid: number | undefined; profileWhy?: string }> {
   let text: string;
   let fd: number | undefined;
   let uid: number | undefined;
-  const noFollow = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW;
+  // MR-460 (Windows; MR-457): the profile rule, decided on THIS opened object before a byte of it is read, and checked again
+  // after the read (custody/profile.ts). "reference": a refusal is thrown at once; "mixed" (an owner or next-key file, which
+  // may hold raw key material, MR-457 item 3): it is returned, and the caller refuses anything but raw key material.
+  let profileWhy: string | undefined;
+  // Windows has no O_NOFOLLOW (as dispositions.ts decides it: by the platform, so a test that forces win32 takes this branch too).
+  const noFollow = process.platform === "win32" ? undefined : (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW;
+  let lookedId: { dev: bigint; ino: bigint } | undefined;
   try {
     if (noFollow === undefined) {
-      let link = false;
-      try { link = lstatSync(path).isSymbolicLink(); } catch { /* the open reports it */ }
-      if (link) throw Object.assign(new Error("symbolic link"), { code: "ELOOP" });
+      // Without O_NOFOLLOW this lstat is the only look that settles a link. MR-483 (Astra HIGH at a0ef71ee): a failed lstat other
+      // than ENOENT refuses BEFORE the open, which would follow a link the lstat could not see (a missing file is the open's to report).
+      let looked: BigIntStats;
+      try { looked = lstatSync(path, { bigint: true }); } catch (error) {
+        const code = errnoCode(error);
+        // MR-485 item 2: a missing key file is reported missing, never opened.
+        if (code === "ENOENT" || code === "ENOTDIR") throw new EngineError("KEY_UNAVAILABLE", `${what} unreadable: ${messageOf(error)}`, { path, cause: code });
+        throw new EngineError("KEY_UNAVAILABLE", `${what} ${path} cannot be examined (${code ?? "unknown"}), so whether it is a symbolic link cannot be settled; it was not opened`, { path, cause: code });
+      }
+      if (looked.isSymbolicLink()) throw Object.assign(new Error("symbolic link"), { code: "ELOOP" });
+      // MR-485 item 2 (the MR-460 handle-bound pattern): the look says a regular file, and the opened descriptor below must be THAT file.
+      if (!looked.isFile()) throw new EngineError("KEY_UNAVAILABLE", `${what} ${path} is not a regular file`, { path });
+      lookedId = { dev: looked.dev, ino: looked.ino };
     }
-    fd = openSync(path, fsConstants.O_RDONLY | (noFollow ?? 0));
+    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (noFollow ?? 0)); // a FIFO here cannot block the open
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new EngineError("KEY_UNAVAILABLE", `${what} ${path} is not a regular file`, { path });
+    if (lookedId !== undefined) {
+      const held = fstatSync(fd, { bigint: true });
+      if (held.dev !== lookedId.dev || held.ino !== lookedId.ino) throw new EngineError("KEY_UNAVAILABLE", `${what} ${path} changed between the look and the open (another file is at the name now); it was not read`, { path });
+    }
     const mode = stat.mode & 0o777;
     uid = stat.uid;
     // Windows reports synthetic mode bits: the key file is protected by its ACL there (docs/PLATFORMS.md §3).
@@ -290,7 +359,18 @@ function readCheckedJson(path: string, what: string): Readonly<{ record: unknown
       throw new EngineError("KEY_UNAVAILABLE", `${what} ${path} has mode 0${mode.toString(8)}, which lets group or others read it; it must be mode 0600 (chmod 600 ${path})`, { path, mode, requiredMode: 0o600 });
     }
     if (stat.size > MAX_KEY_FILE_BYTES) throw new EngineError("KEY_UNAVAILABLE", `${what} ${path} is too large to be a key file`, { path });
+    const ruled = profile !== undefined && profileRuleApplies();
+    if (ruled) {
+      profileReadHook("opened", path);
+      profileWhy = profileHandleRefusal(path, fd);
+      if (profileWhy !== undefined && profile === "reference") throw referenceRefusal(path, what, profileWhy);
+      profileReadHook("checked", path);
+    }
     text = readFileSync(fd, "utf8");
+    if (ruled && profileWhy === undefined) {
+      profileWhy = profileRecheck(path, fd);
+      if (profileWhy !== undefined && profile === "reference") throw referenceRefusal(path, what, profileWhy);
+    }
   } catch (error) {
     if (error instanceof EngineError) throw error;
     if (errnoCode(error) === "ELOOP") {
@@ -301,9 +381,11 @@ function readCheckedJson(path: string, what: string): Readonly<{ record: unknown
     if (fd !== undefined) closeSync(fd);
   }
   try {
-    return Object.freeze({ record: JSON.parse(text) as unknown, uid });
+    return Object.freeze({ record: JSON.parse(text) as unknown, uid, ...(profileWhy === undefined ? {} : { profileWhy }) });
   } catch (error) {
-    throw new EngineError("KEY_UNAVAILABLE", `${what} unreadable: ${messageOf(error)}`, { path });
+    if (profileWhy !== undefined) throw referenceRefusal(path, what, profileWhy); // not raw key material either
+    // MR-491: the parser's own text can quote the file; a closed reason only.
+    throw new EngineError("KEY_UNAVAILABLE", `${what} unreadable: it is not valid JSON`, { path });
   }
 }
 
@@ -315,6 +397,56 @@ function checkReferenceOwner(path: string, uid: number | undefined): void {
   }
 }
 
+/** Refuse adopting a key through a directory another user can replace or write. */
+export function checkAdoptedKeyParents(path: string): void {
+  const getuid = (process as { getuid?: () => number }).getuid;
+  if (!ownerOnlyModeEnforced() || getuid === undefined) return;
+  const inspect = (start: string): void => {
+    let directory = start;
+    for (;;) {
+      let info;
+      try { info = statSync(directory); }
+      catch (error) { throw new EngineError("KEY_UNAVAILABLE", `cannot check key directory ${directory}: ${messageOf(error)}`, { path, directory, reason: "UNSAFE_PARENT" }); }
+      if (!info.isDirectory() || (info.uid !== getuid() && info.uid !== 0) || ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0)) {
+        throw new EngineError("KEY_UNAVAILABLE", `key directory ${directory} can be controlled by another user; use a trusted, non-writable directory`, { path, directory, reason: "UNSAFE_PARENT" });
+      }
+      const parent = dirname(directory);
+      if (parent === directory) break;
+      directory = parent;
+    }
+  };
+  // Expand each symlink ourselves so target-path intermediates are inspected as well. These are path checks,
+  // not an atomic openat traversal against concurrent namespace changes.
+  const parentPath = dirname(path);
+  let current = isAbsolute(parentPath) ? "/" : process.cwd();
+  inspect(current);
+  const parts = parentPath.split("/");
+  let links = 0;
+  while (parts.length > 0) {
+    const part = parts.shift()!;
+    if (part === "" || part === ".") continue;
+    if (part === "..") { current = dirname(current); inspect(current); continue; }
+    const next = join(current, part);
+    let info;
+    try { info = lstatSync(next); }
+    catch (error) { throw new EngineError("KEY_UNAVAILABLE", `cannot check key directory ${next}: ${messageOf(error)}`, { path, directory: next, reason: "UNSAFE_PARENT" }); }
+    if (info.isSymbolicLink()) {
+      if (info.uid !== getuid() && info.uid !== 0) {
+        throw new EngineError("KEY_UNAVAILABLE", `key directory symbolic link ${next} is owned by another user`, { path, directory: next, reason: "UNSAFE_PARENT" });
+      }
+      if (++links > 40) throw new EngineError("KEY_UNAVAILABLE", `too many key directory symbolic links at ${next}`, { path, directory: next, reason: "UNSAFE_PARENT" });
+      let target: string;
+      try { target = readlinkSync(next); }
+      catch (error) { throw new EngineError("KEY_UNAVAILABLE", `cannot resolve key directory ${next}: ${messageOf(error)}`, { path, directory: next, reason: "UNSAFE_PARENT" }); }
+      if (isAbsolute(target)) { current = "/"; inspect(current); }
+      parts.unshift(...target.split("/"));
+      continue;
+    }
+    current = next;
+    inspect(current);
+  }
+}
+
 /**
  * Reads a key reference file with the key loaders' checks (no symbolic link; POSIX: mode 0600 and owned by this user),
  * for references handed to the CLI (`--owner-key-ref`, `--next-key-ref`, `signer test --ref`) and for doctor. `kind`
@@ -323,40 +455,57 @@ function checkReferenceOwner(path: string, uid: number | undefined): void {
  */
 export function readKeyReferenceFile(path: string, kind: "owner" | "next" | "any" = "any"): OwnerKeyReference {
   const what = "key reference";
-  const { record, uid } = readCheckedJson(path, what);
+  // MR-457 (Windows): a reference outside the account's own profile folder is refused before it is read.
+  checkReferenceInProfile(path, what);
+  const { record, uid } = readCheckedJson(path, what, "reference"); // MR-460: decided again on the opened file, before it is read
   const version = record !== null && typeof record === "object" ? (record as { version?: unknown }).version : undefined;
   const wanted = kind === "owner" ? [OWNER_KEY_REF_VERSION] : kind === "next" ? [OWNER_NEXT_KEY_REF_VERSION] : [OWNER_KEY_REF_VERSION, OWNER_NEXT_KEY_REF_VERSION];
   if (!wanted.includes(version as string)) {
-    throw new EngineError("KEY_UNAVAILABLE", `${path} is not a${kind === "next" ? " next-key" : kind === "owner" ? "n owner key" : ""} key reference (version ${String(version)})`, { path, version });
+    throw new EngineError("KEY_UNAVAILABLE", `${path} is not a${kind === "next" ? " next-key" : kind === "owner" ? "n owner key" : ""} key reference (${isKnownFormatLabel(version) ? `version ${JSON.stringify(version)}` : typeof version === "string" ? "an unknown version" : "its version is not a string"})`, { path });
   }
   checkReferenceOwner(path, uid);
-  return parseKeyReference(record, `${what} ${path}`);
+  const reference = parseKeyReference(record, `${what} ${path}`);
+  checkNamedFilesInProfile(path, what, reference.signer); // MR-457: nothing it names is read before this
+  return reference;
 }
 
 /**
  * Reads the key file at `path` as an owner key file (`kind` "owner": `OWNER_KEY_VERSION` key material or an
  * `OWNER_KEY_REF_VERSION` reference) or a next-key file ("next": `OWNER_NEXT_KEY_VERSION` / `OWNER_NEXT_KEY_REF_VERSION`).
- * Never through a symbolic link; on POSIX the file must be mode 0600 (no group or other access); a reference must also be
- * owned by the user reading it (it decides which program signs as the owner). Any defect is `KEY_UNAVAILABLE`.
+ * Never through a symbolic link; on POSIX the file must be mode 0600 (no group or other access) and owned by the user
+ * reading it. Any defect is `KEY_UNAVAILABLE`.
  */
 function readKey(path: string, kind: "owner" | "next"): LoadedKey {
   const what = kind === "next" ? "next-key file" : "owner key file";
-  const { record, uid } = readCheckedJson(path, what);
+  const { record, uid, profileWhy } = readCheckedJson(path, what, "mixed");
+  const [material, reference] = kind === "next" ? [OWNER_NEXT_KEY_VERSION, OWNER_NEXT_KEY_REF_VERSION] : [OWNER_KEY_VERSION, OWNER_KEY_REF_VERSION];
+  // MR-460 (MR-457 2b): the profile rule was decided on the opened file before its content was used. Where it refuses, only the
+  // raw-key-material exception (MR-457 item 3) is looked at: the record's version alone; anything else (a reference, a malformed
+  // file) is refused here, before any other field is read, before the reference is parsed and before anything it names.
+  if (profileWhy !== undefined && (record === null || typeof record !== "object" || (record as { version?: unknown }).version !== material)) throw referenceRefusal(path, what, profileWhy);
   if (record === null || typeof record !== "object") throw new EngineError("KEY_UNAVAILABLE", `${what} is not a JSON record`);
   const { version: found, keyId, scheme, credential, privateKey } = record as Record<string, unknown>;
-  const [material, reference] = kind === "next" ? [OWNER_NEXT_KEY_VERSION, OWNER_NEXT_KEY_REF_VERSION] : [OWNER_KEY_VERSION, OWNER_KEY_REF_VERSION];
   if (found === reference) {
     checkReferenceOwner(path, uid);
-    return Object.freeze({ reference: parseKeyReference(record, `${what} ${path}`) });
+    // MR-457 (Windows): a reference is used only from inside the account's own profile folder (decided above, on the opened
+    // file), and so is every file it names.
+    const parsed = parseKeyReference(record, `${what} ${path}`);
+    checkNamedFilesInProfile(path, what, parsed.signer);
+    return Object.freeze({ reference: parsed });
   }
   if (found !== material) {
     if (found === OWNER_NEXT_KEY_VERSION || found === OWNER_NEXT_KEY_REF_VERSION) {
-      throw new EngineError("KEY_UNAVAILABLE", `${path} is a next-key file (${String(found)}), not an owner key file: a pre-committed next key is used only by a rotation that reveals it (owner rotate-key --next-key / --next-key-ref)`, { path, version: found });
+      throw new EngineError("KEY_UNAVAILABLE", `${path} is a next-key file (${JSON.stringify(found)}), not an owner key file: a pre-committed next key is used only by a rotation that reveals it (owner rotate-key --next-key / --next-key-ref)`, { path, version: found });
     }
     if (found === OWNER_KEY_VERSION || found === OWNER_KEY_REF_VERSION) {
-      throw new EngineError("KEY_UNAVAILABLE", `${path} is an owner key file (${String(found)}), not a next-key file`, { path, version: found });
+      throw new EngineError("KEY_UNAVAILABLE", `${path} is an owner key file (${JSON.stringify(found)}), not a next-key file`, { path });
     }
-    throw new EngineError("KEY_UNAVAILABLE", `${what} is malformed`);
+    const sentence = privateFormatLabelMessage(found, [material, reference], "key file"); // MR-491: an unknown label is never shown (privateFormatLabelMessage)
+    throw new EngineError("KEY_UNAVAILABLE", sentence === undefined ? `${what} is malformed` : `${what} is malformed: ${sentence}`);
+  }
+  const getuid = (process as { getuid?: () => number }).getuid;
+  if (ownerOnlyModeEnforced() && getuid !== undefined && uid !== undefined && uid !== getuid()) {
+    throw new EngineError("KEY_UNAVAILABLE", `${what} ${path} is owned by uid ${uid}, not by this user (uid ${getuid()})`, { path, uid, reason: "FOREIGN_OWNER" });
   }
   if (typeof keyId !== "string" || typeof privateKey !== "string" || !(SIGNATURE_SCHEMES as readonly unknown[]).includes(scheme)) {
     throw new EngineError("KEY_UNAVAILABLE", `${what} is malformed`);
@@ -365,7 +514,7 @@ function readKey(path: string, kind: "owner" | "next"): LoadedKey {
   try {
     pair = keyPairFromPrivateKey(scheme as SignatureScheme, keyId, privateKey);
   } catch (error) {
-    throw new EngineError("KEY_UNAVAILABLE", `${kind === "next" ? "next key" : "owner key"} is invalid: ${messageOf(error)}`);
+    throw new EngineError("KEY_UNAVAILABLE", `${kind === "next" ? "next key" : "owner key"} is invalid: its privateKey is not a key of its scheme`); // MR-491: no parser text
   }
   if (typeof credential === "string" && suiteFor(pair.scheme).normalizeCredential(credential) !== pair.credential) {
     throw new EngineError("KEY_UNAVAILABLE", `${what} credential does not match its private key`);

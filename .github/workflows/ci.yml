@@ -57,11 +57,14 @@ jobs:
       - name: Lint (tsc --noEmit)
         run: pnpm -r lint
 
-      - name: Frozen vectors are unchanged (conformance/FROZEN.sha256, conformance/v2/FROZEN.sha256, the architect's v2 MANIFEST)
+      - name: Frozen vectors are unchanged (conformance/FROZEN.sha256, conformance/v2/FROZEN.sha256, conformance/history-corpus/FROZEN.sha256, the architect's v2 MANIFEST)
         run: node scripts/check-frozen-vectors.mjs
 
       - name: Format-2 suites match their INDEX.sha256 (conformance/v2-*/INDEX.sha256)
         run: node scripts/check-suite-index.mjs
+
+      - name: Every assert.rejects/throws names its error; every armed test fault is cleared (MR-302)
+        run: node scripts/check-test-asserts.mjs
 
       - name: Lint (docs, help text and comments describe this release)
         run: node scripts/check-coherence.mjs
@@ -94,22 +97,27 @@ jobs:
 
       - name: Conformance (legacy vectors, IronTrellis node adapter)
         if: hashFiles('conformance/adapters/node.mjs') != ''
-        run: python3 -B conformance/legacy/run.py -- node conformance/adapters/node.mjs
+        run: python3 -B conformance/legacy/run.py -- node scripts/with-test-seams.mjs conformance/adapters/node.mjs
 
       - name: Conformance (IronTrellis node adapter, the format-2 suites)
         # `--suite all` above runs legacy and v1 only (conformance/run.mjs); the format-2 suites run when named.
         if: hashFiles('conformance/run.mjs', 'conformance/adapters/node.mjs') != ''
         run: |
           for suite in v2 v2-g3 v2-regenerated v2-owner-policy v2-human-attestation; do
-            node conformance/run.mjs --suite "$suite" --adapter conformance/adapters/node.mjs
+            node scripts/with-test-seams.mjs conformance/run.mjs --suite "$suite" --adapter conformance/adapters/node.mjs
           done
+
+      - name: Old histories read as the release that wrote them recorded (conformance/history-corpus)
+        # Every history, pin, anchor log, export view and migration fence in the corpus, read by this build's CLI and core;
+        # a verdict that differs from the first recorded one fails unless ACCEPTED-CHANGES.json lists it.
+        run: pnpm check:history-corpus && pnpm test:history-corpus
 
       - name: Anchoring vectors match their generators (statement, namespace, descriptor, attempt, connector)
         # External vectors (A-144, A-158/A-167, A-159, A-164, A-161/A-183/A-195); each generator re-derives its file from the build.
         run: pnpm conformance:check:anchors
 
       - name: Regenerated format-2 vectors match their generator (v2-regenerated)
-        run: node conformance/v2-regenerated/generate.mjs --check
+        run: node scripts/with-test-seams.mjs conformance/v2-regenerated/generate.mjs --check
 
       - name: Owner-policy and human-attestation vectors match their generators
         run: node conformance/v2-owner-policy/generate.mjs --check && node conformance/v2-human-attestation/generate.mjs --check
@@ -117,8 +125,13 @@ jobs:
       - name: Transparency vectors match their generator (Linux and macOS)
         run: node conformance/transparency/generate.mjs --check
 
+      - name: Format-1 vectors match their generator (edition 2, KNOWN-ISSUES 19)
+        # The frozen conformance/v1/generate.mjs cannot finish since migration writes format 2; edition 2 differs from it
+        # only in its declared places (E1-E4, checked by its test) and proves the frozen files byte for byte. Required.
+        run: pnpm conformance:check:v1-edition2
+
       - name: Fuzz (smoke)
-        run: node fuzz/run.mjs --smoke
+        run: node scripts/with-test-seams.mjs fuzz/run.mjs --smoke
 
       - name: Python package tests
         if: hashFiles('python/pyproject.toml') != '' && hashFiles('python/tests/**') != ''
@@ -131,8 +144,38 @@ jobs:
         if: hashFiles('conformance/adapters/python.py') != ''
         run: node conformance/run.mjs --adapter conformance/adapters/python.py --suite all
 
+      - name: Python format-2 support matrix (every format-2 vector answered as TypeScript does, or UNIMPLEMENTED, as pinned)
+        if: hashFiles('conformance/adapters/python.py') != ''
+        run: node conformance/python-format2-support/check.mjs
+
       - name: Pack dry-run lists only the expected files
         run: node scripts/check-pack.mjs
+
+      - name: Packed packages hold no live test seam; the test condition cannot load them (TEST-SEAMS-01)
+        run: node --test scripts/test-seams-pack.test.mjs
+
+      - name: pnpm pack with scripts/pack-hooks.cjs is deterministic
+        run: node --test scripts/pack-hooks.test.mjs
+
+      - name: The tarball comparator fails closed (link targets, duplicate paths, malformed tar)
+        run: node --test scripts/compare-pack.test.mjs
+
+      - name: The format-1 generator wrapper removes only its own scratch (lock, pre-existing scratch, signals)
+        run: node --test scripts/run-v1-generator.test.mjs
+
+      - name: The detached release manifest regenerates byte for byte and refuses every mismatch
+        run: node --test scripts/release-manifest.test.mjs
+
+      - name: Format-1 vectors are the frozen bytes and edition 2 regenerates them (KNOWN-ISSUES 19)
+        # Run here too so the clean-tree gate below sees what it leaves behind.
+        run: pnpm conformance:check
+
+      - name: The format-1 check turns red on a one-byte change, a missing, extra or linked file, or a changed list
+        run: node --test scripts/check-v1-conformance.test.mjs
+
+      - name: The checks left the checkout clean (no file added, changed or left in a frozen tree)
+        if: ${{ !cancelled() }}
+        run: node scripts/check-frozen-vectors.mjs && node scripts/check-clean-tree.mjs
 
   windows:
     # Windows readiness (docs/PLATFORMS.md): build, lint, every package's suite, pytest and the conformance runs on
@@ -183,6 +226,9 @@ jobs:
       - name: Lint (tsc --noEmit)
         run: pnpm -r lint
 
+      - name: Machine state is clean before the suites (MR-301)
+        run: node scripts/windows-machine-state-guard.mjs before
+
       - name: Test core
         run: pnpm --dir packages/core test
 
@@ -201,6 +247,10 @@ jobs:
       - name: Test witness (including the end-to-end suites)
         run: pnpm --dir packages/witness test
 
+      - name: The suites left no machine state (MR-301)
+        if: ${{ !cancelled() }}
+        run: node scripts/windows-machine-state-guard.mjs after
+
       - name: Python package tests
         run: |
           python -m pip install --upgrade pip
@@ -208,10 +258,13 @@ jobs:
           python -m pytest python/tests -q
 
       - name: Conformance (IronTrellis node adapter, legacy and format-1 vectors)
-        run: node conformance/run.mjs --suite all --adapter conformance/adapters/node.mjs
+        run: node scripts/with-test-seams.mjs conformance/run.mjs --suite all --adapter conformance/adapters/node.mjs
 
       - name: Conformance (python adapter, legacy and format-1 vectors)
         run: node conformance/run.mjs --suite all --adapter conformance/adapters/python.py
+
+      - name: Python format-2 support matrix (every format-2 vector answered as TypeScript does, or UNIMPLEMENTED, as pinned)
+        run: node conformance/python-format2-support/check.mjs
 
       - name: Conformance (legacy vectors, frozen reference adapter)
         run: node conformance/run.mjs --suite legacy --adapter conformance/adapters/reference-node.mjs
@@ -219,12 +272,15 @@ jobs:
       - name: Transparency vectors match their generator
         run: node conformance/transparency/generate.mjs --check
 
-      - name: Format-1 vectors match their generator
-        # An expected failure until ruled (KNOWN-ISSUES 19): the frozen generator was written when migration targeted format 1,
-        # and `--check` fails at replay/v1/rejects-shortened-migrated-prefix on every platform (identically on the untouched
-        # import). The frozen vectors themselves are checked by check-frozen-vectors in the main job. The step still runs and reports.
-        continue-on-error: true
-        run: node conformance/v1/generate.mjs --check
+      - name: Format-1 vectors match their generator (edition 2, KNOWN-ISSUES 19)
+        # Edition 2 replaces the frozen generator's `--check`, which cannot finish since migration writes format 2 (it failed
+        # at replay/v1/rejects-shortened-migrated-prefix on every platform). The frozen vectors are still checked by
+        # check-frozen-vectors in the main job. Required.
+        run: pnpm conformance:check:v1-edition2
+
+      - name: The checks left the checkout clean (no file added, changed or left in a frozen tree)
+        if: ${{ !cancelled() }}
+        run: node scripts/check-frozen-vectors.mjs && node scripts/check-clean-tree.mjs
 
   verify-install:
     # Pack every publishable package and install the tarballs in fresh projects outside the
@@ -342,7 +398,7 @@ jobs:
         run: pnpm -r build
 
       - name: Quick benchmark against its budgets
-        run: node bench/run.mjs --quick
+        run: node scripts/with-test-seams.mjs bench/run.mjs --quick
 
   commit-identity:
     # Every commit in the pushed range / pull request must be authored and committed under an

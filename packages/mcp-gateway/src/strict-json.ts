@@ -1,3 +1,4 @@
+import {borrowCommandBuffers,borrowCommandText} from './command-buffer-accounting.ts';
 /**
  * Strict JSON: validates raw bytes before any parser can silently discard a
  * duplicate key, and bounds size, depth and node count with an explicit stack
@@ -22,6 +23,14 @@ export function parseStrictJson(bytes: Uint8Array, { maxBytes = 2 * 1024 * 1024,
   } catch {
     throw new StrictJsonError("INVALID_UTF8");
   }
+  const releaseInput=borrowCommandBuffers([bytes]);
+  try {
+    const releaseText=borrowCommandText(source);
+    try { return parseStrictSource(source,maxDepth,maxNodes); } finally { releaseText(); }
+  } finally { releaseInput(); }
+}
+/** Decoded input text remains live throughout validation and final object parsing. */
+function parseStrictSource(source:string,maxDepth:number,maxNodes:number):unknown {
   let at = 0, nodes = 0;
   const stack: Frame[] = [];
   const bad = (): never => { throw new StrictJsonError("INVALID_JSON"); };

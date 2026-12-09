@@ -1,0 +1,93 @@
+{
+  "note": "Reserved for future implementations. Assign the first-shipped version and pin the text only when a surface ships.",
+  "reserved": [
+    {
+      "noticeId": "hook-config.fail-open/1",
+      "pathIds": [
+        "hook-config failOpen=true"
+      ]
+    },
+    {
+      "noticeId": "config.enforce-from-read-only-history/1",
+      "pathIds": [
+        "hook-config enforceFromReadOnlyHistory=true",
+        "gateway-config enforceFromReadOnlyHistory=true",
+        "core-options enforceFromReadOnlyHistory=true"
+      ]
+    },
+    {
+      "noticeId": "hook.init.force/1",
+      "pathIds": [
+        "hook init --force"
+      ]
+    },
+    {
+      "noticeId": "hook.install.allow-disabled/1",
+      "pathIds": [
+        "hook install --allow-disabled"
+      ]
+    },
+    {
+      "noticeId": "hook-config.ask-fallback-allow/1",
+      "pathIds": [
+        "hook-config askFallback=allow"
+      ]
+    },
+    {
+      "noticeId": "hook-config.decisions-on-allow/1",
+      "pathIds": [
+        "hook-config decisions.onAllow=allow"
+      ]
+    },
+    {
+      "noticeId": "hook-config.decisions-on-read-only/1",
+      "pathIds": [
+        "hook-config decisions.onReadOnly=allow"
+      ]
+    },
+    {
+      "noticeId": "hook.choose.decline/1",
+      "pathIds": [
+        "hook choose --decline",
+        "hook choose --use-hook"
+      ]
+    },
+    {
+      "noticeId": "witness-service.force-unlock/1",
+      "pathIds": [
+        "witness-service serve --force-unlock",
+        "witness-service import-key-events --force-unlock"
+      ]
+    },
+    {
+      "noticeId": "witness-config.registration-open/1",
+      "pathIds": [
+        "witness-config registration=open"
+      ]
+    },
+    {
+      "noticeId": "witness-config.rate-limit-off/1",
+      "pathIds": [
+        "witness-config rateLimit=0"
+      ]
+    },
+    {
+      "noticeId": "gateway.allow-test-profile/1",
+      "pathIds": [
+        "gateway-options anchoring.allowTestProfile=true"
+      ]
+    },
+    {
+      "noticeId": "gateway.trusted-node-barrier/1",
+      "pathIds": [
+        "gateway-options anchoring.testBarrierMode=TRUSTED_NODE"
+      ]
+    },
+    {
+      "noticeId": "gateway.allow-test-issuer/1",
+      "pathIds": [
+        "gateway-options allowTestIssuer=true"
+      ]
+    }
+  ]
+}

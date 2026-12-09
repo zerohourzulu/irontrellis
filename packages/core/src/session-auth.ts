@@ -136,6 +136,8 @@ export const intentDeclarationHash = (domain: AuthorizationDomain, data: IntentD
 export const REFUSAL_AUTHORIZATION_VERSION = "irontrellis-refusal-authorization/2";
 export const EFFECT_AUTHORIZATION_VERSION = "irontrellis-effect-authorization/2";
 export const COUNTERPARTY_RECORD_AUTHORIZATION_VERSION = "irontrellis-counterparty-record-authorization/2";
+/** Format 2.2: the challenge of a `REFUSALS_RATE_LIMITED` count. */
+export const RATE_COUNT_AUTHORIZATION_VERSION = "irontrellis-rate-count-authorization/1";
 type Rec = Readonly<Record<string, unknown>>;
 const requestFields = (r: Rec): Rec => {
   const out: Record<string, unknown> = { actorId: r.actorId, action: r.action, resource: r.resource, claimedAt: r.claimedAt };
@@ -149,6 +151,19 @@ export function refusalChallenge(domain: AuthorizationDomain, d: Rec, envelope?:
     version: REFUSAL_AUTHORIZATION_VERSION, domain, ...envelopeFields("REQUEST_REFUSED", envelope), refusalId: d.refusalId, refusalSource: d.refusalSource, request: requestFields(d.request as Rec), evaluationTime: d.evaluationTime,
     eventHistoryHash: head.hash, eventHistoryPosition: head.position, decision: d.decision, code: d.code, budgetId: d.budgetId ?? null, connector: d.connector ?? null,
     runtimeSessionId: d.runtimeSessionId, credentialKeyId: d.credentialKeyId, controlEpoch: d.controlEpoch,
+    // 1.0.0-rc.3 (format 2.3): present only when in `data`, so older refusal signatures are unchanged.
+    ...(Object.hasOwn(d, "hookEvent") ? { hookEvent: d.hookEvent } : {}), ...(Object.hasOwn(d, "hostCallId") ? { hostCallId: d.hostCallId } : {}),
+  });
+}
+/** The count challenge over the event's `data` (without `countAuthorization`), bound to the head before it. */
+export function rateCountChallenge(domain: AuthorizationDomain, d: Rec, envelope?: ChallengeEnvelope): Rec {
+  const head = d.expectedHistoryHead as HistoryHead;
+  return Object.freeze({
+    version: RATE_COUNT_AUTHORIZATION_VERSION, domain, ...envelopeFields("REFUSALS_RATE_LIMITED", envelope), actorId: d.actorId, signedBy: d.signedBy, connectorId: d.connectorId ?? null,
+    batches: d.batches, evaluationTime: d.evaluationTime, eventHistoryHash: head.hash, eventHistoryPosition: head.position,
+    runtimeSessionId: d.runtimeSessionId, credentialKeyId: d.credentialKeyId, controlEpoch: d.controlEpoch,
+    // 1.0.0-rc.3 (format 2.3): present only when in `data`, so 2.2 count signatures are unchanged.
+    ...(Object.hasOwn(d, "cause") ? { cause: d.cause } : {}),
   });
 }
 /** SPEC §10.2: the effect challenge; `previousHead` is the head before the event. */

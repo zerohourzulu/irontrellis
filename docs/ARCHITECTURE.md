@@ -39,8 +39,8 @@ flowchart LR
 | Store and signing | `@ramex-labs/irontrellis/store` | Connects replay to a JSONL history through a writer lock, compare-and-set appends and a pinned head. Pins, attestations, anchor logs and witness checks supply evidence against rollback. | Opening a handle rebuilds the state; later operations can use the cached state and read only what was appended since. |
 | Local API | `@ramex-labs/irontrellis/local` | Owner, runtime, execution, observation and other handles | History paths, signers and clocks are privileged configuration. Never expose these handles to an agent. |
 | Hosts | `packages/cli`, `packages/hooks`, `packages/mcp-gateway`, `packages/mcp-evidence` | The CLI, the coding-agent hook, the MCP gateway and the evidence server, which call the local API and the store | Each sees only the calls routed through it. The gateway runs upstream tools with its own OS privileges, so routing through it is part of the deployment's trust boundary. |
-| Remote witness | `packages/witness` | A separately operated service that keeps a Merkle log of owner-signed heads | It holds its own checkpoint key, never the owner's key or the complete history. It is worth only as much as the independence of its trust domain. |
-| Public-chain anchoring (optional) | `packages/anchor-outbox`; the gateway's [anchoring barrier](../packages/mcp-gateway/docs/LIVE-ANCHORING.md) | Publishes anchor statements of owner-attested heads to a public chain. The gateway can hold an admitted call until a qualifying anchor report arrives. | 1.0.0-rc.2 doesn't verify chain anchors itself: its anchor check produces no report, and no code in this release checks an anchor against an independently run validating node. The barrier takes the mode an outside producer's report declares on that producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](records/KNOWN-ISSUES-r2.5.md)). |
+| Remote witness | `packages/witness` | A separately operated service that keeps a Merkle log (an append-only log whose signed checkpoints commit to every entry) of owner-signed heads | It holds its own checkpoint key, never the owner's key or the complete history. It is worth only as much as the independence of its trust domain. |
+| Public-chain anchoring (optional) | `packages/anchor-outbox`; the gateway's [anchoring barrier](../packages/mcp-gateway/docs/LIVE-ANCHORING.md) | Publishes anchor statements of owner-attested heads to a public chain. The gateway can hold an admitted call until a qualifying anchor report arrives. | This release doesn't verify chain anchors itself (`verify` checks Rekor receipts, from Sigstore's transparency log, offline and local anchor-log entries only): the outbox's anchor check produces no report, and no code in this release checks an anchor against an independently run validating node. The barrier takes the mode an outside producer's report declares on that producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](records/KNOWN-ISSUES-r3.md)). |
 
 The engine, the store and the local API ship in one package, `@ramex-labs/irontrellis`.
 
@@ -68,7 +68,7 @@ flowchart TD
 
 The highlighted path is the one that leads to an effect. The diagram is simplified: the [API guide](API.md) gives the exact order, including the dispatch hooks that can hold an admitted call before it starts and dispatch it once later. The gateway's per-call tools check current authority on every call, and record an admission only with `recordCalls: true` (see the [gateway README](../packages/mcp-gateway/README.md)).
 
-**The coding-agent hook takes a shorter path.** Before each tool call, the agent's host app asks the hook. The hook applies its protective rules first: they refuse any call that touches the history, its keys or the hook's configuration, or that runs one of IronTrellis's writing commands. Then it checks the session and the grants. DENY refuses the call, and so does INDETERMINATE, unless the request itself couldn't be read. By default, ALLOW leaves the call to the host app's own permission check. A tool the policy doesn't map, or a request that couldn't be read, asks the user, or is refused where the host can't ask. An allowed call writes nothing to the history. See the [hooks README](../packages/hooks/README.md).
+**The coding-agent hook takes a shorter path.** Before each tool call, the agent's host app asks the hook. The hook applies its protective rules first: they refuse a call whose text names the history, its keys or the hook's configuration, or that runs one of IronTrellis's writing commands; a script written earlier still gets past them. Then it checks the session and the grants. DENY refuses the call, and so does INDETERMINATE, unless the request itself couldn't be read. By default, ALLOW leaves the call to the host app's own permission check. A tool the policy doesn't map, or a request that couldn't be read, asks the user or, where the host can't ask, follows `askFallback` (deny by default). An allowed call writes nothing to the history. See the [hooks README](../packages/hooks/README.md).
 
 ### What the engine checks
 
@@ -95,8 +95,8 @@ So records written with a session key stay unattested and unwitnessed until the 
 
 ## Dependencies and test oracles
 
-- The core has no external runtime dependencies. The MCP SDK packages (`@modelcontextprotocol/client` and `@modelcontextprotocol/server`) are pinned to exactly **2.2.0**.
-- The Python package verifies and evaluates legacy and format-1 histories. Format 2 isn't implemented there: it refuses a format-2 file.
+- The core has no external runtime dependencies. The MCP SDK packages (`@modelcontextprotocol/client` and `@modelcontextprotocol/server`) are pinned to exactly **2.3.0**.
+- The Python package verifies and evaluates legacy and format-1 histories. For format 2, see `conformance/python-format2-support`; it refuses a format-2 file.
 - The frozen reference engines (`packages/reference-0.2` and `packages/reference-0.3`) are test oracles. They are private packages, not production dependencies.
 - Migration from a legacy history keeps a separate interpretation of the source for the signatures it preserves. It doesn't establish that the source was true.
 
@@ -112,11 +112,11 @@ So records written with a session key stay unattested and unwitnessed until the 
 | Unmediated tool calls | A call that doesn't pass through the hook or the gateway is never checked. |
 | External effects | A decision, an admission or a report doesn't prove what happened outside. |
 | Implementation correctness | Separating the pieces doesn't make each one correct. |
-| Unrecorded protective refusals | The hook's protective rules decide before the history is opened, so 1.0.0-rc.2 doesn't record those refusals. |
+| Unrecorded protective refusals | The hook's protective rules decide before the history is opened, so this release neither records nor counts those refusals. |
 | One owner key beside the history | The hook admits a session with the owner key at every session start, so it needs the single owner key (its key file, or a reference to the signer that holds it) beside the history. It can't yet be used with multi-signature or offline owner keys. |
 | Unattested session writes | See [Who signs what](#who-signs-what). |
-| Chain anchoring | Not verified by 1.0.0-rc.2 itself: see [the pieces](#the-pieces). |
+| Chain anchoring | Not verified by this release itself (Rekor receipts and local anchor logs are): see [the pieces](#the-pieces). |
 
 [Security](SECURITY.md) gives the full threat model. Measurements belong in [Benchmarks](BENCHMARKS.md).
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

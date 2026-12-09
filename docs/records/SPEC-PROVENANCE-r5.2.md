@@ -1,6 +1,6 @@
 # Where the IronTrellis Core specification r5.2 comes from
 
-This note records how the specification in `docs/spec/` was produced. It lists the exact source files by SHA-256, so that anyone holding them can confirm that nothing else went in.
+This note records how the specification in `docs/spec/` was produced, for readers who want to know where its rules came from and how they were checked. It lists the exact source files by SHA-256, so that anyone holding them can confirm that nothing else went in. The rulings files (`ADDENDA-*.md`) are not in this repository.
 
 ## What is in `docs/spec/`
 
@@ -8,6 +8,8 @@ This note records how the specification in `docs/spec/` was produced. It lists t
 - **`SPEC-IRONTRELLIS-ANCHORING-PROFILES-r2.md`:** a companion document. It holds the rules for anchoring a history on a public chain, for federation and for chain connectors, which are deliberately kept outside Core.
 - **`SPEC-IRONTRELLIS-ZK-ABI-v2-r1.md`:** a companion document. It holds the rulings that amend the zero-knowledge proof interface: the exact data a proving program receives and returns, and how each piece is fingerprinted.
 - **`zk-abi-base/ABI-v1.md` and `ABI-v2.md`:** the base texts that this ZK companion amends, byte-identical to the versions the rulings cite.
+- **`SPEC-r5.2-ERRATUM-02.md`:** an erratum issued after r5.2 (A-209). It clarifies when the writer emits automatic checkpoints (§7.3) and changes no rule; see below.
+- **`SPEC-r5.2-ADDENDUM-03.md`:** an informative addendum issued after r5.2. It describes the five event types that 1.0.0-rc.3 writes and r5.2 does not list (codes 46 and 49 to 52); for version sets 2.2 to 2.4 the reference implementation governs until the next consolidated edition. It changes no text of r5.2.
 
 ## How the text was made
 
@@ -18,13 +20,13 @@ This note records how the specification in `docs/spec/` was produced. It lists t
    - coverage: every required ruling appears, and no withdrawn ruling is tagged;
    - internal cross-references.
 4. **Sign-off.** The architect reviewed r5 as a whole and signed it with five corrections, which were applied.
-5. **Independent review.** A different model (Claude Opus 5.5, at extra-high effort) reviewed r5 independently. The verdict was no blocking findings: three medium and nine minor. Its corrections and the architect's rulings on them (`ADDENDA-AS02.md`, A-192…A-198) make up r5.1.
+5. **Independent review.** A different model (Claude Opus 5.5) reviewed r5 independently. The verdict was no blocking findings: three medium and nine minor. Its corrections and the architect's rulings on them (`ADDENDA-AS02.md`, A-192…A-198) make up r5.1.
 6. **A fidelity review and a further sitting (r5.2).** Four reviewers read the project's Lean models and zero-knowledge program against the specification. The architect's rulings on the questions they raised (`ADDENDA-AS03.md`, A-199…A-208) make up r5.2. They state exactly which theorem carries the "revocation never expands authority" claim, settle five rule questions, and correct the formal-methods appendix (F) so that it says only what the Lean edition proves.
 7. **The founder's names.** The founder named the post-rc.2 milestone for live public-chain anchoring **IronTrellisLiveChainAnchor**, and the word a verifier report prints for an anchor found final in consensus-verified mode **LiveChainFinalized**. r5.1 and the anchoring companion use these names.
 
 ## Source rulings files (SHA-256)
 
-The rulings are numbered A-0 to A-208 across these files, in order; r4 integrated A-0…A-85, r5 integrated A-86…A-191, r5.1 applies A-192…A-198, and r5.2 applies A-199…A-208.
+The rulings are numbered A-0 to A-208 across these files, in order; r4 integrated A-0…A-85, r5 integrated A-86…A-191, r5.1 applies A-192…A-198, and r5.2 applies A-199…A-208. A-209 was issued after r5.2, in Erratum 02 (below).
 
 | file | SHA-256 |
 |---|---|
@@ -52,11 +54,18 @@ The rulings are numbered A-0 to A-208 across these files, in order; r4 integrate
 
 **Issued after r5.2, without changing its text:** `ADDENDA-AS03-ERRATUM-01.md` (`e3313f0480547f594ce4a3286337c662eb89095f90a37bdd4d650c8ebe251f8a`).
 - It contains A-199.5: the ASM-1 witness list is revised, and the theorem statement and r5.2's claim wording are unchanged.
-- ASM-1 itself was accepted on 22 Oct 2026 (the coordinator's verification record). The final wording of A-199 §6 enters the next edition.
+- ASM-1 (Appendix F's assumption that revocation is monotone) was accepted on 22 October 2026. The final wording of A-199 §6 enters the next edition.
+
+**Issued after r5.2, informative; no change to r5.2's text:** `SPEC-r5.2-ADDENDUM-03.md` (`9c882666a25ff4d0c8dcf4cfb8b4344aa16208c90abd3e08b10b4dee028dde26`).
+
+**Issued after r5.2, without changing its text:** `SPEC-r5.2-ERRATUM-02.md` (`7e3589214ec9bcd854d548a6d1e5abe569889885732a7886c43c281d33a6a7e3`).
+- It clarifies §7.3 "Emission (writer contract)": before the first checkpoint the count starts at genesis, and the creation batch is not interrupted by an automatic checkpoint. No rule changes; the writer already behaves so.
 
 ## Records kept in `docs/records/`
 
-- **`KNOWN-ISSUES-r2.2.md`:** the known issues of this tree after the step 5 builder fixes (5, 5b, 5c, 5d), as reconciled against the specification.
-- **`DEVIATIONS-r2.2.md`:** the places where the implementation records a deliberate, ruled difference or detail, including the coordinator's applications and the breaking changes against the 1.0.0-rc.1 API.
+- **`KNOWN-ISSUES-r3.md`:** the known limits and open problems of 1.0.0-rc.3.
+- **`KNOWN-ISSUES-r2.5.md`:** the known issues of the 1.0.0-rc.2 releases, as reconciled against the specification.
+- **`DEVIATIONS-r2.5.md`:** the places where the implementation records a deliberate, ruled difference or detail, including how rulings were applied and the breaking changes against the 1.0.0-rc.1 API.
+- **`UNFINISHED.md`:** work that still needs to be done, with the release each item targets.
 
-The r1 editions are in the repository history.
+The earlier editions (r1 to r2.4) are not in this repository.

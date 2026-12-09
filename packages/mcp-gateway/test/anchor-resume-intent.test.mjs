@@ -10,7 +10,9 @@ import {canonicalEncode, createLocalAttemptOwner, createLocalDomain, openLocalRu
 import {createGateway, operationIdentity} from '../dist/gateway.js';
 import {deriveNamespace, encodeTrustRoot, encodeAnchorVerifyReport} from '../dist/anchor-profile/index.js';
 import {dispatchPaths} from '../dist/dispatch-files.js';
-import {openAnchorBarrier} from '../dist/anchor-barrier.js';
+import {openAnchorBarrierFromIdentity as openAnchorBarrier} from '../dist/anchor-barrier.js';
+import {recordStorageRecovery} from './support/storage.mjs';
+import { tracked } from "./support/tmp.mjs";
 
 // TEST ONLY. Private KeyObjects never leave these closures or get serialized.
 function ramSigner(keyId) {
@@ -22,7 +24,7 @@ function ramSigner(keyId) {
 const h=c=>'0x'+c.repeat(64);
 
 async function fixture(t) {
-  const dir=realpathSync(mkdtempSync(join(tmpdir(),'r9-resume-'))), storage=join(dir,'records'), reports=join(dir,'reports');
+  const dir=realpathSync(tracked(mkdtempSync(join(tmpdir(),'r9-resume-')))), storage=join(dir,'records'), reports=join(dir,'reports');
   mkdirSync(storage,{mode:0o700});mkdirSync(reports,{mode:0o700});
   const signer=ramSigner('test-owner'), session=ramSigner('test-session'), now=Date.now();
   const local={historyFile:join(dir,'history.jsonl'),domain:createLocalDomain(),owner:'operator',controller:'host',
@@ -33,6 +35,8 @@ async function fixture(t) {
   await owner.admitRuntime({agent:'worker',session:local.session,epoch:1,key:session.keyId,credential:session.credential,expiresAt:now+3600000});
   await owner.grant({id:'write',to:'worker',actions:['create-ticket','inspect-operation'],resources:['queue:incident'],expiresAt:now+3600000});
   const state=()=>openHistoryStore(local.historyFile).state(), initial=state();
+  // Version set 2.4: the first storage recovery is an owner event; the gateway names the recorded storage id.
+  const binding=await recordStorageRecovery(owner, local.historyFile, storage);
   const manifest={version:'irontrellis-profile-manifest/1',id:PRODUCTION_ANCHORING_PROFILE.profileId, // T6 (A-195.2): a pair of the class table
    domain:initial.genesis.domain,
     historyId:historyIdOfGenesis(initial.events[0]),genesisEventHash:eventHash(initial.events[0]),chain:{id:'eip155:42793'},publisher:'0x'+'44'.repeat(20),
@@ -46,7 +50,7 @@ async function fixture(t) {
   // Privileged synthetic report/immutable observations test gateway control flow only; no chain qualification is asserted.
   const approval={name:'create_ticket',inputSchema:{type:'object',properties:{title:{type:'string',minLength:1,maxLength:120}},required:['title'],additionalProperties:false}};
   const job={name:'create_incident_ticket',upstream:'tickets',tool:'create_ticket',businessKey:'return-a:ticket',action:'create-ticket',resource:'queue:incident',role:'analyst',tenure:'shift:1',approval};
-  const options={local,mode:'exactly-once',storage,operations:[job],anchoring,
+  const options={local,mode:'exactly-once',storage,storageId:binding.storageId,storageSlot:binding.storageSlot,operations:[job],anchoring,
     upstreams:[{id:'tickets',command:process.execPath,args:[fileURLToPath(new URL('../dist/demo-upstream.js',import.meta.url)),dir,'tickets']}]};
   const gateways=[];const open=async()=>{const g=await createGateway(options);gateways.push(g);return g;};
   t.after(async()=>{for(const g of gateways)await g.close();rmSync(dir,{recursive:true,force:true,maxRetries:5});});
@@ -79,9 +83,9 @@ test('RETURN(a): accepted effect closes delayed intent; restarted gateway refuse
   assert.deepEqual(closed.intentAdmissions.get(f.operationId),admission);
   assert.equal(inspectAdmittedIntentState(closed,f.operationId,f.local.now()).status,'ADMITTED');
   f.persist();
-  const barrier=await openAnchorBarrier(f.anchoring,closed,f.storage);
+  const barrier=await openAnchorBarrier(f.anchoring,{format:closed.format,domain:closed.genesis.domain,historyId:historyIdOfGenesis(closed.events[0]),genesisEventHash:eventHash(closed.events[0])},f.storage);
   assert.ok(barrier.eligible({operationId:f.operationId,intentId:f.operationId,admissionEventId:admission.admissionEventId,
-    admissionHead:admission.admissionHead,submissionIdentity:admission.adapterIdentity,resumed:true},closed),'synthetic privileged report is eligible; refusal is not missing evidence');
+    admissionHead:admission.admissionHead,submissionIdentity:admission.adapterIdentity,resumed:true},{historyId:historyIdOfGenesis(closed.events[0]),head:closed.head,anchorHashes:barrier.requestedPositions().map(position=>({position,hash:closed.eventHistoryHashes[position]??null}))}),'synthetic privileged report is eligible; refusal is not missing evidence');
   await g.close();const resumed=await f.open();
   const history=readFileSync(f.local.historyFile),stored=readdirSync(f.storage).sort();
   const storedBytes=stored.map(name=>readFileSync(join(f.storage,name)));
@@ -102,5 +106,5 @@ test('RETURN(c): public Core point checker preserves profile operator acceptance
   assert.equal(ed25519KeyCheck(Buffer.from(identity.slice(2),'hex')),'SMALL_ORDER');
   assert.doesNotThrow(()=>deriveNamespace(canonicalEncode(f.manifest)));
   const invalid={...f.manifest,operatorKeys:[{...f.manifest.operatorKeys[0],credential:identity}]};
-  assert.throws(()=>deriveNamespace(canonicalEncode(invalid)));
+  assert.throws(()=>deriveNamespace(canonicalEncode(invalid)),{name:'ProfileCodecError',code:'TRUST_ROOT_INVALID',message:'OPERATOR_KEY_POINT'});
 });

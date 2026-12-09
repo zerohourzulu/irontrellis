@@ -1,3 +1,4 @@
+import { withOwnedStateRead } from "./owned-state-read.ts";
 /**
  * WHY / RESPONSIBLE / SURVIVES (spec 03 §A–E). `whyState` / `responsibleState` /
  * `survivesState` run over already-replayed states; the `*Portable` façades add
@@ -9,11 +10,11 @@ import {
 } from "./canonical.ts";
 import { hashEventHistory } from "./hash.ts";
 import { authorizeState } from "./authority.ts";
-import { DUTY_POLICY_RULES_HASH, DUTY_POLICY_VERSION, FORMAT2_GENESIS_OPTIONAL_KEYS, FORMAT2_VERSIONS, TRELLIS2_FORMAT } from "./events.ts";
+import { DUTY_POLICY_RULES_HASH, DUTY_POLICY_VERSION, format2GenesisOptionalKeys, FORMAT2_VERSIONS, TRELLIS2_FORMAT } from "./events.ts";
 import { inspectDutyPolicyState } from "./duty-policy.ts";
 import type { AuthorizationResult, AuthorizeInput, CanonicalEvent, HistoryFormat, ReplayResult, ReplayState } from "./types.ts";
 import {
-  QUERY_VERSION, QUERY_EXTERNAL_ASSUMPTIONS, QUERY_ANSWER_FIELD_PATHS, FORMAT2_ANSWER_FIELD_PATHS, DUTY_QUERY_FIELD_PATHS, DOMAIN_FIELDS, EVIDENCE_FIELDS, RESPONSIBILITY_KINDS,
+  QUERY_VERSION, QUERY_VERSION_2, isQueryEnvelopeVersion, queryEnvelopeVersionOf, type QueryEnvelopeVersion, QUERY_EXTERNAL_ASSUMPTIONS, QUERY_ANSWER_FIELD_PATHS, FORMAT2_ANSWER_FIELD_PATHS, DUTY_QUERY_FIELD_PATHS, DOMAIN_FIELDS, EVIDENCE_FIELDS, RESPONSIBILITY_KINDS,
   compareQueryEvidence, createEvidenceCache, createProjectionWriter, eventReference, fitsOutput, queryEvidence,
   type AuthorizationProofView, type Disclosure, type QueryAuthorization, type QueryDerivation, type QueryEvidenceReference,
   type QueryFailureCode, type QueryIdentity, type QueryKind, type QueryResult, type QueryScope, type PartialQueryScope,
@@ -214,8 +215,8 @@ const EMPTY_DISCLOSURE: Disclosure = Object.freeze({ mode: "PUBLIC_MINIMAL", inc
 const blankScope = (unavailableEvidence: readonly Evidence[] = EMPTY): PartialQueryScope => ({
   headRelationship: "UNVERIFIED", freshness: "UNVERIFIED", finality: "LOCAL_ONLY", unavailableEvidence, withheldEvidence: EMPTY, externalAssumptions: QUERY_EXTERNAL_ASSUMPTIONS,
 });
-const failure = (kind: QueryKind, code: QueryFailureCode, scope: PartialQueryScope | QueryScope = blankScope(), evidence: readonly Evidence[] = EMPTY): NonEstablishedQueryEnvelope<QueryKind> => ({
-  version: QUERY_VERSION, kind,
+const failureEnvelope = (kind: QueryKind, code: QueryFailureCode, scope: PartialQueryScope | QueryScope = blankScope(), evidence: readonly Evidence[] = EMPTY, version: QueryEnvelopeVersion = QUERY_VERSION): NonEstablishedQueryEnvelope<QueryKind> => ({
+  version, kind,
   epistemicStatus: code === "EVIDENCE_UNAVAILABLE" ? "UNAVAILABLE" : code === "EVIDENCE_DISPUTED" ? "DISPUTED" : "INDETERMINATE",
   scope: { ...scope, headRelationship: "UNVERIFIED", freshness: "UNVERIFIED" }, code, evidence, externalAssumptions: QUERY_EXTERNAL_ASSUMPTIONS,
 });
@@ -250,7 +251,12 @@ const finalize = <T>(value: T): T => {
     if (Array.isArray(current)) return Object.freeze(current.map(copy));
     if (current === null || typeof current !== "object") return current;
     const record = current as Data, out: Record<string, unknown> = {};
-    for (const key of Object.keys(record).sort(compareProtocolStrings)) if (record[key] !== undefined) out[key] = copy(record[key]);
+    for (const key of Object.keys(record).sort(compareProtocolStrings)) {
+      if (record[key] === undefined) continue;
+      // An own "__proto__" key is an ordinary field: defined, not assigned.
+      if (key === "__proto__") Object.defineProperty(out, key, { value: copy(record[key]), enumerable: true, writable: true, configurable: true });
+      else out[key] = copy(record[key]);
+    }
     return Object.freeze(out);
   };
   return copy(value) as T;
@@ -265,6 +271,9 @@ type QueryValue = Readonly<{
 
 const runQuery = (kind: QueryKind, evaluation: ReplayState, observed: ReplayState, value: QueryValue, authorize: AuthorizeFn): QueryResult => {
   const identity = identityFor(evaluation, observed);
+  // SPEC §5.1.1: the envelope names the literal the evaluation history's genesis declares.
+  const version = queryEnvelopeVersionOf(evaluation.genesis.versions);
+  const failure = (kind: QueryKind, code: QueryFailureCode, scope?: PartialQueryScope | QueryScope, evidence?: readonly Evidence[]) => failureEnvelope(kind, code, scope, evidence, version);
   const earlyScope: PartialQueryScope = { ...blankScope(), ...compactIdentity(identity) };
   const relationship = observed.head.position === evaluation.head.position && observed.head.hash === evaluation.head.hash ? "SAME_HEAD" :
     observed.head.position > evaluation.head.position && observed.eventHistoryHashes[evaluation.head.position] === evaluation.head.hash ? "STRICT_EXTENSION" : "UNVERIFIED";
@@ -329,7 +338,7 @@ const runQuery = (kind: QueryKind, evaluation: ReplayState, observed: ReplayStat
     const selected = new Set(disclosure.includedFields);
     if (includedFields.some(path => !selected.has(path))) return fail("DISCLOSURE_INVALID", earlyScope);
     if (overflow || answer === undefined) return outputFailure();
-    result = { version: QUERY_VERSION, kind, epistemicStatus: "ESTABLISHED",
+    result = { version, kind, epistemicStatus: "ESTABLISHED",
       scope: { ...completeScope, headRelationship: relationship, freshness: relationship === "SAME_HEAD" ? "CURRENT" : "AT_EVALUATION" }, answer } as QueryResult;
   }
   // (e) Every envelope, failures included, must fit the output metrics.
@@ -344,7 +353,7 @@ export const responsibleState = (evaluation: ReplayState, observed: ReplayState,
   runQuery("RESPONSIBLE", evaluation, observed, input, options.authorize ?? defaultAuthorize) as ResponsibleQueryResult;
 /** `evaluation` defaults to `observed` (SAME_HEAD), matching the optional `evaluationEvents` of the portable input. */
 export const survivesState = (observed: ReplayState, input: SurvivesStateInput, evaluation: ReplayState = observed): SurvivesQueryResult =>
-  runQuery("SURVIVES", evaluation, observed, input, defaultAuthorize) as SurvivesQueryResult;
+  withOwnedStateRead(observed, () => withOwnedStateRead(evaluation, () => runQuery("SURVIVES", evaluation, observed, input, defaultAuthorize))) as SurvivesQueryResult;
 
 // ------------------------------------------------------------------ portable façades: capture (spec 03 §A.3) and discovery (§A.4)
 
@@ -370,7 +379,8 @@ const captureQueryInput = (input: unknown, kind: QueryKind): Captured => {
     Object.getOwnPropertyDescriptor(input, key) === undefined ? undefined : { value: (input as Record<string, unknown>)[key] };
   const version = own("operationVersion");
   if (version === undefined || typeof version.value !== "string") return invalid;
-  if (version.value !== QUERY_VERSION) return { status: "UNSUPPORTED_VERSION" };
+  // Either envelope literal is an accepted operation version (SPEC §5.1.1); the answer's envelope follows the history.
+  if (!isQueryEnvelopeVersion(version.value)) return { status: "UNSUPPORTED_VERSION" };
   const required = kind === "SURVIVES" ? ["operationVersion", "observedEvents", "targetAgentId", "evaluationTime", "disclosure"]
     : ["operationVersion", "evaluationEvents", "observedEvents", "authorizationDomain", "request", "evaluationTime", "disclosure"];
   const optional = kind === "SURVIVES" ? ["evaluationEvents"] : ["consequentialBinding"];
@@ -419,7 +429,7 @@ const GENESIS_KEYS = ["domain", "adapterPolicyHash", "canonicalLineageId", "vers
 
 /**
  * Base-envelope check of every event plus a structural probe of the genesis; `supported` reads the declared versions. A-185.1:
- * the envelope (`continuity-query-envelope/0.2`) accepts format-2 histories too; replay judges them in full.
+ * the envelope (`continuity-query-envelope/0.2`, or `irontrellis-query-envelope/2`, SPEC §5.1.1) accepts format-2 histories too; replay judges them in full.
  */
 const discover = (events: readonly unknown[]): Discovery | undefined => {
   if (events.length === 0) return undefined;
@@ -429,7 +439,7 @@ const discover = (events: readonly unknown[]): Discovery | undefined => {
   }
   const genesis = events[0] as CanonicalEvent, data = genesis.data;
   const format2 = isRecord(data.versions) && data.versions.eventSchemaVersion === TRELLIS2_FORMAT;
-  const optional = format2 ? ["ownerKeys", ...FORMAT2_GENESIS_OPTIONAL_KEYS] : ["ownerKeys", "nextKeyDigests", "capacity", "migratedFrom"];
+  const optional = format2 ? ["ownerKeys", ...format2GenesisOptionalKeys(data.versions)] : ["ownerKeys", "nextKeyDigests", "capacity", "migratedFrom"];
   if (genesis.type !== "DEPLOYMENT_INITIALIZED" || !hasExactKeys(data, GENESIS_KEYS, optional) || !isDomain(data.domain) ||
       !isContentHash(data.adapterPolicyHash) || !isIdentifier(data.canonicalLineageId) || !isRecord(data.versions) ||
       !Object.values(data.versions).every(item => typeof item === "string") || !isIdentifier(data.policyVersion) ||
@@ -447,7 +457,9 @@ const genesisReference = (discovery: Discovery): Evidence => ({
 
 const query = (input: unknown, kind: QueryKind, replay: ReplayFn, authorize: AuthorizeFn): QueryResult => {
   const captured = captureQueryInput(input, kind);
-  const fail = (code: QueryFailureCode, scope?: PartialQueryScope, evidence?: readonly Evidence[]): QueryResult => finalize(failure(kind, code, scope, evidence)) as QueryResult;
+  // Failures before replay have no genesis to read: they answer in the literal the caller asked in (the original by default).
+  const requested = captured.status === "CAPTURED" && captured.value.operationVersion === QUERY_VERSION_2 ? QUERY_VERSION_2 : QUERY_VERSION;
+  const fail = (code: QueryFailureCode, scope?: PartialQueryScope, evidence?: readonly Evidence[]): QueryResult => finalize(failureEnvelope(kind, code, scope, evidence, requested)) as QueryResult;
   if (captured.status !== "CAPTURED") return fail(captured.status);
   const value = captured.value;
   const observedEvents = value.observedEvents as readonly unknown[];

@@ -1,0 +1,362 @@
+{
+ "schemaVersion": "irontrellis-conformance/2",
+ "suite": "v2-version-set-2-4",
+ "protocol": "irontrellis",
+ "format": "irontrellis-event/2",
+ "versionSet": "2.4",
+ "challengeProfile": "g3",
+ "engineDerived": true,
+ "generatedFrom": {
+  "reference": "@ramex-labs/irontrellis (packages/core)",
+  "replay": "continuity-replay/0.2",
+  "design": "DESIGN-VERSION-SET-2.4-02 (accepted by Astra-Sec 20261110T034043Z)"
+ },
+ "note": "ENGINE-DERIVED version set 2.4 vectors: STORAGE_GENERATION_ADVANCED and RECORD_RETENTION_POLICY_SET. Not acceptance. `node conformance/v2-version-set-2-4/generate.mjs --check` reproduces these files byte for byte.",
+ "literals": {
+  "storageGenerationVersion": "irontrellis-storage-generation-event/1",
+  "recordRetentionVersion": "irontrellis-record-retention/1"
+ },
+ "eventTypeCodes": {
+  "STORAGE_GENERATION_ADVANCED": 47,
+  "RECORD_RETENTION_POLICY_SET": 48
+ },
+ "domain": {
+  "protocol": "irontrellis",
+  "version": "2",
+  "deploymentId": "irontrellis-conformance-v2-version-set-2-4"
+ },
+ "keys": {
+  "owner:1": {
+   "keyId": "owner:1",
+   "scheme": "ed25519",
+   "seed": "0x0000000000000000000000000000000000000000000000000000000000008401",
+   "credential": "0x5811874c70407d56946c33335d12cf562969f2fdd8e171ce998df57865848a7d"
+  }
+ },
+ "topics": [
+  "writer-output",
+  "version-set",
+  "storage-generation",
+  "retention"
+ ],
+ "histories": {
+  "native-v2-4": {
+   "eventCount": 6,
+   "head": {
+    "hash": "0x91303a10be89a6d06b3518d30d6d599e8298ac83f52376b65d04963721c415f8",
+    "position": 5,
+    "canonicalTime": 103
+   },
+   "stateRoot": "0xb352f267d9f75480cdf0d0aa3ff462ee168e7dede07ca59d1ff5332c9abdaa06",
+   "recordCount": 13,
+   "projectionHead": "0x93a6d8a8198a892edb1081383d851f84e50f2cb513e95bd6ddb855f6ba4bdc50",
+   "sha256": "6d93f03919d250bfea77fd3dfec3026c6b0cdfbee1ecfbabd1896f776a6341c5"
+  },
+  "upgraded-v2-3-to-2-4": {
+   "eventCount": 5,
+   "head": {
+    "hash": "0x08c1d3abffa354156da0acce5b0f4e21ef8a6065c6c56fa5524d84f23cac60d0",
+    "position": 4,
+    "canonicalTime": 102
+   },
+   "stateRoot": "0x682aa168bbe947da414b4cee2ef9eb5a3b48dbb48cd98219e7130be71c91eb8e",
+   "recordCount": 12,
+   "projectionHead": "0x8ed73129cfbf0d04974059f1d795ba061e2a4bd7df0d95dd53c9166df8301a3b",
+   "sha256": "c66c8a3652a964303a69e032615269025d78b450a2f9e02d4a90234d57213a9a"
+  },
+  "upgraded-v2-0-to-2-4": {
+   "eventCount": 5,
+   "head": {
+    "hash": "0x3ed4a95f5f47895e272ecfadc3548468df213244e560200e4e12292851fc892a",
+    "position": 4,
+    "canonicalTime": 102
+   },
+   "stateRoot": "0xdd85d3bf8f8433ee13888b1edc586d1bbd8a1215802b099b525e680b5df17dfe",
+   "recordCount": 12,
+   "projectionHead": "0x125fc3ebc00f0882db70ad10bb028584626e29db364ce4f018974f8a5a9f0c51",
+   "sha256": "247cc3bc9a91e29d36ae4cc66a56fce2060423e29098b456ce472d1c3dfa1327"
+  },
+  "upgraded-v2-1-to-2-4": {
+   "eventCount": 6,
+   "head": {
+    "hash": "0xebfdffbb37a7d6ae1a20efc048726ba51b65d0963917d528d342b5f20eda6baa",
+    "position": 5,
+    "canonicalTime": 103
+   },
+   "stateRoot": "0x0dd2a949423d71fc1aaae599b3ed6ffbba10789c0ceb78ff7544c6d03605987e",
+   "recordCount": 14,
+   "projectionHead": "0x6dd5b72ae7fefaeaeef48ea633b69669d137d23ce36e9c7fcf02e75910828ee6",
+   "sha256": "7e03ca1ad15d34ba29be6613c7d7e05485e0e294b55bb0aded07bd5d238a534e"
+  },
+  "upgraded-v2-2-to-2-4": {
+   "eventCount": 6,
+   "head": {
+    "hash": "0x2cbefdcd982355cf69fdd448af34a807a9454d084c05db5f77aea5376dee09a7",
+    "position": 5,
+    "canonicalTime": 103
+   },
+   "stateRoot": "0x2cb1b0d1a3ae95f01f4f64afe86b2d29fc2893e447830e9722722b0a4035e0bc",
+   "recordCount": 14,
+   "projectionHead": "0x7e0ada78f9b4cf037d1e2e0e50409112deaee3c6eb2acf3ed0c81fccfb941b6b",
+   "sha256": "0c439ec8e219d38609129847e7e4675fcdf522080dc23b94c6d7043890256794"
+  },
+  "upgraded-v2-0-hop-by-hop-to-2-4": {
+   "eventCount": 10,
+   "head": {
+    "hash": "0x84682d5efb6b1c562b823529aca576b21ab169d8f9c57cf9a605fdd441de76bf",
+    "position": 9,
+    "canonicalTime": 107
+   },
+   "stateRoot": "0xd45fc91315d8e0b860bd3b60a66f7c199ca97c226072ffaa9cf3cb78f38c6584",
+   "recordCount": 20,
+   "projectionHead": "0x7003327bd05892e904563e692ab9a17e87b6bea243095dacd43db8f424aa82ea",
+   "sha256": "111b41c276dff402c36f5cfb361b80753a1f00b9bfce2a472b6081a00cd325b3"
+  },
+  "native-v2-4-with-retention": {
+   "eventCount": 8,
+   "head": {
+    "hash": "0x6dbb6f11234dec20fa072e99d12433da75628b892a7a7686ef9f82916a9ee312",
+    "position": 7,
+    "canonicalTime": 105
+   },
+   "stateRoot": "0x5b6a5dd19cdc28863e8be467b5d19fdac4bde30cc8034cac6aa9121d3920fcf4",
+   "recordCount": 17,
+   "projectionHead": "0x217069294c8333ebdb76359664e8f1c53d781d0b085160f9e1b1b61ce0e40f94",
+   "sha256": "fb49c2681a13dcedde1a328a06692be8aa860727e65e61fbdc40885121977cdb"
+  },
+  "plain-v2-3": {
+   "eventCount": 3,
+   "head": {
+    "hash": "0x2767354f4be5b7f9fdd53fd2525e770a547ea6bab70896dd20d6f2eec82aff62",
+    "position": 2,
+    "canonicalTime": 100
+   },
+   "stateRoot": "0x22749706176348dd8d6ce36ebc5a9ccdee426b6ac2fcd131d877898f0fd49e73",
+   "recordCount": 7,
+   "projectionHead": "0x49675e321560ad3775fdf979980a766775f04185bd44bc3a924b45b928815ca4",
+   "sha256": "d89bc976f1d37831209b2c3e26b324a284b9c749e00a37092171229488bcc237"
+  }
+ },
+ "counts": {
+  "replay": 30,
+  "total": 30,
+  "byTopic": {
+   "writer-output": 7,
+   "version-set": 5,
+   "storage-generation": 14,
+   "retention": 4
+  }
+ },
+ "vectors": [
+  {
+   "id": "replay/v2vs24/accepts-native-2-4-history",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "A 2.4 genesis (declaring storageGenerationVersion and recordRetentionVersion), two generations of one storage id and an owner rebind of the slot to a second id.",
+   "sha256": "c1a014a3aa3425cad3d2454b9da8c7ac55203bbbabb906b41bee1a1d62e3b52a"
+  },
+  {
+   "id": "replay/v2vs24/accepts-2-3-history-upgraded-to-2-4",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "A 2.3 genesis upgraded to 2.4 (HISTORY_VERSION_UPGRADED from 2.3), then a first storage generation.",
+   "sha256": "3c245bd4c3f7449a15930c68792d57751ce94119cee6b91c7b12085dd54e6540"
+  },
+  {
+   "id": "replay/v2vs24/accepts-2-0-history-upgraded-to-2-4",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "A 2.0 genesis (no writtenBy, the frozen query literal) upgraded straight to 2.4, then a first storage generation. A reader that implements only 2.0 must stop at the upgrade event.",
+   "sha256": "d033976d3ac7ec6d92b0effd6182bc62c861cc2f5bcac03b826c5e3c8bff7b70"
+  },
+  {
+   "id": "replay/v2vs24/accepts-2-1-history-upgraded-to-2-4",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "A 2.1 genesis upgraded straight to 2.4, then a first storage generation.",
+   "sha256": "a9d2e9511322e07c3c92a223cecc22813f9c6fa568232e269780b0a8d7b83449"
+  },
+  {
+   "id": "replay/v2vs24/accepts-2-2-history-upgraded-to-2-4",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "A 2.2 genesis upgraded straight to 2.4, then a first storage generation.",
+   "sha256": "92ad6fba355f2201a13433e326847f3ada295dd7c54c11dfb600486424cbcd22"
+  },
+  {
+   "id": "replay/v2vs24/accepts-2-0-history-upgraded-hop-by-hop-to-2-4",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "A 2.0 genesis upgraded to 2.2, then 2.3, then 2.4 (three upgrade events), then a first storage generation.",
+   "sha256": "1e631a397f1d271c18b557d569eeeb549a56a65a58992ba96c38005744b08c76"
+  },
+  {
+   "id": "replay/v2vs24/accepts-hop-by-hop-prefix-before-2-4",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "The hop-by-hop history up to its 2.3 state (before the 2.4 upgrade): a pre-2.4 root, with none of the 2.4 record kinds.",
+   "sha256": "8e376344b3bcf39ab2b081057ce206003819151e595f4fe1fa541d1ce16fd3f9"
+  },
+  {
+   "id": "replay/v2vs24/accepts-2-3-history-unchanged",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "A 2.3 history is read as before.",
+   "sha256": "0102082711bd73713bb7070ec6414c569e356c25df4c9fc2e7e6b91a7c2b7442"
+  },
+  {
+   "id": "replay/v2vs24/rejects-storage-generation-in-2-3-history",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "STORAGE_GENERATION_ADVANCED needs version set 2.4: in a 2.3 history it is refused even when owner-signed.",
+   "sha256": "aff07c08bf7d2d4782957fcb5f65be3e3697b79d1d05945d011702c8340eafa7"
+  },
+  {
+   "id": "replay/v2vs24/rejects-upgrade-to-2-5",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "The upgrade schema refuses an upgrade to a version set this format does not name (EVENT_DATA_INVALID, before any signature check).",
+   "sha256": "5e3da164c8a431d7b1cb7fefc48af8956c12d30cc0b015b2f620689305d019b9"
+  },
+  {
+   "id": "replay/v2vs24/rejects-upgrade-to-same-set",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "The upgrade schema refuses an upgrade whose target is not later than its source (EVENT_DATA_INVALID, before any signature check).",
+   "sha256": "c39961e0a2288eea70c7cc409e3464a4e15d97e68eaaed1dca04dd62e7ebdd70"
+  },
+  {
+   "id": "replay/v2vs24/rejects-upgrade-to-earlier-set",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "The upgrade schema refuses an upgrade to an earlier set (EVENT_DATA_INVALID, before any signature check).",
+   "sha256": "b78f213d5598124dbe1a5374bc855b3996eb517ad046dab396d746a0f86e6f2f"
+  },
+  {
+   "id": "replay/v2vs24/rejects-stale-recovery-head",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "recoveryHead must be the exact head immediately before the event.",
+   "sha256": "28117628ee90ef754a53ec607a451cdbfdf19ae3d0264c3c96b3f068e7fb8eb0"
+  },
+  {
+   "id": "replay/v2vs24/rejects-generation-chain-null",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "A second generation must name the first as previousGenerationId.",
+   "sha256": "825247a7d52ccfe2e48772437d82a030652e643be292da71b0b160d2898d8f3d"
+  },
+  {
+   "id": "replay/v2vs24/rejects-generation-chain-wrong",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "previousGenerationId must be the latest generation of this storage id.",
+   "sha256": "d3f3883252d9647be81da5474b41d521b0b2d08b0f8187154cc147ed1f2fb3e7"
+  },
+  {
+   "id": "replay/v2vs24/rejects-generation-reused",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "A generation id used before (here by another storage id) is refused.",
+   "sha256": "a82900596243c5045ea823b275837bb5d45f1a5982a9bcf0d8d770e3c3562600"
+  },
+  {
+   "id": "replay/v2vs24/rejects-storage-slot-foreign",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "A storage id is bound to one slot for life: the same id on another slot is refused.",
+   "sha256": "fa29bc5ab77fb47a0b119e8b8b33059dcac266c087ceeda3ef80691bc3b9b791"
+  },
+  {
+   "id": "replay/v2vs24/rejects-slot-bound",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "A slot bound to an id takes another id only by an owner rebind.",
+   "sha256": "77691b65da40a9a2b6bec26b4cea31d2c96e0b08d9c6c0824c881e1eb4cd70b8"
+  },
+  {
+   "id": "replay/v2vs24/rejects-rebind-wrong-previous",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "A rebind must name the slot's active id.",
+   "sha256": "bda51117079d1eb4e6fa53bbf5aa78daa2d1b75c1530c1b4dc67b1ffd0c922e7"
+  },
+  {
+   "id": "replay/v2vs24/rejects-generation-reused-three-back",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "A generation id used three generations earlier on the same storage id is refused: the rule covers every earlier recovery event, not only the latest and previous generation.",
+   "sha256": "006e9c406f8a27cb837929e2157a7e23381ce2dac4be5144dac54763bdd8cf8b"
+  },
+  {
+   "id": "replay/v2vs24/rejects-storage-retired",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "An id the slot left by a rebind can never be active again.",
+   "sha256": "ab19950de1c260dddc0dc311eaa880cc9f3c73d963bd1cb16e9c07b3b9d70e85"
+  },
+  {
+   "id": "replay/v2vs24/rejects-schema-extra-field",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "The event schema refuses a field the closed record does not have.",
+   "sha256": "d2a53405be77111b0b13f1e7c4277539309adb91b5ad8a86016843ad048c7963"
+  },
+  {
+   "id": "replay/v2vs24/rejects-schema-uppercase-storage-id",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "The event schema refuses a storage id with upper-case hex.",
+   "sha256": "a0778c5ef8ce5f490c42459d3f693f9b96e4ab3d1f43384c3fddf95eef85525a"
+  },
+  {
+   "id": "replay/v2vs24/rejects-schema-short-generation-id",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "The event schema refuses a generation id that is not 64 hex digits.",
+   "sha256": "677ce462c6d6cdbd2f7c51d3cbd78da115f23c9379fc2f673cf3d66fce9207c5"
+  },
+  {
+   "id": "replay/v2vs24/rejects-schema-generation-equals-previous",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "The event schema refuses a generation id equal to its predecessor.",
+   "sha256": "1cd27348d943ea4f6b78e4b196ef9f9a2566b201915fc4d5b8015aeb3703f26c"
+  },
+  {
+   "id": "replay/v2vs24/rejects-schema-rebind-to-itself",
+   "kind": "replay",
+   "topic": "storage-generation",
+   "purpose": "The event schema refuses a rebind naming the event's own id.",
+   "sha256": "7a2e3e651fd630090340950de34129b376358da2d4c0da8d7f93f35a9fa8dd20"
+  },
+  {
+   "id": "replay/v2vs24/accepts-retention-policies",
+   "kind": "replay",
+   "topic": "retention",
+   "purpose": "KEEP_ALL, then PRUNE_AFTER_DAYS (30 days, with a custody disclosure) for the slot's active id: every policy is kept, keyed by its position.",
+   "sha256": "2d8531918a303c1286c36a47e1951e0a794e5766f569e3180c9b17bd3d51b12e"
+  },
+  {
+   "id": "replay/v2vs24/rejects-retention-unknown-storage",
+   "kind": "replay",
+   "topic": "retention",
+   "purpose": "A policy must name the slot's active id (here the retired one).",
+   "sha256": "aceac757b368d6129a3333806560138b81d0ffc5db8a64c0388c0162085a4940"
+  },
+  {
+   "id": "replay/v2vs24/rejects-retention-below-minimum",
+   "kind": "replay",
+   "topic": "retention",
+   "purpose": "PRUNE_AFTER_DAYS needs at least 30 days.",
+   "sha256": "b2dc6a860580a67b97f0b1b6c79c54096172c9a96fdce17170ac146aed8ec187"
+  },
+  {
+   "id": "replay/v2vs24/rejects-retention-no-custody",
+   "kind": "replay",
+   "topic": "retention",
+   "purpose": "PRUNE_AFTER_DAYS needs a custody disclosure.",
+   "sha256": "4cbb837c2f4df04d95b5a18a7b877033eb6f601ddcc383e36c46b0dc07dd79ae"
+  }
+ ]
+}

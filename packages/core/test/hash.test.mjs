@@ -154,27 +154,27 @@ test("clone forks the incremental state without sharing it", () => {
 test("history input validation mirrors the reference wrapper capture", () => {
   const event = { id: "e", type: "T", timestamp: 0, data: {} };
   assert.throws(() => hashEventHistory({ length: 1, 0: event }, LEGACY), CanonicalError, "array-likes are not histories");
-  assert.throws(() => reference.hashEventHistory({ length: 1, 0: event }));
+  assert.throws(() => reference.hashEventHistory({ length: 1, 0: event }), { name: "TypeError", message: /must be a runtime array/ });
   const sparse = [event, , event];
   assert.throws(() => hashEventHistory(sparse, LEGACY), CanonicalError);
-  assert.throws(() => reference.hashEventHistory(sparse));
+  assert.throws(() => reference.hashEventHistory(sparse), { name: "TypeError", message: /is sparse/ });
   const expando = [event];
   expando.extra = 1;
   assert.throws(() => hashEventHistory(expando, LEGACY), CanonicalError);
-  assert.throws(() => reference.hashEventHistory(expando));
+  assert.throws(() => reference.hashEventHistory(expando), { name: "TypeError", message: /unsupported expando field/ });
   assert.throws(() => hashEventHistory([undefined], FORMAT1), CanonicalError);
   assert.throws(() => hashEventHistoryPrefixes([event, -0], LEGACY), CanonicalError);
   // Events are encoded two containers deep: 28 levels fit under data, 29 do not (spec 01 A.8).
   const nest = (levels) => { let value = 1; for (let index = 0; index < levels; index += 1) value = { a: value }; return value; };
   const deep = (levels) => ({ id: "e", type: "T", timestamp: 0, data: { a: nest(levels) } });
   assert.equal(hashEventHistory([deep(28)], LEGACY), reference.hashEventHistory([deep(28)]));
-  assert.throws(() => reference.hashEventHistory([deep(29)]));
+  assert.throws(() => reference.hashEventHistory([deep(29)]), { name: "TypeError", message: /exceeds nesting depth 32/ });
   assert.throws(() => hashEventHistory([deep(29)], LEGACY), CanonicalError);
   assert.throws(() => new HistoryHasher(LEGACY).push(deep(29)), CanonicalError);
   assert.throws(() => new HistoryHasher(FORMAT1).push(deep(29)), CanonicalError);
   // The legacy whole-history member bound (4096) applies; format 1 has none.
   const small = Array.from({ length: 4097 }, (_, index) => ({ id: `e${index}`, type: "T", timestamp: index, data: {} }));
-  assert.throws(() => reference.hashEventHistory(small));
+  assert.throws(() => reference.hashEventHistory(small), { name: "TypeError", message: /exceeds the 4096-member bound/ });
   const legacyError = (() => { try { hashEventHistory(small, LEGACY); } catch (error) { return error; } return undefined; })();
   assert.ok(legacyError instanceof CanonicalError && legacyError.limit === true);
   const legacyHasher = new HistoryHasher(LEGACY);
@@ -208,7 +208,7 @@ test("legacy whole-history byte budget (16 MiB) is enforced incrementally", () =
   assert.equal(35 + (expectedFit + 1) * eventBytes + expectedFit > 16_777_216, true);
   assert.throws(() => hashEventHistory(Array.from({ length: expectedFit + 1 }, () => fat), LEGACY), CanonicalError);
   // The reference applies the same 16 MiB bound to the whole wrapper (slow, so only the reject side is checked).
-  assert.throws(() => reference.hashEventHistory(Array.from({ length: expectedFit + 1 }, () => fat)));
+  assert.throws(() => reference.hashEventHistory(Array.from({ length: expectedFit + 1 }, () => fat)), { name: "TypeError", message: /exceeds the 16777216-byte canonical capture bound/ });
   const trellis = new HistoryHasher(FORMAT1);
   for (let index = 0; index <= expectedFit; index += 1) trellis.push(fat);
   assert.equal(trellis.count, expectedFit + 1, "format 1 has no whole-history budget");

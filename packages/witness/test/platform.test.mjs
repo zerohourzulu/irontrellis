@@ -4,9 +4,12 @@
 // reporting "win32" (the file system stays POSIX).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import fs, { chmodSync, existsSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { tempDir as makeTemp } from "./helpers.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { BIN, tempDir as makeTemp } from "./helpers.mjs";
 
 const tempDir = (t) => { const { dir, cleanup } = makeTemp("irontrellis-witness-platform-"); t.after(cleanup); return dir; };
 
@@ -94,4 +97,87 @@ test("log.jsonl with CRLF line endings is refused, and the message says why", ()
     (e) => e instanceof log.DataError && /carriage return/.test(e.message) && /LF line endings/.test(e.message));
   assert.throws(() => log.parseLogLine({ text: '{"index":0,"entry":{}}', offset: 0, length: 23, lineNumber: 1 }),
     (e) => e instanceof log.DataError && /not in canonical form$/.test(e.message));
+});
+
+// ---------------------------------------------------------------- MR-351 rows 84 and 86 (MR-389): the Windows defaults of serve and the lock
+// retry, each with its POSIX contrast. On Windows they run natively; on a POSIX host the Windows half runs as a stand-in
+// (process.platform reporting "win32": in this process through asPlatform, in a served child through support/as-win32.mjs).
+const AS_WIN32 = fileURLToPath(new URL("./support/as-win32.mjs", import.meta.url));
+const onWindows = (fn) => (POSIX ? asPlatform("win32", fn) : fn());
+
+/** `serve` with no --reload-interval in a child (win32: natively or through the stand-in); its JSON log lines on stderr. */
+function serveChild(t, dataDir, asWindows) {
+  const child = spawn(process.execPath, [...(asWindows && POSIX ? ["--import", pathToFileURL(AS_WIN32).href] : []), BIN, "serve", "--data", dataDir, "--listen", "127.0.0.1:0"], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
+  const lines = [];
+  let buffer = "";
+  child.stderr.on("data", (chunk) => {
+    buffer += chunk;
+    for (let i = buffer.indexOf("\n"); i >= 0; i = buffer.indexOf("\n")) {
+      const text = buffer.slice(0, i); buffer = buffer.slice(i + 1);
+      try { lines.push(JSON.parse(text)); } catch { lines.push({ msg: text }); }
+    }
+  });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) { child.kill(); await exited; } });
+  return { lines, exited, has: (msg) => lines.some((l) => l.msg === msg) };
+}
+test("MR-351 row 84: serve with no --reload-interval polls the config every 5 s on Windows and warns of no data-folder mode there; on POSIX it does neither", async (t) => {
+  const dir = tempDir(t);
+  const start = async (name, asWindows) => {
+    const init = config.initDataDir(join(dir, name), `${name}.witness`);
+    if (POSIX) chmodSync(join(dir, name), 0o755);
+    assert.notEqual(statSync(join(dir, name)).mode & 0o077, 0, "setup: the data folder shows group/other bits");
+    const server = serveChild(t, join(dir, name), asWindows);
+    await until(() => server.has("listening") || server.lines.some((l) => l.level === "error"), 30_000);
+    assert.ok(server.has("listening"), `setup: the server started: ${JSON.stringify(server.lines)}`);
+    const hash = config.hashToken(config.newAdminToken());
+    config.writePrivateFile(init.configPath, config.configText({ ...config.loadConfig(init.configPath), adminTokenHashes: [hash] }));
+    return server;
+  };
+  const RELOADED = "reloaded admin token hashes", DATA_DIR = "the data directory is accessible by other users; chmod 700 it";
+  const win = await start("win", true);
+  assert.equal(win.has(DATA_DIR), false, "win32: no data-folder mode warning (the folder's ACL decides there)");
+  await until(() => win.has(RELOADED), 15_000).catch(() => {});
+  assert.ok(win.lines.some((l) => l.msg === RELOADED && l.trigger === "config changed"), `win32: the changed config is reloaded with no flag: ${JSON.stringify(win.lines.map((l) => l.msg))}`);
+  if (!POSIX) return;
+  const posix = await start("posix", false);
+  assert.equal(posix.has(DATA_DIR), true, "POSIX: the data-folder mode is warned of");
+  await new Promise((resolve) => setTimeout(resolve, 7000));
+  assert.equal(posix.has(RELOADED), false, "POSIX: no polling by default (SIGHUP reloads)");
+});
+
+test("MR-351 row 86: taking server.lock retries Windows's transient errors (a lock just released, delete-pending, or held by a scanner) and gives up after 100; on POSIX the first is final", async (t) => {
+  const dir = tempDir(t);
+  const path = join(dir, "server.lock");
+  let failures = 0, attempts = 0;
+  const real = fs.openSync;
+  fs.openSync = function (p, flags, ...rest) {
+    if (String(p) === path && flags === "wx") {
+      attempts += 1;
+      if (failures > 0) { failures -= 1; throw Object.assign(new Error(`EPERM: operation not permitted, open '${path}'`), { code: "EPERM", errno: -4048, syscall: "open", path }); }
+    }
+    return real.call(this, p, flags, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.openSync = real; syncBuiltinESMExports(); });
+  const warn = () => {};
+  // Three transient failures, then the lock is taken: retried, not refused.
+  failures = 3; attempts = 0;
+  let lock;
+  await onWindows(() => assert.doesNotThrow(() => { lock = log.acquireServerLock(dir, { warn }); }, "win32: retried past three transient failures"));
+  assert.equal(attempts, 4, "three failures and the open that succeeded");
+  assert.equal(lock.stillHeld(), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path, "utf8")).pid, process.pid, "the lock names this process");
+  lock.release();
+  assert.equal(existsSync(path), false, "released");
+  // A lock that stays unavailable: given up after the bound, with no lock left behind.
+  failures = Infinity; attempts = 0;
+  await onWindows(() => assert.throws(() => log.acquireServerLock(dir, { warn }), (e) => e instanceof log.DataError && /cannot create the lock/.test(e.message)));
+  assert.equal(attempts, 101, "100 retries, then the error");
+  assert.equal(existsSync(path), false);
+  if (!POSIX) return;
+  // POSIX: the same error is not transient there; the first one is final.
+  failures = 1; attempts = 0;
+  assert.throws(() => log.acquireServerLock(dir, { warn }), (e) => e instanceof log.DataError);
+  assert.equal(attempts, 1, "POSIX: no retry");
 });

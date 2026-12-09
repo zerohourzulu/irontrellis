@@ -97,8 +97,41 @@ export const EVENT_TYPES = Object.freeze([
   "COUNTERPARTY_RECEIPT_RECORDED",
   // A-71 (post-E5): projection type code 42; code 41 is unassigned (`EVENT_TYPE_CODES`).
   "RECONCILIATION_OBSERVED",
+  // Format-2.2 histories only: projection type code 43; signed counts of refusals A-23 did not record one by one.
+  "REFUSALS_RATE_LIMITED",
+  // Projection type code 44; the owner-signed, one-way upgrade to a later version set (2.2, or 2.3 from 1.0.0-rc.3).
+  "HISTORY_VERSION_UPGRADED",
+  // Format-2.3 histories only: projection type code 45; an operator's owner-signed disposition of an override (4ge/4gf).
+  "OVERRIDE_DISPOSITION_RECORDED",
+  "ADMISSION_LAPSE_RECORDED",
+  // Version set 2.4 (design 02): projection type code 47, an owner-recorded storage recovery generation of a gateway's
+  // attempt storage; code 48, the owner's signed retention policy for recorded-call files (inert until packing exists).
+  "STORAGE_GENERATION_ADVANCED",
+  "RECORD_RETENTION_POLICY_SET",
+  // Format-2.4 relay events, projection codes 49–52.
+  "RELAY_POLICY_SET", "RELAY_INTENT_RECORDED", "RELAY_RESULT_RECORDED", "RELAY_COMPENSATION_RECORDED",
 ] as const);
 export type EventType = (typeof EVENT_TYPES)[number];
+/** Signed relay policy in force at its position. */
+export type RelayPolicyRecord = Readonly<{ connectorSessionId: string; operatorSessionId: string | null; reason: string; eventId: string; position: U53 }>;
+export type RelayCompensationKind = "EXPIRED" | "CANCELLED" | "RESCHEDULED" | "HELD" | "RELEASED";
+/** Latest signed state of one relay chain; recovery is derived from its storage record. */
+export type RelayStateRecord = Readonly<{
+  intentId: string; status: "PENDING" | "ANCHORED" | "EXPIRED" | "CANCELLED"; held: boolean;
+  target: string; expiresAt: U53; seq: U53; lastPosition: U53; lastEventId: string;
+  anchoredPosition: U53; anchoredHash: ContentHash; admissionEventId: string; intentPosition: U53; storageId: ContentHash;
+  reportDigest?: ContentHash; statementPosition?: U53; reason?: string;
+}>;
+/** A format-2 version set name. */
+export type Format2VersionSet = "2.0" | "2.1" | "2.2" | "2.3" | "2.4";
+/**
+ * One `HISTORY_VERSION_UPGRADED`, with the one immediately before it when there is one (2.x → 2.2 → 2.3 → 2.4). The record
+ * keeps this pre-2.4 shape: `prior` is one hop; earlier hops are read from the upgrade events, not stored (2.4 design 02, B5).
+ */
+export type HistoryVersionUpgrade = Readonly<{
+  from: "2.0" | "2.1" | "2.2" | "2.3"; to: "2.2" | "2.3" | "2.4"; position: U53; eventId: string;
+  prior?: Readonly<{ from: "2.0" | "2.1" | "2.2"; to: "2.2" | "2.3"; position: U53; eventId: string }>;
+}>;
 /** SPEC §5 / §12.1: the projection type code of every type — its index in `EVENT_TYPES`, except that code 41 is unassigned and `RECONCILIATION_OBSERVED` is 42 (A-71.0). */
 export const EVENT_TYPE_CODES: ReadonlyMap<EventType, number> = readonlyMap<EventType, number>(EVENT_TYPES.map((type, index) => [type, index < 41 ? index : index + 1]));
 
@@ -127,6 +160,14 @@ export const CONTROL_EVENT_TYPES: ReadonlySet<EventType> = readonlySet<EventType
   "STATE_CHECKPOINT",
   "COUNTERPARTY_REGISTERED",
   "COUNTERPARTY_RETIRED",
+  // The one-way version-set upgrade is owner-signed under the policy in force (M_eff follows `threshold`).
+  "HISTORY_VERSION_UPGRADED",
+  // Version set 2.3: an override's disposition is owner-signed like any control event (◆).
+  "OVERRIDE_DISPOSITION_RECORDED",
+  "ADMISSION_LAPSE_RECORDED",
+  // Version set 2.4: storage recovery generations and the retention policy are owner-signed control events (◆).
+  "STORAGE_GENERATION_ADVANCED",
+  "RECORD_RETENTION_POLICY_SET", "RELAY_POLICY_SET",
 ]);
 /**
  * The power-reducing types of the G1 header (A-22.3, A-24.1): written at `max(now, head.canonicalTime)` by the owner API
@@ -148,6 +189,9 @@ export const SESSION_SIGNED_EVENT_TYPES: ReadonlySet<EventType> = readonlySet<Ev
   "TRANSACTION_INTENT_CONSUMED", "TRANSACTION_OUTCOME_RECORDED", "RECEIPT_RECORDED",
   // A-71.5: type 42 is ◇ (flag bit 1).
   "RECONCILIATION_OBSERVED",
+  // Type 43 is ◇, signed by the counting actor's runtime session (or the hook's connector session).
+  "REFUSALS_RATE_LIMITED",
+  "RELAY_INTENT_RECORDED", "RELAY_RESULT_RECORDED", "RELAY_COMPENSATION_RECORDED",
 ]);
 
 /** Event types a legacy (`continuity-event/0.2`) history may not carry (`UNSUPPORTED_EVENT_TYPE`). */
@@ -166,6 +210,7 @@ export const ALWAYS_ADMITTED_EVENT_TYPES: ReadonlySet<EventType> = readonlySet<E
   "OBLIGATION_PERFORMANCE_ASSIGNED",
   "TRANSACTION_INTENT_CONSUMED",
   "TRANSACTION_OUTCOME_RECORDED",
+  "ADMISSION_LAPSE_RECORDED",
   "RECEIPT_RECORDED",
   "OUTCOME_OBSERVATION_RECORDED",
   "ATTEMPT_DUTY_REVIEW_CLOSED",
@@ -218,7 +263,11 @@ export type GenesisRecord = Readonly<{
   sessionTimeHorizonMs?: U53 | null;
   /** Format 2 (A-91): epoch 0's owner approval policy, copied into `ownerKeyEpoch[0].policy`; forbidden with `migratedFrom`. */
   ownerPolicy?: OwnerPolicy;
+  /** Format 2.1 (SPEC §5.1.1): the implementation and release that wrote the genesis, as the writer states. Never decides anything. */
+  writtenBy?: WrittenBy;
 }>;
+/** SPEC §5.1.1: the `writtenBy` record of a 2.1 genesis. */
+export type WrittenBy = Readonly<{ implementation: string; release: string }>;
 
 /** A-92.1 / A-99: the class of an owner key under a policy, a function of its credential (declared, not evidence). */
 export type OwnerKeyClass = "HUMAN" | "AGENT";
@@ -654,6 +703,29 @@ export interface ReplayState {
   readonly budgetUsage: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   readonly counterparties: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   readonly refusals: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  /** Format 2.2: every counted batch of `REFUSALS_RATE_LIMITED`, by `batchId` (a batch is counted once). */
+  readonly rateCountBatches: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  /**
+   * The latest `HISTORY_VERSION_UPGRADED` of this history, if any (`from` the set the history was at, `to` a later set;
+   * at most one per target). A second upgrade carries the first as `prior`; a history upgraded once has no `prior`.
+   */
+  readonly historyVersion: HistoryVersionUpgrade | undefined;
+  /** Format 2.3: every recorded `OVERRIDE_DISPOSITION_RECORDED`, by `intentId` (an intent is recorded once). */
+  readonly overrideDispositions: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  /** Terminal admission-lapse closures, shared by the owner and session paths. */
+  readonly admissionLapses: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  /**
+   * Version set 2.4: one record per storageId (its slot for life, latest generation, generation count, retired flag), one
+   * per slot (its active storageId), and one per (storageId, effectivePosition) retention policy. Each family is bounded
+   * (STORAGE_CAPACITY limits). Empty below 2.4.
+   */
+  readonly storageGenerations: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  readonly storageSlots: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  readonly relayPolicy: RelayPolicyRecord | undefined;
+  readonly relays: ReadonlyMap<string, RelayStateRecord>;
+  readonly relayOpen: ReadonlySet<string>;
+  readonly relayRecovered: ReadonlySet<string>;
+  readonly recordRetentions: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   readonly effects: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   /** A-71.4: the `observation` records by observationId and the `reconciliation-cursor` records by their key. */
   readonly reconciliationObservations: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
@@ -698,6 +770,7 @@ export type ReplayCode =
   | "EFFECT_AUTHORIZATION_INVALID"
   | "EFFECT_LIMIT"
   | "COUNTERPARTY_SIGNATURE_INVALID"
+  | "RELAY_AUTHORIZATION_INVALID"
   | "RECORD_AUTHORIZATION_INVALID"
   | "STATE_ROOT_MISMATCH"
   | "PROJECTION_HEAD_MISMATCH"

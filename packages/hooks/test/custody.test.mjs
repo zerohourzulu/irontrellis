@@ -14,13 +14,17 @@ import { fileURLToPath } from "node:url";
 import { createLocalDomain, createLocalOwner, keyReference, openHistoryStore, verifyHistory } from "@ramex-labs/irontrellis";
 import { custodyCommand, protection, protectedTargets, validateConfig } from "../dist/index.js";
 import { haveOpenSsh, scratchDir, sshKeygen, startSshAgent } from "../../core/test/helpers/ssh-agent.mjs";
+import { tracked } from "./support/tmp.mjs";
 
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
-const STATE_HOME = mkdtempSync(join(tmpdir(), "irontrellis-home-"));
+/** MR-473 item 2: every hook call here is bounded (60 s for one call); a call that hangs fails its test, named, instead of stalling the run. */
+const HANG_MS = 60_000;
+const noHang = (r, what) => { assert.notEqual(r.error?.code, "ETIMEDOUT", `the hook call hung past ${HANG_MS / 1000} s: ${what}`); return r; };
+const STATE_HOME = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
 const skipNoSsh = haveOpenSsh ? {} : { skip: "OpenSSH is not installed" };
 
 function run(args, { cwd, stdin = "", env = {} } = {}) {
-  const r = spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, ...env } });
+  const r = noHang(spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, ...env }, timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
   let json;
   try { json = r.stdout.trim() === "" ? undefined : JSON.parse(r.stdout); } catch { json = undefined; }
   return claudeDeny(args, { code: r.status, stdout: r.stdout, stderr: r.stderr, json });
@@ -38,7 +42,7 @@ const sessionStart = (dir, session = "cc-custody-1") => ({ session_id: session, 
 const preToolUse = (dir, tool_name, tool_input, session = "cc-custody-1") => ({ session_id: session, transcript_path: `${dir}/t.jsonl`, cwd: dir, permission_mode: "default", hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: "toolu_1" });
 
 test("the hook with the owner key in a real ssh-agent: init reuses the history, SessionStart admits through the agent, tool calls cannot reach the agent, the references or ssh-add", skipNoSsh, async (t) => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-hook-custody-")));
+  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-custody-"))));
   const keys = scratchDir(t, "ihk-");
   const agent = await startSshAgent(t, keys);
   const owner1 = sshKeygen(keys, "owner1"), next1 = sshKeygen(keys, "next1");
@@ -114,7 +118,7 @@ test("protective rules for a Vault Transit key (unit): the token file (or ~/.vau
   const history = join(keys, "h.jsonl");
   const tokenFile = join(keys, "owner.vault-token"), caFile = join(keys, "vault-ca.pem");
   const { writeFileSync, rmSync } = await import("node:fs");
-  const ref = (signer, path = `${history}.owner-key.json`) => writeFileSync(path, JSON.stringify({ version: "irontrellis-owner-key-ref/1", keyId: "owner:1", scheme: "ed25519", publicKey: `0x${"22".repeat(32)}`, signer }), { mode: 0o600 });
+  const ref = (signer, path = `${history}.owner-key.json`, version = "irontrellis-owner-key-ref/1") => writeFileSync(path, JSON.stringify({ version, keyId: "owner:1", scheme: "ed25519", publicKey: `0x${"22".repeat(32)}`, signer }), { mode: 0o600 });
   const config = validateConfig({ history, owner: "o", controller: "c", agentId: "a", policy: { sideEffecting: [], readOnly: [] } }, join(keys, "irontrellis-hook.json"));
   assert.equal(protection(config, "Bash", { command: "vault write transit/sign/owner input=AAAA" }, keys), undefined, "no Vault key: vault is not a custody command");
   ref({ kind: "vault-transit", address: "https://vault.example:8200", mount: "transit", key: "owner", keyVersion: 1, tokenFile, caFile });
@@ -130,10 +134,14 @@ test("protective rules for a Vault Transit key (unit): the token file (or ~/.vau
   assert.equal(protection(config, "Bash", { command: "ls vault-notes/" }, keys), undefined);
   // Without a tokenFile the Vault CLI's ~/.vault-token is the token the owner's process uses: protected.
   ref({ kind: "vault-transit", address: "https://vault.example:8200", mount: "transit", key: "owner", keyVersion: 1 });
-  assert.ok(protectedTargets(config, { HOME: "/home/owner" }).some((target) => target.path === "/home/owner/.vault-token"));
+  // MR-464: HOME in this platform's spelling of /home/owner (on Windows rooted on the current drive), not a POSIX literal.
+  const home = resolve("/home/owner");
+  assert.ok(protectedTargets(config, { HOME: home }).some((target) => target.path === join(home, ".vault-token")));
   rmSync(`${history}.owner-key.json`);
   // A next key in Vault counts too.
-  ref({ kind: "vault-transit", address: "https://vault.example:8200", key: "next", keyVersion: 2, tokenFile }, `${history}.owner-next-key.json`);
+  // MR-489 item 1 (an expectation change in the fixture, named): the next-key file holds a NEXT-key reference, as core's loader
+  // and doctor require (an owner-key reference there is invalid, and the inventory would be incomplete).
+  ref({ kind: "vault-transit", address: "https://vault.example:8200", key: "next", keyVersion: 2, tokenFile }, `${history}.owner-next-key.json`, "irontrellis-owner-next-key-ref/1");
   assert.ok(protectedTargets(config).some((target) => target.path === tokenFile));
 });
 
@@ -153,7 +161,36 @@ test("custody tripwires added by the block 4 review (L5): variable indirection, 
   // The hook cannot read the owner's 0600 reference (it runs as the agent's user): every custody rule applies.
   if (typeof process.getuid === "function" && process.getuid() !== 0) {
     chmodSync(`${history}.owner-key.json`, 0o000);
-    assert.ok(denied("ssh-add -L") && denied("vault write transit/sign/owner input=A"));
+    // MR-485 item 1 / MR-486, an EXPECTATION CHANGE (accepted, named): a reference this account cannot read leaves the custody
+    // inventory incomplete (its custom signer paths are unknown), so the call is refused UNCHECKABLE_INPUT, with the next step
+    // (2112a0b5: PROTECTED_COMMAND, every rule applied). The hook runs as the account that holds the owner key (CUSTODY.md §8).
+    for (const command of ["ssh-add -L", "vault write transit/sign/owner input=A"]) {
+      const hit = protection(config, "Bash", { command }, keys);
+      assert.equal(hit?.code, "UNCHECKABLE_INPUT", command + ": " + JSON.stringify(hit));
+      assert.match(hit.reason, /the owner key inventory is incomplete \(the owner key file .*h\.jsonl\.owner-key\.json cannot be read \(EACCES\): the hook's account must be able to read it \(see CUSTODY\.md §8\); fix its permissions or move it\), so IronTrellis cannot check all of what the call touches/);
+      if (command === "ssh-add -L") process.stdout.write("# MR-485 final text: " + hit.reason + "\n");
+    }
+  } else if (process.platform === "win32") {
+    // MR-464: Windows has no uid to drop to (spawn's uid option is POSIX only). The reference is made unreadable to this
+    // account with an explicit deny ACE (icacls, from System32), the premise asserted (the read fails).
+    // MR-486 (ruling (B)), an EXPECTATION FLIP (named): every rule applied here (2112a0b5: PROTECTED_COMMAND); now the custody
+    // inventory is incomplete, so the call is refused UNCHECKABLE_INPUT with the next step, as on POSIX.
+    // The account by whoami.exe (USERDOMAIN can read WORKGROUP in an ssh session, which icacls cannot map: itrunner pass 2).
+    const sys32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    const who = spawnSync(join(sys32, "whoami.exe"), [], { encoding: "utf8", timeout: 30_000 });
+    const file = `${history}.owner-key.json`, user = (who.stdout ?? "").trim();
+    assert.match(user, /^[^\\\s]+\\[^\\\s]+$/, "premise: whoami names this account (DOMAIN\\user): " + JSON.stringify(who.stdout) + (who.stderr ?? ""));
+    const icacls = join(sys32, "icacls.exe");
+    const deny = spawnSync(icacls, [file, "/deny", `${user}:(R)`], { encoding: "utf8" });
+    assert.equal(deny.status, 0, `${deny.stdout}${deny.stderr}`);
+    try {
+      assert.throws(() => readFileSync(file), (e) => e.code === "EPERM" || e.code === "EACCES", "premise: this account cannot read the reference");
+      for (const command of ["ssh-add -L", "vault write transit/sign/owner input=A"]) {
+        const hit = protection(config, "Bash", { command }, keys);
+        assert.equal(hit?.code, "UNCHECKABLE_INPUT", command + ": " + JSON.stringify(hit));
+        assert.match(hit.reason, /the owner key inventory is incomplete \(the owner key file .*h\.jsonl\.owner-key\.json cannot be read \((EPERM|EACCES)\): the hook's account must be able to read it \(see CUSTODY\.md §8\); fix its permissions or move it\)/);
+      }
+    } finally { spawnSync(icacls, [file, "/remove:d", user], { encoding: "utf8" }); }
   } else {
     const { custodyOf } = await import("../dist/index.js");
     const { spawnSync } = await import("node:child_process");

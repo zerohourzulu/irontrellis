@@ -1,0 +1,75 @@
+[
+ {
+  "id": "event:plain-2-3:3",
+  "type": "DEPLOYMENT_INITIALIZED",
+  "timestamp": 100,
+  "data": {
+   "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+   "canonicalLineageId": "lineage:plain-2-3:1",
+   "domain": {
+    "deploymentId": "irontrellis-conformance-v2-version-set-2-4",
+    "protocol": "irontrellis",
+    "version": "2"
+   },
+   "finality": "LOCAL_ONLY",
+   "globalPolicySourceId": "policy:plain-2-3:2",
+   "ownerKeys": [
+    {
+     "credential": "0x5811874c70407d56946c33335d12cf562969f2fdd8e171ce998df57865848a7d",
+     "keyId": "owner:1",
+     "scheme": "ed25519"
+    }
+   ],
+   "policyVersion": "irontrellis-local-owner/2",
+   "rootRecognitionPolicy": "declared-principal-root/0.2",
+   "timeSource": "EVENT_TIMESTAMP",
+   "versions": {
+    "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+    "authorizationProofVersion": "irontrellis-authorization-proof/2",
+    "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+    "eventSchemaVersion": "irontrellis-event/2",
+    "historyHashAlgorithm": "sha256",
+    "overrideDispositionVersion": "irontrellis-override-disposition/1",
+    "projectionVersion": "irontrellis-projection/2",
+    "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+    "receiptSchemaVersion": "irontrellis-receipt/2",
+    "recordChainVersion": "irontrellis-record/2",
+    "refusalAccountingVersion": "irontrellis-refusal-accounting/1",
+    "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+    "signatureScheme": "ed25519",
+    "stateDerivationVersion": "irontrellis-state/2"
+   },
+   "writtenBy": {
+    "implementation": "irontrellis",
+    "release": "conformance"
+   }
+  }
+ },
+ {
+  "id": "event:plain-2-3:4",
+  "type": "PRINCIPAL_CREATED",
+  "timestamp": 100,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x121195b5397b76a1c1637ee1c39e6dbad0669e39defb7fc7a5a756a12ccd7e7f3d8324f47fdeb0e38fe1810fab780d9c8b1d20424a1692af85ec545d3362a104"
+   },
+   "principalId": "operations"
+  }
+ },
+ {
+  "id": "event:plain-2-3:5",
+  "type": "AGENT_CREATED",
+  "timestamp": 100,
+  "data": {
+   "agentId": "worker",
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x4525077de4cb05b69009a1d1e3c72dbccf05e94a6bcd66729ee71e4bc87ae28c0e241a1f2f6e998cd9ff10e8ba48996110b021f1cab5c022435f09448c61d806"
+   },
+   "controllerId": "operator",
+   "initialControlEpoch": 1,
+   "principalId": "operations"
+  }
+ }
+]

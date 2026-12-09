@@ -1,12 +1,10 @@
 # Owner-key CLI contracts
 
-Reference from master `00ca4c0` OPERATOR. See [the key runbook](../OPERATOR.md#4-owner-keys-what-is-and-is-not-supported) for custody and recovery decisions, and [API rotation contracts](api-owner.md) for staging, crash recovery and result fields. Policy-enabled format-2 ceremonies additionally follow the existing [owner-policy reference](owner-policy.md); these templates are not a general recovery bypass. No command was run for this docs pass.
+This page is the exact reference for the owner-key commands: rotating keys and committing the next key, keeping the owner key in a signer, and the earlier legacy-to-format-1 migration. Decide on custody and recovery with [the key runbook](../OPERATOR.md#4-owner-keys-what-is-and-is-not-supported) first; [API rotation contracts](api-owner.md) give staging, crash recovery and result fields. A format-2 history with an owner approval policy also follows the [owner-policy reference](owner-policy.md): these commands are not a general way around it for recovery. The commands were not run again for this page.
 
-**Edition boundary:** Current control writes must target format 2; legacy/format-1 histories are read-only (`FORMAT_READ_ONLY`). Old creation and legacy→format-1 migration templates are historical, not current setup instructions; the current commands are `irontrellis init` and `irontrellis migrate` ([MIGRATION](../MIGRATION.md)).
+**Formats.** This release writes control events only to format-2 histories. It reads legacy and format-1 histories but refuses to write to them (`FORMAT_READ_ONLY`). Where a page shows how histories were once created or migrated from legacy to format 1, that is the earlier way, not how to set up a history today: use `irontrellis init` and `irontrellis migrate` ([MIGRATION](../MIGRATION.md)).
 
 ## Rotation and commitment options
-
-<!-- Source OPERATOR.md:65-96; command-signatures-fields-and-refusals-condensed -->
 
 | Command / input | Contract |
 |---|---|
@@ -22,15 +20,11 @@ Reference from master `00ca4c0` OPERATOR. See [the key runbook](../OPERATOR.md#4
 
 The file workflow uses `<history>.owner-key.pending.json`, `<history>.owner-next-key.pending.json`, `<history>.owner-key.<keyId>.retired.json`, and `<history>.rotation.pending.json`. An unreadable pending file is not discarded automatically: it blocks rotation with `KEY_EXISTS`. Once a key is promoted, the external copy is a current-key backup, not a reusable next key. Pins/anchors from earlier epochs continue to verify under the keys then in force.
 
-## Historical legacy→format-1 migration
+## Earlier releases: legacy-to-format-1 migration
 
-<!-- Source OPERATOR.md:71-71; migration-command-contract-condensed -->
-
-`irontrellis migrate <legacy.jsonl> <new.jsonl>` re-records legacy into format 1 with `migratedFrom`, default next-key commitment, same decisions and preserved source. `--no-next-key` omits that commitment. The source must have pinned status `MATCHES`; otherwise `MIGRATION_UNSUPPORTED` names `SOURCE_UNPINNED` or `SOURCE_PIN_MISMATCH`, unless `--accept-unpinned-source` is explicitly selected after independent checking. A refused migration removes files it created. A format-1 source is unsupported. Existing target key files are `KEY_EXISTS`; `--reuse-existing-key` is deliberate adoption, not automatic recovery. See [complete migration API](api-migration-store.md).
+This section describes `irontrellis migrate` as earlier releases ran it. To migrate a history today, follow [MIGRATION](../MIGRATION.md). `irontrellis migrate <legacy.jsonl> <new.jsonl>` re-records legacy into format 1 with `migratedFrom`, default next-key commitment, same decisions and preserved source. `--no-next-key` omits that commitment. The source must have pinned status `MATCHES`; otherwise `MIGRATION_UNSUPPORTED` names `SOURCE_UNPINNED` or `SOURCE_PIN_MISMATCH`, unless `--accept-unpinned-source` is explicitly selected after independent checking. A refused migration removes files it created. A format-1 source is unsupported. Existing target key files are `KEY_EXISTS`; `--reuse-existing-key` is deliberate adoption, not automatic recovery. See [complete migration API](api-migration-store.md).
 
 ## Signer-reference options
-
-<!-- Source OPERATOR.md:102-108; signer-command-contracts-condensed -->
 
 | Command / option | Contract |
 |---|---|
@@ -45,3 +39,5 @@ The file workflow uses `<history>.owner-key.pending.json`, `<history>.owner-next
 `OWNER_KEY_FILE_ON_HOST`, `NEXT_KEY_ON_HOST` and `NEXT_KEY_SAME_SIGNER` are custody warnings. Vault token lookup is `--vault-token-file`, `VAULT_TOKEN`, then `~/.vault-token`; the reference pins a key version. Cloud command-signer examples use Google `EC_SIGN_ED25519` and AWS `ECC_NIST_EDWARDS25519`, but are not live-service-tested.
 
 A missing selected key/version/public-key match yields `KEY_UNAVAILABLE`; an unavailable, declined, timed-out or wrong-signature backend yields `SIGNER_FAILED`. Before signing the control event those failures append nothing. A later pin-attestation failure leaves the event recorded; `repin` repairs attestation after the signer recovers. Each ordinary owner write asks the signer twice, with additional witness statements/cache seals when applicable.
+
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

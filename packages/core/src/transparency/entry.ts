@@ -6,19 +6,38 @@
  * `{"$continuity.bigint":"…"}` marker, which encodes to the same canonical
  * text as the bigint itself, so the leaf hash survives the round trip.
  */
+import {dedicatedUtf8} from '../staging-buffer.ts';
+import {currentNativeOwner} from '../native-buffer-owner.ts';
 import { canonicalEncode, isU53 } from "../canonical.ts";
 import { isContentHash } from "../crypto/suites.ts";
-import { historyIdOfGenesis } from "../hash.ts";
+import { historyIdOfGenesis, heldRecordHash } from "../hash.ts";
 import type { ContentHash, U53 } from "../types.ts";
 import { leafHash } from "./merkle.ts";
 import { validateSignedHeadStatement, type SignedHeadStatement } from "./statement.ts";
 
 export const WITNESS_ENTRY_VERSION = "irontrellis-witness-entry/1";
+/**
+ * The witness recovery signer: a HEAD entry with the recovery rotation inside it (the only entry of this version). Every
+ * other entry, and every log without such a recovery, stays version 1 byte for byte. A validator that knows only
+ * version 1 refuses it (fail closed).
+ */
+export const WITNESS_ENTRY_VERSION_2 = "irontrellis-witness-entry/2";
 export const WITNESS_ENTRY_KINDS = Object.freeze(["REGISTERED", "HEAD", "ROTATED", "EQUIVOCATION", "SUPERSEDED"] as const);
 
 type EntryBase = Readonly<{ version: typeof WITNESS_ENTRY_VERSION; historyId: ContentHash; receivedAt: U53 }>;
 export type RegisteredEntry = EntryBase & Readonly<{ kind: "REGISTERED"; genesis: unknown }>;
-export type HeadEntry = EntryBase & Readonly<{ kind: "HEAD"; signedStatement: SignedHeadStatement }>;
+/**
+ * Version 1: a head statement. Version 2 (`recovery`): a recovery rotation and the statement of the head it produces,
+ * signed by a key the rotation reveals (a recovery signer). The head is computed from the rotation, never taken from the
+ * request: `position = previousHead.position + 1`, `hash = recordHash(previousHead.hash, rotation, position)` (SPEC
+ * §4.3), `canonicalTime = rotation.timestamp`; the statement names exactly that head with `previous = previousHead`. The
+ * one leaf holds the head and records the rotation (no ROTATED leaf follows).
+ */
+export type HeadEntry =
+  | (EntryBase & Readonly<{ kind: "HEAD"; signedStatement: SignedHeadStatement }>)
+  | (Readonly<{ version: typeof WITNESS_ENTRY_VERSION_2; historyId: ContentHash; receivedAt: U53 }> & Readonly<{ kind: "HEAD"; signedStatement: SignedHeadStatement; recovery: RecoveryHead }>);
+/** What a version-2 HEAD entry carries beside its statement. */
+export type RecoveryHead = Readonly<{ rotation: unknown; previousHead: Readonly<{ hash: ContentHash; position: U53 }> }>;
 /** `previousHead` is the head the rotation's controlAuthorization signs (the head before it); `rotationHead` the head ending with it (docs/reference/witness-protocol.md §9.3). */
 export type RotatedEntry = EntryBase & Readonly<{ kind: "ROTATED"; rotation: unknown; previousHead: Readonly<{ hash: ContentHash; position: U53 }>; rotationHead: Readonly<{ hash: ContentHash; position: U53 }> }>;
 export type EquivocationEntry = EntryBase & Readonly<{ kind: "EQUIVOCATION"; first: SignedHeadStatement; second: SignedHeadStatement }>;
@@ -40,7 +59,7 @@ export type SupersededEntry = EntryBase & Readonly<{
 export type WitnessEntry = RegisteredEntry | HeadEntry | RotatedEntry | EquivocationEntry | SupersededEntry;
 export type WitnessEntryKind = WitnessEntry["kind"];
 
-const UTF8 = new TextEncoder();
+
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const hasExactKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean => {
   const own = Object.keys(value);
@@ -49,8 +68,41 @@ const hasExactKeys = (value: Record<string, unknown>, keys: readonly string[]): 
 
 /** The canonical bytes of an entry (the Merkle leaf data). Throws CanonicalError for values the canonical form rejects. */
 export function encodeEntry(entry: WitnessEntry): Uint8Array {
-  return UTF8.encode(canonicalEncode(entry));
+  return dedicatedUtf8(canonicalEncode(entry));
 }
+
+/**
+ * The head a recovery rotation produces after `previousHead` (format 2, SPEC §4.3): `undefined` when the rotation is not
+ * canonically encodable. The head a version-2 HEAD entry's statement must name.
+ */
+export function recoveryHeadOf(previousHead: Readonly<{ hash: ContentHash; position: number }>, rotation: unknown): Readonly<{ hash: ContentHash; position: number; canonicalTime: number }> | undefined {
+  const timestamp = (rotation as { timestamp?: unknown } | null)?.timestamp;
+  if (!isU53(timestamp)) return undefined;
+  const position = previousHead.position + 1;
+  try {
+    return Object.freeze({ hash: heldRecordHash(previousHead.hash, rotation, position, currentNativeOwner(), "buffers"), position, canonicalTime: timestamp });
+  } catch {
+    return undefined;
+  }
+}
+
+/** `null` when the version-2 HEAD entry's statement names exactly the head its rotation produces, else the reason. */
+const recoveryHeadFailure = (entry: Record<string, unknown>): string | null => {
+  const recovery = entry.recovery;
+  if (!isRecord(recovery) || !hasExactKeys(recovery, ["rotation", "previousHead"])) return "recovery fields are rotation, previousHead";
+  if (!isRecord(recovery.rotation) || recovery.rotation.type !== "OWNER_KEYS_ROTATED") return "recovery.rotation must be an OWNER_KEYS_ROTATED event";
+  const previous = recovery.previousHead;
+  if (!isRecord(previous) || !hasExactKeys(previous, ["hash", "position"]) || !isContentHash(previous.hash) || !isU53(previous.position)) return "recovery.previousHead must be {hash, position}";
+  const statement = (entry.signedStatement as SignedHeadStatement).statement;
+  if (statement.previous === null || statement.previous.hash !== previous.hash || statement.previous.position !== previous.position) return "the statement's previous must be recovery.previousHead";
+  const computed = recoveryHeadOf(previous as Readonly<{ hash: ContentHash; position: number }>, recovery.rotation);
+  if (computed === undefined) return "recovery.rotation has no head (no timestamp, or not canonically encodable)";
+  const head = statement.head;
+  if (head.hash !== computed.hash || head.position !== computed.position || head.canonicalTime !== computed.canonicalTime) {
+    return "the statement does not name the head recovery.rotation produces after recovery.previousHead";
+  }
+  return null;
+};
 
 /** RFC 6962 leaf hash of the entry's canonical bytes. */
 export function entryLeafHash(entry: WitnessEntry): Uint8Array {
@@ -86,7 +138,9 @@ const headRefsFailure = (entry: Record<string, unknown>): string | null => {
  */
 export function validateEntry(entry: unknown): string | null {
   if (!isRecord(entry)) return "entry must be a record";
-  if (entry.version !== WITNESS_ENTRY_VERSION) return `version must be ${WITNESS_ENTRY_VERSION}`;
+  const v2 = entry.version === WITNESS_ENTRY_VERSION_2;
+  if (entry.version !== WITNESS_ENTRY_VERSION && !v2) return `version must be ${WITNESS_ENTRY_VERSION} (or ${WITNESS_ENTRY_VERSION_2} for a recovery HEAD)`;
+  if (v2 && entry.kind !== "HEAD") return `only a HEAD entry has version ${WITNESS_ENTRY_VERSION_2}`;
   const common = ["version", "kind", "historyId", "receivedAt"];
   if (!isContentHash(entry.historyId)) return "historyId must be a lowercase 0x-prefixed sha256 hash";
   if (!isU53(entry.receivedAt)) return "receivedAt must be a U53 (ms since epoch)";
@@ -104,10 +158,16 @@ export function validateEntry(entry: unknown): string | null {
       break;
     }
     case "HEAD": {
-      if (!hasExactKeys(entry, [...common, "signedStatement"])) return "HEAD entry fields are version, kind, historyId, signedStatement, receivedAt";
+      if (v2 ? !hasExactKeys(entry, [...common, "signedStatement", "recovery"]) : !hasExactKeys(entry, [...common, "signedStatement"])) {
+        return v2 ? "a version-2 HEAD entry's fields are version, kind, historyId, signedStatement, recovery, receivedAt" : "HEAD entry fields are version, kind, historyId, signedStatement, receivedAt";
+      }
       const reason = validateSignedHeadStatement(entry.signedStatement);
       if (reason !== null) return `signedStatement: ${reason}`;
       if ((entry.signedStatement as SignedHeadStatement).statement.historyId !== entry.historyId) return "signedStatement is for another history";
+      if (v2) {
+        const recovery = recoveryHeadFailure(entry);
+        if (recovery !== null) return recovery;
+      }
       break;
     }
     case "ROTATED": {
@@ -151,7 +211,9 @@ export function validateEntry(entry: unknown): string | null {
       }
       const first = (entry.first as SignedHeadStatement).statement.head;
       const second = (entry.second as SignedHeadStatement).statement.head;
-      if (first.position !== second.position || first.hash === second.hash) return "an equivocation is two different heads at the same position";
+      // 1.0.0-rc.3 (Astra-Sec task 4, finding 2): a head is {hash, position, canonicalTime}; the same hash at the same position
+      // with another canonicalTime is a different signed head (conflicting evidence), never the same one.
+      if (first.position !== second.position || (first.hash === second.hash && first.canonicalTime === second.canonicalTime)) return "an equivocation is two different heads at the same position";
       break;
     }
     default:

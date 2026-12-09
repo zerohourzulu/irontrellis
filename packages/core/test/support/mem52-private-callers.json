@@ -1,0 +1,969 @@
+{
+  "packages": {
+    "agent-shims": 6,
+    "anchor-outbox": 16,
+    "cli": 41,
+    "core": 240,
+    "hooks": 35,
+    "managed-agents": 8,
+    "mcp-evidence": 15,
+    "mcp-gateway": 130,
+    "reference-0.2": 51,
+    "reference-0.3": 308,
+    "remote-tools": 19,
+    "remote": 16,
+    "witness": 24
+  },
+  "fileCount": 909,
+  "sourceTreeSha256": "e5882f16d0fea12df95e04f83bcb288db437aef713723b7e808916bb015fca11",
+  "sites": [
+    {
+      "file": "packages/core/src/admission.ts",
+      "caller": "<module>",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "fda8bf25b2142a321e58990a5ee4b014b5e3d8b09b8bb90c1700ec2b6d0f3a86"
+    },
+    {
+      "file": "packages/core/src/admission.ts",
+      "caller": "proposeOnState",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "721fc6817ee0b352a0ed2e77e308bbd6354290a1da81e94ba51d41fd6431a942"
+    },
+    {
+      "file": "packages/core/src/budgets.ts",
+      "caller": "<module>",
+      "symbol": "admissionBudgetFactsKey",
+      "expressionSha256": "c1daa41561aec50c6deab4e25b490a3581dc43655eb3f9a054d295f024bafb69"
+    },
+    {
+      "file": "packages/core/src/budgets.ts",
+      "caller": "admissionBudgetFactsKey",
+      "symbol": "admissionBudgetFacts\u0000",
+      "expressionSha256": "7679babb81f045ea4d91a3aca93f3eb32cff23ac9e244656c16bf7eb49464e50"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "<module>",
+      "symbol": "forkReplayStatePrivate",
+      "expressionSha256": "be7b9fa780917b60f8e6c7afd9198826feeb2e9275bef5cf5335402c08bbf8b1"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "<module>",
+      "symbol": "CombinedSessionFork",
+      "expressionSha256": "0b4216310e1754aea3579ae0bb4f618a135ead66c4b15458cb1534bf01d25f9d"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "withRead",
+      "symbol": "withRead",
+      "expressionSha256": "b4687b22e2b79476cdc79d9cff4ce2a434ce7621ac862352d95059d68219619c"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "fa988c960cebdc0a1a970d4aaa852624bb8669e29d8180201d58ce46561d34a1"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "withRead",
+      "symbol": "withRead",
+      "expressionSha256": "b4687b22e2b79476cdc79d9cff4ce2a434ce7621ac862352d95059d68219619c"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "withFork",
+      "symbol": "withFork",
+      "expressionSha256": "f78ee412f81a509168e99a70c4694f3eb413dfd2f6ba543ec06cc96e4e465055"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "operation",
+      "symbol": "CombinedSessionFork",
+      "expressionSha256": "b749d84abb09a278a24a0f6da7d21a92fcfc8a317c8369daa56d29dec87fb6b6"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "openCombinedReplaySession",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "3f0bff525a53e4b0b883061bb297efed053df8cd5af5cebe925810dd9c5ebda3"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "openCombinedReplaySession",
+      "symbol": "CombinedSessionFork",
+      "expressionSha256": "b749d84abb09a278a24a0f6da7d21a92fcfc8a317c8369daa56d29dec87fb6b6"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "read",
+      "symbol": "withRead",
+      "expressionSha256": "1e9f3573af546e9df100df2e970e0b84e69a7cd60a8de1b2398f37f0e5bd7f28"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "openCombinedReplaySession",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "openCombinedReplaySession",
+      "symbol": "withRead",
+      "expressionSha256": "e677f9c5c067fe61b03e04e029726454b558be3e93ec6738c76587dace048e1c"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "withMutation",
+      "symbol": "withRead",
+      "expressionSha256": "1e9f3573af546e9df100df2e970e0b84e69a7cd60a8de1b2398f37f0e5bd7f28"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "withFork",
+      "symbol": "withFork",
+      "expressionSha256": "915c121420f9062845398eda0183a19b01390a6b3eb0db3c90e9a6e7c68db343"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "operation",
+      "symbol": "CombinedSessionFork",
+      "expressionSha256": "b749d84abb09a278a24a0f6da7d21a92fcfc8a317c8369daa56d29dec87fb6b6"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "withFork",
+      "symbol": "forkReplayStatePrivate",
+      "expressionSha256": "7b23087238b196eb9741eb720bf20f93b8bc7c80d90d3b99524f96913f2482ad"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "withFork",
+      "symbol": "CombinedSessionFork",
+      "expressionSha256": "b749d84abb09a278a24a0f6da7d21a92fcfc8a317c8369daa56d29dec87fb6b6"
+    },
+    {
+      "file": "packages/core/src/combined-replay-session.ts",
+      "caller": "withFork",
+      "symbol": "withRead",
+      "expressionSha256": "1e6719b622a87aa7e61a501e732140f8d906d898ac04cac91bdcf1dc81edf39f"
+    },
+    {
+      "file": "packages/core/src/coordinators.ts",
+      "caller": "<module>",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "fda8bf25b2142a321e58990a5ee4b014b5e3d8b09b8bb90c1700ec2b6d0f3a86"
+    },
+    {
+      "file": "packages/core/src/coordinators.ts",
+      "caller": "prepareStagedState",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "dc24cfc8a89d790bc67416ed3f6955f022a1e3fd20e759696978565d795ca5bc"
+    },
+    {
+      "file": "packages/core/src/coordinators.ts",
+      "caller": "prepareStagedState",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "698c67bd7783cc3188b629a2cff5f3d2626da6734a8ffa4fdb7ccc5a10d873e4"
+    },
+    {
+      "file": "packages/core/src/coordinators.ts",
+      "caller": "admit",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "698c67bd7783cc3188b629a2cff5f3d2626da6734a8ffa4fdb7ccc5a10d873e4"
+    },
+    {
+      "file": "packages/core/src/coordinators.ts",
+      "caller": "enterV1",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "938b2145fda15590be0cc15d27a45a8bfb7ca697245fc9d42ad2f1da47e7cfdf"
+    },
+    {
+      "file": "packages/core/src/coordinators.ts",
+      "caller": "enterV1",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "1527287abd1cc63532bb55d0fc95879784b2bf02135ca4cebabd31597bfb59a5"
+    },
+    {
+      "file": "packages/core/src/entity-facts.ts",
+      "caller": "<module>",
+      "symbol": "entityFacts",
+      "expressionSha256": "d8c273b26cc6da2465fbc0a64e3e5ce8479da90acef5a8107387a283381aecb6"
+    },
+    {
+      "file": "packages/core/src/entity-facts.ts",
+      "caller": "<module>",
+      "symbol": "bindEntityFacts",
+      "expressionSha256": "d8d92f3a4ab3eb718057c6768e73701ab57dbe5c79ab91e18522c4e63b1d0e77"
+    },
+    {
+      "file": "packages/core/src/entity-facts.ts",
+      "caller": "inheritEntityFacts",
+      "symbol": "bindEntityFacts",
+      "expressionSha256": "86f990ba6b22151516ebab0a3c72dc35efdf3ac54b796d091fee1f06aacfc058"
+    },
+    {
+      "file": "packages/core/src/entity-runtime.ts",
+      "caller": "<module>",
+      "symbol": "admissionBudgetFactsKey",
+      "expressionSha256": "60aa2bc39285b66b87585052608ac8feb06671dfb1b175c544faacfe1bb8b289"
+    },
+    {
+      "file": "packages/core/src/entity-runtime.ts",
+      "caller": "<module>",
+      "symbol": "bindEntityFacts",
+      "expressionSha256": "0070629c2911e3c3fe90595c09dd0b3f39db01fbb01c245955b5097431519e01"
+    },
+    {
+      "file": "packages/core/src/entity-runtime.ts",
+      "caller": "delete",
+      "symbol": "recordRefs",
+      "expressionSha256": "b11c5e07493f7f6f910377f9da796a3dce8986d61bd84e5bb217151b04b07dd7"
+    },
+    {
+      "file": "packages/core/src/entity-runtime.ts",
+      "caller": "EntityRuntime",
+      "symbol": "bindEntityFacts",
+      "expressionSha256": "f8c494385c2b2f3bb98fcad8ed1a6bb9c1fc26ac6506f81a2c9d8bb923e31071"
+    },
+    {
+      "file": "packages/core/src/entity-runtime.ts",
+      "caller": "set",
+      "symbol": "admissionBudgetFactsKey",
+      "expressionSha256": "9bb85b22209295dbc6ae93a1fc721b6734708ca5d44cd920871c66969bfb3e61"
+    },
+    {
+      "file": "packages/core/src/entity-runtime.ts",
+      "caller": "installEntityRuntime",
+      "symbol": "recordRefs",
+      "expressionSha256": "fb2208179b93dc5461bcee00c1d63783bc40c8b7578ae9c81ac393029f05d74a"
+    },
+    {
+      "file": "packages/core/src/entity-runtime.ts",
+      "caller": "installEntityRuntime",
+      "symbol": "recordRefs",
+      "expressionSha256": "fb2208179b93dc5461bcee00c1d63783bc40c8b7578ae9c81ac393029f05d74a"
+    },
+    {
+      "file": "packages/core/src/execution.ts",
+      "caller": "<module>",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "fda8bf25b2142a321e58990a5ee4b014b5e3d8b09b8bb90c1700ec2b6d0f3a86"
+    },
+    {
+      "file": "packages/core/src/execution.ts",
+      "caller": "stagedView",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "6fac491f0969ee0aac98d940a351a458f07b6c08fa6571068adb318825ef9170"
+    },
+    {
+      "file": "packages/core/src/execution.ts",
+      "caller": "runStaged",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "8b5664077ab827d165c5998ce033e1df0c8526ad244f5462f1e897fda50e8a9e"
+    },
+    {
+      "file": "packages/core/src/five-entity-adapters.ts",
+      "caller": "get",
+      "symbol": "recordRefs",
+      "expressionSha256": "d98d11b0b2f533ae9f69eb23cf4f1f5ab3f2b0a15b18240f968ed203ae54893d"
+    },
+    {
+      "file": "packages/core/src/five-runtime-ports.ts",
+      "caller": "refs",
+      "symbol": "recordRefs",
+      "expressionSha256": "dac63dfc28df0f5b6b4f06771e9b6d2adcf20f64018ca2dc31693204fb496c48"
+    },
+    {
+      "file": "packages/core/src/history-facts-held-owner.ts",
+      "caller": "<module>",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "d979cc7c5caea719627f7b8088eefd044f1907723b98d697cfa94d17e3c5b9fc"
+    },
+    {
+      "file": "packages/core/src/history-facts-held-owner.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "367b59a38a967eacad961831c97eb30980373a414087d3e054d5fcb0b9f20eea"
+    },
+    {
+      "file": "packages/core/src/history-facts-held-owner.ts",
+      "caller": "openHeld",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/core/src/history-facts-held-owner.ts",
+      "caller": "openHeld",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/core/src/history-facts-held-owner.ts",
+      "caller": "openHeld",
+      "symbol": "withRead",
+      "expressionSha256": "768d55704f100f11bbe5a056c3931be2c6e47955272199cf41e809c186a98d41"
+    },
+    {
+      "file": "packages/core/src/history-facts-held-owner.ts",
+      "caller": "witnessRead",
+      "symbol": "withRead",
+      "expressionSha256": "1e9f3573af546e9df100df2e970e0b84e69a7cd60a8de1b2398f37f0e5bd7f28"
+    },
+    {
+      "file": "packages/core/src/history-facts-held-owner.ts",
+      "caller": "openHeld",
+      "symbol": "withRead",
+      "expressionSha256": "1e9f3573af546e9df100df2e970e0b84e69a7cd60a8de1b2398f37f0e5bd7f28"
+    },
+    {
+      "file": "packages/core/src/history-facts-held-owner.ts",
+      "caller": "storage",
+      "symbol": "withRead",
+      "expressionSha256": "1e9f3573af546e9df100df2e970e0b84e69a7cd60a8de1b2398f37f0e5bd7f28"
+    },
+    {
+      "file": "packages/core/src/history-facts-prepared-replay.ts",
+      "caller": "<module>",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "d979cc7c5caea719627f7b8088eefd044f1907723b98d697cfa94d17e3c5b9fc"
+    },
+    {
+      "file": "packages/core/src/history-facts-prepared-replay.ts",
+      "caller": "openPreparedFactsReplay",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "759fabbd7f7186967e75ab99ed0150c4fd144cd7ca682a2208da06933dc4ba94"
+    },
+    {
+      "file": "packages/core/src/history-facts-prepared-replay.ts",
+      "caller": "judge",
+      "symbol": "withRead",
+      "expressionSha256": "666be1c2fb19ca95da9099c3b879db6b53686fffb7e3d5f48c59c5105cef400b"
+    },
+    {
+      "file": "packages/core/src/history-facts-queries.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/core/src/history-facts-queries.ts",
+      "caller": "createHistoryFactsQueries",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/core/src/history-facts-queries.ts",
+      "caller": "capacity",
+      "symbol": "withRead",
+      "expressionSha256": "1e9f3573af546e9df100df2e970e0b84e69a7cd60a8de1b2398f37f0e5bd7f28"
+    },
+    {
+      "file": "packages/core/src/history-facts-queries.ts",
+      "caller": "recordReads",
+      "symbol": "withRead",
+      "expressionSha256": "1e9f3573af546e9df100df2e970e0b84e69a7cd60a8de1b2398f37f0e5bd7f28"
+    },
+    {
+      "file": "packages/core/src/internal-memory-gateway.ts",
+      "caller": "<module>",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "d979cc7c5caea719627f7b8088eefd044f1907723b98d697cfa94d17e3c5b9fc"
+    },
+    {
+      "file": "packages/core/src/internal-memory-gateway.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/core/src/mem-internal/loaded-session-owner.ts",
+      "caller": "withRead",
+      "symbol": "withRead",
+      "expressionSha256": "917274aeb12e4cbfe07041f0718d8e24bb7edc25951860f0ccdd6daac3df7587"
+    },
+    {
+      "file": "packages/core/src/mem-internal/loaded-session-owner.ts",
+      "caller": "withRead",
+      "symbol": "withRead",
+      "expressionSha256": "9eaacb98dbb1781f2ec00f302b34ba0a30b80ed3e0de0d419f4f38931153a3de"
+    },
+    {
+      "file": "packages/core/src/mem-internal/owner-contract-100.ts",
+      "caller": "withRead",
+      "symbol": "withRead",
+      "expressionSha256": "8490d329418f52421b55bed07ae853439599ece3bc0f6917fc63b3432bcf15bc"
+    },
+    {
+      "file": "packages/core/src/replay-held-combined-owner.ts",
+      "caller": "replayHeldWithCombinedOwner",
+      "symbol": "withRead",
+      "expressionSha256": "d8c1c58d28dfadb3777100f630b706609ad9bda3a33177f17bfb1c4335b744a3"
+    },
+    {
+      "file": "packages/core/src/replay-held-combined-owner.ts",
+      "caller": "applyLine",
+      "symbol": "withRead",
+      "expressionSha256": "707142ee88d5911a8e6a4dea9e2fb1c59dcc76bbe67f4c9e06d91b7cab43b43d"
+    },
+    {
+      "file": "packages/core/src/replay-held-combined-owner.ts",
+      "caller": "replayHeldWithCombinedOwner",
+      "symbol": "withRead",
+      "expressionSha256": "fd74fdd77328cac5967270f6afab4d09b4bb1bfa9980185a7ca4f2b417a51710"
+    },
+    {
+      "file": "packages/core/src/replay-held-combined-owner.ts",
+      "caller": "replayHeldWithCombinedOwner",
+      "symbol": "withRead",
+      "expressionSha256": "f7e60180943f2440ff4b6a4e76a021c9264dccbcd43a831a867589d70c0415c4"
+    },
+    {
+      "file": "packages/core/src/replay.ts",
+      "caller": "<module>",
+      "symbol": "forkReplayStatePrivate",
+      "expressionSha256": "be7b9fa780917b60f8e6c7afd9198826feeb2e9275bef5cf5335402c08bbf8b1"
+    },
+    {
+      "file": "packages/core/src/replay.ts",
+      "caller": "applyChecked",
+      "symbol": "forkReplayStatePrivate",
+      "expressionSha256": "a68c006a1098ac796387892b0e178d6029bdf77135285ab06e6558048b9cbdd5"
+    },
+    {
+      "file": "packages/core/src/replay.ts",
+      "caller": "<module>",
+      "symbol": "prospectiveEvent",
+      "expressionSha256": "80b831b7e1ca36637886ce9c938a5242df44326c9ae9cd87c4655b305ccc907e"
+    },
+    {
+      "file": "packages/core/src/replay.ts",
+      "caller": "prospectiveEvent",
+      "symbol": "forkReplayStatePrivate",
+      "expressionSha256": "a68c006a1098ac796387892b0e178d6029bdf77135285ab06e6558048b9cbdd5"
+    },
+    {
+      "file": "packages/core/src/replay.ts",
+      "caller": "withProspectiveEvent",
+      "symbol": "prospectiveEvent",
+      "expressionSha256": "27a89e1bd1cbd2d0cf8434623d854c05db8aafd7de00feea170410e759158eb2"
+    },
+    {
+      "file": "packages/core/src/replay.ts",
+      "caller": "<module>",
+      "symbol": "withPrivateProspectiveEvent",
+      "expressionSha256": "215d748a018830694a111f133fa3b42559b629241c0ab605d4a1b5be1b728813"
+    },
+    {
+      "file": "packages/core/src/replay.ts",
+      "caller": "withPrivateProspectiveEvent",
+      "symbol": "prospectiveEvent",
+      "expressionSha256": "c0ce85c13e12623c3a94fe560be0e72209fdb67d8197dcc6b29e2b1e69ed8fdd"
+    },
+    {
+      "file": "packages/core/src/session-loaded-replay.ts",
+      "caller": "<module>",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "d979cc7c5caea719627f7b8088eefd044f1907723b98d697cfa94d17e3c5b9fc"
+    },
+    {
+      "file": "packages/core/src/session-loaded-replay.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "367b59a38a967eacad961831c97eb30980373a414087d3e054d5fcb0b9f20eea"
+    },
+    {
+      "file": "packages/core/src/session-loaded-replay.ts",
+      "caller": "withRead",
+      "symbol": "withRead",
+      "expressionSha256": "b4687b22e2b79476cdc79d9cff4ce2a434ce7621ac862352d95059d68219619c"
+    },
+    {
+      "file": "packages/core/src/session-loaded-replay.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/core/src/session-loaded-replay.ts",
+      "caller": "openSessionLoadedReplay",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "23da9ba4ddd6589fb5de0c5da73b98dd8e499d8c865b6e623fdb275ce8be5bff"
+    },
+    {
+      "file": "packages/core/src/session-loaded-replay.ts",
+      "caller": "withRead",
+      "symbol": "withRead",
+      "expressionSha256": "fa640135bd62f247d14be6aefcf5ab052bb0df37b44272fa5b30e14424610d97"
+    },
+    {
+      "file": "packages/core/src/session-loaded-replay.ts",
+      "caller": "withRead",
+      "symbol": "withRead",
+      "expressionSha256": "30b44e9b960a52d595919245380e1104e227b6811f60ade50c202b97466ed359"
+    },
+    {
+      "file": "packages/core/src/session-loaded-replay.ts",
+      "caller": "materializeOrdinary",
+      "symbol": "withRead",
+      "expressionSha256": "30b44e9b960a52d595919245380e1104e227b6811f60ade50c202b97466ed359"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "<module>",
+      "symbol": "rememberAdmissionBudgetFacts",
+      "expressionSha256": "a565356d364eb613d1348304abb9d09745cbb3da537529f21d67f5dcc889eb60"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state-rebuild.ts",
+      "caller": "rebuildReplayStateInner",
+      "symbol": "rememberAdmissionBudgetFacts",
+      "expressionSha256": "fc6d488361bf6d86e0443aef82392ca54abef72a90729cab78716c609abb77a5"
+    },
+    {
+      "file": "packages/core/src/state-records.ts",
+      "caller": "<module>",
+      "symbol": "entityFacts",
+      "expressionSha256": "28c6eda7b667787f310854ba417a8ec04899798935f8ba1a12fd2412e9d8f259"
+    },
+    {
+      "file": "packages/core/src/state-records.ts",
+      "caller": "<module>",
+      "symbol": "admissionBudgetFactsKey",
+      "expressionSha256": "60aa2bc39285b66b87585052608ac8feb06671dfb1b175c544faacfe1bb8b289"
+    },
+    {
+      "file": "packages/core/src/state-records.ts",
+      "caller": "refsOf",
+      "symbol": "recordRefs",
+      "expressionSha256": "fb2208179b93dc5461bcee00c1d63783bc40c8b7578ae9c81ac393029f05d74a"
+    },
+    {
+      "file": "packages/core/src/state-records.ts",
+      "caller": "touchedByType",
+      "symbol": "entityFacts",
+      "expressionSha256": "cbb19ac1b48081d84f95c5da3f4cf96540d37bdf3e6c501a61556761668f526c"
+    },
+    {
+      "file": "packages/core/src/state-records.ts",
+      "caller": "touchedByType",
+      "symbol": "recordRefs",
+      "expressionSha256": "fb2208179b93dc5461bcee00c1d63783bc40c8b7578ae9c81ac393029f05d74a"
+    },
+    {
+      "file": "packages/core/src/state-records.ts",
+      "caller": "touchedByType",
+      "symbol": "admissionBudgetFactsKey",
+      "expressionSha256": "a73923c929c2adada4ad7d1a628c45a446d059ce54f0e3023add034e5fcc296d"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "<module>",
+      "symbol": "entityFacts",
+      "expressionSha256": "28c6eda7b667787f310854ba417a8ec04899798935f8ba1a12fd2412e9d8f259"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "<module>",
+      "symbol": "bindEntityFacts",
+      "expressionSha256": "0070629c2911e3c3fe90595c09dd0b3f39db01fbb01c245955b5097431519e01"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "<module>",
+      "symbol": "admissionBudgetFactsKey",
+      "expressionSha256": "60aa2bc39285b66b87585052608ac8feb06671dfb1b175c544faacfe1bb8b289"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "<module>",
+      "symbol": "recordRefs",
+      "expressionSha256": "e6cb5b561277e217e1001d212d9bf283b44f9ebb1916193d259ce1401c7b4b27"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "createOrdinaryReplayState",
+      "symbol": "recordRefs",
+      "expressionSha256": "9b0f1698f2b32435dee589dc813ebd7ec584d328f73a05cd2404ef997fc32827"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "<module>",
+      "symbol": "forkReplayStatePrivate",
+      "expressionSha256": "66ee7295c62302aa4527cc11fe9805321fcb24ec614fb44f47f0029d133d4300"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "openShadow",
+      "symbol": "entityFacts",
+      "expressionSha256": "cbb19ac1b48081d84f95c5da3f4cf96540d37bdf3e6c501a61556761668f526c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "openShadow",
+      "symbol": "bindEntityFacts",
+      "expressionSha256": "9e311aa91f2f6a9dc32a6e61a474d9dc64eccba9612dbe019ccdf665f7b2f93b"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "ref",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "ref",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "<module>",
+      "symbol": "readAdmissionBudgetFacts",
+      "expressionSha256": "3f1898e688608e19a9593092e079f57c1582146866287492e9478742c4ba76eb"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "readAdmissionBudgetFacts",
+      "symbol": "entityFacts",
+      "expressionSha256": "13c8ab403ba80003e01e00715fc2f63a9138feb08f06bbb70142f1d0a4121cff"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "readAdmissionBudgetFacts",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "readAdmissionBudgetFacts",
+      "symbol": "admissionBudgetFactsKey",
+      "expressionSha256": "658151c561bb22f70e45c64d04d3599132fa93dc21988e57474d91c186175b4d"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "<module>",
+      "symbol": "rememberAdmissionBudgetFacts",
+      "expressionSha256": "133dfcb54607eca26bfd34bd291d69d4337f5ed9124f7068b246cf34485da2e1"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "rememberAdmissionBudgetFacts",
+      "symbol": "entityFacts",
+      "expressionSha256": "13c8ab403ba80003e01e00715fc2f63a9138feb08f06bbb70142f1d0a4121cff"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "rememberAdmissionBudgetFacts",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "rememberAdmissionBudgetFacts",
+      "symbol": "admissionBudgetFactsKey",
+      "expressionSha256": "658151c561bb22f70e45c64d04d3599132fa93dc21988e57474d91c186175b4d"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "applyIntentAdmitted",
+      "symbol": "rememberAdmissionBudgetFacts",
+      "expressionSha256": "39eaade6b1cb384e275c7f696bd4166e1db3a4a297849306333732a9b83606c5"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "applyOutcomeRecorded",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "applyOutcomeRecorded",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "applyStateCheckpoint",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "applyStateCheckpoint",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "indexLatestRefusal",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "indexedLatestRefusal",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "overrideEventCovered",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "indexOverrideCoverage",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "hasAdmissionDispatchEvidence",
+      "symbol": "recordRefs",
+      "expressionSha256": "fb2208179b93dc5461bcee00c1d63783bc40c8b7578ae9c81ac393029f05d74a"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "hasAdmissionDispatchEvidence",
+      "symbol": "recordRefs",
+      "expressionSha256": "fb2208179b93dc5461bcee00c1d63783bc40c8b7578ae9c81ac393029f05d74a"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "currentAdmittedDenial",
+      "symbol": "readAdmissionBudgetFacts",
+      "expressionSha256": "a7348ea8be4b510f697c9c1734975a59324c0d2cbd8dc8a0792c7ba49b6fa438"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "admissionLapseFailure",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "dispatchEffectCount",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "indexDispatchEffect",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "indexDispatchMatch",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "counterpartyEnvelopeAmount",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "receiptByDigest",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "recordCounterpartyEnvelope",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "recordCounterpartyEnvelope",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "recordCounterpartyEnvelope",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "observationPositionOf",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "observationEarliestOf",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "observationIndexOf",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "indexObservation",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "indexObservation",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "indexObservation",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "receiptCountOf",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/state.ts",
+      "caller": "applyLifecycle2",
+      "symbol": "recordRefs",
+      "expressionSha256": "9bdb0d6a72f84ff07f2a608c16ac07e1880a6db4c638af7a4aeb070abca4de2c"
+    },
+    {
+      "file": "packages/core/src/store.ts",
+      "caller": "snapshot",
+      "symbol": "withRead",
+      "expressionSha256": "0a2e86882a70acc4f251d5a866faa9ac9edabc2dd059f224b0713cba3250626c"
+    },
+    {
+      "file": "packages/core/src/store.ts",
+      "caller": "#withCurrentState",
+      "symbol": "withRead",
+      "expressionSha256": "9bb9a3b4ef591f02eac2069a0db951af10e4e22679abf0cad47c61cc01ef66c1"
+    },
+    {
+      "file": "packages/core/src/store.ts",
+      "caller": "#sessionSnapshot",
+      "symbol": "withRead",
+      "expressionSha256": "1e9f3573af546e9df100df2e970e0b84e69a7cd60a8de1b2398f37f0e5bd7f28"
+    },
+    {
+      "file": "packages/core/src/types.ts",
+      "caller": "<module>",
+      "symbol": "recordRefs",
+      "expressionSha256": "efed7c6115b4ac69865a525b6cba6cc066034000723f0c8b41d49fdac4eff753"
+    },
+    {
+      "file": "packages/mcp-gateway/src/inspect-history-facts.ts",
+      "caller": "<module>",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "d979cc7c5caea719627f7b8088eefd044f1907723b98d697cfa94d17e3c5b9fc"
+    },
+    {
+      "file": "packages/mcp-gateway/src/inspect-history-facts.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "367b59a38a967eacad961831c97eb30980373a414087d3e054d5fcb0b9f20eea"
+    },
+    {
+      "file": "packages/mcp-gateway/src/inspect-history-facts.ts",
+      "caller": "<module>",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/mcp-gateway/src/inspect-history-facts.ts",
+      "caller": "<module>",
+      "symbol": "openCombinedReplaySession",
+      "expressionSha256": "7a62a858ce06adf708e80a2be1584b4aa920c247808bc3eb5ae7de652bcc9274"
+    },
+    {
+      "file": "packages/mcp-gateway/src/inspect-history-facts.ts",
+      "caller": "openHistoryFactsOwned",
+      "symbol": "CombinedReplaySession",
+      "expressionSha256": "161c0517b1747f468928282cf37c99263f669bb644e18e44235a046a6d9cc14b"
+    },
+    {
+      "file": "packages/mcp-gateway/src/inspect-history-facts.ts",
+      "caller": "read",
+      "symbol": "withRead",
+      "expressionSha256": "b2d8af3103d92a4725218c1d9df6eb60325cca6d70ca6b1180fa32d08d601ed0"
+    }
+  ]
+}

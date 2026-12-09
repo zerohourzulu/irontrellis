@@ -84,6 +84,10 @@ for (const { dir, manifest } of publishable) {
   const server = readJson(serverPath);
   if (server.name !== manifest.mcpName) problems.push(`${dir}/server.json: name ${server.name} is not the package's mcpName ${manifest.mcpName}`);
   if (server.version !== manifest.version) problems.push(`${dir}/server.json: version ${server.version} is not ${manifest.version}`);
+  // The MCP Registry refuses a description over 100 characters (422, "expected length <= 100" at body.description; found by
+  // mcp-publisher 1.8.1 validate before the 1.0.0-rc.2 publish), counted in characters, not bytes.
+  if (typeof server.description !== "string" || server.description === "") problems.push(`${dir}/server.json: description is missing`);
+  else if ([...server.description].length > 100) problems.push(`${dir}/server.json: description is ${[...server.description].length} characters; the MCP Registry allows at most 100`);
   for (const entry of server.packages ?? []) {
     if (entry.registryType !== "npm") continue;
     if (entry.identifier !== manifest.name) problems.push(`${dir}/server.json: package ${entry.identifier} is not ${manifest.name}`);

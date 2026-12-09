@@ -6,14 +6,25 @@
  */
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { SERVER_INFO, TOOL_NAME } from "./server.ts";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { SERVER_INFO, TOOL_NAME, recordEvidenceCommandRefusal } from "./server.ts";
 import { describeConfigError, loadEvidenceTool } from "./config.ts";
 import { isEntryPoint } from "./entry.ts";
 
+/**
+ * The evidence server's environment: the SDK's default one (getDefaultEnvironment: HOME, PATH and the like) and every IRONTRELLIS_*
+ * setting of this process (its IronTrellis home, its witness policy, ...), so the server it starts keeps this operator's state and
+ * records where this process does. A test seam (IRONTRELLIS_TEST_*) never rides along into the child. (Without it the SDK's
+ * default dropped IRONTRELLIS_HOME, and the server wrote to the default home: a split state.)
+ */
+export const serverEnvironment = (env: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> => ({
+  ...getDefaultEnvironment(),
+  ...Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && /^IRONTRELLIS_/.test(e[0]) && !/^IRONTRELLIS_TEST_/.test(e[0]))),
+});
+
 export async function runDemo(configFile: string, log: (line: string) => void = console.log): Promise<void> {
   const client = new Client({ name: "irontrellis-example-client", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-  const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("./server.js", import.meta.url)), "--config", configFile], stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("./server.js", import.meta.url)), "--config", configFile], stderr: "pipe", env: serverEnvironment() });
   try {
     await client.connect(transport);
     log("Tools: " + (await client.listTools()).tools.map((t) => t.name).join(", "));
@@ -39,8 +50,11 @@ A refusal is one JSON line on stderr, exit code 2: {"status":"REFUSED","reason":
 `;
 const refuse = (reason: string, detail: string, usage = false): void => {
   if (usage) process.stderr.write(USAGE);
-  process.stderr.write(JSON.stringify({ status: "REFUSED", reason, ...(detail === "" ? {} : { detail }) }) + "\n");
+  // f22 step 5 (G12): keys added only: the next step and the effect sentence.
+  process.stderr.write(JSON.stringify({ status: "REFUSED", reason, ...(detail === "" ? {} : { detail }), nextStep: usage ? "Run irontrellis-evidence-demo <gateway.json> with the configuration irontrellis-evidence-setup wrote." : reason === "GATEWAY_CONFIGURATION_UNAVAILABLE" ? "Fix the configuration the detail names (irontrellis-evidence-setup <new-directory> writes a fresh one), then run the demo again." : "Run the demo again; if it fails again, report this to the maintainers.", outcome: "Nothing was dispatched." }) + "\n");
   process.exitCode = 2;
+  // f25 P2: one operator-record line after the refusal is written (USAGE is not persisted, P4).
+  recordEvidenceCommandRefusal("demo", reason);
 };
 
 /** The `irontrellis-evidence-demo` command line. Called without `await` below, so this module (and the package index) has no top-level await and `require()` of the package works. */

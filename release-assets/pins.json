@@ -1,0 +1,115 @@
+{
+  "schema": "irontrellis-release-pins/1",
+  "guestSource": {
+    "commit": "c9e04851f1bb787017ddeb5715603be9df25a022",
+    "tree": "5a9eb7262f747e9862150b19be8a1fd9a874d7eb",
+    "archiveName": "guest-source.tar",
+    "archiveBytes": 11325440,
+    "archiveSha256": "60c5dec43a608965c196f7e91b43a339f36b5a20b6ffd4ad8308076e2c8ceb8a",
+    "publication": {
+      "kind": "release-asset"
+    }
+  },
+  "containerAssets": {
+    "status": "pinned",
+    "items": [
+      {
+        "name": "A0-ACCEPTANCE-RUNTIME-DRAFT-13.tar",
+        "bytes": 276480,
+        "sha256": "9df02d34bede178ea43ce2858de34834b7ceb772a07098dbc70ecab1c0835382"
+      },
+      {
+        "name": "INPUT-SUBSET-INTERNAL-01.tar",
+        "bytes": 27822080,
+        "sha256": "e0906d733018bdf69753fac9634f70b6515ac1c16df1cb0e2de554c15231474a"
+      },
+      {
+        "name": "NOTICE",
+        "bytes": 3191208,
+        "sha256": "066b2b73a72000eff873edb5a8971586d25c750c46f2886ef6bf5e19a49129a4"
+      },
+      {
+        "name": "NOTICE-licenses.tar",
+        "bytes": 98990080,
+        "sha256": "5f99a6a0efce00d7987788f374e11dc63f7117daebe6f9a6400a7951bfc11fe4"
+      },
+      {
+        "name": "SYSTEM-CONTEXT-ACCEPTANCE-DRAFT-01.tar",
+        "bytes": 93235200,
+        "sha256": "567d69ebf5f59dcad08df804c689e12956225c65334ba37e08ccd3d7ade5dcc4"
+      },
+      {
+        "name": "acceptance-driver.sh",
+        "bytes": 18647,
+        "sha256": "9956dcac40cfe333f8e804f1d120f617fac03e09e34eedc8081c20ffa241b34d"
+      },
+      {
+        "name": "acknowledge-notice.py",
+        "bytes": 8506,
+        "sha256": "2a9ee608947f126a59559cae8dac22ecf253ffcca8ebc50fde36d9e32e11ef99"
+      },
+      {
+        "name": "build-resource-snapshot.py",
+        "bytes": 2667,
+        "sha256": "784df70248d157e5a755838d41f4704a0210d8a5d880e0983a33930d03fe1c32"
+      },
+      {
+        "name": "generate-isolation-nft.py",
+        "bytes": 1441,
+        "sha256": "f15b28075e168e1c3d5157a31b0922ff047db1f845ddb5b4fe998940ef8ec629"
+      },
+      {
+        "name": "guard-control.sh",
+        "bytes": 3420,
+        "sha256": "78514438944a1c5ef9fda2db73cdbeadda125bf0a2d305aba0f5b7970f8a28c9"
+      },
+      {
+        "name": "host-tree.tar",
+        "bytes": 11919360,
+        "sha256": "604c439daa275f0ee4280ffa2feac7686889ee2ca1f059564aadc89df0a01030"
+      },
+      {
+        "name": "proof-source.bundle",
+        "bytes": 2425900,
+        "sha256": "7dd85faf047df281227cd4ae7e1a72eb3757cbdec38ae6f3ff70f30432ccb372"
+      },
+      {
+        "name": "reconstruction-kit.tar",
+        "bytes": 34058240,
+        "sha256": "0b33ed0f0b6842466f1b91479fd1a4c7e49d14f5175f9334d293ae4a42395e67"
+      },
+      {
+        "name": "registry.tar",
+        "bytes": 600104960,
+        "sha256": "554ec39376fcfc182b9540bdd2e6a21fc7ecca3ad9bcd39f3fbfc4d0b51fe85c"
+      },
+      {
+        "name": "rust.tar",
+        "bytes": 647086080,
+        "sha256": "9d4f3824f7fc0605409e7a99b1e20f7c1988dcf8d3d87e51cffab2f685d5dd3b"
+      },
+      {
+        "name": "stage-parts.py",
+        "bytes": 3014,
+        "sha256": "365d679d0ed393b58ada7058ca65da47eb715aaef6869681dc134ce14bea5626"
+      },
+      {
+        "name": "ubuntu-base-image.tar",
+        "bytes": 29777920,
+        "sha256": "427f476653b3667d9d282bfe74be48f630405904562cad0b14359ce9110d4cd9"
+      },
+      {
+        "name": "ubuntu-corresponding-sources.tar",
+        "bytes": 758241280,
+        "sha256": "49792947affa2467822e5ddbd17a268a90826538674ad564cb9ccb084d9e933e"
+      }
+    ]
+  },
+  "expectedIdentityValues": {
+    "elfSha256": "c81dc6c2249bda996aed2b5f031eaac85fb58d88d07fb99347fd11d8e32e9c18",
+    "vmexeSha256": "f9bd355d7589b761de99f4cfc392eccc74988a80f925ce8b55f83d204d2d8f03",
+    "executableCommitment": "0x007ff4bb81e9acc4bd133c234222b2bf31ff5f51ad5e9e540aad268433b174f6",
+    "programPcsCommitment": "0x0089deda74279b613900666eadf2d7e0ebf22f0b2939211e8445a2996d311355",
+    "vmCommitment": "0x00664689458909ebe486a253ee0e3d67e8bc873b6d4a0f8a28090d0dbe99233e"
+  }
+}

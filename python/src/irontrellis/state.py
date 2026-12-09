@@ -1047,7 +1047,7 @@ def _apply_witnesses_bound(s: ReplayState, event: dict[str, Any], position: int)
     """WITNESSES_BOUND (format 1): binds each named witness (a verifier key bound already is re-bound in place). A
     ``registration`` must be the witness's own signed receipt (no fields beyond a receipt's) of the REGISTERED leaf of
     exactly this history's genesis. At most 16 witnesses stay bound, and the policy quorum is at most their number. Never inside a migrated legacy prefix."""
-    if s.format != TRELLIS_FORMAT:
+    if s.format == LEGACY_FORMAT:
         return "a witness binding is not allowed inside a migrated legacy prefix"
     d = control_effect(event["data"])
     bound = list(s.bound_witnesses)
@@ -1097,7 +1097,7 @@ def _apply_witnesses_unbound(s: ReplayState, event: dict[str, Any], position: in
     """WITNESSES_UNBOUND (format 1): every named verifier key must be bound; an ``acceptedLoss`` names, for some of them, a
     head the witness holds that is not a prefix of this history. The policy quorum is at most the witnesses that stay
     bound (or 1). Never inside a migrated legacy prefix."""
-    if s.format != TRELLIS_FORMAT:
+    if s.format == LEGACY_FORMAT:
         return "a witness unbinding is not allowed inside a migrated legacy prefix"
     d = control_effect(event["data"])
     keys = d["verifierKeys"]

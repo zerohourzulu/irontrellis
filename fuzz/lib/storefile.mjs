@@ -43,6 +43,17 @@ export function parseHistory(text) {
   return { format, events: lines.map((line) => { const record = JSON.parse(line); return format === core.LEGACY_FORMAT ? decodeTagged(record.event) : record.event; }) };
 }
 
+/**
+ * A format-1 event as the store writes it (store.ts format1LineV1): keys in code-point order at every level, JSON.stringify
+ * scalars, bigint markers as they are in the wire form. The reader refuses any other spelling of a line (F1C).
+ */
+const sortKeys = (a, b) => { try { return core.compareProtocolStrings(a, b); } catch { return a < b ? -1 : a > b ? 1 : 0; } };
+function stringifySorted(v) {
+  if (Array.isArray(v)) return `[${v.map(stringifySorted).join(',')}]`;
+  if (v !== null && typeof v === 'object') return `{${Object.keys(v).sort(sortKeys).filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${stringifySorted(v[k])}`).join(',')}}`;
+  return JSON.stringify(v);
+}
+
 /** Lines for `events` (wire) with a recomputed chain; an event the canonical form rejects keeps a best-effort (invalid) hash. */
 export function encodeHistory(format, events) {
   const version = LINE_VERSIONS[format];
@@ -58,7 +69,9 @@ export function encodeHistory(format, events) {
       stored = format === core.LEGACY_FORMAT ? ['null'] : event;
       recordHash = `0x${'0'.repeat(64)}`;
     }
-    text += `${JSON.stringify({ version, previousHash, event: stored, recordHash })}\n`;
+    text += format === core.LEGACY_FORMAT
+      ? `${JSON.stringify({ version, previousHash, event: stored, recordHash })}\n`
+      : `{"version":${JSON.stringify(version)},"previousHash":${JSON.stringify(previousHash)},"event":${stringifySorted(stored)},"recordHash":${JSON.stringify(recordHash)}}\n`;
     previousHash = recordHash;
   }
   return text;

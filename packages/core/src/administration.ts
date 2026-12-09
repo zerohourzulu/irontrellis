@@ -1,3 +1,4 @@
+import {withOwnedStateRead} from "./owned-state-read.ts";
 /**
  * Administrative authorization production (spec 03 §I, spec 04 §C.3): derive
  * the requirements of an obligation / attempt-duty transition from the exact
@@ -15,7 +16,7 @@ import {
   deriveDutyFinding, dutyPolicyActivationProofMatches, dutyPolicyActivationRequirements, dutyRequirements, validateDutyFinding, DUTY_POLICY_RULES_HASH, DUTY_POLICY_VERSION,
   type DutyFindingChallenge, type DutyFindingRequest, type DutyPolicyActivatedEffect, type DutyTransitionType, type DutyUnsignedTransition,
 } from "./duty-policy.ts";
-import { ADAPTER_POLICY_E5_HASH, ADAPTER_POLICY_E6_HASH, REMOTE_SERVICE_REPORT_ADAPTER_ID, validateAdapterAcknowledgment, type AdapterIdentity } from "./adapter-editions.ts";
+import { policyEnablesAttemptDuties, policyEnablesAttemptReviews, REMOTE_SERVICE_REPORT_ADAPTER_ID, validateAdapterAcknowledgment, type AdapterIdentity } from "./adapter-editions.ts";
 import type { ReplayFn } from "./admission.ts";
 import type { AdministrativeRequirements, AuthorizationDomain, AuthorizationProof, CanonicalEvent, ContentHash, HexSignature, HistoryHead, ObligationRecord, ReplayState, U53 } from "./types.ts";
 
@@ -118,8 +119,8 @@ export function deriveAdministrativeRequirements(state: ReplayState, transition:
   const attempt = transition.type === "OUTCOME_OBSERVATION_RECORDED" || transition.type === "ATTEMPT_DUTY_CREATED" || transition.type === "ATTEMPT_DUTY_ASSIGNED" || transition.type === "ATTEMPT_DUTY_REVIEW_CLOSED";
   if (attempt) {
     const policyHash = state.genesis.adapterPolicyHash;
-    if (policyHash !== ADAPTER_POLICY_E5_HASH && policyHash !== ADAPTER_POLICY_E6_HASH) fail("PREPARE", "POLICY_UNAVAILABLE");
-    if (transition.type === "ATTEMPT_DUTY_REVIEW_CLOSED" && policyHash !== ADAPTER_POLICY_E6_HASH) fail("PREPARE", "POLICY_UNAVAILABLE");
+    if (!policyEnablesAttemptDuties(policyHash)) fail("PREPARE", "POLICY_UNAVAILABLE");
+    if (transition.type === "ATTEMPT_DUTY_REVIEW_CLOSED" && !policyEnablesAttemptReviews(policyHash)) fail("PREPARE", "POLICY_UNAVAILABLE");
     let intentId: string, action: string;
     if (transition.type === "OUTCOME_OBSERVATION_RECORDED") {
       if (typeof data.intentId !== "string") fail("PREPARE", "INVALID_TRANSITION");
@@ -281,17 +282,17 @@ export async function produceAdministrativeEvent(input: unknown, options: unknow
  * `state`, and the signed event is checked by applying it to a private fork.
  */
 export function prepareAdministrativeEventState(state: ReplayState, input: unknown): PreparedAdministrativeEvent {
-  return prepareOnState(state, captureInput(input, false));
+  return withOwnedStateRead(state,()=>prepareOnState(state, captureInput(input, false)),error=>error instanceof AdministrativeProducerError);
 }
 export function attachAdministrativeSignatureState(state: ReplayState, input: unknown, runtimeSignature: unknown): ProducedAdministrativeEvent {
-  return attachOnState(state, prepareOnState(state, captureInput(input, false)), runtimeSignature);
+  return withOwnedStateRead(state,()=>attachOnState(state, prepareOnState(state, captureInput(input, false)), runtimeSignature),error=>error instanceof AdministrativeProducerError);
 }
 /** `state` must not change while the signer runs: a head that moved meanwhile fails with `VERIFY:HEAD_MISMATCH`. */
 export async function produceAdministrativeEventState(state: ReplayState, input: unknown, options: unknown): Promise<ProducedAdministrativeEvent> {
-  const prepared = prepareOnState(state, captureInput(input, false)), head = state.head;
+  const prepared = withOwnedStateRead(state,()=>prepareOnState(state, captureInput(input, false)),error=>error instanceof AdministrativeProducerError), head = state.head;
   const signature = await signPrepared(prepared, options);
   if (state.head.hash !== head.hash || state.head.position !== head.position) fail("VERIFY", "HEAD_MISMATCH");
-  return attachOnState(state, prepared, signature);
+  return withOwnedStateRead(state,()=>attachOnState(state, prepared, signature),error=>error instanceof AdministrativeProducerError);
 }
 
 // ---------------------------------------------------------------- SPEC §13.4 (sweep row B8): the two-phase finding producer (`administration/index.ts:370-413`)

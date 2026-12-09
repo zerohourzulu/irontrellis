@@ -4,7 +4,7 @@
 // tripwire, not a boundary (docs/SECURITY.md "The hook's tripwire"): the gaps it cannot see are listed at the end.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { commandSpellings, controlCommand, protection, validateConfig } from "../dist/index.js";
 
 test("review corpus: every writing command of the block 3 review is flagged (the sanity cases stay flagged)", () => {
@@ -97,7 +97,7 @@ test("rule 1 sees protected paths through quote splicing too", () => {
 });
 
 // Known gaps, kept visible: a tripwire matches text, and these need a shell to evaluate. The boundary is owner-key
-// custody (a separate OS user or a KMS signer) and the protected-path checks, not this rule (docs/SECURITY.md).
+// custody (a signer that asks a person to approve each signature) and the protected-path checks, not this rule (docs/SECURITY.md).
 test("known gaps of the tripwire (documented, not claimed)", () => {
   for (const command of ["& (\"iron\"+\"trellis\") grant", "sh ./script-written-earlier.sh", "$(printf 'iron%s' trellis) grant"]) {
     assert.equal(controlCommand(command), undefined, command);
@@ -108,25 +108,73 @@ test("known gaps of the tripwire (documented, not claimed)", () => {
   }
 });
 
+// Every irontrellis command, classified for the tripwire (independent review A, RA-02). WRITES are refused; READS are not;
+// OVER are reading commands of a group the tripwire lists whole, so they are refused too (fails safe).
+const CLI_WRITES = ["init", "repin", "migrate", "anchor", "checkpoint create", "checkpoint ensure", "checkpoint cosign", "owner commit-next-key", "owner rotate-key", "owner recover", "signer ref", "witness add", "witness sync", "witness remove",
+  "agent create", "agent terminate", "role create", "appoint", "unappoint", "succession declare", "succeed", "session admit", "epoch advance", "grant", "delegate", "prohibit", "revoke",
+  "budget declare", "budget update", "budget close", "counterparty register", "counterparty rotate", "counterparty retire", "duty activate", "duty dispose", "duty contest", "cosign", "upgrade",
+  "dispositions record", "dispositions repair", "quarantine rotation-batch", "repair rotation-batch",
+  // f25: operator-store init makes the shared operator-record store (root only); the tripwire refuses it with the init family.
+  "operator-store init",
+  // f24: the Windows helper's approval steps write HKLM and the record store.
+  "windows approve-helper", "windows revoke-helper"];
+const CLI_READS = ["status", "verify", "export", "export verify", "capacity", "checkpoint list", "checkpoint verify", "checkpoint coverage", "budget show", "budget headroom", "counterparty receipts",
+  "duty describe", "duty inspect", "authorize", "why", "responsible", "survives", "handover", "demo", "dispositions show", "inspect rotation-batch",
+  // f25: brief reads the history and writes only to this account's operator records (--ack); operator-store writes no history.
+  "brief", "operator-store status", "windows helper-status"];
+// `checkpoint cosign` signs with the owner key and writes <history>.reader-pins: refused through "cosign" in
+// WRITING_SUBCOMMANDS. `checkpoint coverage` opens read-only (inspect) with a signer that throws if asked to sign.
+// Reading commands of a group listed whole (owner, signer, witness): refused too, which fails safe.
+// `anchor verify` only reads, but `anchor` is listed whole, so it is refused like these.
+// MR-493 (batch 13; was a reading command the hook let through): doctor shows signer paths and the signer configuration on purpose,
+// so it is refused to the agent like signer test (DIAGNOSTIC_REASON); the owner runs it, `--as-agent` included.
+const CLI_OVER = ["owner status", "owner export-key-events", "signer test", "signer list", "signer to-ssh", "witness status", "anchor verify", "doctor"];
+
+
 test("post5-12 (independent review A, RA-02): every irontrellis command that writes is a control command; the CLI's command list and this table stay in step", () => {
   // The CLI's own list (packages/cli/src/cli.ts GROUPS): a new command must be classified here.
   const source = readFileSync(new URL("../../cli/src/cli.ts", import.meta.url), "utf8");
   const groups = /const GROUPS[^=]*= \[([\s\S]*?)\n\];/.exec(source)[1];
   const listed = [...groups.matchAll(/\["[^"]+", \[([^\]]*)\]\]/g)].flatMap((m) => [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
-  const WRITES = ["init", "repin", "migrate", "anchor", "checkpoint create", "owner commit-next-key", "owner rotate-key", "signer ref", "witness add", "witness sync", "witness remove",
-    "agent create", "agent terminate", "role create", "appoint", "unappoint", "succession declare", "succeed", "session admit", "epoch advance", "grant", "delegate", "prohibit", "revoke",
-    "budget declare", "budget update", "budget close", "counterparty register", "counterparty rotate", "counterparty retire", "duty activate", "duty dispose", "duty contest"];
-  const READS = ["status", "verify", "export", "export verify", "capacity", "checkpoint list", "checkpoint verify", "doctor", "budget show", "budget headroom", "counterparty receipts",
-    "duty describe", "duty inspect", "authorize", "why", "responsible", "survives", "handover", "demo"];
-  // Reading commands of a group listed whole (owner, signer, witness): refused too, which fails safe.
-  const OVER = ["owner status", "owner export-key-events", "signer test", "signer list", "signer to-ssh", "witness status"];
+  const WRITES = CLI_WRITES, READS = CLI_READS, OVER = CLI_OVER;
   assert.deepEqual(listed.filter((c) => ![...WRITES, ...READS, ...OVER].includes(c)), [], "a CLI command that is not classified here");
   for (const c of [...WRITES, ...OVER]) assert.notEqual(controlCommand(`irontrellis ${c} --history h.jsonl`), undefined, c);
   for (const c of READS) assert.equal(controlCommand(`irontrellis ${c} --history h.jsonl`), undefined, c);
+  // ensure can append an owner-signed checkpoint, including when options separate the group and verb.
+  for (const command of [
+    "irontrellis checkpoint ensure --max-distance 1 --history h.jsonl",
+    "irontrellis checkpoint --history h.jsonl ensure --max-distance=128",
+    "npx @ramex-labs/irontrellis checkpoint ensure",
+    "i=irontrellis; $i checkpoint ensure",
+  ]) assert.match(controlCommand(command) ?? "", /checkpoint ensure/, command);
+  assert.equal(controlCommand("irontrellis checkpoint coverage --history h.jsonl"), undefined);
   // The flag that makes verify write, in both spellings, and the options between a group and its command.
   assert.equal(controlCommand("irontrellis verify --history h.jsonl --accept-rollback"), "irontrellis verify --accept-rollback");
   assert.equal(controlCommand("irontrellis verify --accept-rollback=true"), "irontrellis verify --accept-rollback");
+  // 4ge: the override that accepts an unauthenticated start records a disposition, so it is refused like the other overrides.
+  assert.equal(controlCommand("irontrellis export verify view.json --allow-unauthenticated-start --reason x"), "irontrellis export --allow-unauthenticated-start");
+  assert.equal(controlCommand("irontrellis export verify view.json --allow-unauthenticated-start=true"), "irontrellis export --allow-unauthenticated-start");
+  assert.equal(controlCommand("irontrellis export verify view.json"), undefined);
   assert.equal(controlCommand("irontrellis budget --history h.jsonl declare --name b"), "irontrellis budget declare");
   assert.equal(controlCommand("i=irontrellis; $i counterparty register x"), "irontrellis counterparty register (through a variable or alias)");
+});
+
+test("every command the CLI defines is classified by the tripwire as writing or reading (the class behind the rotation-batch gap)", () => {
+  // The CLI's own registry: every command("…") definition in packages/cli/src, plus the GROUPS list in cli.ts (which also
+  // names demo, defined apart). A command missing from the three lists below fails here, so a new command cannot reach a
+  // release unclassified, as quarantine, inspect and repair rotation-batch did (d0b78a05).
+  const dir = new URL("../../cli/src/", import.meta.url);
+  const defined = new Set();
+  for (const f of readdirSync(dir)) if (f.endsWith(".ts")) for (const m of readFileSync(new URL(f, dir), "utf8").matchAll(/\bcommand\("([a-z][a-z0-9 -]*)",/g)) defined.add(m[1]);
+  const groups = /const GROUPS[^=]*= \[([\s\S]*?)\n\];/.exec(readFileSync(new URL("cli.ts", dir), "utf8"))[1];
+  for (const m of groups.matchAll(/\["[^"]+", \[([^\]]*)\]\]/g)) for (const x of m[1].matchAll(/"([^"]+)"/g)) defined.add(x[1]);
+  // Not vacuous: the registry was read, and holds the commands this test was written for.
+  assert.ok(defined.size >= 70, `read ${defined.size} commands from the CLI registry`);
+  for (const c of ["init", "grant", "quarantine rotation-batch", "inspect rotation-batch", "repair rotation-batch", "demo"]) assert.ok(defined.has(c), c);
+  const classified = new Set([...CLI_WRITES, ...CLI_READS, ...CLI_OVER]);
+  assert.deepEqual([...defined].filter((c) => !classified.has(c)).sort(), [], "a CLI command that the tripwire does not classify");
+  assert.deepEqual([...classified].filter((c) => !defined.has(c)).sort(), [], "a classified command the CLI no longer defines");
+  for (const c of [...CLI_WRITES, ...CLI_OVER]) assert.notEqual(controlCommand(`irontrellis ${c} --history h.jsonl`), undefined, `refused: ${c}`);
+  for (const c of CLI_READS) assert.equal(controlCommand(`irontrellis ${c} --history h.jsonl`), undefined, `not refused: ${c}`);
 });
 

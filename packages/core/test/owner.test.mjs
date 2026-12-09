@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { referenceCore as ref, referenceCore03, fixturePath } from "./reference.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 const { createLocalDomain, createLocalOwner, openLocalOwner, verifyHistory } = await import("../src/owner.ts");
 const { observeHistory, ContinuityError, IronTrellisError } = await import("../src/local.ts");
@@ -22,7 +23,7 @@ const TRELLIS_DOMAIN = { protocol: "irontrellis", version: "1", deploymentId: "o
 
 /** A fresh owner with agents bea and alex; `format` selects the history format under test. */
 async function setup(t, format = LEGACY_FORMAT) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-owner-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-owner-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), owner: "operations", controller: "operator", now: () => tick, format, [FORMAT1_TEST_TOOLING]: true, domain: format === LEGACY_FORMAT ? LEGACY_DOMAIN : TRELLIS_DOMAIN };
@@ -151,7 +152,7 @@ for (const format of [LEGACY_FORMAT, TRELLIS_FORMAT]) {
     assert.throws(() => c.authorize(q), hasCode("CLOCK_INVALID"));
     const path = config.historyFile + "-invalid";
     const bad = format === LEGACY_FORMAT ? { ...config.domain, verifyingContract: "not-an-address" } : { ...config.domain, deploymentId: "\u0000" };
-    await assert.rejects(createLocalOwner({ ...config, historyFile: path, now: () => 100, domain: bad }));
+    await assert.rejects(createLocalOwner({ ...config, historyFile: path, now: () => 100, domain: bad }), hasCode(format === LEGACY_FORMAT ? "INVALID_HISTORY" : "INVALID_INPUT"));
     assert.equal(existsSync(path), false);
   });
 
@@ -324,7 +325,7 @@ test("legacy: captured historical handover retains original SURVIVES and assignm
 test("format 1: a caller-provided signer replaces the key file; a missing key makes control writes KEY_UNAVAILABLE", async (t) => {
   const { generateKeyPair } = await import("../src/crypto/suites.ts");
   const { signerFromKeyPair } = await import("../src/signer.ts");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-owner-key-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-owner-key-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const signer = signerFromKeyPair(generateKeyPair("ed25519", "kms:1"));
   // Format 1 by name: the owner API writes format 2 by default (SPEC §19); these tests cover the format-1 writer.
@@ -346,7 +347,7 @@ test("format 1: a caller-provided signer replaces the key file; a missing key ma
 
 test("format 1: genesis capacity, ed25519 and eip191 runtime credentials, legacy address still accepted", async (t) => {
   const { generateKeyPair } = await import("../src/crypto/suites.ts");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-owner-cap-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-owner-cap-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const config = { historyFile: join(dir, "h.jsonl"), domain: TRELLIS_DOMAIN, owner: "operations", controller: "operator", now: () => 100, maxEvents: 40, format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true };
   const c = await createLocalOwner(config);
@@ -422,7 +423,7 @@ test("format 1 (B1): a deleted pin makes the owner refuse the history; revoked a
 test("format 1 (L2): an owner key file already next to a new history is never adopted silently", async (t) => {
   const { writeFileSync } = await import("node:fs");
   const { createOwnerKeyFile } = await import("../src/signer.ts");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-owner-planted-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-owner-planted-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const config = { historyFile: join(dir, "h.jsonl"), domain: TRELLIS_DOMAIN, owner: "operations", controller: "operator", now: () => 100, format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true };
   const planted = createOwnerKeyFile(`${config.historyFile}.owner-key.json`, "owner:planted");
@@ -470,7 +471,7 @@ test("format 1 (M10): a busy writer lock is HISTORY_CONFLICT naming the lock fil
 test("shared Core preserves the public default and requires explicit E5/E6 new-history selection", async (t) => {
   const { createLocalAttemptOwner, createLocalReviewOwner } = await import("../src/owner.ts");
   const { ADAPTER_POLICY_HASH, ADAPTER_POLICY_E5_HASH, ADAPTER_POLICY_E6_HASH } = await import("../src/adapter-editions.ts");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-policy-compat-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-policy-compat-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const format of [LEGACY_FORMAT, TRELLIS_FORMAT]) {
     for (const [name, make, hash] of [["existing", createLocalOwner, ADAPTER_POLICY_HASH], ["attempts", createLocalAttemptOwner, ADAPTER_POLICY_E5_HASH], ["review", createLocalReviewOwner, ADAPTER_POLICY_E6_HASH]]) {
@@ -499,7 +500,7 @@ for (const format of [LEGACY_FORMAT, TRELLIS_FORMAT]) {
 
 test("format 1: a write with a KMS (async-only) signer returns once its head is attested; a failed attestation surfaces in flush(); close() releases the handle", async (t) => {
   const { generateKeyPair, signHashWith } = await import("../src/crypto/suites.ts");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-owner-flush-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-owner-flush-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const pair = generateKeyPair("ed25519", "kms:1"), sign = signHashWith(pair);
   let failing = false;

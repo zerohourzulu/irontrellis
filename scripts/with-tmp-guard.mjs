@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+/**
+ * Temp-folder guard for test runs: runs `node <args>` with TMPDIR (and TMP/TEMP) set to a fresh, empty folder made here.
+ * A test must remove what it makes there (see each package's test/support/tmp.mjs). When the run ends, anything still in
+ * the folder is listed and the run fails, even if every test passed; the folder is then removed either way, so a test run
+ * leaves nothing in the system temp folder. Used by the package test scripts, directly or through with-test-seams.mjs.
+ *   node scripts/with-tmp-guard.mjs --test "test/*.test.mjs"
+ * The folder name is short on purpose: some tests make Unix sockets inside it (macOS allows 104 bytes in a socket path).
+ * A cache meant to outlive runs (the fuzz seeds) goes in IRONTRELLIS_CACHE_TMPDIR, the temp folder the guard started in.
+ * Fails closed (Astra 20261110T021528Z): if the folder cannot be read or cannot be removed afterwards, the run fails too
+ * (TMP-GUARD-FAILED, exit 1 when the tests passed; a nonzero test exit is kept), so a guard that could not look never
+ * reports a clean run.
+ * MR-464 (the Coordinator's rule, 2026-12-07): a test run never changes the REAL account's IronTrellis home either. Before the run
+ * the guard records <real home>/.irontrellis (every entry's type, size and mtime, and a sha256 of each file up to 1 MiB, 64 MiB in
+ * all); after it, again. Anything added, removed or changed fails the run (REAL-HOME-CHANGED on stderr and as a TAP comment,
+ * exit 1 when the tests passed; a nonzero test exit is kept). Absent before and after is fine. The real home is read from this
+ * process's own environment before any test runs: USERPROFILE on Windows (what os.homedir() reads there), HOME on POSIX (else
+ * os.homedir()). IRONTRELLIS_TEST_REAL_HOME_FOR_GUARD_SELFTEST replaces it, for the guard's own self-test only.
+ */
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+
+const REAL_HOME = process.env.IRONTRELLIS_TEST_REAL_HOME_FOR_GUARD_SELFTEST
+  || (process.platform === "win32" ? process.env.USERPROFILE || homedir() : process.env.HOME || homedir());
+const REAL_STATE = join(REAL_HOME, ".irontrellis");
+/** The real IronTrellis home, entry by entry (relative path -> a description); undefined when it is absent. Throws when it exists
+ * but cannot be read: the caller turns that into a failed run. */
+function realStateSnapshot() {
+  let top;
+  try { top = lstatSync(REAL_STATE); } catch (error) { if (error.code === "ENOENT") return undefined; throw error; }
+  const out = new Map();
+  let hashed = 0;
+  const visit = (abs, rel, st) => {
+    if (st.isSymbolicLink()) { out.set(rel, `link ${readlinkSync(abs)}`); return; }
+    if (st.isDirectory()) {
+      out.set(rel, "dir");
+      for (const name of readdirSync(abs).sort()) visit(join(abs, name), rel === "" ? name : `${rel}/${name}`, lstatSync(join(abs, name)));
+      return;
+    }
+    let digest = "-";
+    if (st.isFile() && st.size <= 1_048_576 && hashed + st.size <= 67_108_864) { digest = createHash("sha256").update(readFileSync(abs)).digest("hex"); hashed += st.size; }
+    out.set(rel, `${st.isFile() ? "file" : "other"} ${st.size} ${st.mtimeMs} ${digest}`);
+  };
+  visit(REAL_STATE, "", top);
+  return out;
+}
+let realBefore, realBeforeError;
+try { realBefore = realStateSnapshot(); } catch (error) { realBeforeError = error; }
+
+const testTmp = mkdtempSync(join(tmpdir(), "itt-"));
+// As root the folder is 0711, search only and no listing (Coordinator ruling 20261126T061348Z): the tests that need root run
+// a child as another OS user (uid 65534) and hand it a scratch folder below this one, which a 0700 folder would hide from it.
+// CI's "Two OS users" step gives the checkout's parents the same o+x. For any other user the folder stays 0700.
+if (process.getuid?.() === 0) chmodSync(testTmp, 0o711);
+// f25 (regression item 2): refused test commands now write operator records under IRONTRELLIS_HOME. A run that does not name
+// one gets its own folder beside the temp folder (not inside it, so a test's records are not leftovers), removed at the end.
+const testHome = process.env.IRONTRELLIS_HOME === undefined || process.env.IRONTRELLIS_HOME === "" ? mkdtempSync(join(tmpdir(), "ith-")) : undefined;
+const env = { ...process.env, IRONTRELLIS_CACHE_TMPDIR: process.env.IRONTRELLIS_CACHE_TMPDIR || tmpdir(), TMPDIR: testTmp, TMP: testTmp, TEMP: testTmp,
+  ...(testHome === undefined ? {} : { IRONTRELLIS_HOME: testHome }) };
+
+/** What the run left behind: each top-level entry, with a count and the first names of a folder's contents. Throws when
+ * the folder itself cannot be read: the caller turns that into a failed run, never into "nothing left". */
+function leftovers() {
+  const names = readdirSync(testTmp);
+  return names.sort().map((name) => {
+    let inner = null;
+    try { inner = readdirSync(join(testTmp, name)).sort(); } catch { /* a file, socket or link */ }
+    if (inner === null) return name;
+    return `${name}/ (${inner.length} entr${inner.length === 1 ? "y" : "ies"}${inner.length === 0 ? "" : `: ${inner.slice(0, 3).join(", ")}${inner.length > 3 ? ", ..." : ""}`})`;
+  });
+}
+
+/** Lists and removes the leftovers; returns the exit code. A run that left something, or whose folder could not be read or
+ * removed, fails with 1 if the tests passed; a nonzero test exit is kept. */
+function finish(code) {
+  const failures = [];
+  let left = [];
+  try { left = leftovers(); } catch (error) { failures.push(`could not read the test temp folder ${testTmp}: ${error.code ?? ""} ${error.message}`); }
+  try { rmSync(testTmp, { recursive: true, force: true }); } catch (error) { failures.push(`could not remove the test temp folder ${testTmp}: ${error.code ?? ""} ${error.message}`); }
+  if (testHome !== undefined) { try { rmSync(testHome, { recursive: true, force: true }); } catch (error) { failures.push(`could not remove the test IronTrellis home ${testHome}: ${error.code ?? ""} ${error.message}`); } }
+  if (failures.length === 0 && existsSync(testTmp)) failures.push(`the test temp folder ${testTmp} is still present after its removal`);
+  // MR-464: the real IronTrellis home, as it was before the run.
+  let realChanged = [];
+  try {
+    if (realBeforeError !== undefined) throw realBeforeError;
+    const after = realStateSnapshot();
+    const before = realBefore ?? new Map(), now = after ?? new Map();
+    for (const [rel, what] of now) if (!before.has(rel)) realChanged.push(`added ${rel || "."}`); else if (before.get(rel) !== what) realChanged.push(`changed ${rel || "."}`);
+    for (const rel of before.keys()) if (!now.has(rel)) realChanged.push(`removed ${rel || "."}`);
+  } catch (error) { failures.push(`could not read the real IronTrellis home ${REAL_STATE}: ${error.code ?? ""} ${error.message}`); }
+  if (realChanged.length > 0) {
+    const line = `REAL-HOME-CHANGED: the tests changed the real IronTrellis home ${REAL_STATE} (${realChanged.length} path${realChanged.length === 1 ? "" : "s"}); a test must use its own home (HOME and USERPROFILE, test/support/home-env.mjs): ${realChanged.slice(0, 20).join(", ")}${realChanged.length > 20 ? `, ... and ${realChanged.length - 20} more` : ""}`;
+    process.stdout.write(`# ${line}\n`);
+    process.stderr.write(`${line}\n`);
+    if (code === 0) code = 1;
+  }
+  for (const f of failures) process.stderr.write(`TMP-GUARD-FAILED: ${f}\n`);
+  if (left.length === 0) return failures.length === 0 || code !== 0 ? code : 1;
+  process.stderr.write(`TMP-LEFTOVERS: the tests left ${left.length} entr${left.length === 1 ? "y" : "ies"} in their temp folder; ` +
+    `each test must remove what it makes (test/support/tmp.mjs):\n${left.slice(0, 50).map((l) => `  ${l}\n`).join("")}` +
+    `${left.length > 50 ? `  ... and ${left.length - 50} more\n` : ""}`);
+  return code === 0 ? 1 : code;
+}
+
+const child = spawn(process.execPath, process.argv.slice(2), { stdio: "inherit", env });
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
+child.on("exit", (code, signal) => {
+  const exitCode = finish(code ?? 1);
+  if (signal !== null) { process.removeAllListeners(signal); process.kill(process.pid, signal); return; }
+  process.exit(exitCode);
+});

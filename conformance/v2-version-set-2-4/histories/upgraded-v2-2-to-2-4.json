@@ -1,0 +1,124 @@
+[
+ {
+  "id": "event:from-2-2:3",
+  "type": "DEPLOYMENT_INITIALIZED",
+  "timestamp": 100,
+  "data": {
+   "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+   "canonicalLineageId": "lineage:from-2-2:1",
+   "domain": {
+    "deploymentId": "irontrellis-conformance-v2-version-set-2-4",
+    "protocol": "irontrellis",
+    "version": "2"
+   },
+   "finality": "LOCAL_ONLY",
+   "globalPolicySourceId": "policy:from-2-2:2",
+   "ownerKeys": [
+    {
+     "credential": "0x5811874c70407d56946c33335d12cf562969f2fdd8e171ce998df57865848a7d",
+     "keyId": "owner:1",
+     "scheme": "ed25519"
+    }
+   ],
+   "policyVersion": "irontrellis-local-owner/2",
+   "rootRecognitionPolicy": "declared-principal-root/0.2",
+   "timeSource": "EVENT_TIMESTAMP",
+   "versions": {
+    "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+    "authorizationProofVersion": "irontrellis-authorization-proof/2",
+    "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+    "eventSchemaVersion": "irontrellis-event/2",
+    "historyHashAlgorithm": "sha256",
+    "projectionVersion": "irontrellis-projection/2",
+    "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+    "receiptSchemaVersion": "irontrellis-receipt/2",
+    "recordChainVersion": "irontrellis-record/2",
+    "refusalAccountingVersion": "irontrellis-refusal-accounting/1",
+    "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+    "signatureScheme": "ed25519",
+    "stateDerivationVersion": "irontrellis-state/2"
+   },
+   "writtenBy": {
+    "implementation": "irontrellis",
+    "release": "conformance"
+   }
+  }
+ },
+ {
+  "id": "event:from-2-2:4",
+  "type": "PRINCIPAL_CREATED",
+  "timestamp": 100,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x2c6a665ebb04bd1d2ced3f3c640f6b8ece2ade6d76bf299b317c31eeb75a004d856ddd33b7cbf27e983819d9e72b1dec22809720d23ca415d7e72f1ff9e59609"
+   },
+   "principalId": "operations"
+  }
+ },
+ {
+  "id": "event:from-2-2:5",
+  "type": "AGENT_CREATED",
+  "timestamp": 100,
+  "data": {
+   "agentId": "worker",
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0xcb0fdad8eb01dd9f9885b89e6e0268e81588bcb73791c774175ec10d5692873e5a5161ef7005e73413862f75cfc81f5fbcb85b8b8df0edb767ee130be4a1d60d"
+   },
+   "controllerId": "operator",
+   "initialControlEpoch": 1,
+   "principalId": "operations"
+  }
+ },
+ {
+  "id": "event:from-2-2:6",
+  "type": "HISTORY_VERSION_UPGRADED",
+  "timestamp": 101,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x0c4209efeb1298c092160a5062d255a943f409c7087b6d1be3423e06b8cf242c50bfda676b05e857fa6fc3c1be9dfa12d673fba93b60124de665956ed8cfb30a"
+   },
+   "from": "2.2",
+   "reason": "to 2.4",
+   "to": "2.4"
+  }
+ },
+ {
+  "id": "event:from-2-2:7",
+  "type": "AGENT_CREATED",
+  "timestamp": 102,
+  "data": {
+   "agentId": "agent-2-4",
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x55209c33b63a557d791373e8055e2c5428c8f2a20407e00204c8158d22e470f56ddd8d8951a14e7b134745acc8fadb09f8500987bf9b66e2f7c1f49bdb6b1a0f"
+   },
+   "controllerId": "operator",
+   "initialControlEpoch": 1,
+   "principalId": "operations"
+  }
+ },
+ {
+  "id": "event:from-2-2:8",
+  "type": "STORAGE_GENERATION_ADVANCED",
+  "timestamp": 103,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x8e274a9738d057a415006436a2b2616307d7be04e7d7296df971d82c7d022fb8dc291791e035aacf5ece0b8ebda0b234d22913773b4cdc94282c8dd2a7301605"
+   },
+   "generationId": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee16",
+   "previousGenerationId": null,
+   "reason": "first-recovery",
+   "recoveryHead": {
+    "canonicalTime": 102,
+    "hash": "0x5518fcb08be67d6e98c3725bd469966605a22d03b3b622dfe91c9087d484e1de",
+    "position": 4
+   },
+   "slot": "attempts",
+   "storageId": "0x2222222222222222222222222222222222222222222222222222222222222222"
+  }
+ }
+]

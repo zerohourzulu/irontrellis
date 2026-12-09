@@ -34,7 +34,7 @@ const { EngineError } = await import("../src/errors.ts");
 const code = (c) => (e) => e.code === c;
 const JOB_FOOTPRINT = 12; // one declaration + eleven lifecycle record types
 async function setup(t) {
-  const directory = mkdtempSync(join(tmpdir(), "irontrellis-capacity-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "irontrellis-capacity-")));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const pair = generateKeyPair("eip191-personal-sign-keccak256", "key");
   const config = { historyFile: join(directory, "history.jsonl"), domain: createLocalDomain({ format: LEGACY_FORMAT, [FORMAT1_TEST_TOOLING]: true }), owner: "owner", controller: "host", now: () => 100, format: LEGACY_FORMAT, [FORMAT1_TEST_TOOLING]: true };
@@ -77,6 +77,11 @@ test("legacy profile: 96 events, lifecycle reservation, no control reserve, revo
   assert.equal(drained.eventCount + drained.lifecycleReserved, drained.maxEvents);
   const before = readFileSync(f.config.historyFile);
   await assert.rejects(f.owner.createAgent({ id: "extra" }), code("CAPACITY_CONTROL_ONLY"));
+  // CAP-REASON-01: the legacy and format-1 reason carries the same counts as the capacity report (no duty slots in this rule).
+  const refusal = await f.owner.createAgent({ id: "extra" }).then(() => assert.fail("extra was admitted"), (e) => e);
+  assert.equal(refusal.code, "CAPACITY_CONTROL_ONLY");
+  assert.equal(refusal.message, `history is full: ${drained.eventCount} events plus ${drained.lifecycleReserved} slots reserved for the lifecycle records of 1 declared job leave no room for this event under the declared maxEvents (${drained.maxEvents}); only revocations, terminations and lifecycle records are admitted. Start a new history for new work, or declare a larger maxEvents (or none) when you create the next one.`);
+  assert.equal(drained.declaredJobs, 1);
   await assert.rejects(f.owner.grant({ id: "more", to: "worker", actions: ["read"], resources: ["doc"], expiresAt: 1000 }), code("CAPACITY_CONTROL_ONLY"));
   await assert.rejects(f.runtime.run({ ...f.op, id: "extra-job" }), code("CAPACITY_CONTROL_ONLY"));
   assert.deepEqual(readFileSync(f.config.historyFile), before);
@@ -166,7 +171,7 @@ test("wide events are refused by the legacy per-event bounds; the policy is a pu
 });
 
 test("format 1: unlimited by default; a genesis budget refuses growth in CONTROL_ONLY mode but never a revocation", async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "irontrellis-capacity-1-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "irontrellis-capacity-1-")));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const base = { domain: createLocalDomain(), owner: "owner", controller: "host", now: () => 100 };
   const unlimited = await createLocalOwner({ ...base, historyFile: join(directory, "unlimited.jsonl") });
@@ -229,6 +234,7 @@ function child(f, mode, id) {
   });
 }
 import { createRequire } from "node:module";
+import { tracked } from "./support/tmp.mjs";
 const require = createRequire(import.meta.url);
 
 test("real process death after declaration preserves reservation and permits only the original job", async (t) => {

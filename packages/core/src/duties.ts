@@ -21,7 +21,7 @@ import {
 import { ACTIVATE_DUTY_POLICY_ACTION, buildDutyPolicyDescriptor, inspectDutyPolicyState, validateDutyFreshEligibility, type DutyDocumentDigest, type DutyOperation, type DutyPolicyDescriptor, type DutyPolicyView, type DutyTransitionType } from "./duty-policy.ts";
 import { hashCanonical } from "./hash.ts";
 import { IronTrellisError, contentHash, identifier, record, requireCondition } from "./input.ts";
-import { assertWritable, attested, configuration, currentState, openStore, translate, witnessAfterWrite, witnessBeforeWrite, type Config, type WriteResult } from "./owner.ts";
+import { assertWritable, configuration, currentState, openStore, settleAfterAppend, translate, withOutcome, witnessBeforeWrite, type Config, type WriteResult } from "./owner.ts";
 import { administrativeEffect, producerFailure, type LocalRuntimeOptions } from "./runtime.ts";
 import { sessionOf, signedTransition } from "./runtime-writes.ts";
 import { assertFresh, guardedSigner, snapshotOf, unchangedSince, type SignHash } from "./execution.ts";
@@ -99,7 +99,7 @@ async function commitDutyFinding(
   let event: CanonicalEvent;
   try { event = attachAdministrativeSignatureState(state, attached, transitionSignature).event; } catch (error) { throw producerFailure(error); } // :47
   // :48-54 — under the writer lock: head unchanged, fresh time, fresh eligibility for both signers, then the append at exactly that head.
-  { const before = witnessBeforeWrite(store); if (before !== undefined) await before; }
+  { const before = witnessBeforeWrite(store, [event.type]); if (before !== undefined) await before; }
   let result: WriteResult;
   try {
     result = store.withExclusiveWriter((writer) => {
@@ -112,9 +112,8 @@ async function commitDutyFinding(
     if (error instanceof IronTrellisError) throw error;
     translate(error, "WRITE_UNCONFIRMED");
   }
-  await attested(store);
-  { const after = witnessAfterWrite(store); if (after !== undefined) { await after; await attested(store); } }
-  return result;
+  // CHECKPOINT-OUTCOME-01: committed from here; the attestation and witness steps never report it as failed.
+  return withOutcome(result, await settleAfterAppend(store, { eventId: result.eventId, position: result.head.position }));
 }
 
 /** SPEC §13.4: the duty-policy writer over a format-2 history; `options.attester` (or the second argument) signs the finding, `options.signHash` the outer transition. */

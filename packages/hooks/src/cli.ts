@@ -15,13 +15,23 @@ import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { openHistoryStore, ownerKeysAt } from "@ramex-labs/irontrellis";
-import { runHook, openOwner, decideTool, failOpenForRoute, replyFailure, sessionAdmitted, type HookIo } from "./hook.ts";
-import { pluginEnabled, pluginEvent, readChoices, routeStatus, statusLine, writeChoice } from "./route.ts";
-import { homeShort, shellPath, shellQuote } from "./protect.ts";
+import { runHook, openOwner, decideTool, failOpenForRoute, replyFailure, sessionAdmitted, foreignAccountLaunch, foreignParent, type HookIo } from "./hook.ts";
+import { pluginEnabled, pluginEvent, pluginShellWarning, readChoices, routeStatus, statusLine, writeChoice } from "./route.ts";
+import { homeShort, printedWord, shellPath, shellQuote } from "./protect.ts";
 import { CONFIG_ENV, loadConfig, loadConfigFile } from "./config.ts";
 import { defaultStateHome } from "./paths.ts";
-import { protocolFor, PROTOCOL_IDS } from "./protocols/index.ts";
-import { describeChanges, hookCommand, init, install, listSessions, pinRuntime, releaseSessions } from "./setup.ts";
+import { flag, parse, str } from "./argv.ts";
+import { protocolFor, PROTOCOL_IDS, type Protocol } from "./protocols/index.ts";
+import { HookError, hookFailureText } from "./failure-text.ts";
+import { eventKindOf, failureClass, persistCommandFailure, persistFailure } from "./operator-lines.ts";
+import { describeChanges, hookCommand, hookExecArgv, init, install, listSessions, pinRuntime, releaseSessions } from "./setup.ts";
+
+/** MR-487 (3): the refusal of an event this hook will not answer as another account (never failOpen), and its record line. */
+function refuseForeign(protocol: Protocol, eventName: string, error: HookError): { stdout: string; stderr: string; exitCode: number } {
+  const reply = replyFailure(protocol, hookFailureText(error), protocol.toolEvents.includes(eventName), false);
+  persistFailure({ operation: eventKindOf(protocol, eventName) }, error, failureClass(error, false), false);
+  return reply;
+}
 
 /**
  * Verification threads for the hook's process, which opens (replays) the history once per tool call and exits:
@@ -90,26 +100,7 @@ install options:
   --json               machine output
 `;
 
-// ---------------------------------------------------------------- tiny option parser
-
-type Options = { positionals: string[]; flags: Map<string, string | true> };
-const parse = (argv: readonly string[]): Options => {
-  const positionals: string[] = [], flags = new Map<string, string | true>();
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i]!;
-    if (!arg.startsWith("--")) { positionals.push(arg); continue; }
-    const eq = arg.indexOf("=");
-    const name = eq < 0 ? arg.slice(2) : arg.slice(2, eq);
-    if (eq >= 0) { flags.set(name, arg.slice(eq + 1)); continue; }
-    const next = argv[i + 1];
-    if (BOOLEAN.has(name) || next === undefined || next.startsWith("--")) flags.set(name, true);
-    else { flags.set(name, next); i += 1; }
-  }
-  return { positionals, flags };
-};
-const BOOLEAN: ReadonlySet<string> = new Set(["write", "dry-run", "allow-disabled", "force", "json", "help", "version", "i-understand-same-user-risk", "all", "verbose"]);
-const str = (o: Options, name: string): string | undefined => { const v = o.flags.get(name); return typeof v === "string" ? v : undefined; };
-const flag = (o: Options, name: string): boolean => o.flags.get(name) === true;
+// ---------------------------------------------------------------- tiny option parser (argv.ts)
 
 const DURATION = /^\+(\d+)(ms|s|m|h|d)$/;
 const UNIT: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
@@ -118,7 +109,7 @@ const parseTime = (text: string, now: number): number => {
   const d = DURATION.exec(text);
   if (d !== null) return now + Number(d[1]) * UNIT[d[2]!]!;
   const parsed = Date.parse(text);
-  if (Number.isNaN(parsed)) throw new Error(`--expires: "${text}" is not milliseconds, an ISO-8601 date or a duration like +7d`);
+  if (Number.isNaN(parsed)) throw new HookError(`--expires: "${text}" is not milliseconds, an ISO-8601 date or a duration like +7d`);
   return parsed;
 };
 
@@ -154,7 +145,7 @@ async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => nu
   const out = (text: string): void => { io.stdout.write(text); };
   const err = (text: string): void => { io.stderr.write(text.endsWith("\n") ? text : `${text}\n`); };
   const protocol = protocolFor(str(o, "agent") ?? "claude-code");
-  if (protocol === undefined) throw new Error(`--agent must be one of ${PROTOCOL_IDS.join(", ")}`);
+  if (protocol === undefined) throw new HookError(`--agent must be one of ${PROTOCOL_IDS.join(", ")}`);
   const allow = (str(o, "allow") ?? "").split(",").map((a) => a.trim()).filter((a) => a.length > 0);
   const home = io.env.HOME !== undefined && io.env.HOME !== "" ? io.env.HOME : homedir();
   const short = (p: string): string => homeShort(p, home), word = (p: string): string => shellPath(p, home);
@@ -182,21 +173,26 @@ async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => nu
     out(`${chosen ? `IronTrellis is set up here (the plugin route). ${newSession}`
       : onPlugin ? `IronTrellis is set up here, and you're on the plugin route: the IronTrellis plugin is enabled, so no hook install is needed. ${newSession}`
       : `IronTrellis is set up for ${short(project)} (${protocol.name}).`}\n`);
-    out(`Its history and keys are in ${short(result.stateDir)}/${inside ? ", inside the project" : ", outside the project: back that folder up separately"}.\n`);
+    out(`Its history and keys are in ${short(result.stateDir)}${process.platform === "win32" ? "\\" : "/"}${inside ? ", inside the project" : ", outside the project: back that folder up separately"}.\n`);
     // The warnings stay, one sentence each (stderr, as above); doctor explains them.
     err(`\nWarnings (irontrellis doctor ${word(result.history)} explains them; --verbose shows every note):\n${result.notes.map((n) => `  - ${n}`).join("\n")}\n`);
   }
   // The plugin route has no install step (the coordinator, 2026-10-23); the grant names the project's full path (a resource, not a path the shell expands).
   const next = [
     ...(onPlugin ? [] : [`  irontrellis-hook install ${protocol.id} --write        # add the hooks to ${protocol.install("irontrellis-hook").path}`]),
-    ...(result.grant === undefined ? [`  irontrellis --history ${word(result.history)} grant <id> --to ${shellQuote(result.config.agentId)} --actions write-file --resources ${shellQuote(`repo:${project}`)} --expires +7d`] : []),
+    ...(result.grant === undefined ? [`  irontrellis --history ${word(result.history)} grant <id> --to ${printedWord(result.config.agentId)} --actions write-file --resources ${printedWord(`repo:${project}`)} --expires ${printedWord("+7d")}`] : []),
   ];
-  if (next.length > 0) out(`${verbose ? "" : "\n"}next:\n${next.map((line) => `${line}\n`).join("")}`);
+  // MR-458 (c)4: on Windows the printed commands are quoted for PowerShell, and the heading says so.
+  const shellNote = process.platform === "win32" ? " (PowerShell)" : "";
+  if (next.length > 0) out(`${verbose ? "" : "\n"}next${shellNote}:\n${next.map((line) => `${line}\n`).join("")}`);
   out(`\nPublish these where readers can check them independently of this file:\n  history id  ${publish.historyId}\n${publish.ownerKeys.map((k) => `  owner key   ${k}\n`).join("")}`);
-  out(`A reader checks them with: irontrellis --history ${word(result.history)} verify --expect-history-id ${publish.historyId}${publish.ownerKeys.map((k) => ` --expect-owner-key ${k}`).join("")}\n`);
+  out(`A reader checks them with${shellNote}: irontrellis --history ${word(result.history)} verify --expect-history-id ${publish.historyId}${publish.ownerKeys.map((k) => ` --expect-owner-key ${k}`).join("")}\n`);
   if (verbose && onPlugin) out(`${chosen ? "IronTrellis is set up here (the plugin route)." : "You're on the plugin route: the IronTrellis plugin is enabled here, so no hook install is needed."} ${newSession}\n`);
   return 0;
 }
+
+/** The start step's plan (start-plan.ts), exported here too for the tests that call it with the command graph loaded. */
+export { hookHeapRaisePlan } from "./start-plan.ts";
 
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
   const o = parse(argv);
@@ -223,11 +219,14 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       }
       case "install": {
         const protocol = protocolFor(second ?? "");
-        if (protocol === undefined) throw new Error(`install needs an agent: ${PROTOCOL_IDS.join(", ")}`);
+        if (protocol === undefined) throw new HookError(`install needs an agent: ${PROTOCOL_IDS.join(", ")}`);
         const dryRun = flag(o, "dry-run");
-        const replaceCommand = str(o, "replace-command");
-        const result = install(protocol, resolve(io.cwd, str(o, "dir") ?? "."), str(o, "command") ?? (protocol.id === "claude-code" ? hookCommand(io.env) : "irontrellis-hook"), flag(o, "write") && !dryRun, {
-          ...(replaceCommand === undefined ? {} : { replaceCommand }), ...(flag(o, "allow-disabled") ? { allowDisabled: true } : {}),
+        const replaceCommand = str(o, "replace-command"), given = str(o, "command");
+        // MR-439 item 4: Claude Code on Windows gets the exec form (hookExecArgv), with no shell; --command keeps a shell command.
+        const exec = given === undefined && protocol.id === "claude-code" && process.platform === "win32" ? hookExecArgv(io.env) : undefined;
+        const command = given ?? (exec !== undefined ? exec.map(shellQuote).join(" ") : protocol.id !== "claude-code" && process.platform === "win32" ? "irontrellis-hook" : hookCommand(io.env, protocol.id));
+        const result = install(protocol, resolve(io.cwd, str(o, "dir") ?? "."), command, flag(o, "write") && !dryRun, {
+          ...(replaceCommand === undefined ? {} : { replaceCommand }), ...(flag(o, "allow-disabled") ? { allowDisabled: true } : {}), ...(exec === undefined ? {} : { exec }),
         });
         for (const warning of result.warnings) err(warning);
         if (flag(o, "json")) {
@@ -250,7 +249,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       case "check": {
         const protocol = protocolFor(second ?? "");
         const tool = o.positionals[2];
-        if (protocol === undefined || tool === undefined) throw new Error(`check needs an agent (${PROTOCOL_IDS.join(", ")}) and a tool name`);
+        if (protocol === undefined || tool === undefined) throw new HookError(`check needs an agent (${PROTOCOL_IDS.join(", ")}) and a tool name`);
         const input = str(o, "input");
         const config = loadConfig(io.env, resolve(io.cwd, str(o, "dir") ?? "."));
         const owner = openOwner(config, now);
@@ -272,12 +271,12 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         }
         if (second === "release") {
           const host = o.positionals[2];
-          if (host === undefined && !flag(o, "all")) throw new Error("session release needs a host session id or --all");
+          if (host === undefined && !flag(o, "all")) throw new HookError("session release needs a host session id or --all");
           const released = releaseSessions(config, host, now());
           out(released.length === 0 ? "nothing released\n" : released.map((e) => `released ${e.hostSessionId ?? "?"} (${e.sessionId}); the next SessionStart fences it\n`).join(""));
           return released.length === 0 ? 1 : 0;
         }
-        throw new Error("session needs list or release");
+        throw new HookError("session needs list or release");
       }
       case "pin-runtime": {
         const pin = pinRuntime(defaultStateHome(io.env), io.env);
@@ -288,15 +287,19 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         // The notice's numbers (founder's live check 01): 1 = --decline, 2 = init --agent claude-code, 3 = --use-hook.
         const NUMBERS: Readonly<Record<string, string>> = { "1": "decline", "2": "init", "3": "use-hook" };
         const numbered = second !== undefined && Object.hasOwn(NUMBERS, second) ? NUMBERS[second] : undefined;
-        if (second !== undefined && (numbered === undefined || o.positionals.length > 2)) throw new Error(`choose: "${second}" is not 1, 2 or 3 (1 = --decline, 2 = init --agent claude-code, 3 = --use-hook)`);
+        if (second !== undefined && (numbered === undefined || o.positionals.length > 2)) throw new HookError(`choose: "${second}" is not 1, 2 or 3 (1 = --decline, 2 = init --agent claude-code, 3 = --use-hook)`);
         if (numbered === "init") {
-          if (["status", "decline", "use-hook", "reset"].some((f) => flag(o, f))) throw new Error("choose 2 takes no other choice");
+          if (["status", "decline", "use-hook", "reset"].some((f) => flag(o, f))) throw new HookError("choose 2 takes no other choice");
           const dir = str(o, "dir");
-          return await initCommand(parse(["init", "--agent", "claude-code", ...(dir === undefined ? [] : ["--dir", dir]), ...(flag(o, "verbose") ? ["--verbose"] : [])]), io, now, true);
+          const code = await initCommand(parse(["init", "--agent", "claude-code", ...(dir === undefined ? [] : ["--dir", dir]), ...(flag(o, "verbose") ? ["--verbose"] : [])]), io, now, true);
+          // MR-473: choose 2 is the plugin route, which is not supported on Windows in this release.
+          const noShell = pluginShellWarning(io.env);
+          if (code === 0 && noShell !== undefined) err(`WARNING: ${noShell}.`);
+          return code;
         }
         const status = routeStatus(io.env, resolve(io.cwd, str(o, "dir") ?? "."));
         const picks = numbered !== undefined ? [numbered, ...["status", "decline", "use-hook", "reset"].filter((f) => flag(o, f))] : ["status", "decline", "use-hook", "reset"].filter((f) => flag(o, f));
-        if (picks.length !== 1) throw new Error("choose needs exactly one of 1, 2, 3, --status, --decline, --use-hook, --reset");
+        if (picks.length !== 1) throw new HookError("choose needs exactly one of 1, 2, 3, --status, --decline, --use-hook, --reset");
         const describeStatus = (s: typeof status): string => [
           `project: ${s.project}`,
           `route:   ${s.state}${s.state === "plugin" ? ` (config ${s.config})` : s.state === "hook" || s.state === "both" ? ` (verified hook entries in ${s.hook.files.join(", ")})` : ""}`,
@@ -304,6 +307,10 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
           `choice:  ${s.choice ?? "none"} (${s.choiceFile}${s.choiceCorrupt ? "; the file is unreadable and is treated as no choice" : ""})`,
           ...s.hook.unrecognized.map((u) => `warning: unrecognized IronTrellis hook entry: ${u}`),
           ...(s.hooksDisabled ? ["warning: Claude Code's \"disableAllHooks\": true is set, so no hook runs and IronTrellis guards nothing here"] : []),
+          // MR-480: a settings file that could switch every hook off cannot be loaded.
+          ...(s.hooksSwitch.state === "unknown" ? [`warning: cannot tell whether Claude Code runs hooks here: ${s.hooksSwitch.file} could not be loaded (${s.hooksSwitch.why}); IronTrellis may guard nothing`] : []),
+          // MR-473: the plugin route chosen, set up or enabled on Windows, where it is not supported in this release.
+          ...((s.state === "plugin" || s.state === "both" || s.pluginEnabled) && pluginShellWarning(io.env) !== undefined ? [`warning: ${pluginShellWarning(io.env)}`] : []),
         ].join("\n");
         if (picks[0] === "status") { out(flag(o, "json") ? `${JSON.stringify(status, null, 2)}\n` : `${describeStatus(status)}\n`); return 0; }
         if (picks[0] === "reset") { const file = writeChoice(io.env, status.project, undefined, now()); out(`no route choice for ${status.project} (${file})\n`); return 0; }
@@ -350,16 +357,24 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         const event = o.positionals[2];
         if (second !== "claude-code" || event === undefined || !protocol.events.includes(event)) { err(`irontrellis-hook plugin: usage: plugin claude-code <${protocol.events.join("|")}>`); return 1; }
         const emit = (reply: { stdout: string; stderr: string; exitCode: number }): number => { if (reply.stdout !== "") out(reply.stdout); if (reply.stderr !== "") err(reply.stderr); return reply.exitCode; };
+        const foreignHere = foreignAccountLaunch(io.env) ?? foreignParent();
+        if (foreignHere !== undefined) return emit(refuseForeign(protocol, event, foreignHere));
         let payload: Record<string, unknown> = {};
         try {
           const text = await readAll(io.stdin), parsed: unknown = text.trim() === "" ? {} : JSON.parse(text);
           if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>;
-          else throw new Error("stdin must be a JSON object");
+          else throw new HookError("stdin must be a JSON object");
         } catch (error) {
           // Unreadable input: the guard refuses it where it enforces (exit 2 for a tool call), and only there.
-          const status = routeStatus(io.env, io.cwd);
-          if (status.state !== "plugin") return 0;
-          return emit(replyFailure(protocol, `irontrellis-hook: ${error instanceof Error ? error.message : String(error)} (${event})`, protocol.toolEvents.includes(event), failOpenForRoute(io.env, io.cwd)));
+          // MR-481: a config that could not be examined is refused like a guarded project's, never let through as unconfigured.
+          let guardedHere: boolean;
+          try { guardedHere = routeStatus(io.env, io.cwd).state === "plugin"; } catch { guardedHere = true; }
+          if (!guardedHere) return 0;
+          // f22 step 5 (G9): the reply names its code and next step; the parser's own text is not shown.
+          const unread = new HookError(`stdin is not a JSON object (${event})`, "HOOK_INPUT_INVALID"), toolEvent = protocol.toolEvents.includes(event), failOpen = failOpenForRoute(io.env, io.cwd);
+          const reply = replyFailure(protocol, hookFailureText(unread), toolEvent, failOpen);
+          persistFailure({ operation: eventKindOf(protocol, event) }, unread, "malformed-input", toolEvent && failOpen); // f25 P3: after the reply is built
+          return emit(reply);
         }
         // `via: "plugin"`: this guard runs for the plugin, not for a settings hook (the both-routes warning is the hook's to give).
         return emit(await pluginEvent(event, payload, { env: io.env, cwd: io.cwd, now }, (config, project) => runHook(protocol, event, payload, { ...hookIo, env: { ...io.env, [CONFIG_ENV]: config, CLAUDE_PROJECT_DIR: project }, via: "plugin" })));
@@ -375,7 +390,16 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         };
         // A tool event the hook cannot read is refused (exit 2 / deny) unless the config says failOpen.
         const isToolEvent = protocol.toolEvents.includes(second);
-        const unreadable = (message: string): number => emit(replyFailure(protocol, `irontrellis-hook: ${message}`, isToolEvent, isToolEvent && failOpenForRoute(io.env, io.cwd)));
+        // MR-487 (3): started as another account: refused before stdin is read (an unreadable event never fails open here).
+        const foreignHere = foreignAccountLaunch(io.env) ?? foreignParent();
+        if (foreignHere !== undefined) return emit(refuseForeign(protocol, second, foreignHere));
+        // f22 step 5 (G9): the reply to the agent names its code and next step (hookFailureText).
+        const unreadable = (message: string, error: unknown = new HookError(message, "HOOK_INPUT_INVALID")): number => {
+          const failOpen = isToolEvent && failOpenForRoute(io.env, io.cwd);
+          const reply = replyFailure(protocol, hookFailureText(error), isToolEvent, failOpen);
+          persistFailure({ operation: eventKindOf(protocol, second) }, error, failureClass(error, false), failOpen); // f25 P3: after the reply is built
+          return emit(reply);
+        };
         try {
           const text = await readAll(io.stdin);
           let payload: unknown;
@@ -383,12 +407,22 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
           if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return unreadable(`stdin must be a JSON object (${second})`);
           return emit(await runHook(protocol, second, payload as Record<string, unknown>, hookIo));
         } catch (error) {
-          return unreadable(error instanceof Error ? error.message : String(error));
+          return unreadable("", error);
         }
       }
     }
   } catch (error) {
-    err(`irontrellis-hook: ${error instanceof Error ? error.message : String(error)}`);
+    err(hookFailureLine(error, COMMANDS.has(first) ? first : "hook"));
     return 1;
   }
+}
+/** The hook's own commands (and the agents it answers for): the operation an operator-record line names; anything else is "hook". */
+const COMMANDS: ReadonlySet<string> = new Set(["init", "install", "check", "session", "pin-runtime", "choose", "statusline", "plugin", "daemon", ...PROTOCOL_IDS]);
+
+/** The command's catch-all output for a failure (f22 step 1: moved out of main, so a test runs the same code; f22 step 5: its code, effect and next step, hookFailureText). */
+export function hookFailureLine(error: unknown, command = "hook"): string {
+  const line = hookFailureText(error);
+  // f25 P2: the line's text is final; its operator-record line follows (never thrown, never changes the text).
+  persistCommandFailure(error, command);
+  return line;
 }

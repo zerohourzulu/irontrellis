@@ -6,7 +6,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { keyPairFromPrivateKey, openHistoryStore, openLocalEvidenceTool, signHashWith, type AdditionalPolicy, type EvidenceToolOptions, type LocalEvidenceTool } from "@ramex-labs/irontrellis";
-import { ownerOnlyModeEnforced } from "@ramex-labs/irontrellis/platform";
+import { ownerOnlyModeEnforced, windowsInoExact } from "@ramex-labs/irontrellis/platform";
 import { parseStrictJson } from "./strict-json.ts";
 
 /** A coded configuration refusal; `detail` names the file, field or limit at fault, never a configuration value or key. */
@@ -49,8 +49,9 @@ export function privateFile(path: unknown, maximum: number): Buffer {
   if (before.size > maximum) fail("CONFIG_UNAVAILABLE", `is ${before.size} bytes; the limit is ${maximum} bytes`);
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino || stat.nlink !== 1 || !ownerOnly(stat.mode) || stat.size > maximum) fail();
+    // MR-267: the open file is compared with the name by exact (bigint) identity
+    const stat = fstatSync(fd), held = fstatSync(fd, { bigint: true }), named = lstatSync(path, { bigint: true });
+    if (!stat.isFile() || held.dev !== named.dev || held.ino !== named.ino || !windowsInoExact(held.dev, held.ino) || stat.size !== before.size || stat.nlink !== 1 || !ownerOnly(stat.mode) || stat.size > maximum) fail();
     const bytes = readFileSync(fd);
     if (bytes.length > maximum) fail();
     return bytes;

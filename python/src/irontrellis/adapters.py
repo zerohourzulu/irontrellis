@@ -32,6 +32,9 @@ LOCAL_DOCUMENT_RELEASE_ADAPTER_ID = "adapter:local-document-release"
 LOCAL_DOCUMENT_RELEASE_ACKNOWLEDGMENT_VERSION = "continuity-local-document-release-ack/1"
 REMOTE_SERVICE_REPORT_ADAPTER_ID = "adapter:remote-service-report"
 REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION = "continuity-remote-service-report-ack/1"
+# SPEC §5.1.1: the renamed literal exists only in format-2.1 histories (editions E7–E9), which this package refuses with
+# UNSUPPORTED_VERSION like every format-2 history; it is named here for parity and never accepted by the descriptors below.
+REMOTE_SERVICE_REPORT_ACKNOWLEDGMENT_VERSION_2 = "irontrellis-remote-service-report-ack/1"
 ATTEMPT_OBSERVATION_DUTY_EXTENSION = "continuity-attempt-observation-duty/1"
 ATTEMPT_DUTY_REVIEW_EXTENSION = "continuity-attempt-duty-review/1"
 MAX_ADAPTER_EVIDENCE_BYTES = 4096

@@ -2,15 +2,15 @@
 
 IronTrellis (formerly Continuity) is a signed, replayable record of authority, duties and succession for AI agents. This package is its **Python verifier and evaluator** for legacy and format-1 histories: it reads a captured history, verifies it, and answers the same `authorize` and `survives` questions as the TypeScript engine, with the same answers. It shares no code with the writer, so it is an independent second check. Agents change. The structure holds.
 
-> **Legacy and format-1 histories only.** IronTrellis 1.0.0-rc.2 writes format 2, and this package doesn't read it: it refuses a format-2 history with `UNSUPPORTED_VERSION`. The package stays at version 1.0.0rc1 until it is ported to format 2. To verify a format-2 history, use the Node CLI's `irontrellis verify`.
+> **Format 2: the owner control plane only.** IronTrellis 1.0.0-rc.3 writes format 2, in version set 2.4 by default. This package replays the format-2 owner control plane of version set 2.0 (`irontrellis.format2`, below; version sets 2.1 through 2.4 are `UNIMPLEMENTED`) and answers `UNIMPLEMENTED` for everything else in format 2; it never guesses a verdict. It reads no format-2 store file (`.jsonl`) yet. To verify any format-2 history fully, use the Node CLI's `irontrellis verify`.
 
 ## 60-second quickstart
 
 It needs Python 3.11 or later, and has no dependencies.
 
 ```sh
-pip install --pre irontrellis     # a release candidate: pip skips pre-releases without --pre
-# or, from a checkout of the repository: pip install ./python
+pip install ./python              # from a checkout of the repository: the package is not on PyPI
+# or a wheel built from the checkout (python -m build python): pip install --pre irontrellis --find-links python/dist
 python -m irontrellis verify history.jsonl
 python -m irontrellis authorize history.jsonl --actor alex --action read --resource incident:42
 python -m irontrellis survives history.jsonl --agent bea
@@ -50,7 +50,7 @@ Every decision reads a captured history; it does not execute anything.
 ## What it verifies
 
 * **Legacy and format-1 histories.** `continuity-event/0.2` (legacy tagged-tuple store lines, keccak-256 record hashes) and `irontrellis-event/1` (plain JSON lines, sha256). The store reader checks every line's `previousHash` chain and `recordHash`.
-* **Replay, exactly as the reference.** The canonical encoding is byte-identical to the TypeScript `canonicalEncode`; the 29 event schemas, the genesis probe, the named-limit preflight (`INVALID_INPUT` vs `EVENT_DATA_INVALID`) and every transition precondition are ported from the engine, so the same history is accepted or rejected at the same position with the same code. The fuzzer found three exceptions (known issues 72, 74 and 75 in docs/records/KNOWN-ISSUES-r2.5.md): two malformed inputs that both engines reject at the same position, with different codes, and one text that the TypeScript parser accepts and this package rejects, which only a JavaScript string can carry, never a stored file.
+* **Replay, exactly as the reference.** The canonical encoding is byte-identical to the TypeScript `canonicalEncode`; the 29 event schemas, the genesis probe, the named-limit preflight (`INVALID_INPUT` vs `EVENT_DATA_INVALID`) and every transition precondition are ported from the engine, so the same history is accepted or rejected at the same position with the same code. The fuzzer found three exceptions; one was fixed in this release (the engine again reports `EVENT_DATA_INVALID` for an undeclared format-1 field over 256 bytes), and two remain (known issues 72 and 74 in docs/records/KNOWN-ISSUES-r3.md): a malformed legacy genesis that both engines reject at the same position, with different codes, and one text that the TypeScript parser accepts and this package rejects, which only a JavaScript string can carry, never a stored file.
 * **Signatures.** Runtime signatures on admissions, receipts and administrative events are verified with pure-Python secp256k1 recovery (EIP-191 personal-sign) or Ed25519; proofs inside admissions are re-derived and compared canonically. Format-1 **control events** must carry an owner signature over the pre-event head by an owner key in force at their position (`CONTROL_AUTHORIZATION_INVALID` otherwise): an unsigned, moved, edited or mis-keyed control event is refused.
 * **Owner key rotation** (`OWNER_KEYS_ROTATED`): owner key epochs (`state.owner_key_epochs`), the key-set rules (a retired key id never returns, an id is never re-bound, no second name for a key; `TRANSITION_INVALID`), `owner_keys_at(state, position)`, `verify_head_attestation_at(attestation, state)` (a head attestation judged by the keys in force at the attested position) and `verify_rotation_event(event, domain, previous_head, epochs)`.
 * **Pre-rotation**: epochs carry `nextKeyDigests` (a commitment to the digests of the next owner keys, `owner_key_digest(key)`), fixed by the event that opens the epoch: the genesis (`nextKeyDigests` in `DEPLOYMENT_INITIALIZED`) or a rotation. A rotation out of a committed epoch must reveal committed keys, prove possession of one (`nextKeyAuthorizations`, signatures over the rotation's own control-authorization challenge) and commit again; a rotation that keeps every key must add a commitment (the commitment-only rotation, `keeps_every_owner_key`); `TRANSITION_INVALID` otherwise. `verify_rotation_event` returns `preRotated`, `commitmentOnly` and the new epoch's `nextKeyDigests`; `owner_key_event_transition` is the rule set replay shares.
@@ -63,12 +63,13 @@ Every decision reads a captured history; it does not execute anything.
 
 ## What it does not do
 
-**It doesn't read format 2.** The port to format 2 is pending; it will be written from the format-2 specification and its conformance suites. Until then:
+**It reads only part of format 2.** `irontrellis.format2` replays, with the TypeScript check order and codes: the record chain, the §12 projection and the §7.1 state root; every owner-signed (◆) event of the control plane (principals, agents, roles, succession rules, appointments and transfers, terminations, runtime session admissions, control epochs, authority grants and revocations, anchors, owner key rotations, witness bindings without a registration receipt, `STATE_CHECKPOINT`, budget declarations, updates and closes, counterparty registrations and retirements) under the `/2` control challenge, owner approval policies with co-signatures, human attestation and the time rule T2; the strict Ed25519 profile and the declared-key test; and `/2` head attestations. Everything else raises `Format2Unsupported`: session-signed and administrative events (intents, admissions, consumptions, outcomes, receipts, obligations, duties, refusals, effects, counterparty receipts, reconciliation), migrated histories, witness registration receipts, and the format-2 `authorize`, `survives`, headroom, export and duty views. Every format-2 conformance vector is either answered, identically to TypeScript, or `UNIMPLEMENTED`, as pinned per vector in `conformance/python-format2-support/matrix.json` (`tests/test_format2.py`, and `node conformance/python-format2-support/check.mjs` for every operation). The Python reader returns `UNIMPLEMENTED` for genesis versions 2.1 through 2.4, including the 1.0.0-rc.3 writer default of 2.4.
 
 | You give it | It answers |
 |---|---|
-| A format-2 history file (`.jsonl`), to `python -m irontrellis verify` | `ERROR` with the code `UNSUPPORTED_VERSION`, exit 1: the store reader refuses format-2 lines |
-| Format-2 events (a `.json` array) | `REJECTED` at position 0 with `UNSUPPORTED_VERSION`, exit 1 |
+| A format-2 history file (`.jsonl`), to `python -m irontrellis verify` | `ERROR`, exit 1. The store reader checks the trailing newline and first-line byte limit, decodes and parses line 0 to identify the format, then checks the file size. A file over its format’s cap (64 MiB for legacy, 1 GiB for formats 1 and 2) gives `INVALID_HISTORY`. At or below the cap, a format-2 file gives `UNSUPPORTED_VERSION` |
+| Format-2 events (a `.json` array) inside the subset | `ACCEPTED` with `stateRoot` and `projectionHead`, or `REJECTED` with the TypeScript engine's code and position |
+| Format-2 events that need anything else | `ERROR` with the code `UNIMPLEMENTED` and the feature, exit 1 (`authorize` and `survives` on any format-2 history too) |
 | A receipt for a format-2 history, to `verify-receipt` | `INVALID` (`ENTRY_MALFORMED`), exit 1: it reads receipts of format-1 histories only |
 
 **It does not detect truncation.**
@@ -90,7 +91,7 @@ The other limits:
 * It has no check of a published history id and owner keys (the Node CLI's `verify --expect-history-id` and `--expect-owner-key`): it confirms a file against itself only.
 * It does not produce query **envelopes**: `survives_portable` reproduces the portable SURVIVES query's capture, discovery, replay and causal-time checks and its answer rows, but not the evidence lists, disclosure negotiation or the output budget of `continuity-query-envelope/0.2`. WHY and RESPONSIBLE are not implemented.
 * It does not admit intents, issue receipts or evaluate receipt policy, and it has no store locking.
-* Ed25519 verification is pure Python (≈2 ms per signature). Install the optional extra `pip install --pre "irontrellis[fast]"` to verify with OpenSSL through `cryptography`; the result is the same.
+* Ed25519 verification is pure Python (≈2 ms per signature). Install the optional extra (`pip install "./python[fast]"` from a checkout) to verify with OpenSSL through `cryptography`; the result is the same.
 
 ## Conformance
 

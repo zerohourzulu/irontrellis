@@ -6,12 +6,13 @@
  * directory, which is also the `${project}` template value; `init` writes an
  * absolute `history` under ~/.irontrellis/projects/ by default (see paths.ts).
  */
-import { existsSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { isFullyQualifiedPath } from "@ramex-labs/irontrellis/platform";
 import type { AuthorizationDomain } from "@ramex-labs/irontrellis";
 import { PROTOCOL_IDS, type ProtocolId } from "./protocols/types.ts";
 import { canonicalProject, readRegularFile } from "./paths.ts";
+import { causeToken } from "./cause-token.ts";
 
 export const CONFIG_FILE = "irontrellis-hook.json";
 export const CONFIG_ENV = "IRONTRELLIS_HOOK_CONFIG";
@@ -129,16 +130,41 @@ export function validateConfig(raw: unknown, path: string): HookConfig {
   });
 }
 
-/** Walk up from `start` looking for the config file. */
-export function findConfigFile(start: string): string | undefined {
+/**
+ * MR-481 (Astra HIGH at 4206473b): looking for the config file, upward from `start`: found; absent (no level has one: ENOENT, or
+ * ENOTDIR, a component that is not a folder); or refused, at the first level whose name could not be examined (EACCES, EPERM,
+ * ELOOP, ...). A refused level is never passed over: the walk does not go on to an ancestor's config, and the project is never
+ * read as unconfigured.
+ */
+export type ConfigLookup = { kind: "found"; path: string } | { kind: "absent" } | { kind: "refused"; path: string; why: string };
+export function lookupConfigFile(start: string): ConfigLookup {
   let dir = resolve(start);
   for (;;) {
     const candidate = resolve(dir, CONFIG_FILE);
-    if (existsSync(candidate)) return candidate;
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    dir = parent;
+    const codeOf = (error: unknown): unknown => (error as { code?: unknown } | null)?.code;
+    // MR-483 item 2: the entry itself first (lstat): only a name that is not there (ENOENT; ENOTDIR) lets the walk go on.
+    try { lstatSync(candidate); } catch (error) {
+      const code = codeOf(error);
+      if (code === "ENOENT" || code === "ENOTDIR") { const parent = dirname(dir); if (parent === dir) return { kind: "absent" }; dir = parent; continue; }
+      return { kind: "refused", path: candidate, why: typeof code === "string" ? code : "it cannot be examined" };
+    }
+    // The entry is there: what it leads to must be examinable too. A link that leads nowhere is refused, never the ancestor's config.
+    try { statSync(candidate); return { kind: "found", path: candidate }; } catch (error) {
+      const code = codeOf(error);
+      return { kind: "refused", path: candidate, why: code === "ENOENT" ? "it is a link that leads nowhere" : typeof code === "string" ? code : "it cannot be examined" };
+    }
   }
+}
+
+/** The text of a refused lookup (MR-481): the file, why, and that no other folder's config is used instead. */
+export const configLookupRefusal = (path: string, why: string): string =>
+  `the config file ${path} could not be examined (${why}): IronTrellis cannot tell which config applies here and does not use another folder's instead; fix it or move it aside`;
+
+/** Walk up from `start` looking for the config file: its path, or undefined when no level has one. MR-481: a level that cannot be examined throws (CONFIG_INVALID), never read as absent. */
+export function findConfigFile(start: string): string | undefined {
+  const found = lookupConfigFile(start);
+  if (found.kind === "refused") return fail(configLookupRefusal(found.path, found.why));
+  return found.kind === "found" ? found.path : undefined;
 }
 
 /** Resolve and load the config: the env override, then the working directory, then the event's cwd. */
@@ -153,6 +179,7 @@ export function loadConfigFile(path: string): HookConfig {
   let text: string;
   try { text = readRegularFile(path, 1_048_576); } catch { return fail(`cannot read ${path} (or it is not a regular file)`); }
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch (error) { return fail(`${path} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`); }
-  try { return validateConfig(raw, path); } catch (error) { return fail(`${path}: ${error instanceof Error ? error.message : String(error)}`); }
+  try { raw = JSON.parse(text); } catch (error) { return fail(`${path} is not valid JSON: ${causeToken(error)}`); }
+  // f22 step 6 (MR-193): the validator's own HookConfigError text is the hook's (authored here); any other error gives its closed cause.
+  try { return validateConfig(raw, path); } catch (error) { return fail(`${path}: ${error instanceof HookConfigError ? error.message : causeToken(error)}`); }
 }

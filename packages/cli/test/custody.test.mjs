@@ -3,8 +3,10 @@
 // --accept-rollback, repin and anchor with a key a REAL ssh-agent holds, and the command signer. Build first (pnpm -r build).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
+import { runBounded } from "./support/bounded-child.mjs";
+import { existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commandSignerScript, fakeKey, haveOpenSsh, scratchDir, sshKeygen, startFakeAgent, startSshAgent } from "../../core/test/helpers/ssh-agent.mjs";
@@ -16,7 +18,7 @@ const core = await import("@ramex-labs/irontrellis");
 const skipNoSsh = haveOpenSsh ? {} : { skip: "OpenSSH is not installed" };
 
 const run = (args, env = {}) => {
-  const result = spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ...env } });
+  const result = spawnSyncBounded(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ...env } }, 60_000);
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 };
 const json = (args, env) => {
@@ -26,13 +28,9 @@ const json = (args, env) => {
   return { ...r, value };
 };
 /** The CLI without blocking this process (a fake agent served by this process must keep answering). */
-const jsonAsync = (args, env = {}) => new Promise((done) => {
-  const child = spawn(process.execPath, [BIN, ...args, "--json"], { env: { ...process.env, NO_COLOR: "1", ...env } });
-  let stdout = "", stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  child.on("close", (code) => done({ code, stdout, stderr, value: JSON.parse(stdout) }));
-});
+// MR-475 item 3: bound to the test (killed with its process group past 120 s; the wait then rejects naming the command).
+const jsonAsync = (args, env = {}) => runBounded(process.execPath, [BIN, ...args, "--json"], { env: { ...process.env, NO_COLOR: "1", ...env } })
+  .then(({ code, stdout, stderr }) => ({ code, stdout, stderr, value: JSON.parse(stdout) }));
 const ok = (r, what = "expected exit 0") => { assert.equal(r.code, 0, `${what}\n${r.stdout}\n${r.stderr}`); return r; };
 const bytes = (path) => (existsSync(path) ? readFileSync(path) : undefined);
 
@@ -95,10 +93,15 @@ test("CLI with the owner key in a real ssh-agent: init, grant, verify, owner sta
   assert.equal(missing.code, 1);
   assert.equal(missing.value.error.code, "KEY_UNAVAILABLE");
   assert.equal(missing.value.error.context.reason, "KEY_NOT_IN_AGENT");
-  assert.match(missing.value.error.message, /does not hold owner key owner:2/);
+  assert.match(missing.value.error.message, /does not hold the key the key reference names/); // MR-493: no key id
+  assert.doesNotMatch(missing.value.error.message, /owner:2/);
   assert.deepEqual([bytes(history), bytes(`${history}.head`)], before);
   const humanMissing = run(["agent", "create", "dee"], env);
-  assert.match(humanMissing.stderr, /^error: KEY_UNAVAILABLE — the ssh-agent at .* does not hold owner key owner:2/);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(humanMissing.stderr, /^error: KEY_UNAVAILABLE \[KEY_NOT_IN_AGENT\] — The ssh-agent does not hold the key the key reference names; add it \(ssh-add <private key file>/m); // MR-493
+  // MR-491: the context names the key reference file, never the socket it names.
+  assert.match(humanMissing.stderr, /^  referencePath: ".*"$/m);
+  assert.doesNotMatch(humanMissing.stderr, /^  socket: /m);
   // The agent dies: SIGNER_FAILED, nothing appended.
   agent.add(k2.file);
   await agent.kill();
@@ -121,7 +124,7 @@ test("CLI: init --owner-key-ref with a command signer; commit-next-key --public-
   const refOut = ok(json(["signer", "ref", "--out", ref1, "--signer", "command", "--signer-command", argvOf(one), "--public-key", one.credential, "--comment", "kms key 1"], env));
   assert.equal(refOut.value.reference.comment, "kms key 1");
   assert.equal(json(["signer", "ref", "--out", ref1, "--signer", "command", "--signer-command", argvOf(one), "--public-key", one.credential], env).value.error.code, "KEY_EXISTS", "never overwritten");
-  ok(json(["init", "--owner-key-ref", ref1, "--no-next-key"], env));
+  ok(json(["init", "--owner-key-ref", ref1, "--no-next-key", "--reason", "test: command-signer history without a next key"], env));
   const plain = ok(json(["owner", "status"], env)).value;
   assert.deepEqual(plain.warnings.map((w) => w.code), ["NO_NEXT_KEY_COMMITMENT"]);
   const committed = ok(json(["owner", "commit-next-key", "--public-key", core.sshPublicKeyOf(two.credential)], env));
@@ -142,7 +145,7 @@ test("CLI: init --owner-key-ref with a command signer; commit-next-key --public-
   // verify --accept-rollback with an asynchronous signer: the report is taken after the re-pin's attestation.
   unlinkSync(`${history}.head`);
   assert.equal(json(["verify"], env).value.report.pinnedHeadStatus, "MISSING");
-  const accepted = ok(json(["verify", "--accept-rollback"], env));
+  const accepted = ok(json(["verify", "--accept-rollback", "--reason", "test: re-pin with an asynchronous signer"], env));
   assert.equal(accepted.value.report.pinnedAttestation, "VERIFIED");
   // anchor: the attestation, the control event and the pin after it, all through the command signer.
   const anchored = ok(json(["anchor"], env));
@@ -238,10 +241,10 @@ test("CLI: init --next-key-ref (the next key in its own command signer) and a ro
   assert.equal(ok(json(["verify"], env)).value.ok, true);
   // A second history without a commitment gets one by reference.
   const other = join(dir, "o.jsonl");
-  ok(json(["init", "--history", other, "--owner-key-ref", refs[0], "--no-next-key"], {}));
+  ok(json(["init", "--history", other, "--owner-key-ref", refs[0], "--no-next-key", "--reason", "test: second history without a next key"], {}));
   const committed = ok(json(["--history", other, "owner", "commit-next-key", "--next-key-ref", refs[3]], {}));
   assert.equal(committed.value.nextKeyHolder, "reference");
-  assert.equal(committed.value.nextKeyFile, `${other}.owner-next-key.json`);
+  assert.equal(committed.value.nextKeyFile, `${realpathSync(other)}.owner-next-key.json`);
   assert.equal(committed.value.keyId, "owner:4");
 });
 
@@ -258,7 +261,7 @@ const k = createPrivateKey({ key: Buffer.concat([Buffer.from("302e02010030050603
 process.stdout.write(JSON.stringify({ signature: sign(null, Buffer.from(r.message, "base64"), k).toString("base64") }));`);
   const history = join(dir, "h.jsonl");
   const env = { IRONTRELLIS_HISTORY: history };
-  ok(json(["init", "--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([process.execPath, prog]), "--no-next-key"], env));
+  ok(json(["init", "--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([process.execPath, prog]), "--no-next-key", "--reason", "test: command-signer history without a next key"], env));
   ok(json(["agent", "create", "bea"], env));
   ok(json(["grant", "g1", "--to", "bea", "--actions", "read", "--resources", "r:1", "--expires", "+1h"], env));
   writeFileSync(flag, "");
@@ -300,8 +303,8 @@ test("migrate --signer ssh-agent / --owner-key-ref: the migrated history's owner
   const source = fresh();
   // Inline: --signer ssh-agent --public-key.
   const target = join(dir, "t.jsonl");
-  const migrated = ok(json(["migrate", source, target, "--accept-unpinned-source", "--signer", "ssh-agent", "--public-key", k1.pub], env));
-  assert.equal(migrated.value.eventCount, 26);
+  const migrated = ok(json(["migrate", source, target, "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head", "--signer", "ssh-agent", "--public-key", k1.pub], env));
+  assert.equal(migrated.value.eventCount, 26 + 1, "the transcribed events plus the --accept-unpinned-source disposition");
   assert.equal(migrated.value.ownerKeyId, "owner:1");
   assert.equal(migrated.value.ownerKeyHolder, "reference");
   assert.match(migrated.value.ownerKeySigner, /^ssh-agent at \$SSH_AUTH_SOCK/);
@@ -312,29 +315,29 @@ test("migrate --signer ssh-agent / --owner-key-ref: the migrated history's owner
   // A reference file: --owner-key-ref; the human output names the signer.
   const ref = join(dir, "owner1.owner-key-ref.json");
   ok(json(["signer", "ref", "--out", ref, "--signer", "ssh-agent", "--public-key", k1.pub], env));
-  const human = ok(run(["migrate", fresh(), join(dir, "r.jsonl"), "--accept-unpinned-source", "--owner-key-ref", ref], env));
+  const human = ok(run(["migrate", fresh(), join(dir, "r.jsonl"), "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head", "--owner-key-ref", ref], env));
   assert.match(human.stdout, /owner key +owner:1 held by ssh-agent at \$SSH_AUTH_SOCK .* is a reference \(no secret; mode 0600\)/);
   // Usage: the key once; --key-id only with --signer.
-  const twice = json(["migrate", fresh(), join(dir, "u.jsonl"), "--accept-unpinned-source", "--owner-key-ref", ref, "--signer", "ssh-agent", "--public-key", k1.pub], env);
+  const twice = json(["migrate", fresh(), join(dir, "u.jsonl"), "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head", "--owner-key-ref", ref, "--signer", "ssh-agent", "--public-key", k1.pub], env);
   assert.equal(twice.value.error.code, "USAGE");
   assert.match(twice.value.error.message, /give the owner key once/);
-  assert.equal(json(["migrate", fresh(), join(dir, "u.jsonl"), "--accept-unpinned-source", "--owner-key-ref", ref, "--key-id", "owner:9"], env).value.error.code, "USAGE");
+  assert.equal(json(["migrate", fresh(), join(dir, "u.jsonl"), "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head", "--owner-key-ref", ref, "--key-id", "owner:9"], env).value.error.code, "USAGE");
   assert.ok(!existsSync(join(dir, "u.jsonl")) && !existsSync(join(dir, "u.jsonl.owner-key.json")));
   // Review block 5, M1: --reuse-existing-key with a signer adopts only a reference to the same key in the same signer.
   // A plain key file (private key on disk) for that very key is refused, not reported as "a reference (no secret)".
   const plantedKey = core.createOwnerKeyFile(join(dir, "p.jsonl.owner-key.json"), "owner:1");
   const plantedPub = `ssh-ed25519 ${Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from("ssh-ed25519"), Buffer.from([0, 0, 0, 32]), Buffer.from(plantedKey.credential.slice(2), "hex")]).toString("base64")}`;
-  const adopted = json(["migrate", fresh(), join(dir, "p.jsonl"), "--accept-unpinned-source", "--reuse-existing-key", "--signer", "ssh-agent", "--agent-socket", join(dir, "none.sock"), "--public-key", plantedPub], env);
+  const adopted = json(["migrate", fresh(), join(dir, "p.jsonl"), "--accept-unpinned-source", "--reuse-existing-key", "--reason", "test: unpinned legacy fixture; adopt the planted key reference", "--signer", "ssh-agent", "--agent-socket", join(dir, "none.sock"), "--public-key", plantedPub], env);
   assert.equal(adopted.code, 1);
   assert.equal(adopted.value.error.code, "KEY_EXISTS", JSON.stringify(adopted.value));
   assert.match(adopted.value.error.message, /is a key file \(not a reference\)/);
   assert.ok(!existsSync(join(dir, "p.jsonl")));
   // The same reference reused: accepted, and the holder is read from the file.
   writeFileSync(join(dir, "q.jsonl.owner-key.json"), readFileSync(`${target}.owner-key.json`), { mode: 0o600 });
-  const reusedRef = ok(json(["migrate", fresh(), join(dir, "q.jsonl"), "--accept-unpinned-source", "--reuse-existing-key", "--signer", "ssh-agent", "--public-key", k1.pub], env));
+  const reusedRef = ok(json(["migrate", fresh(), join(dir, "q.jsonl"), "--accept-unpinned-source", "--reuse-existing-key", "--reason", "test: unpinned legacy fixture; adopt the planted key reference", "--signer", "ssh-agent", "--public-key", k1.pub], env));
   assert.equal(reusedRef.value.ownerKeyHolder, "reference");
   // A key the agent does not hold: refused before any target byte; no reference is left behind.
-  const missing = json(["migrate", fresh(), join(dir, "m.jsonl"), "--accept-unpinned-source", "--signer", "ssh-agent", "--public-key", k2.pub], env);
+  const missing = json(["migrate", fresh(), join(dir, "m.jsonl"), "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head", "--signer", "ssh-agent", "--public-key", k2.pub], env);
   assert.equal(missing.code, 1);
   assert.equal(missing.value.error.code, "KEY_UNAVAILABLE");
   assert.ok(!existsSync(join(dir, "m.jsonl")) && !existsSync(join(dir, "m.jsonl.owner-key.json")));
@@ -356,7 +359,7 @@ if (r.purpose === "head-attestation" && existsSync(${JSON.stringify(flag)})) {
 }
 const k = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from("${pair.privateKey.slice(2)}", "hex")]), format: "der", type: "pkcs8" });
 process.stdout.write(JSON.stringify({ signature: sign(null, Buffer.from(r.message, "base64"), k).toString("base64") }));`);
-  const signer = ["--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([process.execPath, prog]), "--no-next-key"];
+  const signer = ["--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([process.execPath, prog]), "--no-next-key", "--reason", "test: flaky-signer history without a next key"];
   const env = { IRONTRELLIS_HISTORY: join(dir, "h.jsonl") };
   ok(json(["init", ...signer], env));
   writeFileSync(flag, "1"); // the anchor's own attestation of the head is signed; the pin after the append is declined

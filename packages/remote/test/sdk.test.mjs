@@ -12,6 +12,7 @@ import * as coreLocal from '@ramex-labs/irontrellis/local';
 import * as coreRuntime from '@ramex-labs/irontrellis/runtime';
 import * as coreAttempts from '@ramex-labs/irontrellis/attempts';
 import {openConfiguredEventStore, createHistoryTransfer, openCheckpointStorage} from '@ramex-labs/irontrellis/adapter';
+import { tracked } from "./support/tmp.mjs";
 
 test('all five SDK entrypoints resolve and privileged exports are Core identities', () => {
   for (const name of ['createToolRegistry','createCooperativeClient','createCooperativeDestination','createCooperativeExecutor','createCooperativeRecovery','inspectDestinationLock','recoverDestinationLock','createProtectedEvidenceDestination','readProtectedEvidence']) assert.equal(typeof remote[name], 'function', name);
@@ -25,7 +26,7 @@ test('all five SDK entrypoints resolve and privileged exports are Core identitie
 });
 
 test('installed local SDK writes a native format-2 history that transfers and fully replays', async t => {
-  const directory=mkdtempSync(join(tmpdir(),'irontrellis-sdk-'));
+  const directory=tracked(mkdtempSync(join(tmpdir(),'irontrellis-sdk-')));
   t.after(()=>rmSync(directory,{recursive:true,force:true}));
   const historyFile=join(directory,'history.jsonl');
   let tick=100;

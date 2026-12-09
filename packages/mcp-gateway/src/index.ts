@@ -26,3 +26,12 @@ export type { DemoCase, DemoOptions } from "./demo.ts";
 export * from "./anchor-profile/index.ts";
 export { LIVE_ANCHOR_CHAIN } from "./anchor-barrier.ts";
 export type { LiveAnchoringOptions, ResumeHorizon, AnchorInstanceObservation } from "./anchor-barrier.ts";
+
+// Explicit partial query adapter: full normative identity/memory/ordinary handoff remains separate.
+export {openHistoryFactsQueryAdapter,requireLiveHistoryFactsQueryAdapter} from "./history-facts-queries.ts";
+export type {HistoryFactsQueryAdapter} from "./history-facts-queries.ts";
+export type {AdmittedCallsInput,AdmittedCallRow,AdmittedCallsPage} from "@ramex-labs/irontrellis/internal-memory/gateway";
+
+export type {HistoryFactsStorageBinding} from "./offline-storage-binding.ts";
+
+export type {HistoryFactsIdentity,CompanionByteIdentity} from "./inspect-facts-types.ts";

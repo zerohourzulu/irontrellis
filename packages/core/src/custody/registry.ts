@@ -21,12 +21,16 @@ import { VAULT_TRANSIT_BACKEND } from "./vault-transit.ts";
 
 /** Why a signature is asked for (advisory: a backend may log it; it is not authenticated). */
 export type SignPurpose =
-  | "control-authorization" | "head-attestation" | "head-statement" | "next-key-proof" | "rotation-seal" | "cache-seal" | "signer-test";
+  | "control-authorization" | "head-attestation" | "head-statement" | "next-key-proof" | "rotation-seal" | "cache-seal" | "signer-test" | "plan-commitment" | "witness-disclosure" | "witness-disclosure-requester" | "anchor-receipt" | "anchor-disclosure";
 export const SIGN_PURPOSES: readonly SignPurpose[] = Object.freeze([
-  "control-authorization", "head-attestation", "head-statement", "next-key-proof", "rotation-seal", "cache-seal", "signer-test",
+  "control-authorization", "head-attestation", "head-statement", "next-key-proof", "rotation-seal", "cache-seal", "signer-test", "plan-commitment", "witness-disclosure", "witness-disclosure-requester", "anchor-receipt", "anchor-disclosure",
 ]);
-/** What a caller tells the signer about a signature (optional, advisory). */
-export type SignContext = Readonly<{ purpose?: SignPurpose; historyId?: ContentHash }>;
+/**
+ * What a caller tells the signer about a signature (optional, advisory). `ownerDiagnostic` (MR-493): set ONLY by the owner-run
+ * `irontrellis signer test` (the hook refuses every `signer` command to the agent): a failure may then carry the signer's own
+ * output (its error message, its stderr), which an ordinary refusal never does.
+ */
+export type SignContext = Readonly<{ purpose?: SignPurpose; historyId?: ContentHash; ownerDiagnostic?: boolean }>;
 
 /** The key a backend is asked to use: the reference's key id and its Ed25519 public key. */
 export type ReferencedKey = Readonly<{ keyId: string; scheme: "ed25519"; publicKey: `0x${string}`; publicKeyBytes: Uint8Array }>;
@@ -38,8 +42,13 @@ export type SignerBackend = Readonly<{
   kind: string;
   /** Checks and normalizes the reference's `signer` record; throws `Error` with a plain message on a defect. No I/O. */
   parse(spec: Readonly<Record<string, unknown>>): SignerSpec;
-  /** One line for `owner status`, `signer test` and doctor, e.g. `ssh-agent at /run/user/1000/ssh.sock`. */
+  /**
+   * MR-493: one CLOSED line for any message, e.g. `command signer the key reference names`: no value from the reference (no
+   * argv, program, socket, address, mount, key or file path), whoever reads it.
+   */
   describe(spec: SignerSpec): string;
+  /** MR-493: the full line, with the reference's values, for the owner-run doctor only (never in a refusal). Optional. */
+  ownerDescription?(spec: SignerSpec): string;
   /**
    * What identifies the holder, for "are the current and the next key in the same signer?" (`NEXT_KEY_SAME_SIGNER`):
    * two references with the same kind and identity reach the same key store.

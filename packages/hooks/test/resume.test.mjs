@@ -9,12 +9,14 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLocalDomain, createLocalOwner, keyPairFromPrivateKey, openLocalRuntime, signHashWith, storeCounters, resetStoreCountersForTests } from "@ramex-labs/irontrellis";
+import { createLocalDomain, createLocalOwner, keyPairFromPrivateKey, openLocalRuntime, signHashWith } from "@ramex-labs/irontrellis";
+import { storeCounters, resetStoreCountersForTests } from "@ramex-labs/irontrellis/test-seams"; // TEST-SEAMS-01: test-only
 import { readFileSync } from "node:fs";
 import { admitSession, decideTool, openOwner, sessionKeyFile, sessionStatus, validateConfig } from "../dist/index.js";
+import { tracked } from "./support/tmp.mjs";
 
 test("PreToolUse on a format-2 history resumes from the snapshot: no full replay (replay-call counter), the decision unchanged", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-hook-resume-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-resume-")));
   try {
     let clock = 1_000_000, n = 0;
     const now = () => (clock += 1);

@@ -1,3 +1,5 @@
+import { candidatePositions } from "./replay-event-positions.ts";
+import { withOwnedStateRead } from "./owned-state-read.ts";
 /**
  * The authorization engine: corpus, delegation paths, attenuation, the
  * authority algebra, proofs, failures, runtime challenges and the signed
@@ -25,11 +27,14 @@ import { CanonicalError, amountOf, canonicalEncode, captureValue, isAmount, isAm
 import { budgetCheckAfterAllow } from "./budgets.ts";
 import { hashCanonical } from "./hash.ts";
 import { suiteFor } from "./crypto/suites.ts";
+import { policyEnablesAttemptDuties, policyEnablesAttemptReviews } from "./adapter-editions.ts";
 import {
-  agentLifecycleEvidence, boundedResult, collidingEventEvidence, compareIds, compareIdSequences, createEvidenceContext, decisionEvidence, decisionEvidenceLength,
-  denialResult, eventReference, indeterminate, intentDecisionEvidence, MAX_RESULT_EVIDENCE, narrowedDecisionEvidence, noteEvidenceEvent,
+  agentLifecycleEvidence, boundedResult, collidingEventEvidence, compareIds, compareIdSequences, evidenceContextFor, decisionEvidence, decisionEvidenceLength,
+  denialResult, eventReference, indeterminate, intentDecisionEvidence, MAX_RESULT_EVIDENCE, narrowedDecisionEvidence,
   sessionLifecycleEvidence, simpleDenial, tenureLifecycleEvidence, type EvidenceContext
 } from "./authority-evidence.ts";
+import { TEST_HOOKS } from "#test-seams";
+import { ownSeam } from "./seam-read.ts";
 
 export const AUTHORIZATION_VERSION = "continuity-authorization/0.2";
 export const AUTHORITY_EVALUATION_VERSION = "continuity-authority-evaluation/0.2";
@@ -58,9 +63,7 @@ const MAX_SET_MEMBERS = 256;
 const MAX_BIGINT = (1n << 256n) - 1n;
 const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const MAX_LOW_S = (SECP256K1_ORDER - 1n) / 2n;
-/** Adapter policy editions that enable the attempt-duty events (spec 01 F.3). */
-const ADAPTER_POLICY_E5_HASH = "0x32c2a5608c7110f1a291517e136cedf62d59a2cb81be1141dd2705bce307ab29";
-const ADAPTER_POLICY_E6_HASH = "0xa90baac702f22f5a5f71141318a7651c1d963bbbee28138bbea835d942d0114c";
+/** Adapter policy editions that enable the attempt-duty events (spec 01 F.3): E5/E6 and their format-2.1 twins E8/E9. */
 const LEGACY_HASH: HashAlgorithm = "keccak256";
 
 const NO_IDS: readonly string[] = Object.freeze([]);
@@ -557,7 +560,7 @@ let resourceIndexMinCandidates = 32;
  * Tests only: the candidate count above which `evaluateAlgebra` looks at the plausible candidates first (0: every
  * actor; `Infinity`: never). Returns the previous value. Decisions must be identical whatever the value.
  */
-export function setCandidateIndexThresholdForTests(threshold: number): number {
+function setCandidateIndexThresholdForTests(threshold: number): number {
   const previous = resourceIndexMinCandidates;
   resourceIndexMinCandidates = threshold;
   return previous;
@@ -633,33 +636,42 @@ const validateCorpus = (corpus: Corpus): CorpusValidation => {
  * Per-state memo of everything request-independent. A state that grew (same
  * prefix, more events) is extended event by event; anything else is rebuilt.
  */
-type StateMemo = { position: number; hash: ContentHash; validation: CorpusValidation; evidence?: EvidenceContext };
+type StateMemo = { position: number; hash: ContentHash; validation: CorpusValidation };
 const MEMO = new WeakMap<ReplayState, StateMemo>();
 
+/** Apply the single authority named by an event to an already validated corpus. */
+const extendAuthority = (v: Validated, state: ReplayState, event: CanonicalEvent, position: number): boolean => {
+  if (event.type === "AUTHORITY_REVOKED") {
+    v.corpus.revoked.add(event.data.authorityId as string);
+  } else if (event.type === "AUTHORITY_GRANTED") {
+    const granted = event.data.grant as AuthorityGrant | undefined;
+    const record = granted === undefined ? undefined : state.authorities.get(granted.authorityId);
+    if (record === undefined || record.grantEventPosition !== position) return false;
+    const grant = record.grant;
+    if (grant.kind === "PERMISSION") {
+      if (grant.constraints.requiredIntersectionIds.some((id) => !v.corpus.permissions.has(id))) return false;
+      v.corpus.permissions.set(grant.authorityId, grant);
+      const built = buildPermissionPath(grant, v.corpus);
+      if (built.status !== "VALID" || (isCapped(grant) && !v.corpus.usage.has(grant.authorityId)) || !indexPermission(v, built.path)) return false;
+      v.graphs.clear();
+    } else {
+      v.corpus.prohibitions.set(grant.authorityId, grant);
+      if (!indexProhibition(v, grant)) return false;
+    }
+  }
+  return true;
+};
+
 /** Applies events (memo.position, head] to the memo; false when the grown corpus needs a full validation. */
-const extendMemo = (memo: StateMemo, state: ReplayState): boolean => {
+const extendMemo = (memo: StateMemo, state: ReplayState, accepted?: CanonicalEvent): boolean => {
   if (memo.validation.status !== "VALID") return false;
-  const v = memo.validation.validated;
-  for (let i = memo.position + 1; i <= state.head.position; i += 1) {
-    const event = state.events[i] as CanonicalEvent;
-    if (memo.evidence !== undefined) noteEvidenceEvent(memo.evidence, i);
-    if (event.type === "AUTHORITY_REVOKED") {
-      v.corpus.revoked.add(event.data.authorityId as string);
-    } else if (event.type === "AUTHORITY_GRANTED") {
-      const granted = event.data.grant as AuthorityGrant | undefined;
-      const record = granted === undefined ? undefined : state.authorities.get(granted.authorityId);
-      if (record === undefined || record.grantEventPosition !== i) return false;
-      const grant = record.grant;
-      if (grant.kind === "PERMISSION") {
-        if (grant.constraints.requiredIntersectionIds.some((id) => !v.corpus.permissions.has(id))) return false;
-        v.corpus.permissions.set(grant.authorityId, grant);
-        const built = buildPermissionPath(grant, v.corpus);
-        if (built.status !== "VALID" || (isCapped(grant) && !v.corpus.usage.has(grant.authorityId)) || !indexPermission(v, built.path)) return false;
-        v.graphs.clear();
-      } else {
-        v.corpus.prohibitions.set(grant.authorityId, grant);
-        if (!indexProhibition(v, grant)) return false;
-      }
+  if (accepted !== undefined) {
+    // The bounded owner publishes every grant and revocation here, in order.
+    if (!extendAuthority(memo.validation.validated, state, accepted, state.head.position)) return false;
+  } else {
+    for (const i of candidatePositions(state, memo.position + 1, state.head.position + 1, "AUTHORITY_GRANTED", "AUTHORITY_REVOKED")) {
+      const event = state.events[i] as CanonicalEvent;
+      if (!extendAuthority(memo.validation.validated, state, event, i)) return false;
     }
   }
   memo.position = state.head.position;
@@ -667,20 +679,27 @@ const extendMemo = (memo: StateMemo, state: ReplayState): boolean => {
   return true;
 };
 
-const memoFor = (state: ReplayState): StateMemo => {
+const memoFor = (state: ReplayState, accepted?: CanonicalEvent): StateMemo => {
   const memo = MEMO.get(state);
   const head = state.head;
   if (memo !== undefined && memo.position <= head.position && state.eventHistoryHashes[memo.position] === memo.hash) {
-    if (memo.position === head.position || extendMemo(memo, state)) return memo;
+    if (memo.position === head.position || extendMemo(memo, state, accepted)) return memo;
   }
   const fresh: StateMemo = { position: head.position, hash: head.hash, validation: validateCorpus(replayCorpus(state)) };
   MEMO.set(state, fresh);
   return fresh;
 };
-const evidenceFor = (state: ReplayState): EvidenceContext => {
-  const memo = memoFor(state);
-  if (memo.evidence === undefined) memo.evidence = createEvidenceContext(state);
-  return memo.evidence;
+/** A bounded replay has the accepted event and its keyed authority record in
+ * its open frame. Keep the memo current here so a later decision cannot inherit
+ * a backlog of unrelated grants and revocations. */
+export function advanceAuthorityMemo(state: ReplayState, event: CanonicalEvent): void {
+  if (state.head.position === 0 || event.type === "AUTHORITY_GRANTED" || event.type === "AUTHORITY_REVOKED")
+    memoFor(state, event);
+}
+
+export const evidenceFor = (state: ReplayState): EvidenceContext => {
+  memoFor(state);
+  return evidenceContextFor(state);
 };
 
 // ---------------------------------------------------------------- intersection graph
@@ -1032,28 +1051,32 @@ const narrowedAlgebraEvidence = (
   const { validated, request } = context;
   const records = ctx.state.authorities;
   const cited = new Set<string>();
-  const positions: number[] = [];
-  const cite = (id: string): void => {
-    if (cited.has(id)) return;
+  const positions = new Set<number>();
+  const cite = (id: string): boolean => {
+    if (cited.has(id)) return false;
     cited.add(id);
     const record = records.get(id);
-    if (record === undefined) return;
-    positions.push(record.grantEventPosition);
+    if (record === undefined) return false;
+    positions.add(record.grantEventPosition);
     const revoked = own(record, "revocationEventPosition");
-    if (revoked !== undefined) positions.push(revoked);
+    if (revoked !== undefined) positions.add(revoked);
+    return positions.size > MAX_RESULT_EVIDENCE;
   };
-  for (const p of globals) cite(p.authorityId);
+  // Only used by denial preflight: once distinct positions alone exceed the output limit,
+  // no binding, lifecycle or head evidence can bring the final count below it.
+  const overLimit = (): readonly EvidenceReference[] => Object.freeze([...positions].map((p) => eventReference(ctx, p)));
+  for (const p of globals) if (cite(p.authorityId)) return overLimit();
   for (const main of candidates) {
-    for (const id of main.authorityIds) cite(id);
+    for (const id of main.authorityIds) if (cite(id)) return overLimit();
     // A candidate without a recognized root fails NO_AUTHORITY before its graph and prohibitions are considered.
     if (main.recognizedRoot === undefined) continue;
     const graph = graphFor(validated, main);
-    for (let i = 1; i < graph.paths.length; i += 1) for (const id of (graph.paths[i] as Path).authorityIds) cite(id);
-    for (const id of graph.missingIntersectionIds) cite(id);
-    for (const p of relevantCandidateProhibitions(validated, graph, request)) cite(p.authorityId);
+    for (let i = 1; i < graph.paths.length; i += 1) for (const id of (graph.paths[i] as Path).authorityIds) if (cite(id)) return overLimit();
+    for (const id of graph.missingIntersectionIds) if (cite(id)) return overLimit();
+    for (const p of relevantCandidateProhibitions(validated, graph, request)) if (cite(p.authorityId)) return overLimit();
   }
   const binding = context.consequential ? context.binding : undefined;
-  return narrowedDecisionEvidence(ctx, request.actorId, positions, binding);
+  return narrowedDecisionEvidence(ctx, request.actorId, [...positions], binding, MAX_RESULT_EVIDENCE);
 };
 
 /**
@@ -1062,7 +1085,7 @@ const narrowedAlgebraEvidence = (
  * proof-size preflight. Not exported from the package; `undefined` (the default) costs one comparison.
  */
 let algebraObserver: ((candidateFound: boolean) => void) | undefined;
-export function observeAlgebraForTests(observer?: (candidateFound: boolean) => void): void {
+function observeAlgebraForTests(observer?: (candidateFound: boolean) => void): void {
   algebraObserver = observer;
 }
 const evaluateAlgebra = (context: Context): AlgebraResult => {
@@ -1450,17 +1473,19 @@ const stage = (state: ReplayState, body: Rec, administrative?: AdministrativeReq
 
   const validation = memoFor(state).validation;
   if (validation.status === "INVALID_INPUT") return indeterminate(operationVersion, "STATE_NOT_AUTHORITATIVE", "SUPPLIED_SCOPE");
-  if (validation.status === "INVALID_DELEGATION") return deny("INVALID_DELEGATION", decisionEvidence(ctx));
+  // MR-58 (FINDING-DE-01): check the count before building the list; over the cap the answer is boundedResult's, unchanged.
+  if (validation.status === "INVALID_DELEGATION") return decisionEvidenceLength(ctx) > MAX_RESULT_EVIDENCE
+    ? indeterminate(operationVersion, "OUTPUT_LIMIT_EXCEEDED", assurance) : deny("INVALID_DELEGATION", decisionEvidence(ctx));
   const validated = validation.validated;
 
   const agent = state.agents.get(request.actorId);
-  if (agent === undefined || agent.terminated) return deny("AGENT_INACTIVE", agentLifecycleEvidence(ctx, request.actorId), request.actorId);
+  if (agent === undefined || agent.terminated) return deny("AGENT_INACTIVE", agentLifecycleEvidence(ctx, request.actorId, MAX_RESULT_EVIDENCE), request.actorId);
 
   const consequential = body.consequential as boolean;
   const binding = body.binding as ConsequentialBinding | undefined;
   if (consequential && binding !== undefined) {
     const sessionId = binding.runtimeSessionId;
-    const sessionEvidence = (): readonly EvidenceReference[] => sessionLifecycleEvidence(ctx, request.actorId, sessionId);
+    const sessionEvidence = (): readonly EvidenceReference[] => sessionLifecycleEvidence(ctx, request.actorId, sessionId, MAX_RESULT_EVIDENCE);
     const session = state.runtimeSessions.get(sessionId);
     if (session === undefined || session.agentId !== agent.id) return deny("SESSION_NOT_FOUND", sessionEvidence(), sessionId);
     // A-52.2: in a format-2 state a session without expiresAt (a migrated prefix session) is expired after the prefix.
@@ -1482,13 +1507,13 @@ const stage = (state: ReplayState, body: Rec, administrative?: AdministrativeReq
     const role = state.roles.get(binding.roleId);
     const tenure = state.tenures.get(binding.roleTenureId);
     if (role === undefined || tenure === undefined || role.currentTenureId !== binding.roleTenureId || tenure.closed || tenure.roleId !== binding.roleId || tenure.agentId !== agent.id) {
-      return deny("ROLE_TENURE_NOT_CURRENT", tenureLifecycleEvidence(ctx, binding.roleId, binding.roleTenureId), binding.roleTenureId);
+      return deny("ROLE_TENURE_NOT_CURRENT", tenureLifecycleEvidence(ctx, binding.roleId, binding.roleTenureId, MAX_RESULT_EVIDENCE), binding.roleTenureId);
     }
     // Legacy cites every intent the actor declared or had admitted (parity); format 1 names no intent, so it cites the genesis, the actor's lifecycle and the head.
     if (intentId === undefined || nonce === undefined) {
-      return deny("INTENT_REQUIRED", ctx.narrowed ? narrowedDecisionEvidence(ctx, request.actorId, []) : intentDecisionEvidence(ctx, request.actorId), request.actorId);
+      return deny("INTENT_REQUIRED", ctx.narrowed ? narrowedDecisionEvidence(ctx, request.actorId, [], undefined, MAX_RESULT_EVIDENCE) : intentDecisionEvidence(ctx, request.actorId), request.actorId);
     }
-    const intentEvidence = (): readonly EvidenceReference[] => intentDecisionEvidence(ctx, request.actorId, intentId, nonce);
+    const intentEvidence = (): readonly EvidenceReference[] => intentDecisionEvidence(ctx, request.actorId, intentId, nonce, MAX_RESULT_EVIDENCE);
     const declaration = state.intentDeclarations.get(intentId);
     if (declaration === undefined) return deny("INTENT_NOT_DECLARED", intentEvidence(), intentId);
     if (!sameIntent(declaration.data, intentProjection(request, binding, declaration.data.adapterProfile))) return deny("INTENT_MISMATCH", intentEvidence(), intentId);
@@ -1519,7 +1544,7 @@ const occupiedNonceDenial = (state: ReplayState, candidate: Candidate): Authoriz
   const binding = context.consequential ? context.binding : undefined;
   const nonce = binding === undefined ? undefined : own(binding, "nonce");
   if (binding === undefined || nonce === undefined || !state.nonceReservationsByActor.get(context.request.actorId)?.has(nonce)) return undefined;
-  const evidence = intentDecisionEvidence(evidenceFor(state), context.request.actorId, own(binding, "intentId"), nonce);
+  const evidence = intentDecisionEvidence(evidenceFor(state), context.request.actorId, own(binding, "intentId"), nonce, MAX_RESULT_EVIDENCE);
   return boundedResult(simpleDenial(context.operationVersion, context.assurance, "NONCE_ALREADY_ADMITTED", evidence, nonce), context.operationVersion, context.assurance);
 };
 
@@ -1527,7 +1552,8 @@ const occupiedNonceDenial = (state: ReplayState, candidate: Candidate): Authoriz
  * Spec 02 §4–§6 against an already replayed state, no replay inside. The body
  * is checked structurally first (format-aware), then staged and finalised.
  */
-export function authorizeState(state: ReplayState, body: AuthorizeBody | Rec, options?: AuthorizeOptions): AuthorizationResult {
+export function authorizeState(state: ReplayState, body: AuthorizeBody | Rec, options?: AuthorizeOptions): AuthorizationResult { return withOwnedStateRead(state, () => authorizeStateOwned(state, body, options)); }
+function authorizeStateOwned(state: ReplayState, body: AuthorizeBody | Rec, options?: AuthorizeOptions): AuthorizationResult {
   const raw = body as Rec;
   if (!bodyIsStructurallyValid(raw, editionOf(state))) return indeterminate(AUTHORIZATION_VERSION, "INVALID_INPUT");
   const staged = stage(state, raw, options?.administrativeRequirements);
@@ -1553,7 +1579,7 @@ export function stageAuthorization(state: ReplayState, body: AuthorizeBody | Rec
 
 /** Evidence for an admission event id that already exists in the history (spec 02 §7.3 step 9). */
 export const admissionEventCollision = (state: ReplayState, eventId: string): AuthorizationResult | undefined =>
-  state.eventPositionsById.has(eventId) || state.events.some((e) => e.id === eventId)
+  state.eventPositionsById.has(eventId) || (state.eventPositionsById.size !== state.events.length && state.events.some((e) => e.id === eventId))
     ? indeterminate(AUTHORIZATION_VERSION, "INVALID_INPUT", "REPLAY_VERIFIED", collidingEventEvidence(evidenceFor(state), eventId), eventId)
     : undefined;
 
@@ -1863,7 +1889,7 @@ export type ReceiptPolicyEvaluation = Readonly<{ live: boolean; checkedProhibiti
  * carries its Amounts as decimal strings (SPEC §3.4, as `authorizationProofOf` emits it): the recomputed graph is compared
  * in that form and the request is evaluated with engine Amounts.
  */
-export function evaluateReceiptPolicy(state: ReplayState, proof: AuthorizationProof, evaluationTime: number): ReceiptPolicyEvaluation {
+export function evaluateReceiptPolicy(state: ReplayState, proof: AuthorizationProof, evaluationTime: number, onDenial?: (code: DenialCode) => void): ReceiptPolicyEvaluation {
   const checked = new Set<string>();
   const decisiveAuthorities = new Set<string>();
   const decisiveAgents = new Set<string>();
@@ -1931,6 +1957,11 @@ export function evaluateReceiptPolicy(state: ReplayState, proof: AuthorizationPr
     }
   }
   const evaluation = evaluateCandidate(validated, main, request, evaluationTime, globals.map((p) => p.authorityId), (id) => decisiveAuthorities.add(id));
+  // Only surface a denial when the original proof graph and time are established. An identity or replay failure is not a policy denial.
+  if (evaluationTime >= state.head.canonicalTime && identity) {
+    if (globalBlocked) onDenial?.("PROHIBITED");
+    else if (evaluation.status === "FAILURE") onDenial?.(evaluation.code);
+  }
   return result(evaluationTime >= state.head.canonicalTime && identity && !globalBlocked && evaluation.status === "SUCCESS");
 }
 
@@ -2272,8 +2303,8 @@ export function validateAdministrativeTransition(
   const policy = state.genesis.adapterPolicyHash;
   // `portable-authority-engine.ts:4251-4253`: the attempt types and the duty-policy activation need an E5/E6 genesis (dispositions presuppose an activation).
   const attemptType = event.type === "OUTCOME_OBSERVATION_RECORDED" || event.type === "ATTEMPT_DUTY_CREATED" || event.type === "ATTEMPT_DUTY_ASSIGNED" || event.type === "ATTEMPT_DUTY_POLICY_ACTIVATED";
-  if (attemptType && policy !== ADAPTER_POLICY_E5_HASH && policy !== ADAPTER_POLICY_E6_HASH) return fail("adapter policy edition lacks attempt duties");
-  if (event.type === "ATTEMPT_DUTY_REVIEW_CLOSED" && policy !== ADAPTER_POLICY_E6_HASH) return fail("adapter policy edition lacks duty review");
+  if (attemptType && !policyEnablesAttemptDuties(policy)) return fail("adapter policy edition lacks attempt duties");
+  if (event.type === "ATTEMPT_DUTY_REVIEW_CLOSED" && !policyEnablesAttemptReviews(policy)) return fail("adapter policy edition lacks duty review");
   const req = requirements ?? deriveAdministrativeRequirements(state, event);
   if (req === undefined) return fail("requirements cannot be derived");
   const wrapper = event.data.administrativeAuthorization as Rec | undefined;
@@ -2323,3 +2354,8 @@ export function validateAdministrativeTransition(
   if (expected === undefined || canonicalEncode(expected) !== canonicalEncode(proof)) return fail("authority proof differs from the derived policy proof");
   return { ok: true, requirements: req };
 }
+
+// TEST-SEAMS-01 commit 2: test-only setters are module-private; they are handed to the live `#test-seams` (tests run with
+// --conditions=irontrellis-test). Published, the seams are inert: nothing is registered and nothing outside can call them.
+ownSeam(TEST_HOOKS, "register")?.("setCandidateIndexThresholdForTests", setCandidateIndexThresholdForTests);
+ownSeam(TEST_HOOKS, "register")?.("observeAlgebraForTests", observeAlgebraForTests);

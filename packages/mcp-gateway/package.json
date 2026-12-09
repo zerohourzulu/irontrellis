@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-mcp-gateway",
-  "version": "1.0.0-rc.2.3",
+  "version": "1.0.0-rc.3",
   "description": "IronTrellis MCP gateway: operator-approved upstream MCP tools behind a recorded authority check, as exactly-once jobs (reconciled, never repeated) or as per-call authorized tools. Agents change. The structure holds.",
   "license": "Apache-2.0",
   "type": "module",
@@ -24,10 +24,13 @@
     "irontrellis-mcp-ops": "./dist/ops-cli.js"
   },
   "mcpName": "io.github.zerohourzulu/irontrellis-gateway",
+  "imports": {
+    "#test-seams": { "types": "./src/seams-inert.ts", "irontrellis-test": "./test/support/seams-live.mjs", "default": "./dist/seams-inert.js" }
+  },
   "files": ["dist", "docs", "server.json", "README.md", "LICENSE", "NOTICE"],
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-esm.mjs",
-    "test": "node --test --experimental-strip-types \"test/**/*.test.mjs\" \"src/*-test.test.mjs\"",
+    "test": "node ../../scripts/with-test-seams.mjs --test --experimental-strip-types \"test/**/*.test.mjs\" \"src/*-test.test.mjs\"",
     "lint": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

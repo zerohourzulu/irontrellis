@@ -74,6 +74,18 @@ A pull request explains the problem, the changed behavior and how it was verifie
 
 Commits and tags are made with **one** git identity per contributor: the same `user.name` and `user.email` across every machine, matching the GitHub account that opens the pull request. Commit signing is welcome but not yet required, and the project's own commits are not signed yet; release tags are signed by a maintainer with a hardware key. Mixed identities muddle the provenance and `Co-Authored-By` trail. Once `.github/allowed-identities.txt` lists the project's identities, CI refuses any commit whose author or committer is not on it ([CHECKLIST.md](CHECKLIST.md), section A).
 
+## Who writes the code, and the contributor list
+
+IronTrellis is built by RAmEx Labs with AI agents: Claude (Anthropic's model, run through Claude Code) and an agent that runs on OpenAI Codex. People make the product decisions and are responsible for each release ([How this project is built](docs/HOW-THIS-IS-BUILT.md)).
+
+This is how it shows in the git history and on GitHub:
+
+- **Up to 1.0.0-rc.2.1,** 15 commits carry a `Co-Authored-By` line with the address `noreply@anthropic.com`, which Claude Code adds by default. GitHub links that address to a GitHub account named `claude`, so that account appears in this repository's contributor list. We did not add it, and we cannot confirm who runs it.
+- **From 1.0.0-rc.2.2,** AI work is credited with addresses on our own domain, for example `claude@ramex.com`.
+- **The earlier commits stay as published.** Rewriting them would change the commit ids that the signed release tags name.
+
+A credit line is plain text in a commit message. It says which agent did the work; it is not proof of identity.
+
 ## Commit messages
 
 Conventional commit prefixes, imperative mood, subject <= 72 characters:
@@ -105,4 +117,4 @@ For documentation and anything else written for readers:
 
 IronTrellis is Apache-2.0. Contributions intentionally submitted for inclusion are covered by Apache-2.0 section 5 unless explicitly stated otherwise. Preserve third-party notices ([NOTICE](NOTICE), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 23 November 2026. This page is revisited at each release.*

@@ -9,6 +9,7 @@ import {canonicalEncode,hashCanonical,createLocalAttemptOwner,createLocalDomain,
 import {deriveNamespace} from '@ramex-labs/irontrellis-mcp-gateway';
 import {loadProfile} from '../src/profile.ts';
 import {decodeClearance} from '../src/clearance.ts';
+import { tracked } from "./support/tmp.mjs";
 
 // Fresh isolated TEST keys, kept only as in-memory KeyObjects. Only public DER is exported.
 function ramSigner(keyId) {
@@ -20,7 +21,7 @@ function ramSigner(keyId) {
 const canonical=value=>Buffer.from(canonicalEncode(value));
 
 test('RETURN(b): actual owner and admitted session sign the exact clearance digest but cannot clear as the operator',async t=>{
-  const dir=realpathSync(mkdtempSync(join(tmpdir(),'r9-clearance-')));t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5}));
+  const dir=realpathSync(tracked(mkdtempSync(join(tmpdir(),'r9-clearance-'))));t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5}));
   const ownerSigner=ramSigner('test-owner'),sessionSigner=ramSigner('test-session'),operator=ramSigner('test-operator'),now=Date.now();
   const options={historyFile:join(dir,'history.jsonl'),domain:createLocalDomain(),owner:'operator',controller:'host',now:()=>now,signer:ownerSigner,nextKey:false};
   const owner=await createLocalAttemptOwner(options);

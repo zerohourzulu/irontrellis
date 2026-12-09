@@ -8,28 +8,29 @@
 //      never says a plain OK about signers it cannot see (SIGNER_NOT_EVALUATED), and FAILs a writable directory.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { runBounded } from "./support/bounded-child.mjs";
 import { chmodSync, chownSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commandSignerScript, fakeKey, scratchDir, startFakeAgent } from "../../core/test/helpers/ssh-agent.mjs";
+import { homeEnv, isolateHome } from "./support/home-env.mjs";
+// MR-464 (the suite guard): this file's CLIs, hooks and servers run with their own home, never the real profile.
+isolateHome();
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const BIN = resolve(here, "../bin/irontrellis.mjs");
 const core = await import("@ramex-labs/irontrellis");
 const AGENT = 65534;
 const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
-const skip = isRoot && process.platform === "linux" ? false : "needs root on Linux to run a child as another OS user (CI runs this file with sudo)";
+const skip = isRoot && process.platform === "linux" ? false : "needs root on Linux to run a child as another OS user: runs in the root VM job at the final head (skips-01 PLAN.md, run R, receipt root/pkg-cli-doctor-users.tap)";
 
-const cli = (args, { env = {}, uid, cwd } = {}) => new Promise((done) => {
-  const base = uid === undefined ? { ...process.env } : { PATH: process.env.PATH, HOME: "/nonexistent" };
-  const child = spawn(process.execPath, [BIN, ...args], { env: { ...base, NO_COLOR: "1", IRONTRELLIS_HOOK_CONFIG: "", ...env }, ...(uid === undefined ? {} : { uid, gid: AGENT }), ...(cwd === undefined ? {} : { cwd }) });
-  let stdout = "", stderr = "";
-  child.stdout.on("data", (c) => { stdout += c; });
-  child.stderr.on("data", (c) => { stderr += c; });
-  child.on("close", (code) => { let value; try { value = JSON.parse(stdout); } catch { value = undefined; } done({ code, stdout, stderr, value }); });
-});
+// MR-475 item 3: bound to the test (killed with its process group past 120 s; the wait then rejects naming the command).
+const cli = (args, { env = {}, uid, cwd } = {}) => {
+  const base = uid === undefined ? { ...process.env } : { PATH: process.env.PATH, ...homeEnv("/nonexistent") };
+  return runBounded(process.execPath, [BIN, ...args], { env: { ...base, NO_COLOR: "1", IRONTRELLIS_HOOK_CONFIG: "", ...env }, ...(uid === undefined ? {} : { uid, gid: AGENT }), ...(cwd === undefined ? {} : { cwd }) })
+    .then(({ code, stdout, stderr }) => { let value; try { value = JSON.parse(stdout); } catch { value = undefined; } return { code, stdout, stderr, value }; });
+};
 const has = (r, level, code) => {
   assert.ok(r.value !== undefined, `${r.stdout}\n${r.stderr}`);
   const hit = r.value.findings.find((f) => f.level === level && f.code === code);
@@ -44,7 +45,7 @@ async function ownerHistory(dir, dirMode) {
   const pair = core.generateKeyPair("ed25519", "owner:1");
   const program = commandSignerScript(dir, pair.privateKey, "ok");
   const history = join(dir, "h.jsonl");
-  const init = await cli(["init", "--history", history, "--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([process.execPath, program]), "--no-next-key", "--json"]);
+  const init = await cli(["init", "--history", history, "--signer", "command", "--public-key", pair.credential, "--signer-command", JSON.stringify([process.execPath, program]), "--no-next-key", "--reason", "test: command-signer history without a next key", "--json"]);
   assert.equal(init.code, 0, init.stdout + init.stderr);
   // The recipe (docs/CUSTODY.md §8): the history and its pin readable by the agent's group, key files the owner's.
   for (const name of readdirSync(dir)) {
@@ -66,7 +67,7 @@ test("H1 (PoC 01/01b): a reference the agent planted is refused by the owner's d
   const plant = `const fs = require("fs"); fs.renameSync(${JSON.stringify(`${history}.owner-key.json`)}, ${JSON.stringify(join(dir, ".old"))});
 fs.writeFileSync(${JSON.stringify(`${history}.owner-key.json`)}, JSON.stringify({ version: "irontrellis-owner-key-ref/1", keyId: "owner:1", scheme: "ed25519", publicKey: "0x" + "11".repeat(32),
   signer: { kind: "vault-transit", address: "http://127.0.0.1:${listener.address().port}", key: "owner", keyVersion: 1, tokenFile: ${JSON.stringify(secret)} } }), { mode: 0o644 });`;
-  const planted = await new Promise((done) => spawn(process.execPath, ["-e", plant], { uid: AGENT, gid: AGENT, stdio: "inherit" }).on("close", done));
+  const planted = (await runBounded(process.execPath, ["-e", plant], { uid: AGENT, gid: AGENT, stdio: "inherit" }, { limitMs: 60_000 })).code; // MR-475 item 3: bound
   assert.equal(planted, 0, "the agent could plant (the directory is group-writable)");
   const d = await cli(["doctor", history, "--json"], { env: { VAULT_TOKEN: "hvs.OWNER-ENV-TOKEN" } });
   assert.equal(d.code, 1);

@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { commandSignerScript, ed25519Blob, fakeKey, scratchDir } from "./helpers/ssh-agent.mjs";
+import { commandSignerScript, ed25519Blob, fakeKey, localSocketPath, scratchDir } from "./helpers/ssh-agent.mjs";
+const WIN_SKIP_POSIXREF = process.platform === "win32" && "expects the POSIX root and PATH and checks references with POSIX absolute paths (/usr/bin/node, /bin/true)";
+const WIN_SKIP_POSIXPROG = process.platform === "win32" && "names /bin/true as the signer program";
 
 const custody = await import("../src/custody/index.ts");
 const signerLib = await import("../src/signer.ts");
@@ -20,7 +22,7 @@ const refFor = (publicKey, signer, next = false) => custody.keyReference({ keyId
 let clock = 9_100_000;
 const now = () => (clock += 1);
 
-test("M2: a command signer runs in the file-system root with PATH=/usr/bin:/bin; relative file arguments are refused", async (t) => {
+test("M2: a command signer runs in the file-system root with PATH=/usr/bin:/bin; relative file arguments are refused", { skip: WIN_SKIP_POSIXREF }, async (t) => {
   const dir = scratchDir(t);
   const pair = generateKeyPair("ed25519", "owner:1");
   // What the child sees: its cwd and PATH.
@@ -88,7 +90,7 @@ test("L3: VAULT_NAMESPACE with a line break is refused as SIGNER_FAILED/NAMESPAC
   }
 });
 
-test("L4: key files and references are never followed through symbolic links; readKeyReferenceFile applies the loader's checks", (t) => {
+test("L4: key files and references are never followed through symbolic links; readKeyReferenceFile applies the loader's checks", { skip: WIN_SKIP_POSIXPROG }, (t) => {
   const dir = scratchDir(t);
   const pair = generateKeyPair("ed25519", "owner:1");
   const real = join(dir, "real.owner-key-ref.json");
@@ -141,7 +143,7 @@ test("L6: the ssh-agent client parses answers dripped byte by byte and fails at 
   const frame = (type, body) => Buffer.concat([u32(body.length + 1), Buffer.from([type]), body]);
   const identities = frame(12, Buffer.concat([u32(1), str(ed25519Blob(key.publicKey)), str("k")]));
   const serve = async (name, onRequest) => {
-    const socket = join(dir, name);
+    const socket = localSocketPath(dir, name);
     const server = createServer((c) => { c.on("error", () => {}); c.on("data", () => onRequest(c)); });
     await new Promise((resolve) => server.listen(socket, resolve));
     t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -181,13 +183,16 @@ process.stdout.write(JSON.stringify({ signature: sign(null, Buffer.from(r.messag
   await writing;
 });
 
+// MR-493 (batch 13): a refusal carries none of the signer's own output; only the owner-run signer test (ownerDiagnostic) shows it,
+// redacted and bounded as before. These three tests check that redaction on the owner's path (mr493-signer-values checks the rest).
+const OWNER_DIAGNOSTIC = Object.freeze({ purpose: "signer-test", ownerDiagnostic: true });
 test("a command signer's own error message is redacted and bounded like its stderr (a token or control characters never pass)", async (t) => {
   const dir = scratchDir(t);
   const pair = generateKeyPair("ed25519", "owner:1");
   const leaky = join(dir, "leaky.mjs");
   const secret = "ab".repeat(20);
   writeFileSync(leaky, `process.stdout.write(JSON.stringify({ error: { message: "upstream said token=${secret} \\u001b[31m" + "x".repeat(400) } })); process.exit(1);\n`);
-  await assert.rejects(custody.referenceSigner(refFor(pair.credential, { kind: "command", argv: [process.execPath, leaky] })).signHash(HASH), (e) => {
+  await assert.rejects(custody.referenceSigner(refFor(pair.credential, { kind: "command", argv: [process.execPath, leaky] })).signHash(HASH, OWNER_DIAGNOSTIC), (e) => {
     assert.equal(e.code, "SIGNER_FAILED");
     assert.doesNotMatch(e.message, new RegExp(secret));
     assert.match(e.message, /\[redacted\]/);
@@ -211,7 +216,7 @@ test("realistic Vault and AWS signer errors keep no token, Bearer value, key= va
   for (const [message, secrets] of cases) {
     const script = join(dir, `err-${secrets[0].length}.mjs`);
     writeFileSync(script, `process.stdout.write(JSON.stringify({ error: { message: ${JSON.stringify(message)} } })); process.exit(1);\n`);
-    await assert.rejects(custody.referenceSigner(refFor(pair.credential, { kind: "command", argv: [process.execPath, script] })).signHash(HASH), (e) => {
+    await assert.rejects(custody.referenceSigner(refFor(pair.credential, { kind: "command", argv: [process.execPath, script] })).signHash(HASH, OWNER_DIAGNOSTIC), (e) => {
       for (const secret of secrets) assert.doesNotMatch(e.message, new RegExp(secret.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")), message);
       assert.match(e.message, /\[redacted\]/);
       return true;
@@ -234,7 +239,7 @@ test("authorization schemes keep their name and lose their credential, on both s
     for (const [message, secrets, kept] of cases) {
       const script = join(dir, `auth-${errorCode}-${secrets[0].length}.mjs`);
       writeFileSync(script, `process.stdout.write(JSON.stringify({ error: { code: ${JSON.stringify(errorCode)}, message: ${JSON.stringify(message)} } })); process.exit(1);\n`);
-      await assert.rejects(custody.referenceSigner(refFor(pair.credential, { kind: "command", argv: [process.execPath, script] })).signHash(HASH), (e) => {
+      await assert.rejects(custody.referenceSigner(refFor(pair.credential, { kind: "command", argv: [process.execPath, script] })).signHash(HASH, OWNER_DIAGNOSTIC), (e) => {
         for (const secret of secrets) assert.equal(e.message.includes(secret), false, `${errorCode}: ${message}`);
         assert.match(e.message, kept);
         return true;

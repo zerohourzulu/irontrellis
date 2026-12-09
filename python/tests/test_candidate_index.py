@@ -31,7 +31,9 @@ def _history(seed: int, operations: int) -> list:
     requires_node()
     if not GENERATOR.exists() or not CORE_DIST.exists():
         pytest.skip("the TypeScript generator or the built core is not available")
-    run = subprocess.run([NODE, str(GENERATOR), str(seed), str(operations)], capture_output=True, text=True, encoding="utf-8", timeout=300, check=True)
+    # The format-1 mark the generator writes with is live only under the test condition (TEST-SEAMS-01).
+    run = subprocess.run([NODE, "--conditions=irontrellis-test", str(GENERATOR), str(seed), str(operations)], capture_output=True, text=True,
+                         encoding="utf-8", timeout=300, check=True)
     return json_loads_with_bigints(run.stdout)
 
 

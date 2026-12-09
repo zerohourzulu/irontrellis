@@ -1,0 +1,4998 @@
+{
+  "schema": 1,
+  "status": "PROPOSED_FOR_ROOT_REVIEW_NOT_RUN",
+  "originalPlanPath": "retained-native200-inputs/run-02/plan.json",
+  "originalPlanSHA256": "dea4e257db8f47299661ffbc79c8144ad7ed962ef17b6111b068ce10e9fe1475",
+  "seed": 1235581476,
+  "rng": "xorshift32 unsigned /2^32",
+  "killProbability": 0.5,
+  "total": 200,
+  "killsPerArm": 100,
+  "configuredJobLimit": 32,
+  "batches": [
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    8
+  ],
+  "operations": [
+    {
+      "index": 0,
+      "label": "000",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "before-append",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_000",
+        "businessKey": "native-soak:000"
+      },
+      "args": {
+        "title": "Native soak operation 000"
+      }
+    },
+    {
+      "index": 1,
+      "label": "001",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "line-appended",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_001",
+        "businessKey": "native-soak:001"
+      },
+      "args": {
+        "title": "Native soak operation 001"
+      }
+    },
+    {
+      "index": 2,
+      "label": "002",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_002",
+        "businessKey": "native-soak:002"
+      },
+      "args": {
+        "title": "Native soak operation 002"
+      }
+    },
+    {
+      "index": 3,
+      "label": "003",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_003",
+        "businessKey": "native-soak:003"
+      },
+      "args": {
+        "title": "Native soak operation 003"
+      }
+    },
+    {
+      "index": 4,
+      "label": "004",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_004",
+        "businessKey": "native-soak:004"
+      },
+      "args": {
+        "title": "Native soak operation 004"
+      }
+    },
+    {
+      "index": 5,
+      "label": "005",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_005",
+        "businessKey": "native-soak:005"
+      },
+      "args": {
+        "title": "Native soak operation 005"
+      }
+    },
+    {
+      "index": 6,
+      "label": "006",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_006",
+        "businessKey": "native-soak:006"
+      },
+      "args": {
+        "title": "Native soak operation 006"
+      }
+    },
+    {
+      "index": 7,
+      "label": "007",
+      "kill": true,
+      "point": 6,
+      "kind": "EXPIRED",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-002",
+        "cut": "before-append",
+        "setup": "seed PENDING without report then advance CLOCK past own deadline",
+        "phase": "relay EXPIRED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "seed admitted base wait without report, advance CLOCK by the same logical wait interval, then offer report; off has no EXPIRED state",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_007",
+        "businessKey": "native-soak:007"
+      },
+      "args": {
+        "title": "Native soak operation 007"
+      }
+    },
+    {
+      "index": 8,
+      "label": "008",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "before-append",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_008",
+        "businessKey": "native-soak:008"
+      },
+      "args": {
+        "title": "Native soak operation 008"
+      }
+    },
+    {
+      "index": 9,
+      "label": "009",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_009",
+        "businessKey": "native-soak:009"
+      },
+      "args": {
+        "title": "Native soak operation 009"
+      }
+    },
+    {
+      "index": 10,
+      "label": "010",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_010",
+        "businessKey": "native-soak:010"
+      },
+      "args": {
+        "title": "Native soak operation 010"
+      }
+    },
+    {
+      "index": 11,
+      "label": "011",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_011",
+        "businessKey": "native-soak:011"
+      },
+      "args": {
+        "title": "Native soak operation 011"
+      }
+    },
+    {
+      "index": 12,
+      "label": "012",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_012",
+        "businessKey": "native-soak:012"
+      },
+      "args": {
+        "title": "Native soak operation 012"
+      }
+    },
+    {
+      "index": 13,
+      "label": "013",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_013",
+        "businessKey": "native-soak:013"
+      },
+      "args": {
+        "title": "Native soak operation 013"
+      }
+    },
+    {
+      "index": 14,
+      "label": "014",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_014",
+        "businessKey": "native-soak:014"
+      },
+      "args": {
+        "title": "Native soak operation 014"
+      }
+    },
+    {
+      "index": 15,
+      "label": "015",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_015",
+        "businessKey": "native-soak:015"
+      },
+      "args": {
+        "title": "Native soak operation 015"
+      }
+    },
+    {
+      "index": 16,
+      "label": "016",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_016",
+        "businessKey": "native-soak:016"
+      },
+      "args": {
+        "title": "Native soak operation 016"
+      }
+    },
+    {
+      "index": 17,
+      "label": "017",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_017",
+        "businessKey": "native-soak:017"
+      },
+      "args": {
+        "title": "Native soak operation 017"
+      }
+    },
+    {
+      "index": 18,
+      "label": "018",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_018",
+        "businessKey": "native-soak:018"
+      },
+      "args": {
+        "title": "Native soak operation 018"
+      }
+    },
+    {
+      "index": 19,
+      "label": "019",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_019",
+        "businessKey": "native-soak:019"
+      },
+      "args": {
+        "title": "Native soak operation 019"
+      }
+    },
+    {
+      "index": 20,
+      "label": "020",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_020",
+        "businessKey": "native-soak:020"
+      },
+      "args": {
+        "title": "Native soak operation 020"
+      }
+    },
+    {
+      "index": 21,
+      "label": "021",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "line-appended",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_021",
+        "businessKey": "native-soak:021"
+      },
+      "args": {
+        "title": "Native soak operation 021"
+      }
+    },
+    {
+      "index": 22,
+      "label": "022",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_022",
+        "businessKey": "native-soak:022"
+      },
+      "args": {
+        "title": "Native soak operation 022"
+      }
+    },
+    {
+      "index": 23,
+      "label": "023",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_023",
+        "businessKey": "native-soak:023"
+      },
+      "args": {
+        "title": "Native soak operation 023"
+      }
+    },
+    {
+      "index": 24,
+      "label": "024",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_024",
+        "businessKey": "native-soak:024"
+      },
+      "args": {
+        "title": "Native soak operation 024"
+      }
+    },
+    {
+      "index": 25,
+      "label": "025",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_025",
+        "businessKey": "native-soak:025"
+      },
+      "args": {
+        "title": "Native soak operation 025"
+      }
+    },
+    {
+      "index": 26,
+      "label": "026",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_026",
+        "businessKey": "native-soak:026"
+      },
+      "args": {
+        "title": "Native soak operation 026"
+      }
+    },
+    {
+      "index": 27,
+      "label": "027",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_027",
+        "businessKey": "native-soak:027"
+      },
+      "args": {
+        "title": "Native soak operation 027"
+      }
+    },
+    {
+      "index": 28,
+      "label": "028",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_028",
+        "businessKey": "native-soak:028"
+      },
+      "args": {
+        "title": "Native soak operation 028"
+      }
+    },
+    {
+      "index": 29,
+      "label": "029",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_029",
+        "businessKey": "native-soak:029"
+      },
+      "args": {
+        "title": "Native soak operation 029"
+      }
+    },
+    {
+      "index": 30,
+      "label": "030",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_030",
+        "businessKey": "native-soak:030"
+      },
+      "args": {
+        "title": "Native soak operation 030"
+      }
+    },
+    {
+      "index": 31,
+      "label": "031",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_031",
+        "businessKey": "native-soak:031"
+      },
+      "args": {
+        "title": "Native soak operation 031"
+      }
+    },
+    {
+      "index": 32,
+      "label": "032",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_032",
+        "businessKey": "native-soak:032"
+      },
+      "args": {
+        "title": "Native soak operation 032"
+      }
+    },
+    {
+      "index": 33,
+      "label": "033",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_033",
+        "businessKey": "native-soak:033"
+      },
+      "args": {
+        "title": "Native soak operation 033"
+      }
+    },
+    {
+      "index": 34,
+      "label": "034",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_034",
+        "businessKey": "native-soak:034"
+      },
+      "args": {
+        "title": "Native soak operation 034"
+      }
+    },
+    {
+      "index": 35,
+      "label": "035",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_035",
+        "businessKey": "native-soak:035"
+      },
+      "args": {
+        "title": "Native soak operation 035"
+      }
+    },
+    {
+      "index": 36,
+      "label": "036",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_036",
+        "businessKey": "native-soak:036"
+      },
+      "args": {
+        "title": "Native soak operation 036"
+      }
+    },
+    {
+      "index": 37,
+      "label": "037",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_037",
+        "businessKey": "native-soak:037"
+      },
+      "args": {
+        "title": "Native soak operation 037"
+      }
+    },
+    {
+      "index": 38,
+      "label": "038",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_038",
+        "businessKey": "native-soak:038"
+      },
+      "args": {
+        "title": "Native soak operation 038"
+      }
+    },
+    {
+      "index": 39,
+      "label": "039",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_039",
+        "businessKey": "native-soak:039"
+      },
+      "args": {
+        "title": "Native soak operation 039"
+      }
+    },
+    {
+      "index": 40,
+      "label": "040",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_040",
+        "businessKey": "native-soak:040"
+      },
+      "args": {
+        "title": "Native soak operation 040"
+      }
+    },
+    {
+      "index": 41,
+      "label": "041",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_041",
+        "businessKey": "native-soak:041"
+      },
+      "args": {
+        "title": "Native soak operation 041"
+      }
+    },
+    {
+      "index": 42,
+      "label": "042",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_042",
+        "businessKey": "native-soak:042"
+      },
+      "args": {
+        "title": "Native soak operation 042"
+      }
+    },
+    {
+      "index": 43,
+      "label": "043",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_043",
+        "businessKey": "native-soak:043"
+      },
+      "args": {
+        "title": "Native soak operation 043"
+      }
+    },
+    {
+      "index": 44,
+      "label": "044",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_044",
+        "businessKey": "native-soak:044"
+      },
+      "args": {
+        "title": "Native soak operation 044"
+      }
+    },
+    {
+      "index": 45,
+      "label": "045",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_045",
+        "businessKey": "native-soak:045"
+      },
+      "args": {
+        "title": "Native soak operation 045"
+      }
+    },
+    {
+      "index": 46,
+      "label": "046",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_046",
+        "businessKey": "native-soak:046"
+      },
+      "args": {
+        "title": "Native soak operation 046"
+      }
+    },
+    {
+      "index": 47,
+      "label": "047",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_047",
+        "businessKey": "native-soak:047"
+      },
+      "args": {
+        "title": "Native soak operation 047"
+      }
+    },
+    {
+      "index": 48,
+      "label": "048",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_048",
+        "businessKey": "native-soak:048"
+      },
+      "args": {
+        "title": "Native soak operation 048"
+      }
+    },
+    {
+      "index": 49,
+      "label": "049",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_049",
+        "businessKey": "native-soak:049"
+      },
+      "args": {
+        "title": "Native soak operation 049"
+      }
+    },
+    {
+      "index": 50,
+      "label": "050",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_050",
+        "businessKey": "native-soak:050"
+      },
+      "args": {
+        "title": "Native soak operation 050"
+      }
+    },
+    {
+      "index": 51,
+      "label": "051",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_051",
+        "businessKey": "native-soak:051"
+      },
+      "args": {
+        "title": "Native soak operation 051"
+      }
+    },
+    {
+      "index": 52,
+      "label": "052",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_052",
+        "businessKey": "native-soak:052"
+      },
+      "args": {
+        "title": "Native soak operation 052"
+      }
+    },
+    {
+      "index": 53,
+      "label": "053",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_053",
+        "businessKey": "native-soak:053"
+      },
+      "args": {
+        "title": "Native soak operation 053"
+      }
+    },
+    {
+      "index": 54,
+      "label": "054",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_054",
+        "businessKey": "native-soak:054"
+      },
+      "args": {
+        "title": "Native soak operation 054"
+      }
+    },
+    {
+      "index": 55,
+      "label": "055",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_055",
+        "businessKey": "native-soak:055"
+      },
+      "args": {
+        "title": "Native soak operation 055"
+      }
+    },
+    {
+      "index": 56,
+      "label": "056",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_056",
+        "businessKey": "native-soak:056"
+      },
+      "args": {
+        "title": "Native soak operation 056"
+      }
+    },
+    {
+      "index": 57,
+      "label": "057",
+      "kill": true,
+      "point": 6,
+      "kind": "EXPIRED",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-002",
+        "cut": "before-append",
+        "setup": "seed PENDING without report then advance CLOCK past own deadline",
+        "phase": "relay EXPIRED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "seed admitted base wait without report, advance CLOCK by the same logical wait interval, then offer report; off has no EXPIRED state",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_057",
+        "businessKey": "native-soak:057"
+      },
+      "args": {
+        "title": "Native soak operation 057"
+      }
+    },
+    {
+      "index": 58,
+      "label": "058",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_058",
+        "businessKey": "native-soak:058"
+      },
+      "args": {
+        "title": "Native soak operation 058"
+      }
+    },
+    {
+      "index": 59,
+      "label": "059",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_059",
+        "businessKey": "native-soak:059"
+      },
+      "args": {
+        "title": "Native soak operation 059"
+      }
+    },
+    {
+      "index": 60,
+      "label": "060",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_060",
+        "businessKey": "native-soak:060"
+      },
+      "args": {
+        "title": "Native soak operation 060"
+      }
+    },
+    {
+      "index": 61,
+      "label": "061",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_061",
+        "businessKey": "native-soak:061"
+      },
+      "args": {
+        "title": "Native soak operation 061"
+      }
+    },
+    {
+      "index": 62,
+      "label": "062",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_062",
+        "businessKey": "native-soak:062"
+      },
+      "args": {
+        "title": "Native soak operation 062"
+      }
+    },
+    {
+      "index": 63,
+      "label": "063",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_063",
+        "businessKey": "native-soak:063"
+      },
+      "args": {
+        "title": "Native soak operation 063"
+      }
+    },
+    {
+      "index": 64,
+      "label": "064",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_064",
+        "businessKey": "native-soak:064"
+      },
+      "args": {
+        "title": "Native soak operation 064"
+      }
+    },
+    {
+      "index": 65,
+      "label": "065",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_065",
+        "businessKey": "native-soak:065"
+      },
+      "args": {
+        "title": "Native soak operation 065"
+      }
+    },
+    {
+      "index": 66,
+      "label": "066",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_066",
+        "businessKey": "native-soak:066"
+      },
+      "args": {
+        "title": "Native soak operation 066"
+      }
+    },
+    {
+      "index": 67,
+      "label": "067",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_067",
+        "businessKey": "native-soak:067"
+      },
+      "args": {
+        "title": "Native soak operation 067"
+      }
+    },
+    {
+      "index": 68,
+      "label": "068",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_068",
+        "businessKey": "native-soak:068"
+      },
+      "args": {
+        "title": "Native soak operation 068"
+      }
+    },
+    {
+      "index": 69,
+      "label": "069",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_069",
+        "businessKey": "native-soak:069"
+      },
+      "args": {
+        "title": "Native soak operation 069"
+      }
+    },
+    {
+      "index": 70,
+      "label": "070",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_070",
+        "businessKey": "native-soak:070"
+      },
+      "args": {
+        "title": "Native soak operation 070"
+      }
+    },
+    {
+      "index": 71,
+      "label": "071",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_071",
+        "businessKey": "native-soak:071"
+      },
+      "args": {
+        "title": "Native soak operation 071"
+      }
+    },
+    {
+      "index": 72,
+      "label": "072",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_072",
+        "businessKey": "native-soak:072"
+      },
+      "args": {
+        "title": "Native soak operation 072"
+      }
+    },
+    {
+      "index": 73,
+      "label": "073",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_073",
+        "businessKey": "native-soak:073"
+      },
+      "args": {
+        "title": "Native soak operation 073"
+      }
+    },
+    {
+      "index": 74,
+      "label": "074",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_074",
+        "businessKey": "native-soak:074"
+      },
+      "args": {
+        "title": "Native soak operation 074"
+      }
+    },
+    {
+      "index": 75,
+      "label": "075",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_075",
+        "businessKey": "native-soak:075"
+      },
+      "args": {
+        "title": "Native soak operation 075"
+      }
+    },
+    {
+      "index": 76,
+      "label": "076",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "line-appended",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_076",
+        "businessKey": "native-soak:076"
+      },
+      "args": {
+        "title": "Native soak operation 076"
+      }
+    },
+    {
+      "index": 77,
+      "label": "077",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_077",
+        "businessKey": "native-soak:077"
+      },
+      "args": {
+        "title": "Native soak operation 077"
+      }
+    },
+    {
+      "index": 78,
+      "label": "078",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_078",
+        "businessKey": "native-soak:078"
+      },
+      "args": {
+        "title": "Native soak operation 078"
+      }
+    },
+    {
+      "index": 79,
+      "label": "079",
+      "kill": true,
+      "point": 6,
+      "kind": "INTENT",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-001",
+        "cut": "before-append",
+        "setup": "ordinary run",
+        "phase": "relay INTENT append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "sign-admission",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_ADMITTED",
+        "equivalence": "nearest disclosed base admission append; off before-append has no admission whereas on already has one",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_079",
+        "businessKey": "native-soak:079"
+      },
+      "args": {
+        "title": "Native soak operation 079"
+      }
+    },
+    {
+      "index": 80,
+      "label": "080",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_080",
+        "businessKey": "native-soak:080"
+      },
+      "args": {
+        "title": "Native soak operation 080"
+      }
+    },
+    {
+      "index": 81,
+      "label": "081",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_081",
+        "businessKey": "native-soak:081"
+      },
+      "args": {
+        "title": "Native soak operation 081"
+      }
+    },
+    {
+      "index": 82,
+      "label": "082",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_082",
+        "businessKey": "native-soak:082"
+      },
+      "args": {
+        "title": "Native soak operation 082"
+      }
+    },
+    {
+      "index": 83,
+      "label": "083",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_083",
+        "businessKey": "native-soak:083"
+      },
+      "args": {
+        "title": "Native soak operation 083"
+      }
+    },
+    {
+      "index": 84,
+      "label": "084",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_084",
+        "businessKey": "native-soak:084"
+      },
+      "args": {
+        "title": "Native soak operation 084"
+      }
+    },
+    {
+      "index": 85,
+      "label": "085",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_085",
+        "businessKey": "native-soak:085"
+      },
+      "args": {
+        "title": "Native soak operation 085"
+      }
+    },
+    {
+      "index": 86,
+      "label": "086",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_086",
+        "businessKey": "native-soak:086"
+      },
+      "args": {
+        "title": "Native soak operation 086"
+      }
+    },
+    {
+      "index": 87,
+      "label": "087",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_087",
+        "businessKey": "native-soak:087"
+      },
+      "args": {
+        "title": "Native soak operation 087"
+      }
+    },
+    {
+      "index": 88,
+      "label": "088",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_088",
+        "businessKey": "native-soak:088"
+      },
+      "args": {
+        "title": "Native soak operation 088"
+      }
+    },
+    {
+      "index": 89,
+      "label": "089",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_089",
+        "businessKey": "native-soak:089"
+      },
+      "args": {
+        "title": "Native soak operation 089"
+      }
+    },
+    {
+      "index": 90,
+      "label": "090",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_090",
+        "businessKey": "native-soak:090"
+      },
+      "args": {
+        "title": "Native soak operation 090"
+      }
+    },
+    {
+      "index": 91,
+      "label": "091",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_091",
+        "businessKey": "native-soak:091"
+      },
+      "args": {
+        "title": "Native soak operation 091"
+      }
+    },
+    {
+      "index": 92,
+      "label": "092",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_092",
+        "businessKey": "native-soak:092"
+      },
+      "args": {
+        "title": "Native soak operation 092"
+      }
+    },
+    {
+      "index": 93,
+      "label": "093",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_093",
+        "businessKey": "native-soak:093"
+      },
+      "args": {
+        "title": "Native soak operation 093"
+      }
+    },
+    {
+      "index": 94,
+      "label": "094",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_094",
+        "businessKey": "native-soak:094"
+      },
+      "args": {
+        "title": "Native soak operation 094"
+      }
+    },
+    {
+      "index": 95,
+      "label": "095",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_095",
+        "businessKey": "native-soak:095"
+      },
+      "args": {
+        "title": "Native soak operation 095"
+      }
+    },
+    {
+      "index": 96,
+      "label": "096",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_096",
+        "businessKey": "native-soak:096"
+      },
+      "args": {
+        "title": "Native soak operation 096"
+      }
+    },
+    {
+      "index": 97,
+      "label": "097",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_097",
+        "businessKey": "native-soak:097"
+      },
+      "args": {
+        "title": "Native soak operation 097"
+      }
+    },
+    {
+      "index": 98,
+      "label": "098",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_098",
+        "businessKey": "native-soak:098"
+      },
+      "args": {
+        "title": "Native soak operation 098"
+      }
+    },
+    {
+      "index": 99,
+      "label": "099",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_099",
+        "businessKey": "native-soak:099"
+      },
+      "args": {
+        "title": "Native soak operation 099"
+      }
+    },
+    {
+      "index": 100,
+      "label": "100",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_100",
+        "businessKey": "native-soak:100"
+      },
+      "args": {
+        "title": "Native soak operation 100"
+      }
+    },
+    {
+      "index": 101,
+      "label": "101",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_101",
+        "businessKey": "native-soak:101"
+      },
+      "args": {
+        "title": "Native soak operation 101"
+      }
+    },
+    {
+      "index": 102,
+      "label": "102",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_102",
+        "businessKey": "native-soak:102"
+      },
+      "args": {
+        "title": "Native soak operation 102"
+      }
+    },
+    {
+      "index": 103,
+      "label": "103",
+      "kill": true,
+      "point": 6,
+      "kind": "EXPIRED",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-002",
+        "cut": "line-appended",
+        "setup": "seed PENDING without report then advance CLOCK past own deadline",
+        "phase": "relay EXPIRED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "seed admitted base wait without report, advance CLOCK by the same logical wait interval, then offer report; off has no EXPIRED state",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_103",
+        "businessKey": "native-soak:103"
+      },
+      "args": {
+        "title": "Native soak operation 103"
+      }
+    },
+    {
+      "index": 104,
+      "label": "104",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_104",
+        "businessKey": "native-soak:104"
+      },
+      "args": {
+        "title": "Native soak operation 104"
+      }
+    },
+    {
+      "index": 105,
+      "label": "105",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "before-append",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_105",
+        "businessKey": "native-soak:105"
+      },
+      "args": {
+        "title": "Native soak operation 105"
+      }
+    },
+    {
+      "index": 106,
+      "label": "106",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_106",
+        "businessKey": "native-soak:106"
+      },
+      "args": {
+        "title": "Native soak operation 106"
+      }
+    },
+    {
+      "index": 107,
+      "label": "107",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_107",
+        "businessKey": "native-soak:107"
+      },
+      "args": {
+        "title": "Native soak operation 107"
+      }
+    },
+    {
+      "index": 108,
+      "label": "108",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_108",
+        "businessKey": "native-soak:108"
+      },
+      "args": {
+        "title": "Native soak operation 108"
+      }
+    },
+    {
+      "index": 109,
+      "label": "109",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_109",
+        "businessKey": "native-soak:109"
+      },
+      "args": {
+        "title": "Native soak operation 109"
+      }
+    },
+    {
+      "index": 110,
+      "label": "110",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_110",
+        "businessKey": "native-soak:110"
+      },
+      "args": {
+        "title": "Native soak operation 110"
+      }
+    },
+    {
+      "index": 111,
+      "label": "111",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_111",
+        "businessKey": "native-soak:111"
+      },
+      "args": {
+        "title": "Native soak operation 111"
+      }
+    },
+    {
+      "index": 112,
+      "label": "112",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_112",
+        "businessKey": "native-soak:112"
+      },
+      "args": {
+        "title": "Native soak operation 112"
+      }
+    },
+    {
+      "index": 113,
+      "label": "113",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_113",
+        "businessKey": "native-soak:113"
+      },
+      "args": {
+        "title": "Native soak operation 113"
+      }
+    },
+    {
+      "index": 114,
+      "label": "114",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_114",
+        "businessKey": "native-soak:114"
+      },
+      "args": {
+        "title": "Native soak operation 114"
+      }
+    },
+    {
+      "index": 115,
+      "label": "115",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_115",
+        "businessKey": "native-soak:115"
+      },
+      "args": {
+        "title": "Native soak operation 115"
+      }
+    },
+    {
+      "index": 116,
+      "label": "116",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_116",
+        "businessKey": "native-soak:116"
+      },
+      "args": {
+        "title": "Native soak operation 116"
+      }
+    },
+    {
+      "index": 117,
+      "label": "117",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_117",
+        "businessKey": "native-soak:117"
+      },
+      "args": {
+        "title": "Native soak operation 117"
+      }
+    },
+    {
+      "index": 118,
+      "label": "118",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "before-append",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_118",
+        "businessKey": "native-soak:118"
+      },
+      "args": {
+        "title": "Native soak operation 118"
+      }
+    },
+    {
+      "index": 119,
+      "label": "119",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_119",
+        "businessKey": "native-soak:119"
+      },
+      "args": {
+        "title": "Native soak operation 119"
+      }
+    },
+    {
+      "index": 120,
+      "label": "120",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_120",
+        "businessKey": "native-soak:120"
+      },
+      "args": {
+        "title": "Native soak operation 120"
+      }
+    },
+    {
+      "index": 121,
+      "label": "121",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_121",
+        "businessKey": "native-soak:121"
+      },
+      "args": {
+        "title": "Native soak operation 121"
+      }
+    },
+    {
+      "index": 122,
+      "label": "122",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_122",
+        "businessKey": "native-soak:122"
+      },
+      "args": {
+        "title": "Native soak operation 122"
+      }
+    },
+    {
+      "index": 123,
+      "label": "123",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "line-appended",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_123",
+        "businessKey": "native-soak:123"
+      },
+      "args": {
+        "title": "Native soak operation 123"
+      }
+    },
+    {
+      "index": 124,
+      "label": "124",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "line-appended",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_124",
+        "businessKey": "native-soak:124"
+      },
+      "args": {
+        "title": "Native soak operation 124"
+      }
+    },
+    {
+      "index": 125,
+      "label": "125",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_125",
+        "businessKey": "native-soak:125"
+      },
+      "args": {
+        "title": "Native soak operation 125"
+      }
+    },
+    {
+      "index": 126,
+      "label": "126",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_126",
+        "businessKey": "native-soak:126"
+      },
+      "args": {
+        "title": "Native soak operation 126"
+      }
+    },
+    {
+      "index": 127,
+      "label": "127",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_127",
+        "businessKey": "native-soak:127"
+      },
+      "args": {
+        "title": "Native soak operation 127"
+      }
+    },
+    {
+      "index": 128,
+      "label": "128",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_128",
+        "businessKey": "native-soak:128"
+      },
+      "args": {
+        "title": "Native soak operation 128"
+      }
+    },
+    {
+      "index": 129,
+      "label": "129",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "before-append",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_129",
+        "businessKey": "native-soak:129"
+      },
+      "args": {
+        "title": "Native soak operation 129"
+      }
+    },
+    {
+      "index": 130,
+      "label": "130",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_130",
+        "businessKey": "native-soak:130"
+      },
+      "args": {
+        "title": "Native soak operation 130"
+      }
+    },
+    {
+      "index": 131,
+      "label": "131",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_131",
+        "businessKey": "native-soak:131"
+      },
+      "args": {
+        "title": "Native soak operation 131"
+      }
+    },
+    {
+      "index": 132,
+      "label": "132",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_132",
+        "businessKey": "native-soak:132"
+      },
+      "args": {
+        "title": "Native soak operation 132"
+      }
+    },
+    {
+      "index": 133,
+      "label": "133",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_133",
+        "businessKey": "native-soak:133"
+      },
+      "args": {
+        "title": "Native soak operation 133"
+      }
+    },
+    {
+      "index": 134,
+      "label": "134",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_134",
+        "businessKey": "native-soak:134"
+      },
+      "args": {
+        "title": "Native soak operation 134"
+      }
+    },
+    {
+      "index": 135,
+      "label": "135",
+      "kill": true,
+      "point": 6,
+      "kind": "INTENT",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-001",
+        "cut": "line-appended",
+        "setup": "ordinary run",
+        "phase": "relay INTENT append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "sign-admission",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_ADMITTED",
+        "equivalence": "nearest disclosed base admission append; off before-append has no admission whereas on already has one",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_135",
+        "businessKey": "native-soak:135"
+      },
+      "args": {
+        "title": "Native soak operation 135"
+      }
+    },
+    {
+      "index": 136,
+      "label": "136",
+      "kill": true,
+      "point": 6,
+      "kind": "INTENT",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-001",
+        "cut": "line-appended",
+        "setup": "ordinary run",
+        "phase": "relay INTENT append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "sign-admission",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_ADMITTED",
+        "equivalence": "nearest disclosed base admission append; off before-append has no admission whereas on already has one",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_136",
+        "businessKey": "native-soak:136"
+      },
+      "args": {
+        "title": "Native soak operation 136"
+      }
+    },
+    {
+      "index": 137,
+      "label": "137",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_137",
+        "businessKey": "native-soak:137"
+      },
+      "args": {
+        "title": "Native soak operation 137"
+      }
+    },
+    {
+      "index": 138,
+      "label": "138",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_138",
+        "businessKey": "native-soak:138"
+      },
+      "args": {
+        "title": "Native soak operation 138"
+      }
+    },
+    {
+      "index": 139,
+      "label": "139",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_139",
+        "businessKey": "native-soak:139"
+      },
+      "args": {
+        "title": "Native soak operation 139"
+      }
+    },
+    {
+      "index": 140,
+      "label": "140",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_140",
+        "businessKey": "native-soak:140"
+      },
+      "args": {
+        "title": "Native soak operation 140"
+      }
+    },
+    {
+      "index": 141,
+      "label": "141",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_141",
+        "businessKey": "native-soak:141"
+      },
+      "args": {
+        "title": "Native soak operation 141"
+      }
+    },
+    {
+      "index": 142,
+      "label": "142",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_142",
+        "businessKey": "native-soak:142"
+      },
+      "args": {
+        "title": "Native soak operation 142"
+      }
+    },
+    {
+      "index": 143,
+      "label": "143",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_143",
+        "businessKey": "native-soak:143"
+      },
+      "args": {
+        "title": "Native soak operation 143"
+      }
+    },
+    {
+      "index": 144,
+      "label": "144",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_144",
+        "businessKey": "native-soak:144"
+      },
+      "args": {
+        "title": "Native soak operation 144"
+      }
+    },
+    {
+      "index": 145,
+      "label": "145",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_145",
+        "businessKey": "native-soak:145"
+      },
+      "args": {
+        "title": "Native soak operation 145"
+      }
+    },
+    {
+      "index": 146,
+      "label": "146",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_146",
+        "businessKey": "native-soak:146"
+      },
+      "args": {
+        "title": "Native soak operation 146"
+      }
+    },
+    {
+      "index": 147,
+      "label": "147",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_147",
+        "businessKey": "native-soak:147"
+      },
+      "args": {
+        "title": "Native soak operation 147"
+      }
+    },
+    {
+      "index": 148,
+      "label": "148",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_148",
+        "businessKey": "native-soak:148"
+      },
+      "args": {
+        "title": "Native soak operation 148"
+      }
+    },
+    {
+      "index": 149,
+      "label": "149",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_149",
+        "businessKey": "native-soak:149"
+      },
+      "args": {
+        "title": "Native soak operation 149"
+      }
+    },
+    {
+      "index": 150,
+      "label": "150",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_150",
+        "businessKey": "native-soak:150"
+      },
+      "args": {
+        "title": "Native soak operation 150"
+      }
+    },
+    {
+      "index": 151,
+      "label": "151",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_151",
+        "businessKey": "native-soak:151"
+      },
+      "args": {
+        "title": "Native soak operation 151"
+      }
+    },
+    {
+      "index": 152,
+      "label": "152",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_152",
+        "businessKey": "native-soak:152"
+      },
+      "args": {
+        "title": "Native soak operation 152"
+      }
+    },
+    {
+      "index": 153,
+      "label": "153",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_153",
+        "businessKey": "native-soak:153"
+      },
+      "args": {
+        "title": "Native soak operation 153"
+      }
+    },
+    {
+      "index": 154,
+      "label": "154",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_154",
+        "businessKey": "native-soak:154"
+      },
+      "args": {
+        "title": "Native soak operation 154"
+      }
+    },
+    {
+      "index": 155,
+      "label": "155",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_155",
+        "businessKey": "native-soak:155"
+      },
+      "args": {
+        "title": "Native soak operation 155"
+      }
+    },
+    {
+      "index": 156,
+      "label": "156",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_156",
+        "businessKey": "native-soak:156"
+      },
+      "args": {
+        "title": "Native soak operation 156"
+      }
+    },
+    {
+      "index": 157,
+      "label": "157",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_157",
+        "businessKey": "native-soak:157"
+      },
+      "args": {
+        "title": "Native soak operation 157"
+      }
+    },
+    {
+      "index": 158,
+      "label": "158",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_158",
+        "businessKey": "native-soak:158"
+      },
+      "args": {
+        "title": "Native soak operation 158"
+      }
+    },
+    {
+      "index": 159,
+      "label": "159",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_159",
+        "businessKey": "native-soak:159"
+      },
+      "args": {
+        "title": "Native soak operation 159"
+      }
+    },
+    {
+      "index": 160,
+      "label": "160",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_160",
+        "businessKey": "native-soak:160"
+      },
+      "args": {
+        "title": "Native soak operation 160"
+      }
+    },
+    {
+      "index": 161,
+      "label": "161",
+      "kill": true,
+      "point": 6,
+      "kind": "INTENT",
+      "cut": "before-append",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-001",
+        "cut": "before-append",
+        "setup": "ordinary run",
+        "phase": "relay INTENT append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "sign-admission",
+        "cut": "before-append",
+        "targetEvent": "TRANSACTION_INTENT_ADMITTED",
+        "equivalence": "nearest disclosed base admission append; off before-append has no admission whereas on already has one",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_161",
+        "businessKey": "native-soak:161"
+      },
+      "args": {
+        "title": "Native soak operation 161"
+      }
+    },
+    {
+      "index": 162,
+      "label": "162",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_162",
+        "businessKey": "native-soak:162"
+      },
+      "args": {
+        "title": "Native soak operation 162"
+      }
+    },
+    {
+      "index": 163,
+      "label": "163",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_163",
+        "businessKey": "native-soak:163"
+      },
+      "args": {
+        "title": "Native soak operation 163"
+      }
+    },
+    {
+      "index": 164,
+      "label": "164",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_164",
+        "businessKey": "native-soak:164"
+      },
+      "args": {
+        "title": "Native soak operation 164"
+      }
+    },
+    {
+      "index": 165,
+      "label": "165",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_165",
+        "businessKey": "native-soak:165"
+      },
+      "args": {
+        "title": "Native soak operation 165"
+      }
+    },
+    {
+      "index": 166,
+      "label": "166",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_166",
+        "businessKey": "native-soak:166"
+      },
+      "args": {
+        "title": "Native soak operation 166"
+      }
+    },
+    {
+      "index": 167,
+      "label": "167",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_167",
+        "businessKey": "native-soak:167"
+      },
+      "args": {
+        "title": "Native soak operation 167"
+      }
+    },
+    {
+      "index": 168,
+      "label": "168",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_168",
+        "businessKey": "native-soak:168"
+      },
+      "args": {
+        "title": "Native soak operation 168"
+      }
+    },
+    {
+      "index": 169,
+      "label": "169",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_169",
+        "businessKey": "native-soak:169"
+      },
+      "args": {
+        "title": "Native soak operation 169"
+      }
+    },
+    {
+      "index": 170,
+      "label": "170",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_170",
+        "businessKey": "native-soak:170"
+      },
+      "args": {
+        "title": "Native soak operation 170"
+      }
+    },
+    {
+      "index": 171,
+      "label": "171",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_171",
+        "businessKey": "native-soak:171"
+      },
+      "args": {
+        "title": "Native soak operation 171"
+      }
+    },
+    {
+      "index": 172,
+      "label": "172",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_172",
+        "businessKey": "native-soak:172"
+      },
+      "args": {
+        "title": "Native soak operation 172"
+      }
+    },
+    {
+      "index": 173,
+      "label": "173",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_173",
+        "businessKey": "native-soak:173"
+      },
+      "args": {
+        "title": "Native soak operation 173"
+      }
+    },
+    {
+      "index": 174,
+      "label": "174",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_174",
+        "businessKey": "native-soak:174"
+      },
+      "args": {
+        "title": "Native soak operation 174"
+      }
+    },
+    {
+      "index": 175,
+      "label": "175",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_175",
+        "businessKey": "native-soak:175"
+      },
+      "args": {
+        "title": "Native soak operation 175"
+      }
+    },
+    {
+      "index": 176,
+      "label": "176",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_176",
+        "businessKey": "native-soak:176"
+      },
+      "args": {
+        "title": "Native soak operation 176"
+      }
+    },
+    {
+      "index": 177,
+      "label": "177",
+      "kill": true,
+      "point": 3,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_177",
+        "businessKey": "native-soak:177"
+      },
+      "args": {
+        "title": "Native soak operation 177"
+      }
+    },
+    {
+      "index": 178,
+      "label": "178",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_178",
+        "businessKey": "native-soak:178"
+      },
+      "args": {
+        "title": "Native soak operation 178"
+      }
+    },
+    {
+      "index": 179,
+      "label": "179",
+      "kill": true,
+      "point": 4,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT_PREFIX",
+        "name": "execution/localExecutionWithHooks/run/coordinator.invoke:",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_179",
+        "businessKey": "native-soak:179"
+      },
+      "args": {
+        "title": "Native soak operation 179"
+      }
+    },
+    {
+      "index": 180,
+      "label": "180",
+      "kill": true,
+      "point": 1,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "sign-admission",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_180",
+        "businessKey": "native-soak:180"
+      },
+      "args": {
+        "title": "Native soak operation 180"
+      }
+    },
+    {
+      "index": 181,
+      "label": "181",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_181",
+        "businessKey": "native-soak:181"
+      },
+      "args": {
+        "title": "Native soak operation 181"
+      }
+    },
+    {
+      "index": 182,
+      "label": "182",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_182",
+        "businessKey": "native-soak:182"
+      },
+      "args": {
+        "title": "Native soak operation 182"
+      }
+    },
+    {
+      "index": 183,
+      "label": "183",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_183",
+        "businessKey": "native-soak:183"
+      },
+      "args": {
+        "title": "Native soak operation 183"
+      }
+    },
+    {
+      "index": 184,
+      "label": "184",
+      "kill": true,
+      "point": 2,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/relay-await-001"
+      },
+      "offCheckpoint": {
+        "mode": "AWAIT",
+        "name": "gateway/await-018",
+        "equivalence": "nearest disclosed: committed admission before R3; no off INTENT step exists",
+        "providerStateAtCut": "not entered"
+      },
+      "jobPatch": {
+        "name": "soak_job_184",
+        "businessKey": "native-soak:184"
+      },
+      "args": {
+        "title": "Native soak operation 184"
+      }
+    },
+    {
+      "index": 185,
+      "label": "185",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_185",
+        "businessKey": "native-soak:185"
+      },
+      "args": {
+        "title": "Native soak operation 185"
+      }
+    },
+    {
+      "index": 186,
+      "label": "186",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_186",
+        "businessKey": "native-soak:186"
+      },
+      "args": {
+        "title": "Native soak operation 186"
+      }
+    },
+    {
+      "index": 187,
+      "label": "187",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_187",
+        "businessKey": "native-soak:187"
+      },
+      "args": {
+        "title": "Native soak operation 187"
+      }
+    },
+    {
+      "index": 188,
+      "label": "188",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_188",
+        "businessKey": "native-soak:188"
+      },
+      "args": {
+        "title": "Native soak operation 188"
+      }
+    },
+    {
+      "index": 189,
+      "label": "189",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_189",
+        "businessKey": "native-soak:189"
+      },
+      "args": {
+        "title": "Native soak operation 189"
+      }
+    },
+    {
+      "index": 190,
+      "label": "190",
+      "kill": true,
+      "point": 6,
+      "kind": "ANCHORED",
+      "cut": "line-appended",
+      "onCheckpoint": {
+        "mode": "CUT",
+        "armAt": "gateway/relay-await-003",
+        "cut": "line-appended",
+        "setup": "ordinary run",
+        "phase": "relay ANCHORED append"
+      },
+      "offCheckpoint": {
+        "mode": "CUT",
+        "armAt": "settlement-sign",
+        "cut": "line-appended",
+        "targetEvent": "TRANSACTION_INTENT_CONSUMED",
+        "equivalence": "nearest disclosed base acknowledgment append; off provider has returned whereas on relay ANCHORED/EXPIRED phase precedes provider entry",
+        "providerStateAtCut": "one actual call and retained reply",
+        "setup": "ordinary run with report",
+        "expectedOffTerminal": "DISPATCHED"
+      },
+      "jobPatch": {
+        "name": "soak_job_190",
+        "businessKey": "native-soak:190"
+      },
+      "args": {
+        "title": "Native soak operation 190"
+      }
+    },
+    {
+      "index": 191,
+      "label": "191",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_191",
+        "businessKey": "native-soak:191"
+      },
+      "args": {
+        "title": "Native soak operation 191"
+      }
+    },
+    {
+      "index": 192,
+      "label": "192",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_192",
+        "businessKey": "native-soak:192"
+      },
+      "args": {
+        "title": "Native soak operation 192"
+      }
+    },
+    {
+      "index": 193,
+      "label": "193",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_193",
+        "businessKey": "native-soak:193"
+      },
+      "args": {
+        "title": "Native soak operation 193"
+      }
+    },
+    {
+      "index": 194,
+      "label": "194",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_194",
+        "businessKey": "native-soak:194"
+      },
+      "args": {
+        "title": "Native soak operation 194"
+      }
+    },
+    {
+      "index": 195,
+      "label": "195",
+      "kill": true,
+      "point": 5,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START"
+      },
+      "offCheckpoint": {
+        "mode": "MARK",
+        "name": "DISPATCH_START",
+        "equivalence": "exact existing common boundary"
+      },
+      "jobPatch": {
+        "name": "soak_job_195",
+        "businessKey": "native-soak:195"
+      },
+      "args": {
+        "title": "Native soak operation 195"
+      }
+    },
+    {
+      "index": 196,
+      "label": "196",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_196",
+        "businessKey": "native-soak:196"
+      },
+      "args": {
+        "title": "Native soak operation 196"
+      }
+    },
+    {
+      "index": 197,
+      "label": "197",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_197",
+        "businessKey": "native-soak:197"
+      },
+      "args": {
+        "title": "Native soak operation 197"
+      }
+    },
+    {
+      "index": 198,
+      "label": "198",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_198",
+        "businessKey": "native-soak:198"
+      },
+      "args": {
+        "title": "Native soak operation 198"
+      }
+    },
+    {
+      "index": 199,
+      "label": "199",
+      "kill": false,
+      "point": null,
+      "kind": null,
+      "cut": null,
+      "onCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018"
+      },
+      "offCheckpoint": {
+        "mode": "NO_KILL",
+        "report": "offer at gateway/await-018",
+        "equivalence": "exact common run"
+      },
+      "jobPatch": {
+        "name": "soak_job_199",
+        "businessKey": "native-soak:199"
+      },
+      "args": {
+        "title": "Native soak operation 199"
+      }
+    }
+  ],
+  "qualifications": [
+    "One original plan reused for both arms, never reroll or discard the relay-only cases.",
+    "Off equivalents are named as nearest equivalents, not identical relay phases.",
+    "Runtime child must durably journal arm/mapping/CUT reach/provider-count facts before SIGKILL; absent reach or wrong signal fails immediately.",
+    "This freezes a plan only; no200 run was started."
+  ],
+  "jobTemplate": {
+    "source": "packages/mcp-gateway/src/demo.ts",
+    "sha256": "75957a77cf63e33516d8d3777600f5b2e3545d67506242b2e71c313bc90f74bb",
+    "configuredJobName": "create_incident_ticket",
+    "rule": "Use the existing complete accepted template; patch only frozen name/businessKey. Same ordinary tool/action/resource/role/tenure/approval on both arms."
+  },
+  "commonRuntime": {
+    "anchoring": "supplied to both arms by the existing synthetic embedding host",
+    "relayOptionOn": {
+      "expiresAfterMs": 60000
+    },
+    "relayOptionOff": "omitted from both parent and child Gateway options",
+    "policyOperatorSession": null,
+    "barrierWaitMs": 0,
+    "barrierPollMs": 5,
+    "clock": "max(wall Date.now(), monotonic fixture floor); advance floor only for the three EXPIRED-setup rows",
+    "maximumParentReruns": 3
+  }
+}

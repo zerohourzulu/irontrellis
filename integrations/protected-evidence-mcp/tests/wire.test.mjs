@@ -35,8 +35,8 @@ test('MCP caller cannot substitute actor, paths, resource or arbitrary tool name
  for(const extra of [{actor:'operations'},{session:'other'},{inputDirectory:'/etc'},{resource:'other'}]){
   const result=await call(client,'refused',extra);assert.equal(result.isError,true);
  }
- await assert.rejects(client.callTool({name:'grant',arguments:{to:'bea'}}));
- await assert.rejects(client.callTool({name:'continuity_collect_evidence',arguments:{operationId:'legacy',resource:'incident:42'}}));
+ await assert.rejects(client.callTool({name:'grant',arguments:{to:'bea'}}),{name:'ProtocolError',code:-32602,message:/Tool grant not found$/});
+ await assert.rejects(client.callTool({name:'continuity_collect_evidence',arguments:{operationId:'legacy',resource:'incident:42'}}),{name:'ProtocolError',code:-32602,message:/Tool continuity_collect_evidence not found$/});
  assert.deepEqual(readFileSync(config.historyFile),before);assert.deepEqual(readdirSync(config.outputDirectory),[]);
 });
 test('current grant revocation denies a new wire call without copying anything',async t=>{
@@ -55,7 +55,8 @@ test('original JSON duplicate keys and overlarge frames terminate before any eff
 test('changed key cannot authenticate as the configured agent',async t=>{
  const {configFile,config}=await setup(t);
  const {generateKeyPair}=await import('@ramex-labs/irontrellis');writeFileSync(config.keyFile,generateKeyPair('ed25519','wrong').privateKey+'\n',{mode:0o600});
- await assert.rejects(connect(t,configFile));assert.deepEqual(readdirSync(config.outputDirectory),[]);
+ // Pinned negotiation probes a sibling server, which refuses the configuration and exits before it answers.
+ await assert.rejects(connect(t,configFile),{name:'SdkError',code:'ERA_NEGOTIATION_FAILED',message:/the connection closed during the server\/discover probe/});assert.deepEqual(readdirSync(config.outputDirectory),[]);
 });
 test('an incomplete frame reaches the actual deadline and leaves no effect',async t=>{
  const {configFile,config}=await setup(t);const child=spawn(process.execPath,[server,'--config',configFile],{stdio:['pipe','pipe','pipe']});let stderr='';child.stderr.on('data',b=>stderr+=b);child.stdin.on('error',()=>{});

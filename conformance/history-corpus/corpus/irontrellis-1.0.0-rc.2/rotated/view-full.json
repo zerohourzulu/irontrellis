@@ -1,0 +1,659 @@
+{
+  "version": "irontrellis-export/2",
+  "domain": {
+    "deploymentId": "local:fccdd6d4-1cf7-4544-8ba9-30a089a085a5",
+    "protocol": "irontrellis",
+    "version": "2"
+  },
+  "genesisEventHash": "0xe4b47f8f9579f25a70d7f1e85efdca751b50bd5939cc9c40836ffb22f9198d09",
+  "historyId": "0x8b939bee25385449cca61ecb30107b698998e576fb2a9b646d26e28720187d79",
+  "from": {
+    "position": 0,
+    "head": {
+      "hash": "0x8b939bee25385449cca61ecb30107b698998e576fb2a9b646d26e28720187d79",
+      "position": 0,
+      "canonicalTime": 1793741420810
+    },
+    "stateRoot": "0x286e7f9b5c6e83dfa8e414e72e71e5de94917f8a2333b1f100384de553e3022d",
+    "projectionHead": "0xf6e21269aaf036e0801e1d62fa9cb9d6c618fb0b592dfbf3be60f23ee5622405",
+    "recordCount": 3
+  },
+  "to": {
+    "position": 6,
+    "head": {
+      "hash": "0x7e9aba65affb4f7f91170f13a4deadae43e99ebee3993bf2bb0b98e395748435",
+      "position": 6,
+      "canonicalTime": 1793741422720
+    },
+    "stateRoot": "0xa9ea0b534c82a02297f5395fc1e6d7d6a9a9ffbd73b8bc1d175aa79cd502b8fd",
+    "projectionHead": "0x862f1ab211f11709cbf155112aa709f97a2c4653a5de3910e04629021ece00cb",
+    "recordCount": 15
+  },
+  "eventCount": 7,
+  "checkpointIds": [],
+  "events": [
+    {
+      "position": 0,
+      "event": {
+        "id": "event:06bff699-1704-4240-b9d4-637656d316b2",
+        "type": "DEPLOYMENT_INITIALIZED",
+        "timestamp": 1793741420810,
+        "data": {
+          "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+          "canonicalLineageId": "lineage:a4b7dbd1-3a48-4c62-ba18-2492609edbd6",
+          "domain": {
+            "deploymentId": "local:fccdd6d4-1cf7-4544-8ba9-30a089a085a5",
+            "protocol": "irontrellis",
+            "version": "2"
+          },
+          "finality": "LOCAL_ONLY",
+          "globalPolicySourceId": "policy:a1c0efd6-7394-4586-b6e9-f20a1112b01a",
+          "nextKeyDigests": [
+            "0x2e7b63d870bd15edef1a3ec79dbe47e8e88d4acc95b781144a68498dbf0ae076"
+          ],
+          "ownerKeys": [
+            {
+              "credential": "0x74107961b41e8e6f588e2c57045784446665584344c4e52619c8e2870fc6c169",
+              "keyId": "owner:1",
+              "scheme": "ed25519"
+            }
+          ],
+          "policyVersion": "irontrellis-local-owner/2",
+          "rootRecognitionPolicy": "declared-principal-root/0.2",
+          "timeSource": "EVENT_TIMESTAMP",
+          "versions": {
+            "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+            "authorizationProofVersion": "irontrellis-authorization-proof/2",
+            "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+            "eventSchemaVersion": "irontrellis-event/2",
+            "historyHashAlgorithm": "sha256",
+            "projectionVersion": "irontrellis-projection/2",
+            "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+            "receiptSchemaVersion": "irontrellis-receipt/2",
+            "recordChainVersion": "irontrellis-record/2",
+            "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+            "signatureScheme": "ed25519",
+            "stateDerivationVersion": "irontrellis-state/2"
+          }
+        }
+      },
+      "eventHash": "0xe4b47f8f9579f25a70d7f1e85efdca751b50bd5939cc9c40836ffb22f9198d09",
+      "recordHash": "0x8b939bee25385449cca61ecb30107b698998e576fb2a9b646d26e28720187d79",
+      "projectionRow": "0x0000000000000000000001a1a351f90a0000000000000000000000000000000000000000000000000000000000000000000000006173ae433ffbdece9434f6c59c8b8d911ad69f4a99c0158d8a35afff390f84200000000000000000000000000000000000000000000000000000000000000000e4b47f8f9579f25a70d7f1e85efdca751b50bd5939cc9c40836ffb22f9198d09000000000000000000000000"
+    },
+    {
+      "position": 1,
+      "event": {
+        "id": "event:22370a9c-9447-4e14-bd55-e6f0322083dd",
+        "type": "PRINCIPAL_CREATED",
+        "timestamp": 1793741420810,
+        "data": {
+          "controlAuthorization": {
+            "keyId": "owner:1",
+            "signature": "0xbc9c1cd6de547f067cbd6cdfe74eaacc2af1b2424ca939d04aa4524d7648b15bf7da1ceca4459fb2cc7cbe9b2773dba996021a51475e6d07188f58dedcba9107"
+          },
+          "principalId": "owner"
+        }
+      },
+      "eventHash": "0x7fa6ba216d810c858036e7ca548c0de27e2e6999f609101f6ad6e24453388b97",
+      "recordHash": "0xe3f13fa83e564ae92610bb9961aee2da38feeeb8deb6dff7aca1d452e484d1f2",
+      "projectionRow": "0x0000000000000001000001a1a351f90a0001000100000000000000000000000000000000000000000000000000000000000000004c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc58100000000000000000000000000000000000000000000000000000000000000007fa6ba216d810c858036e7ca548c0de27e2e6999f609101f6ad6e24453388b97000000000000000000000000"
+    },
+    {
+      "position": 2,
+      "event": {
+        "id": "event:ef1c1c1b-a4f0-4c73-ae04-1e9dc4a61903",
+        "type": "AGENT_CREATED",
+        "timestamp": 1793741421233,
+        "data": {
+          "agentId": "agent:alice",
+          "controlAuthorization": {
+            "keyId": "owner:1",
+            "signature": "0x39404d0cc94a3439c36b54e68a132e9d89256fae59e755526c9d38e9f7f758a5d2b1a25ba6a2d4398767082e6884701d0e8b0c5622684abfda68b8ce317dbe05"
+          },
+          "controllerId": "owner",
+          "initialControlEpoch": 1,
+          "principalId": "owner"
+        }
+      },
+      "eventHash": "0xfb4fa0212507fe12f640d778aa3f0396c1d19dcadc09792002d9bdfd7623e0a4",
+      "recordHash": "0x392ef957e4eb8a5d36ac493291fee2e73fa200344959aa8a85a03c42124f68e8",
+      "projectionRow": "0x0000000000000002000001a1a351fab1000200010a73bdd53b80c783ba1a545af22ee377206b4763977e60d03eeee716481a35604c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc5810000000000000000000000000000000000000000000000000000000000000000fb4fa0212507fe12f640d778aa3f0396c1d19dcadc09792002d9bdfd7623e0a4000000000000000000000000"
+    },
+    {
+      "position": 3,
+      "event": {
+        "id": "event:8955c1cf-2ea8-4456-89c0-1ee5b4964847",
+        "type": "AUTHORITY_GRANTED",
+        "timestamp": 1793741421552,
+        "data": {
+          "controlAuthorization": {
+            "keyId": "owner:1",
+            "signature": "0xe6e71fce93c8cf21241ec61dc9cfe1eb25469fe9eb2d2942d6ec038757fa1ea346306e95d2adeb4885afcf3ff2d666687d8ef94edaaceb02fec2150f71438506"
+          },
+          "grant": {
+            "authorityId": "grant:1",
+            "constraints": {
+              "actions": [
+                "pay"
+              ],
+              "expiresAt": 1893456000000,
+              "maxDelegationDepth": 0,
+              "quantitative": false,
+              "requiredIntersectionIds": [],
+              "resources": [
+                "acct:1"
+              ]
+            },
+            "granteeId": "agent:alice",
+            "grantorId": "owner",
+            "independent": true,
+            "kind": "PERMISSION",
+            "rootAuthorityId": "grant:1"
+          }
+        }
+      },
+      "eventHash": "0x57cd8098a7869798d44751aff17ccd7a767dabbee16af24eba7417688e3475f1",
+      "recordHash": "0x3141192e88ad6f95ccf0af5161b6743d64237df4f4aafa8df9b172bc95ec00c2",
+      "projectionRow": "0x0000000000000003000001a1a351fbf0000a00010a73bdd53b80c783ba1a545af22ee377206b4763977e60d03eeee716481a35605de7b7d81f0c59bae8022606953c704c6564ba393a5b894d6d53ec4507c5b32b000000000000000000000000000000000000000000000000000000000000000057cd8098a7869798d44751aff17ccd7a767dabbee16af24eba7417688e3475f1000000000000000000000000"
+    },
+    {
+      "position": 4,
+      "event": {
+        "id": "event:51910eb8-63b9-420d-b807-b698264bad6a",
+        "type": "OWNER_KEYS_ROTATED",
+        "timestamp": 1793741421995,
+        "data": {
+          "controlAuthorization": {
+            "keyId": "owner:1",
+            "signature": "0x578508f6df872f68f8153fccac5c91ea20f5e64f9b4c3eea87e5e0976265c4c7807d283e7d59e2bcaba268983139879a80204b561c61c6698edd4de32076eb0a"
+          },
+          "nextKeyAuthorizations": [
+            {
+              "keyId": "owner:2",
+              "scheme": "ed25519",
+              "signature": "0x999b80e49c6028c866bb540e73e85b83df8d6ed1561e35f36ccc886e42ee6eb2b2562d3bf023773b30af591d9e4d1f4712d1d1b7c8575760ccf408238f2bac07"
+            }
+          ],
+          "nextKeyDigests": [
+            "0x4f6274328ae1a68af4b1dba1e3732ca91a79eea019acd755ebe58ba5c4058de2"
+          ],
+          "ownerKeys": [
+            {
+              "credential": "0xff93acaf4d1f3089a1ad7044b88ec7274de9f0734f72fba0d2b3e1b63e7688b6",
+              "keyId": "owner:2",
+              "scheme": "ed25519"
+            }
+          ]
+        }
+      },
+      "eventHash": "0x704c426d43cf6856276821f88ba8bef65adf9e54e5b5804452ab52f46a5d0261",
+      "recordHash": "0xf014598d44dcda325f2572e11a6436701e317971a01acdfade0de7a296ba54b6",
+      "projectionRow": "0x0000000000000004000001a1a351fdab001a00010000000000000000000000000000000000000000000000000000000000000000741fa88e1231a0fa7cd4be434b9f10cbe12f966490e8587faa2068bdaa673f900000000000000000000000000000000000000000000000000000000000000000704c426d43cf6856276821f88ba8bef65adf9e54e5b5804452ab52f46a5d0261000000000000000000000000"
+    },
+    {
+      "position": 5,
+      "event": {
+        "id": "event:4d5a40ec-7699-4a8b-8551-ea9bc9e07444",
+        "type": "AUTHORITY_GRANTED",
+        "timestamp": 1793741422362,
+        "data": {
+          "controlAuthorization": {
+            "keyId": "owner:2",
+            "signature": "0x0c7a2363bcc8b8f214a07457a262f24fa7c36b5a5219d2bcce19916474c5daa875ecf49f397e026e7fd55de3f4e3f92c598906af223632aeae30b833f6d25d03"
+          },
+          "grant": {
+            "authorityId": "grant:2",
+            "constraints": {
+              "actions": [
+                "read"
+              ],
+              "expiresAt": 1893456000000,
+              "maxDelegationDepth": 0,
+              "quantitative": false,
+              "requiredIntersectionIds": [],
+              "resources": [
+                "acct:1"
+              ]
+            },
+            "granteeId": "agent:alice",
+            "grantorId": "owner",
+            "independent": true,
+            "kind": "PERMISSION",
+            "rootAuthorityId": "grant:2"
+          }
+        }
+      },
+      "eventHash": "0xf3157803e08fa2810dd070301620e70e9f2a50d731593d4e4233037109924088",
+      "recordHash": "0x9f84bd47352d2b96a4c2380aa7015e30b7546a26c4d403b5c034ec2384d975c6",
+      "projectionRow": "0x0000000000000005000001a1a351ff1a000a00010a73bdd53b80c783ba1a545af22ee377206b4763977e60d03eeee716481a35607bb753242139292ad0e89cd2be267e2a1fa3ce9e06005f34dd97f570bc7f0a560000000000000000000000000000000000000000000000000000000000000000f3157803e08fa2810dd070301620e70e9f2a50d731593d4e4233037109924088000000000000000000000000"
+    },
+    {
+      "position": 6,
+      "event": {
+        "id": "event:anchor:1793741422720:5",
+        "type": "ANCHOR_RECORDED",
+        "timestamp": 1793741422720,
+        "data": {
+          "anchor": "local-head-file",
+          "anchoredAt": 1793741422720,
+          "anchoredHead": {
+            "canonicalTime": 1793741422362,
+            "hash": "0x9f84bd47352d2b96a4c2380aa7015e30b7546a26c4d403b5c034ec2384d975c6",
+            "position": 5
+          },
+          "controlAuthorization": {
+            "keyId": "owner:2",
+            "signature": "0x66c9a0154aacafa44d3b4079f84cbb19d9b746f0d9010a4ed5460c7f98d5c0b2808c4cc671edba0fd791f59809ff77f7166ac867479d3e4ac26f86843b7ed00b"
+          },
+          "receipt": {
+            "entryHash": "0x04faf59b818eac844825046598b0fb6a0bca74b57e43d4a202d96d0133ae683a",
+            "file": "h.jsonl.anchors",
+            "receivedAt": 1793741422718
+          }
+        }
+      },
+      "eventHash": "0x71cca5f8d2a834c6c674eb3c168e274c12ad054daf143688a6b02e104a894f90",
+      "recordHash": "0x7e9aba65affb4f7f91170f13a4deadae43e99ebee3993bf2bb0b98e395748435",
+      "projectionRow": "0x0000000000000006000001a1a35200800019000100000000000000000000000000000000000000000000000000000000000000005a1207ef7c10c798c5bbaf521d1b36c22dda4dde17a6d556e802ade2d98e5e3a000000000000000000000000000000000000000000000000000000000000000071cca5f8d2a834c6c674eb3c168e274c12ad054daf143688a6b02e104a894f90000000000000000000000000"
+    }
+  ],
+  "checkpoints": [],
+  "fromAuthenticated": true,
+  "fromRecords": [
+    {
+      "kind": "event",
+      "key": "0000000000000000",
+      "record": {
+        "position": 0,
+        "eventId": "event:06bff699-1704-4240-b9d4-637656d316b2",
+        "type": "DEPLOYMENT_INITIALIZED",
+        "timestamp": 1793741420810,
+        "eventHash": "0xe4b47f8f9579f25a70d7f1e85efdca751b50bd5939cc9c40836ffb22f9198d09",
+        "recordHash": "0x8b939bee25385449cca61ecb30107b698998e576fb2a9b646d26e28720187d79",
+        "actorId": null,
+        "subjectId": "lineage:a4b7dbd1-3a48-4c62-ba18-2492609edbd6"
+      }
+    },
+    {
+      "kind": "genesis",
+      "key": "0",
+      "record": {
+        "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+        "canonicalLineageId": "lineage:a4b7dbd1-3a48-4c62-ba18-2492609edbd6",
+        "domain": {
+          "deploymentId": "local:fccdd6d4-1cf7-4544-8ba9-30a089a085a5",
+          "protocol": "irontrellis",
+          "version": "2"
+        },
+        "finality": "LOCAL_ONLY",
+        "globalPolicySourceId": "policy:a1c0efd6-7394-4586-b6e9-f20a1112b01a",
+        "policyVersion": "irontrellis-local-owner/2",
+        "rootRecognitionPolicy": "declared-principal-root/0.2",
+        "timeSource": "EVENT_TIMESTAMP",
+        "versions": {
+          "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+          "authorizationProofVersion": "irontrellis-authorization-proof/2",
+          "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+          "eventSchemaVersion": "irontrellis-event/2",
+          "historyHashAlgorithm": "sha256",
+          "projectionVersion": "irontrellis-projection/2",
+          "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+          "receiptSchemaVersion": "irontrellis-receipt/2",
+          "recordChainVersion": "irontrellis-record/2",
+          "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+          "signatureScheme": "ed25519",
+          "stateDerivationVersion": "irontrellis-state/2"
+        }
+      }
+    },
+    {
+      "kind": "ownerKeyEpoch",
+      "key": "0",
+      "record": {
+        "epoch": 0,
+        "fromPosition": 0,
+        "keys": [
+          {
+            "keyId": "owner:1",
+            "scheme": "ed25519",
+            "credential": "0x74107961b41e8e6f588e2c57045784446665584344c4e52619c8e2870fc6c169"
+          }
+        ],
+        "nextKeyDigests": [
+          "0x2e7b63d870bd15edef1a3ec79dbe47e8e88d4acc95b781144a68498dbf0ae076"
+        ]
+      }
+    }
+  ],
+  "toRecords": [
+    {
+      "kind": "agent",
+      "key": "agent:alice",
+      "record": {
+        "agentId": "agent:alice",
+        "principalId": "owner",
+        "controllerId": "owner",
+        "controlEpoch": 1,
+        "status": "ACTIVE",
+        "eventId": "event:ef1c1c1b-a4f0-4c73-ae04-1e9dc4a61903",
+        "position": 2,
+        "terminatedEventId": null,
+        "terminatedPosition": null
+      }
+    },
+    {
+      "kind": "anchor",
+      "key": "0000000000000006",
+      "record": {
+        "position": 6,
+        "eventId": "event:anchor:1793741422720:5",
+        "anchor": "local-head-file",
+        "head": {
+          "hash": "0x9f84bd47352d2b96a4c2380aa7015e30b7546a26c4d403b5c034ec2384d975c6",
+          "position": 5,
+          "canonicalTime": 1793741422362
+        }
+      }
+    },
+    {
+      "kind": "authority",
+      "key": "grant:1",
+      "record": {
+        "grant": {
+          "authorityId": "grant:1",
+          "constraints": {
+            "actions": [
+              "pay"
+            ],
+            "expiresAt": 1893456000000,
+            "maxDelegationDepth": 0,
+            "quantitative": false,
+            "requiredIntersectionIds": [],
+            "resources": [
+              "acct:1"
+            ]
+          },
+          "granteeId": "agent:alice",
+          "grantorId": "owner",
+          "independent": true,
+          "kind": "PERMISSION",
+          "rootAuthorityId": "grant:1"
+        },
+        "eventId": "event:8955c1cf-2ea8-4456-89c0-1ee5b4964847",
+        "position": 3,
+        "revoked": false,
+        "revokerId": null,
+        "revocationEventId": null,
+        "revocationPosition": null
+      }
+    },
+    {
+      "kind": "authority",
+      "key": "grant:2",
+      "record": {
+        "grant": {
+          "authorityId": "grant:2",
+          "constraints": {
+            "actions": [
+              "read"
+            ],
+            "expiresAt": 1893456000000,
+            "maxDelegationDepth": 0,
+            "quantitative": false,
+            "requiredIntersectionIds": [],
+            "resources": [
+              "acct:1"
+            ]
+          },
+          "granteeId": "agent:alice",
+          "grantorId": "owner",
+          "independent": true,
+          "kind": "PERMISSION",
+          "rootAuthorityId": "grant:2"
+        },
+        "eventId": "event:4d5a40ec-7699-4a8b-8551-ea9bc9e07444",
+        "position": 5,
+        "revoked": false,
+        "revokerId": null,
+        "revocationEventId": null,
+        "revocationPosition": null
+      }
+    },
+    {
+      "kind": "event",
+      "key": "0000000000000000",
+      "record": {
+        "position": 0,
+        "eventId": "event:06bff699-1704-4240-b9d4-637656d316b2",
+        "type": "DEPLOYMENT_INITIALIZED",
+        "timestamp": 1793741420810,
+        "eventHash": "0xe4b47f8f9579f25a70d7f1e85efdca751b50bd5939cc9c40836ffb22f9198d09",
+        "recordHash": "0x8b939bee25385449cca61ecb30107b698998e576fb2a9b646d26e28720187d79",
+        "actorId": null,
+        "subjectId": "lineage:a4b7dbd1-3a48-4c62-ba18-2492609edbd6"
+      }
+    },
+    {
+      "kind": "event",
+      "key": "0000000000000001",
+      "record": {
+        "position": 1,
+        "eventId": "event:22370a9c-9447-4e14-bd55-e6f0322083dd",
+        "type": "PRINCIPAL_CREATED",
+        "timestamp": 1793741420810,
+        "eventHash": "0x7fa6ba216d810c858036e7ca548c0de27e2e6999f609101f6ad6e24453388b97",
+        "recordHash": "0xe3f13fa83e564ae92610bb9961aee2da38feeeb8deb6dff7aca1d452e484d1f2",
+        "actorId": null,
+        "subjectId": "owner"
+      }
+    },
+    {
+      "kind": "event",
+      "key": "0000000000000002",
+      "record": {
+        "position": 2,
+        "eventId": "event:ef1c1c1b-a4f0-4c73-ae04-1e9dc4a61903",
+        "type": "AGENT_CREATED",
+        "timestamp": 1793741421233,
+        "eventHash": "0xfb4fa0212507fe12f640d778aa3f0396c1d19dcadc09792002d9bdfd7623e0a4",
+        "recordHash": "0x392ef957e4eb8a5d36ac493291fee2e73fa200344959aa8a85a03c42124f68e8",
+        "actorId": "agent:alice",
+        "subjectId": "owner"
+      }
+    },
+    {
+      "kind": "event",
+      "key": "0000000000000003",
+      "record": {
+        "position": 3,
+        "eventId": "event:8955c1cf-2ea8-4456-89c0-1ee5b4964847",
+        "type": "AUTHORITY_GRANTED",
+        "timestamp": 1793741421552,
+        "eventHash": "0x57cd8098a7869798d44751aff17ccd7a767dabbee16af24eba7417688e3475f1",
+        "recordHash": "0x3141192e88ad6f95ccf0af5161b6743d64237df4f4aafa8df9b172bc95ec00c2",
+        "actorId": "agent:alice",
+        "subjectId": "grant:1"
+      }
+    },
+    {
+      "kind": "event",
+      "key": "0000000000000004",
+      "record": {
+        "position": 4,
+        "eventId": "event:51910eb8-63b9-420d-b807-b698264bad6a",
+        "type": "OWNER_KEYS_ROTATED",
+        "timestamp": 1793741421995,
+        "eventHash": "0x704c426d43cf6856276821f88ba8bef65adf9e54e5b5804452ab52f46a5d0261",
+        "recordHash": "0xf014598d44dcda325f2572e11a6436701e317971a01acdfade0de7a296ba54b6",
+        "actorId": null,
+        "subjectId": "owner:2"
+      }
+    },
+    {
+      "kind": "event",
+      "key": "0000000000000005",
+      "record": {
+        "position": 5,
+        "eventId": "event:4d5a40ec-7699-4a8b-8551-ea9bc9e07444",
+        "type": "AUTHORITY_GRANTED",
+        "timestamp": 1793741422362,
+        "eventHash": "0xf3157803e08fa2810dd070301620e70e9f2a50d731593d4e4233037109924088",
+        "recordHash": "0x9f84bd47352d2b96a4c2380aa7015e30b7546a26c4d403b5c034ec2384d975c6",
+        "actorId": "agent:alice",
+        "subjectId": "grant:2"
+      }
+    },
+    {
+      "kind": "event",
+      "key": "0000000000000006",
+      "record": {
+        "position": 6,
+        "eventId": "event:anchor:1793741422720:5",
+        "type": "ANCHOR_RECORDED",
+        "timestamp": 1793741422720,
+        "eventHash": "0x71cca5f8d2a834c6c674eb3c168e274c12ad054daf143688a6b02e104a894f90",
+        "recordHash": "0x7e9aba65affb4f7f91170f13a4deadae43e99ebee3993bf2bb0b98e395748435",
+        "actorId": null,
+        "subjectId": "local-head-file"
+      }
+    },
+    {
+      "kind": "genesis",
+      "key": "0",
+      "record": {
+        "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+        "canonicalLineageId": "lineage:a4b7dbd1-3a48-4c62-ba18-2492609edbd6",
+        "domain": {
+          "deploymentId": "local:fccdd6d4-1cf7-4544-8ba9-30a089a085a5",
+          "protocol": "irontrellis",
+          "version": "2"
+        },
+        "finality": "LOCAL_ONLY",
+        "globalPolicySourceId": "policy:a1c0efd6-7394-4586-b6e9-f20a1112b01a",
+        "policyVersion": "irontrellis-local-owner/2",
+        "rootRecognitionPolicy": "declared-principal-root/0.2",
+        "timeSource": "EVENT_TIMESTAMP",
+        "versions": {
+          "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+          "authorizationProofVersion": "irontrellis-authorization-proof/2",
+          "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+          "eventSchemaVersion": "irontrellis-event/2",
+          "historyHashAlgorithm": "sha256",
+          "projectionVersion": "irontrellis-projection/2",
+          "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+          "receiptSchemaVersion": "irontrellis-receipt/2",
+          "recordChainVersion": "irontrellis-record/2",
+          "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+          "signatureScheme": "ed25519",
+          "stateDerivationVersion": "irontrellis-state/2"
+        }
+      }
+    },
+    {
+      "kind": "ownerKeyEpoch",
+      "key": "0",
+      "record": {
+        "epoch": 0,
+        "fromPosition": 0,
+        "keys": [
+          {
+            "keyId": "owner:1",
+            "scheme": "ed25519",
+            "credential": "0x74107961b41e8e6f588e2c57045784446665584344c4e52619c8e2870fc6c169"
+          }
+        ],
+        "nextKeyDigests": [
+          "0x2e7b63d870bd15edef1a3ec79dbe47e8e88d4acc95b781144a68498dbf0ae076"
+        ]
+      }
+    },
+    {
+      "kind": "ownerKeyEpoch",
+      "key": "1",
+      "record": {
+        "epoch": 1,
+        "fromPosition": 5,
+        "keys": [
+          {
+            "keyId": "owner:2",
+            "scheme": "ed25519",
+            "credential": "0xff93acaf4d1f3089a1ad7044b88ec7274de9f0734f72fba0d2b3e1b63e7688b6"
+          }
+        ],
+        "nextKeyDigests": [
+          "0x4f6274328ae1a68af4b1dba1e3732ca91a79eea019acd755ebe58ba5c4058de2"
+        ]
+      }
+    },
+    {
+      "kind": "principal",
+      "key": "owner",
+      "record": {
+        "principalId": "owner",
+        "eventId": "event:22370a9c-9447-4e14-bd55-e6f0322083dd",
+        "position": 1
+      }
+    }
+  ],
+  "referencedEvents": [],
+  "keyEvents": [
+    {
+      "position": 4,
+      "event": {
+        "id": "event:51910eb8-63b9-420d-b807-b698264bad6a",
+        "type": "OWNER_KEYS_ROTATED",
+        "timestamp": 1793741421995,
+        "data": {
+          "controlAuthorization": {
+            "keyId": "owner:1",
+            "signature": "0x578508f6df872f68f8153fccac5c91ea20f5e64f9b4c3eea87e5e0976265c4c7807d283e7d59e2bcaba268983139879a80204b561c61c6698edd4de32076eb0a"
+          },
+          "nextKeyAuthorizations": [
+            {
+              "keyId": "owner:2",
+              "scheme": "ed25519",
+              "signature": "0x999b80e49c6028c866bb540e73e85b83df8d6ed1561e35f36ccc886e42ee6eb2b2562d3bf023773b30af591d9e4d1f4712d1d1b7c8575760ccf408238f2bac07"
+            }
+          ],
+          "nextKeyDigests": [
+            "0x4f6274328ae1a68af4b1dba1e3732ca91a79eea019acd755ebe58ba5c4058de2"
+          ],
+          "ownerKeys": [
+            {
+              "credential": "0xff93acaf4d1f3089a1ad7044b88ec7274de9f0734f72fba0d2b3e1b63e7688b6",
+              "keyId": "owner:2",
+              "scheme": "ed25519"
+            }
+          ]
+        }
+      },
+      "headBefore": {
+        "hash": "0x3141192e88ad6f95ccf0af5161b6743d64237df4f4aafa8df9b172bc95ec00c2",
+        "position": 3
+      }
+    }
+  ],
+  "attestations": {
+    "from": null,
+    "to": {
+      "version": "irontrellis-head-attestation/2",
+      "domain": {
+        "deploymentId": "local:fccdd6d4-1cf7-4544-8ba9-30a089a085a5",
+        "protocol": "irontrellis",
+        "version": "2"
+      },
+      "head": {
+        "hash": "0x7e9aba65affb4f7f91170f13a4deadae43e99ebee3993bf2bb0b98e395748435",
+        "position": 6,
+        "canonicalTime": 1793741422720
+      },
+      "stateRoot": "0xa9ea0b534c82a02297f5395fc1e6d7d6a9a9ffbd73b8bc1d175aa79cd502b8fd",
+      "projectionHead": "0x862f1ab211f11709cbf155112aa709f97a2c4653a5de3910e04629021ece00cb",
+      "keyId": "owner:2",
+      "scheme": "ed25519",
+      "signature": "0x7e486dd10c3e087921694a9c21242f664cf64a681f2ef8f1fcc27a8e7dd0e9bc1a55c4cdfcee2a8e465f897bdd0426f0353398db0ebbd6b83e547346a4253f00"
+    },
+    "fromCheckpoint": null
+  }
+}

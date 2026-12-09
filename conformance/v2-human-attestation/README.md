@@ -2,7 +2,7 @@
 
 IronTrellis (formerly Continuity) lets a history's owner require that the keys approving sensitive events belong to people, not agents. An owner policy with `humanFloor: "ATTESTED"` selects the attestation policy for PHL, Proof of Human Lineage. Named attesters then sign statements about the owner keys. A key counts as `HUMAN` only while a statement for it is valid. Otherwise a key classed as an agent is `AGENT`, and any other key is `LAPSED` once its statement has expired, or `NONE` before it starts or without one (Core specification §6.5.5).
 
-These vectors test those rules. `generate.mjs` builds every history from fixed keys and replays it with this engine (`packages/core/dist`), so the expected results are this engine's own answers. They are not the acceptance test: the specification defines the group by the cases that its own generator and an independent checker produce from its text (§6.5.9).
+These vectors test those rules. `generate.mjs` builds every history from fixed keys and replays it with this engine (`packages/core/dist`), so the expected results are this engine's own answers. They are not the acceptance test: the specification defines the group by the cases that its own generator and a separately written checker produce from its text (§6.5.9).
 
 ## Running
 
@@ -11,10 +11,10 @@ pnpm --filter @ramex-labs/irontrellis build
 node conformance/run.mjs --suite v2-human-attestation --adapter conformance/adapters/node.mjs
 node conformance/v2-human-attestation/generate.mjs            # write vectors.json, MANIFEST.json, histories/
 node conformance/v2-human-attestation/generate.mjs --check    # exit 1 when a fresh generation differs
-node conformance/v2-owner-policy/compare-checker.mjs <checker pin file> …   # replay an independent checker's pins here
+node conformance/v2-owner-policy/compare-checker.mjs <checker pin file> …   # replay a separately written checker's pins here
 ```
 
-`compare-checker.mjs` takes pin files an independent checker built for itself: each pin carries its full events and the outcome the checker expects. It replays every pin with this engine and prints a verdict for each: `AGREE`, or the kind of difference (`RETIRED`, `SUPERSEDED`, `HELD` or `DIFFER`).
+`compare-checker.mjs` takes pin files a separately written checker built for itself: each pin carries its full events and the outcome the checker expects. It replays every pin with this engine and prints a verdict for each: `AGREE`, or the kind of difference (`RETIRED`, `SUPERSEDED`, `HELD` or `DIFFER`).
 
 ## What is covered
 

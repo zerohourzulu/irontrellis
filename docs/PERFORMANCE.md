@@ -37,7 +37,7 @@ The format's hard limits are bounds, not demonstrated capacity:
 | State records | 1,048,576 | 13,552 |
 | File size | 1 GiB | 12,466,632 bytes (10,000 events) |
 
-[BENCHMARKS](BENCHMARKS.md) has no format-2 measurement near these limits, and [known issues](records/KNOWN-ISSUES-r2.5.md) 1, 2, 10 and 33 describe what is known, or untested, close to them. A proposed run plan isn't a demonstrated capacity either.
+[BENCHMARKS](BENCHMARKS.md) has no format-2 measurement near these limits, and [known issues](records/KNOWN-ISSUES-r3.md) 1, 2, 10 and 33 describe what is known, or untested, close to them. A proposed run plan isn't a demonstrated capacity either.
 
 ## Measure your own
 

@@ -1,8 +1,10 @@
 // Worker for the T4 migration test (format2-migrate.test.mjs): runs `migrateHistory` and kills itself with SIGKILL at
 // the named step (`setMigrationCutHookForTests` for the plan and the fence; the store's `line-appended` cut for the target
 // file written without its pin, SPEC §16.2 steps 1, 2/5 and 6). argv: <source> <target> <cut> <owner private key hex>.
-import { setMigrationCutHookForTests, migrateHistory } from "../src/migrate.ts";
-import { setStoreCutHookForTests } from "../src/store.ts";
+import { setMigrationCutHookForTests } from "#test-seams";
+// 4ge R9 (S1): the override's disposition is recorded, as a real caller does (see the helper).
+import { migrateRecorded as migrateHistory } from "./helpers/migrate-recorded.mjs";
+import { setStoreCutHookForTests } from "#test-seams";
 import { keyPairFromPrivateKey } from "../src/crypto/suites.ts";
 import { signerFromKeyPair } from "../src/signer.ts";
 

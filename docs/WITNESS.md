@@ -33,13 +33,13 @@ A receipt proves inclusion, not freshness. So history responses bind a fresh cli
 
 ## 3. Limits that affect deployment
 
-**Established:** the 1.0.0-rc.2 witness and client rules, operational recovery and protocol checks. **Not established:** that recorded events are true, safe owner custody, recovery of unwitnessed events, or one globally consistent view from a malicious witness. The limits below make those trust assumptions explicit. Read the older format-1 procedures and the documented format-2 policy extensions with the [owner-policy reference](reference/owner-policy.md). This page is not an audit of the engine.
+**Established:** the witness and client rules of this release (including the recovery signer and the supersede-pending rule), operational recovery and protocol checks. **Not established:** that recorded events are true, safe owner custody, recovery of unwitnessed events, or one globally consistent view from a malicious witness. The limits below make those trust assumptions explicit. Read the older format-1 procedures and the documented format-2 policy extensions with the [owner-policy reference](reference/owner-policy.md). This page is not an audit of the engine.
 
 - **Stolen keys:** a witness does not stop someone using an authorized owner key. Rotation, protected next keys and delivery of the rotation matter.
 - **Unwitnessed tail:** events after the latest witnessed head may exist only locally. Back up the history; witnessing is not replication.
 - **Writes without the owner key:** what the coding-agent hook and the gateway write with a runtime session's key, such as recorded refusals, stays unattested and unwitnessed until the next owner write. `irontrellis witness sync` submits the head sooner, and `irontrellis repin` attests it.
 - **Outages:** owner-keyed writers can queue statements until `maxUnwitnessedEvents`; ordinary readers continue unless their policy requires an open check. Invalid signed responses and refused registration are not ordinary network outages.
-- **Caches:** `requireOnOpen` readers may use a sufficiently recent verified or owner-sealed answer within `cacheMs`. Writers do not use that shortcut.
+- **Caches:** `requireOnOpen` readers may use a recent verified or owner-sealed answer within `cacheMs`. Answers this process verified are always reused within the last second, so a host's own check followed at once by an open asks once. The owner-sealed cache also feeds the unwitnessed-events count for `maxUnwitnessedEvents`; a stale cache can only raise that count. Owner writes always ask the witnesses (ignoring `cacheMs`) before a process's first owner write; if none can be reached, the write goes ahead with its statement queued, up to `maxUnwitnessedEvents`. Runtime writes (agent sessions, hooks, the gateway) rely on the open check, which a fresh owner-sealed answer can satisfy, and on that bound. A cached answer can only add a refusal (a cached head that is not a prefix of this history is reported as rollback evidence); beyond the `requireOnOpen` shortcut, it never stands in for a witness's live answer.
 - **Split views:** remembered checkpoints and consistency proofs detect contradictions a client sees, not a hidden view it never receives. Use independent operators when that concentration of trust is unacceptable.
 - **Older unbound copies:** adding a binding later cannot make a pre-binding copy name it. Bind at creation, or supply an out-of-band minimum.
 
@@ -87,6 +87,12 @@ irontrellis witness add https://witness.example.com --verifier-key 'witness.exam
 
 A binding pins the URL, verifier key and transport choice, plus a signed policy minimum. The writable side file cannot remove or redirect bound witnesses. It stores tokens, checkpoints, caches and queued work, and can add findings. A malformed side file fails rather than disappearing silently. The policy options given to `witness add` (`--quorum`, `--require-on-open`, `--max-unwitnessed`) are also signed into the binding as its policy minimum; running `witness add` again with other values writes a new binding that changes it. See the [connection and policy reference](reference/witness-policy.md).
 
+### Changing the only freshness witness
+
+When the sole bound witness requires a fresh answer on open, a directory-backed `witness add` for that endpoint performs the ordinary freshness lookup using its existing address and verifier. With `--cache-ms 0`, the command obtains the answer in its own process. The owners approve the change against the confirmed head before the CLI sends the replacement credential or registers the new configuration.
+
+If the witness confirms the current history, the change can proceed directly. Ordinary approved removal followed by an approved add is also available. If the witness is unreachable, restore connectivity and retry. Use `witness remove --accept-loss` only when the witness supplies verified evidence of a missing or conflicting head and the owners decide to continue with the surviving copy.
+
 ### Policy decisions
 
 | Setting | What it decides |
@@ -113,6 +119,7 @@ Start with `witness status` and `verify --json`, and preserve their evidence. Th
 | Unreachable / maximum unwitnessed tail | Restore connectivity and `witness sync` |
 | Invalid answer or denied signed registration | Investigate key, URL, proxy and witness storage; do not treat it as an outage |
 | Split view | Preserve checkpoints and investigate the witness; the alarm is sticky |
+| A witness refused the head (`HEAD_REFUSED`) | Run `witness sync`, then fix or remove the refusing witness. Writes that grant or start something wait unless the other witnesses carry the history; revocations and checkpoints still go through |
 | Pending or incomplete rotation | Follow rotation recovery; keep staged and retired keys |
 
 Restore a valid history together with its pin, anchors and side file, then verify remotely. If no surviving copy contains the witness's head, the missing events are lost, and a local `--accept-rollback` does not override that. An explicit owner-signed `witness remove … --accept-loss --reason …` requires verified network evidence of the loss, and records the abandoned heads. Other witnesses still apply; several showing the same loss may need removing together. The removed witness cannot simply accept the new branch later: add a new witness, or use a successor history.
@@ -123,11 +130,11 @@ An equivocation entry is evidence of conflicting owner-signed statements. It war
 
 A witness learns of a rotation only when it receives it; until then, a retired key may still count there. Next-key commitments constrain who can rotate, and custody keeps the committed successor beyond an attacker's reach.
 
-With bound witnesses, the normal two-phase flow first flushes them to the current head, then prepares fixed signed data and staged keys under the lock, then delivers the rotation:
+With bound witnesses, the normal two-phase flow first flushes them to the current head (every bound witness must be confirmed there, or the rotation refuses with `WITNESS_UNAVAILABLE`, reason `ROTATION_NEEDS_WITNESSES`, and writes nothing), then prepares fixed signed data and staged keys under the lock, then delivers the rotation:
 
 ```mermaid
 flowchart TD
-    A["Flush the bound witnesses to the current head"] --> B["Under the lock: prepare the signed rotation and stage the new keys"]
+    A["Flush the bound witnesses to the current head; any not confirmed there: refuse, nothing written"] --> B["Under the lock: prepare the signed rotation and stage the new keys"]
     B --> C["Deliver the rotation to every bound witness"]
     C --> D{"Did at least one witness accept?"}
     D -->|yes| E["Append locally, and keep delivering to any witness that has not accepted"]
@@ -139,6 +146,12 @@ flowchart TD
 So "two-phase" does not mean every witness always acknowledges before the local append.
 
 Emergency rotation records locally first and delivers afterward. A valid pre-rotated rotation may supersede conflicting heads after a verified last-good head, subject to the complete checks in the [rotation reference](reference/witness-operations.md#7-owner-key-rotation-with-a-witness). This is not arbitrary deletion: superseded entries remain evidence. Without the required commitment, proof, known last-good head or signing key, the client fails closed.
+
+**Recovery after every current owner key is lost.** Witnesses of this release accept an owner's recovery after every current owner key was lost: the statement for the recovery's head is signed by the next key it reveals, and the witness records it as one version-2 HEAD entry. They accept it only directly after the owner's current head, which every witness must already hold, so no witness may be behind the owner's copy. Heads a leaked key pushed to a witness after that head are superseded and kept as evidence ([OPERATOR §4.3](OPERATOR.md#43-recovering-lost-or-stolen-owner-keys); [protocol §9.2](reference/witness-protocol.md#92-acceptance-rules)). `irontrellis-witness check-log` checks those entries like any other.
+
+**A supersede pending.** If a witness stops in the middle of recording a supersede, it accepts nothing else for that history until the owner's client re-sends the rotation: head statements get 409 `SUPERSEDE_PENDING` (retry later). The client completes it even without the old key, and only the stored evidence is written. Meanwhile `check-log`, the start-up log, the metric `irontrellis_witness_supersedes_pending` and `GET /v1/histories/:id` (`supersedePending`) report it ([protocol §9.2](reference/witness-protocol.md#92-acceptance-rules)).
+
+**Upgrade note for witness operators.** Older witnesses refuse such a recovery, and their `check-log` refuses a log that contains one. The owner's command names older witnesses before anything is signed, so upgrade a witness before the histories it serves may need it.
 
 Keep retired key files offline until every required witness has received the rotation; witnesses added later may need them too. Key-event bundles provide out-of-band delivery. The token or server lock gates that channel; signatures still decide acceptance. [CUSTODY](CUSTODY.md) covers signer loss and policy-dependent recovery.
 

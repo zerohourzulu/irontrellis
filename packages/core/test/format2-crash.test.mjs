@@ -22,9 +22,11 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+// f21 round 3: Windows has no signals; a process killed there ends with no signal and a non-zero status.
+const killedBySignal = (result, message) => process.platform === "win32" ? assert.ok(result.signal === null && result.status !== 0, message) : assert.equal(result.signal, "SIGKILL", message);
 
 const core = await import("../src/index.ts");
-const { openHistoryStore, storeCounters, resetStoreCountersForTests } = await import("../src/store.ts");
+const { openHistoryStore } = await import("../src/store.ts"); const { storeCounters, resetStoreCountersForTests } = await import("#test-seams");
 const { readSnapshotFiles, journalPathFor } = await import("../src/snapshot.ts");
 const histories = await import("./helpers/format2-histories.mjs");
 const { createLocalDomain, createLocalOwner, openLocalOwner } = await import("../src/owner.ts");
@@ -69,18 +71,20 @@ test("T3: process death at every write-interruption point is detected or recover
     const before = { file: readFileSync(path), pin: readFileSync(`${path}.head`, "utf8"), n: events.length };
     if (cut === "base-replaced") unlinkSync(journalPathFor(path)); // the journal is out of step with the writer's head: the write compacts
     const result = await run(path, cut, `crash:${cut}`, domain);
-    assert.equal(result.signal, "SIGKILL", `${cut}: ${result.out} ${result.err}`);
+    killedBySignal(result, `${cut}: ${result.out} ${result.err}`);
     assert.ok(result.out.includes(`CUT ${cut}`), `${cut}: ${result.out}`);
     const fileGrew = !readFileSync(path).equals(before.file);
     // `base-replaced` can fire at the open-time rebuild (before the append) or at the write's compaction: both are a torn compaction.
     const committed = cut === "base-replaced" ? fileGrew : cut !== "before-append";
     assert.equal(fileGrew, committed, `${cut}: the line is ${committed ? "" : "not "}on disk`);
-    // The dead writer's lock: a write is STORE_BUSY until the lock is reclaimable (dead pid, older than 60 s).
+    // The dead writer's lock names its PID on this host and its PID namespace, so the next writer reclaims it at once (no
+    // 60 s wait): taking the writer lock succeeds and the dead lock is gone. Nothing is appended here.
     assert.ok(existsSync(`${path}.writer-lock`), `${cut}: the dead writer left its lock`);
-    const busy = openHistoryStore(path, { witness: false, allowUnpinned: true });
-    assert.throws(() => busy.append({ id: "blocked", type: "PRINCIPAL_CREATED", timestamp: 20_000, data: { principalId: "blocked" } }), (e) => e.code === "STORE_BUSY", `${cut}: a live-looking lock is STORE_BUSY`);
-    busy.close();
-    ageLock(path);
+    assert.ok(Object.hasOwn(JSON.parse(readFileSync(`${path}.writer-lock`, "utf8")), "pidNamespace"), `${cut}: the lock records its PID namespace`);
+    const next = openHistoryStore(path, { witness: false, allowUnpinned: true });
+    next.withExclusiveWriter(() => {});
+    next.close();
+    assert.ok(!existsSync(`${path}.writer-lock`), `${cut}: the dead writer's lock was reclaimed at once`);
     // Reopen in both trust modes: equal to a full replay of the bytes on disk; the pin is never behind the file and never ahead of it.
     const full = core.replay(JSON.parse(`[${readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.stringify(JSON.parse(line).event)).join(",")}]`));
     assert.equal(full.status, "ACCEPTED", `${cut}: the file replays`);
@@ -106,7 +110,7 @@ test("T3: process death at every write-interruption point is detected or recover
     assert.equal(reopened.loadedBy(), "CHECKPOINT_RESUME", `${cut}: the next open resumes`);
     assert.equal(reopened.state().events.length, full.state.events.length + 1);
     reopened.close();
-    t.diagnostic(`${cut}: ${committed ? "committed, recovered" : "not committed, nothing on disk"}; lock STORE_BUSY until reclaimable`);
+    t.diagnostic(`${cut}: ${committed ? "committed, recovered" : "not committed, nothing on disk"}; the dead writer's lock reclaimed at once`);
   }
 });
 
@@ -151,7 +155,7 @@ test("T3: a writer that dies between the base write and the journal truncation l
   const path = config.historyFile;
   unlinkSync(journalPathFor(path));
   const result = await run(path, "base-replaced", "crash:compaction", config.domain, ["o", "c"]);
-  assert.equal(result.signal, "SIGKILL", result.out + result.err);
+  killedBySignal(result, result.out + result.err);
   ageLock(path);
   const files = readSnapshotFiles(path);
   assert.equal(files.base.position, openHistoryStore(path, { witness: false }).state().head.position, "the base sits at the head the dead writer committed");

@@ -1,0 +1,74 @@
+{
+ "recordedWith": "Published SDK 0.3.0-preview.10 writer and the IronTrellis rc.3 directory verification change",
+ "order": 2,
+ "observations": {
+  "continuity-0.3/npm-preview.10/directory-store": {
+   "verify": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "status": {
+    "exit": 0,
+    "error": null,
+    "format": "continuity-event/0.2",
+    "head": {
+     "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+     "position": 14,
+     "canonicalTime": 100
+    },
+    "eventCount": 15,
+    "stateRoot": null,
+    "projectionHead": null,
+    "recordCount": null,
+    "readOnly": "LEGACY",
+    "pinnedHeadStatus": "UNPINNED",
+    "anchorLogStatus": "NOT_APPLICABLE",
+    "counts": {
+     "agents": 2,
+     "agents terminated": 0,
+     "roles": 1,
+     "grants live": 2,
+     "grants revoked": 1,
+     "prohibitions": 0,
+     "sessions": 1,
+     "duties open": 1,
+     "intents declared": 1
+    },
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   },
+   "directory-manifest": {
+    "exit": 0,
+    "ok": true,
+    "code": null,
+    "events": 15,
+    "replay": "ACCEPTED",
+    "head": {
+     "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+     "position": 14,
+     "canonicalTime": 100
+    }
+   },
+   "directory-reader": {
+    "exit": 0,
+    "ok": true,
+    "code": null,
+    "events": 15,
+    "replay": "ACCEPTED",
+    "head": {
+     "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+     "position": 14,
+     "canonicalTime": 100
+    }
+   }
+  }
+ }
+}

@@ -11,6 +11,6 @@ const h='0x'+'00'.repeat(32),statement={version:'irontrellis-anchor-statement/1'
  evidence:{manifestDigest:null,certificateDigest:null,checkpointEventId:null},availability:'ANCHOR_ONLY'};
 const raw=Buffer.from(canonicalEncode(statement)),call=encodeRawStatementCall(raw);
 assert.match(call,/^0x[0-9a-f]+$/);assert.ok(call.length>raw.length*2);assert.equal(call,encodeRawStatementCall(Buffer.from(raw)));
-assert.throws(()=>encodeRawStatementCall(Buffer.concat([raw,Buffer.from('\n')])));
-await assert.rejects(()=>openAnchorOutbox({}));
+assert.throws(()=>encodeRawStatementCall(Buffer.concat([raw,Buffer.from('\n')])),{name:'OutboxError',code:'INVALID_CANONICAL_BYTES'});
+await assert.rejects(()=>openAnchorOutbox({}),{name:'OutboxError',code:'INVALID_INPUT'});
 console.log('anchor-outbox installed public exports/raw preparation/closed-input smoke PASS');

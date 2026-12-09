@@ -1,0 +1,721 @@
+{
+  "product": "b68970f066dc4b96e30a48d425ad8970c47b9550",
+  "parameters": {
+    "authorities": "length of controlling authority IDs, at most 256",
+    "budgets": "matching budgets before admission, at most 16",
+    "periods": "matches with non-null period, at most budgets",
+    "twiceKeys": "2 times the number of supplied counterparty keys, at most 32",
+    "batches": "accepted distinct batches, at most 16",
+    "recovered": "pre-event open relays on the affected storage IDs",
+    "lapsedOutcome": "1 only for NOT_DISPATCHED_AUTHORITY_LAPSED",
+    "matched": "1 only for a MATCHED observation with valid position"
+  },
+  "common": {
+    "roleLatest": "at most the number of distinct roles present at commit; the frame can republish the same latest-tenure selector on a read",
+    "namespaceCount": "at most one first count key per logical put, including roleLatest",
+    "logicalTrees": "one lookup and one order insertion per committed logical put",
+    "evidence": "one position per selection and at most one new length key per first selection within each backing generation",
+    "packed": "at most one new slot/generation key per originating recovery in a stable-prefix query cache"
+  },
+  "rows": [
+    {
+      "code": 0,
+      "type": "DEPLOYMENT_INITIALIZED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 1
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 1,
+      "type": "PRINCIPAL_CREATED",
+      "direct": {
+        "logical/five/principal": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 1
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 2,
+      "type": "AGENT_CREATED",
+      "direct": {
+        "logical/five/agent": 1,
+        "recordRefs/agent": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 2,
+        "lifecycle": 1,
+        "decision": 1
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 3,
+      "type": "ROLE_CREATED",
+      "direct": {
+        "logical/five/role": 1,
+        "recordRefs/role": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 1,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 4,
+      "type": "SUCCESSION_RULE_DECLARED",
+      "direct": {
+        "logical/successionRules": 1,
+        "logical/five/reservedAgents": 1,
+        "logical/five/reservedAgents/members": 1,
+        "recordRefs/succession": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 5,
+      "type": "AGENT_APPOINTED",
+      "direct": {
+        "logical/five/tenure": 1,
+        "logical/five/currentTenures": 1,
+        "logical/five/currentTenures/members": 1,
+        "recordRefs/tenure": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 2,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 6,
+      "type": "AGENT_UNAPPOINTED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 2,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 7,
+      "type": "ROLE_TRANSFERRED",
+      "direct": {
+        "logical/five/tenure": 1,
+        "logical/five/currentTenures": 1,
+        "logical/five/currentTenures/members": 1,
+        "recordRefs/tenure": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 3,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 8,
+      "type": "RUNTIME_SESSION_ADMITTED",
+      "direct": {
+        "logical/five/session": 1,
+        "logical/five/credentialKeys": 1,
+        "logical/five/agentSessions": 1,
+        "logical/five/agentSessions/members": 1,
+        "logical/five/agentCredentials": 1,
+        "logical/five/agentCredentials/members": 1,
+        "foreign/count": 2,
+        "foreign/entity": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 2,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 9,
+      "type": "CONTROL_EPOCH_ADVANCED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 1,
+        "lifecycle": 1,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 10,
+      "type": "AUTHORITY_GRANTED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 1
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 11,
+      "type": "AUTHORITY_REVOKED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 1
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 12,
+      "type": "TRANSACTION_INTENT_DECLARED",
+      "direct": {
+        "logical/declarations": 1,
+        "logical/declarationPositions": 1,
+        "logical/nonceRecords": 1,
+        "logical/capacityIntents": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 13,
+      "type": "TRANSACTION_INTENT_ADMITTED",
+      "direct": {
+        "logical/admissions": 1,
+        "logical/nonce": 1,
+        "logical/nonceActors": 1,
+        "logical/usage": "authorities",
+        "logical/budgetUsage": "periods",
+        "recordRefs/admissionBudgetFacts": 1,
+        "factPair": 1,
+        "nestedFacts": "budgets",
+        "budgetPeriod": "periods",
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 1
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 14,
+      "type": "TRANSACTION_INTENT_CONSUMED",
+      "direct": {
+        "logical/intentConsumptions": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 15,
+      "type": "TRANSACTION_OUTCOME_RECORDED",
+      "direct": {
+        "logical/intentOutcomeStates": 1,
+        "recordRefs/intentOutcomes": 1,
+        "logical/admissionLapses": "lapsedOutcome",
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 16,
+      "type": "RECEIPT_RECORDED",
+      "direct": {
+        "logical/receipts": 1,
+        "recordRefs/intentReceipts": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 17,
+      "type": "OBLIGATION_CREATED",
+      "direct": {
+        "logical/obligations": 1,
+        "logical/capacityObligations": 1,
+        "obligationSource": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 18,
+      "type": "OBLIGATION_PERFORMANCE_ASSIGNED",
+      "direct": {
+        "recordRefs/obligation": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 19,
+      "type": "OBLIGATION_STATUS_RECORDED",
+      "direct": {
+        "recordRefs/obligation": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 20,
+      "type": "AGENT_TERMINATED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 2,
+        "lifecycle": 1,
+        "decision": 1
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 21,
+      "type": "OUTCOME_OBSERVATION_RECORDED",
+      "direct": {
+        "logical/outcomeObservations": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 22,
+      "type": "ATTEMPT_DUTY_CREATED",
+      "direct": {
+        "logical/duties": 1,
+        "logical/capacityDuties": 1,
+        "dutySource": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 23,
+      "type": "ATTEMPT_DUTY_ASSIGNED",
+      "direct": {
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 24,
+      "type": "ATTEMPT_DUTY_REVIEW_CLOSED",
+      "direct": {
+        "logical/dutyReviews": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 25,
+      "type": "ANCHOR_RECORDED",
+      "direct": {
+        "anchor": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 26,
+      "type": "OWNER_KEYS_ROTATED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 27,
+      "type": "WITNESSES_BOUND",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 28,
+      "type": "WITNESSES_UNBOUND",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 29,
+      "type": "ATTEMPT_DUTY_POLICY_ACTIVATED",
+      "direct": {
+        "logical/dutyPolicies": 1,
+        "logical/capacityDutyQuota": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 30,
+      "type": "ATTEMPT_DUTY_DISPOSITION_RECORDED",
+      "direct": {
+        "logical/dutyDispositions": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 31,
+      "type": "ATTEMPT_DUTY_CONTEST_RECORDED",
+      "direct": {
+        "logical/dutyDispositions": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 32,
+      "type": "BUDGET_DECLARED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 33,
+      "type": "BUDGET_UPDATED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 34,
+      "type": "BUDGET_CLOSED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 35,
+      "type": "STATE_CHECKPOINT",
+      "direct": {
+        "recordRefs/checkpointId": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 36,
+      "type": "COUNTERPARTY_REGISTERED",
+      "direct": {
+        "logical/counterparties": 1,
+        "foreign/count": "twiceKeys",
+        "foreign/entity": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 37,
+      "type": "COUNTERPARTY_RETIRED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 38,
+      "type": "REQUEST_REFUSED",
+      "direct": {
+        "logical/refusals": 1,
+        "recordRefs/latestRefusal": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 39,
+      "type": "EFFECT_RECORDED",
+      "direct": {
+        "logical/effects": 1,
+        "recordRefs/dispatchEffectCount": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 40,
+      "type": "COUNTERPARTY_RECEIPT_RECORDED",
+      "direct": {
+        "recordRefs/counterpartyEnvelopes": 1,
+        "recordRefs/dispatchEnvelopePresent": 1,
+        "recordRefs/receiptDigest": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 42,
+      "type": "RECONCILIATION_OBSERVED",
+      "direct": {
+        "logical/reconciliationObservations": 1,
+        "logical/reconciliationCursors": 1,
+        "recordRefs/observationIndex": 1,
+        "recordRefs/observationDigest": 1,
+        "recordRefs/dispatchMatchedPosition": "matched"
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 43,
+      "type": "REFUSALS_RATE_LIMITED",
+      "direct": {
+        "logical/rateCountBatches": "batches"
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 44,
+      "type": "HISTORY_VERSION_UPGRADED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 45,
+      "type": "OVERRIDE_DISPOSITION_RECORDED",
+      "direct": {
+        "logical/overrideDispositions": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 46,
+      "type": "ADMISSION_LAPSE_RECORDED",
+      "direct": {
+        "logical/admissionLapses": 1,
+        "logical/capacityTypes": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 47,
+      "type": "STORAGE_GENERATION_ADVANCED",
+      "direct": {
+        "logical/relayRecovered": "recovered"
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 1
+    },
+    {
+      "code": 48,
+      "type": "RECORD_RETENTION_POLICY_SET",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 49,
+      "type": "RELAY_POLICY_SET",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 50,
+      "type": "RELAY_INTENT_RECORDED",
+      "direct": {
+        "logical/relays": 1,
+        "logical/relayOpen": 1
+      },
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 51,
+      "type": "RELAY_RESULT_RECORDED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    },
+    {
+      "code": 52,
+      "type": "RELAY_COMPENSATION_RECORDED",
+      "direct": {},
+      "evidencePerOriginPerContext": {
+        "binding": 0,
+        "lifecycle": 0,
+        "decision": 0
+      },
+      "packedGenerationPerOrigin": 0
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { createLocalDomain, createLocalOwner, commitTerms, replay, timeListings, TIME_LISTING_SKEW_MS } = core;
@@ -13,7 +14,7 @@ const { generateKeyPair, signHashWith } = await import("../src/crypto/suites.ts"
 
 test("A-180.1: TIME_LISTING_SKEW_MS is the fixed 300,000 ms; a session advance past it and a clamped owner event are listed and rendered by verify", async (t) => {
   assert.equal(TIME_LISTING_SKEW_MS, 300_000);
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-listings-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-listings-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 1000;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, witness: false };

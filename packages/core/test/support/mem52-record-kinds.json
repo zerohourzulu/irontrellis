@@ -1,0 +1,729 @@
+{
+  "rows": [
+    {
+      "kind": "event",
+      "lookupKey": "16-digit decimal event position",
+      "members": "Every accepted event. Commits its ID, type, time, event and record hashes, actor and subject.",
+      "derivation": "event position table and indexed history reader",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "EventRecordTable",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 476,
+      "membershipChanges": "Append once at the accepted position",
+      "ledgerD": "eventRows and event lookup/leaf backing",
+      "ledgerO": "Event reader cache and current event",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "position"
+        ],
+        "encoding": "position16"
+      }
+    },
+    {
+      "kind": "genesis",
+      "lookupKey": "0",
+      "members": "Genesis payload excluding the owner-key epoch fields.",
+      "derivation": "genesis and the position-zero event",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 314,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "literal": "0"
+      }
+    },
+    {
+      "kind": "ownerKeyEpoch",
+      "lookupKey": "decimal epoch number",
+      "members": "Initial owner keys and each rotation, with effective position, next commitments and optional policy.",
+      "derivation": "ownerKeyEpochs by epoch",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 318,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "additionalOwner": "Epoch key is an unpadded decimal string. Canonical UTF-8 key order differs from numeric epoch order once keys reach two digits.",
+      "keyRule": {
+        "fields": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "kind": "principal",
+      "lookupKey": "principalId",
+      "members": "Declared principals and their creation event references.",
+      "derivation": "five-family principal view",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 326,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "principalId"
+        ]
+      }
+    },
+    {
+      "kind": "agent",
+      "lookupKey": "agentId",
+      "members": "Created agents with controller, principal, epoch and termination state.",
+      "derivation": "five-family agent view plus recordRefs",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 330,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "agentId"
+        ]
+      }
+    },
+    {
+      "kind": "role",
+      "lookupKey": "roleId",
+      "members": "Roles with current tenure and creation reference.",
+      "derivation": "five-family role view plus recordRefs",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 337,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "roleId"
+        ]
+      }
+    },
+    {
+      "kind": "tenure",
+      "lookupKey": "roleTenureId",
+      "members": "Appointments, including ended tenures and their ending references.",
+      "derivation": "five-family tenure view plus recordRefs",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 341,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "roleTenureId"
+        ]
+      }
+    },
+    {
+      "kind": "succession",
+      "lookupKey": "ruleId",
+      "members": "Declared succession rules and their declaration references.",
+      "derivation": "successionRules, recordRefs and signed rule event",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 348,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "rule.ruleId"
+        ]
+      }
+    },
+    {
+      "kind": "session",
+      "lookupKey": "sessionId",
+      "members": "Admitted runtime sessions, credentials, expiry and admission position.",
+      "derivation": "five-family session view",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 354,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "sessionId"
+        ]
+      }
+    },
+    {
+      "kind": "authority",
+      "lookupKey": "authorityId",
+      "members": "Granted authority and revocation state. Retains the grant and event references.",
+      "derivation": "authorities and grant event",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 361,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "fields": [
+          "grant.authorityId"
+        ]
+      }
+    },
+    {
+      "kind": "usage",
+      "lookupKey": "authorityId",
+      "members": "Format-2 controlling-authority usage counters present after an admission.",
+      "derivation": "non-iterable usageCounters lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 373,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "additionalOwner": "The per-authority usage record is distinct from capped-authority usage in the resident authority corpus.",
+      "keyRule": {
+        "fields": [
+          "authorityId"
+        ]
+      }
+    },
+    {
+      "kind": "nonce",
+      "lookupKey": "SHA-256 canonical hash of [actorId, nonce]",
+      "members": "One reservation record per declared actor/nonce pair, including intent and position.",
+      "derivation": "nonceRecords lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 377,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "actorId",
+          "nonce"
+        ],
+        "encoding": "hashCanonical"
+      }
+    },
+    {
+      "kind": "intent",
+      "lookupKey": "intentId",
+      "members": "Declaration and any admission, consumption, outcomes, observations and lapse status.",
+      "derivation": "intent family, declarationPositions, recordRefs and cited events",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 381,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "intentId"
+        ]
+      }
+    },
+    {
+      "kind": "receipt",
+      "lookupKey": "receiptContentHash",
+      "members": "Receipt commitments and issuer, intent and event references.",
+      "derivation": "receiptCommitments lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 401,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "receiptContentHash"
+        ]
+      }
+    },
+    {
+      "kind": "obligation",
+      "lookupKey": "obligationId",
+      "members": "Obligation record, current assignment/status and change references.",
+      "derivation": "obligations, recordRefs and creation event",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 405,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "record.obligationId"
+        ]
+      }
+    },
+    {
+      "kind": "duty",
+      "lookupKey": "dutyId",
+      "members": "Duty, assignments, reviews, policy and dispositions/contests when present.",
+      "derivation": "duty family and cited events",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 412,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "record.dutyId"
+        ]
+      }
+    },
+    {
+      "kind": "anchor",
+      "lookupKey": "16-digit decimal event position",
+      "members": "Recorded anchors and attested heads at their event positions.",
+      "derivation": "paged anchor list",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 436,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "additionalOwner": "Projected anchor position list is a paged owner index.",
+      "keyRule": {
+        "fields": [
+          "position"
+        ],
+        "encoding": "position16"
+      }
+    },
+    {
+      "kind": "witnessBinding",
+      "lookupKey": "verifierKey",
+      "members": "Currently bound witnesses and their binding details. Unbinding removes a member.",
+      "derivation": "boundWitnesses and binding event",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 441,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "fields": [
+          "verifierKey"
+        ]
+      }
+    },
+    {
+      "kind": "witnessPolicy",
+      "lookupKey": "0",
+      "members": "Current policy and its last binding/unbinding position when set.",
+      "derivation": "boundPolicy and boundPolicyPosition",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 447,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "literal": "0"
+      }
+    },
+    {
+      "kind": "shadow",
+      "lookupKey": "0",
+      "members": "Migrated-source hash count and root when shadow hashes exist.",
+      "derivation": "ordered shadowHashes column",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 452,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "additionalOwner": "Packed shadow hash segments are class D tables and distinct from the canonical count/root body.",
+      "keyRule": {
+        "literal": "0"
+      }
+    },
+    {
+      "kind": "budget",
+      "lookupKey": "budgetId",
+      "members": "Declared budgets and their current terms, including updates and closure.",
+      "derivation": "budgets lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 457,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "fields": [
+          "budgetId"
+        ]
+      }
+    },
+    {
+      "kind": "budgetUsage",
+      "lookupKey": "budgetId/periodIndex",
+      "members": "Usage of charged budget periods.",
+      "derivation": "non-iterable budgetUsage lookup and range selector",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 458,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "budgetId",
+          "periodIndex"
+        ],
+        "separator": "/"
+      }
+    },
+    {
+      "kind": "counterparty",
+      "lookupKey": "counterpartyId",
+      "members": "Registered counterparties and their latest state, including receipt changes.",
+      "derivation": "counterparties lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 459,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "counterpartyId"
+        ]
+      }
+    },
+    {
+      "kind": "refusal",
+      "lookupKey": "refusalId",
+      "members": "Recorded individual request refusals.",
+      "derivation": "refusals lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 460,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "refusalId"
+        ]
+      }
+    },
+    {
+      "kind": "effect",
+      "lookupKey": "effectId",
+      "members": "Recorded effects.",
+      "derivation": "effects lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 461,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "effectId"
+        ]
+      }
+    },
+    {
+      "kind": "observation",
+      "lookupKey": "observationId",
+      "members": "Recorded reconciliation observations.",
+      "derivation": "reconciliationObservations lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 462,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "observationId"
+        ]
+      }
+    },
+    {
+      "kind": "reconciliation-cursor",
+      "lookupKey": "SHA-256 canonical hash of [reconcilerAgentId, streamId]",
+      "members": "Current reconciliation cursor for each reconciler and stream.",
+      "derivation": "reconciliationCursors lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 463,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "reconcilerAgentId",
+          "streamId"
+        ],
+        "encoding": "hashCanonical"
+      }
+    },
+    {
+      "kind": "rateCountBatch",
+      "lookupKey": "batchId",
+      "members": "One record per counted refusal batch named in an accepted rate-limit event.",
+      "derivation": "rateCountBatches lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 464,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "batchId"
+        ]
+      }
+    },
+    {
+      "kind": "historyVersion",
+      "lookupKey": "level",
+      "members": "Latest accepted version-set upgrade, when the history was upgraded.",
+      "derivation": "historyVersion scalar record",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 465,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "literal": "level"
+      }
+    },
+    {
+      "kind": "overrideDisposition",
+      "lookupKey": "intentId",
+      "members": "Override disposition recorded for an intent.",
+      "derivation": "overrideDispositions lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 466,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "intentId"
+        ]
+      }
+    },
+    {
+      "kind": "admissionLapse",
+      "lookupKey": "intentId",
+      "members": "Recorded admission lapse for an intent, including the lapsed outcome path.",
+      "derivation": "admissionLapses lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 467,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "intentId"
+        ]
+      }
+    },
+    {
+      "kind": "storageGeneration",
+      "lookupKey": "storageId",
+      "members": "Storage-generation state per storage ID, including a prior storage ID updated on rebind.",
+      "derivation": "storageGenerations lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 468,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "fields": [
+          "storageId"
+        ]
+      }
+    },
+    {
+      "kind": "storageSlot",
+      "lookupKey": "slot",
+      "members": "Current storage-slot binding after generation changes.",
+      "derivation": "storageSlots lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 469,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "fields": [
+          "slot"
+        ]
+      }
+    },
+    {
+      "kind": "recordRetention",
+      "lookupKey": "storageId@decimal event position",
+      "members": "Each retention policy at its effective position.",
+      "derivation": "recordRetentions lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": true,
+      "sourceLine": 470,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Live canonical body UTF-8 bytes as input to residentPopulationBodyBytes",
+      "keyRule": {
+        "fields": [
+          "storageId",
+          "effectivePosition"
+        ],
+        "separator": "@"
+      }
+    },
+    {
+      "kind": "relayPolicy",
+      "lookupKey": "level",
+      "members": "Current relay policy when set.",
+      "derivation": "relayPolicy scalar record",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 471,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Private decoded canonical entry when pinned by a read",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "additionalOwner": "State also holds one current policy object; H10 omits this kind from residentPopulationBodyBytes. Its separate JS runtime cost is not measured by record parity.",
+      "keyRule": {
+        "literal": "level"
+      }
+    },
+    {
+      "kind": "relay",
+      "lookupKey": "intentId",
+      "members": "Latest state of the relay chain for an intent, including results and compensations.",
+      "derivation": "relays lookup",
+      "countUnit": "one live (kind, key) pair",
+      "canonicalBacking": "CompactRecordStore",
+      "order": "canonical UTF-8 composite key; stateRecords Map view uses insertion order",
+      "residentPopulation": false,
+      "sourceLine": 472,
+      "membershipChanges": "Replace by key on successful derivation; remove when the derived value becomes absent; an existing member retains its insertion position.",
+      "ledgerD": "storeTables; storeBodies for memory-resident slabs; temporary encoding on staging",
+      "ledgerO": "Projected entity/cache or event pin when requested",
+      "ledgerP": "Excluded from the ten-kind population byte counter",
+      "keyRule": {
+        "fields": [
+          "intentId"
+        ]
+      }
+    }
+  ]
+}

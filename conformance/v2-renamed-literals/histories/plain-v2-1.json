@@ -1,0 +1,134 @@
+[
+ {
+  "id": "event:plain:3",
+  "type": "DEPLOYMENT_INITIALIZED",
+  "timestamp": 100,
+  "data": {
+   "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+   "canonicalLineageId": "lineage:plain:1",
+   "domain": {
+    "deploymentId": "irontrellis-conformance-v2-renamed",
+    "protocol": "irontrellis",
+    "version": "2"
+   },
+   "finality": "LOCAL_ONLY",
+   "globalPolicySourceId": "policy:plain:2",
+   "ownerKeys": [
+    {
+     "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6",
+     "keyId": "owner:1",
+     "scheme": "ed25519"
+    }
+   ],
+   "policyVersion": "irontrellis-local-owner/2",
+   "rootRecognitionPolicy": "declared-principal-root/0.2",
+   "timeSource": "EVENT_TIMESTAMP",
+   "versions": {
+    "administrativeAuthorizationVersion": "irontrellis-administrative-authorization/2",
+    "authorizationProofVersion": "irontrellis-authorization-proof/2",
+    "controlAuthorizationVersion": "irontrellis-control-authorization/2",
+    "eventSchemaVersion": "irontrellis-event/2",
+    "historyHashAlgorithm": "sha256",
+    "projectionVersion": "irontrellis-projection/2",
+    "queryEnvelopeVersion": "irontrellis-query-envelope/2",
+    "receiptSchemaVersion": "irontrellis-receipt/2",
+    "recordChainVersion": "irontrellis-record/2",
+    "runtimeAuthorizationVersion": "irontrellis-runtime-authorization/2",
+    "signatureScheme": "ed25519",
+    "stateDerivationVersion": "irontrellis-state/2"
+   },
+   "writtenBy": {
+    "implementation": "irontrellis",
+    "release": "conformance"
+   }
+  }
+ },
+ {
+  "id": "event:plain:4",
+  "type": "PRINCIPAL_CREATED",
+  "timestamp": 100,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x963993e629a9d806b04669c15f66b199c53dca53e5f67a0e15865f8939a7f085cf662fc1ef3160a798dd4a895b568e3cb22071188c092cbe8767ba329827b20c"
+   },
+   "principalId": "operations"
+  }
+ },
+ {
+  "id": "event:plain:5",
+  "type": "AGENT_CREATED",
+  "timestamp": 100,
+  "data": {
+   "agentId": "worker",
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x7e3e2fe394f8743e5530b973863d65338dc6e2c99087e09ddd88ada84bab9dba46e83e1d8d28f70517a1878abf861814c869ef335e6efa42fa1ea4b4399bed0e"
+   },
+   "controllerId": "operator",
+   "initialControlEpoch": 1,
+   "principalId": "operations"
+  }
+ },
+ {
+  "id": "event:plain:6",
+  "type": "ROLE_CREATED",
+  "timestamp": 100,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0x45aa226e7f9659194ea0319b1f87b3c6332fafe5585a6f047e06dbf6427abfe3893e8974088f3ccda8baa2a7f88f25f521ddca2b8cbcb5dfbcf042555fc1a30c"
+   },
+   "exclusive": true,
+   "principalId": "operations",
+   "roleId": "desk"
+  }
+ },
+ {
+  "id": "event:plain:7",
+  "type": "AGENT_APPOINTED",
+  "timestamp": 101,
+  "data": {
+   "agentId": "worker",
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0xd325c12a7a1b45763e57fd34d49d58781b5cc0ca5c1fbc55c5d775b7c7403b42bff8af7036f7c2dc960f5cf02842b0f2e0895f9bb8ea5b3d853fa2a4cd377e06"
+   },
+   "principalId": "operations",
+   "roleId": "desk",
+   "roleTenureId": "desk:1",
+   "tenureNumber": 1
+  }
+ },
+ {
+  "id": "event:plain:8",
+  "type": "AUTHORITY_GRANTED",
+  "timestamp": 101,
+  "data": {
+   "controlAuthorization": {
+    "keyId": "owner:1",
+    "signature": "0xa971f3a71f07fbd3f4bf0f5e1a720bf0c6be039b0193be873ae24179affab51deb95bde1145facc8e0f30b373e0d46c46ee4b5bce89b651f4ceffae1939d9f04"
+   },
+   "grant": {
+    "authorityId": "inspect",
+    "constraints": {
+     "actions": [
+      "inspect"
+     ],
+     "expiresAt": 100000,
+     "maxDelegationDepth": 0,
+     "quantitative": false,
+     "requiredIntersectionIds": [],
+     "resources": [
+      "incident"
+     ]
+    },
+    "granteeId": "worker",
+    "grantorId": "operations",
+    "independent": true,
+    "kind": "PERMISSION",
+    "rootAuthorityId": "inspect"
+   }
+  }
+ }
+]

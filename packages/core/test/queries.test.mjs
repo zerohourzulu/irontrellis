@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { referenceCore as ref, referenceCore02, referenceCore03, referencePath, viemAccounts, vectorsPath, DEMO_CASE } from "./reference.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { createPortableReplayKernel } = await referenceCore02("core/portable-replay.ts");
 const { captureBoundedCanonicalReplayBodyIncrementally } = await referenceCore02("core/canonical.ts");
 const refSurvives = await referenceCore02("core/portable-query-survives.ts");
@@ -264,7 +265,7 @@ const reassigned = Array.from({ length: 6 }, (_x, index) => [`reassigned-seed-${
 const { generatePrivateKey, privateKeyToAccount } = viemAccounts;
 const sign = account => hash => account.signMessage({ message: { raw: hash } });
 const tempDirs = [];
-const tempDir = () => { const dir = mkdtempSync(join(tmpdir(), "irontrellis-queries-")); tempDirs.push(dir); return dir; };
+const tempDir = () => { const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-queries-"))); tempDirs.push(dir); return dir; };
 process.on("exit", () => { for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true }); });
 async function buildLifecycleHistory() {
   const { createLocalDomain, createLocalOwner } = await referenceCore03("local-owner.ts");

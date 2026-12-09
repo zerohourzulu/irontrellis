@@ -8,10 +8,14 @@
  * validates the text first, with an explicit stack (no recursion on the JS call stack), and only then hands it to
  * `JSON.parse` — which never revives markers (A-7). Used for format-2 store lines (store.ts → `INVALID_HISTORY
  * {position}`), the snapshot (snapshot.ts → `SNAPSHOT_STALE` + `FULL_REPLAY`) and format-2 adapter inputs
- * (`INVALID_INPUT`). Legacy and format-1 readers keep the format-1 tolerance (A-28).
+ * (`INVALID_INPUT`). Legacy and format-1 store lines use the scanner to refuse a duplicate name (F1C, store.ts), and must
+ * also be their writer's exact bytes (store.ts `legacyLineV1`, `format1LineV1`), which judges their numbers and strings.
  */
+/** Every code a StrictJsonError carries. The store passes one on as parserCode beside UNPARSABLE, except DUPLICATE_KEY, which
+ * it refuses with that closed reason itself (history-reader-text.ts lists the others in UNPARSABLE's meaning). */
+export const STRICT_JSON_CODES = Object.freeze(["BOM", "LONE_SURROGATE", "DUPLICATE_KEY", "INVALID_NUMBER", "INVALID_JSON", "DEPTH_EXCEEDED"] as const);
 export class StrictJsonError extends Error {
-  readonly code: "BOM" | "LONE_SURROGATE" | "DUPLICATE_KEY" | "INVALID_NUMBER" | "INVALID_JSON" | "DEPTH_EXCEEDED";
+  readonly code: (typeof STRICT_JSON_CODES)[number];
   constructor(code: StrictJsonError["code"], message: string) {
     super(message);
     this.name = "StrictJsonError";
@@ -35,9 +39,14 @@ const wellFormed = (value: string): boolean => {
   return true;
 };
 
-/** Validates `text` against the A-34 grammar; returns `undefined` or the first problem. */
-export function strictJsonProblem(text: string, maxDepth: number = STRICT_JSON_MAX_DEPTH): StrictJsonError | undefined {
-  try { validate(text, maxDepth); return undefined; } catch (error) {
+/**
+ * Validates `text` against the A-34 grammar; returns `undefined` or the first problem. With `duplicatesOnly` (F1C, the
+ * legacy and format-1 store lines) only the JSON grammar and the duplicate-key rule apply: any RFC 8259 number and any
+ * escape are read past, so a duplicate anywhere in a well-formed text is found (those lines' numbers and strings are
+ * judged by the writer-form comparison instead).
+ */
+export function strictJsonProblem(text: string, maxDepth: number = STRICT_JSON_MAX_DEPTH, duplicatesOnly = false): StrictJsonError | undefined {
+  try { validate(text, maxDepth, duplicatesOnly); return undefined; } catch (error) {
     if (error instanceof StrictJsonError) return error;
     throw error;
   }
@@ -48,8 +57,10 @@ export function parseStrictJson(text: string, maxDepth: number = STRICT_JSON_MAX
   return JSON.parse(text) as unknown;
 }
 
-function validate(source: string, maxDepth: number): void {
-  if (source.charCodeAt(0) === 0xfeff) throw new StrictJsonError("BOM", "a byte order mark is not allowed");
+/** RFC 8259 number grammar, for the duplicates-only scan. */
+const JSON_NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+function validate(source: string, maxDepth: number, duplicatesOnly = false): void {
+  if (!duplicatesOnly && source.charCodeAt(0) === 0xfeff) throw new StrictJsonError("BOM", "a byte order mark is not allowed");
   let at = 0;
   const stack: Frame[] = [];
   const bad = (what: string): never => { throw new StrictJsonError("INVALID_JSON", `${what} at offset ${at}`); };
@@ -65,7 +76,7 @@ function validate(source: string, maxDepth: number): void {
         if (plain) return source.slice(start + 1, at - 1);
         let decoded: string;
         try { decoded = JSON.parse(source.slice(start, at)) as string; } catch { return bad("invalid string"); }
-        if (!wellFormed(decoded)) throw new StrictJsonError("LONE_SURROGATE", `a lone surrogate in a string at offset ${start}`);
+        if (!duplicatesOnly && !wellFormed(decoded)) throw new StrictJsonError("LONE_SURROGATE", `a lone surrogate in a string at offset ${start}`);
         return decoded;
       }
       if (c < 0x20) bad("an unescaped control character in a string");
@@ -86,6 +97,12 @@ function validate(source: string, maxDepth: number): void {
   const scalar = (): void => {
     if (source.startsWith("true", at) || source.startsWith("null", at)) { at += 4; return; }
     if (source.startsWith("false", at)) { at += 5; return; }
+    if (duplicatesOnly) {
+      JSON_NUMBER.lastIndex = at;
+      if (!JSON_NUMBER.test(source)) return void bad("unexpected token");
+      at = JSON_NUMBER.lastIndex;
+      return;
+    }
     const limit = Math.min(source.length, at + 40);
     let end = at;
     if (end < limit && source.charCodeAt(end) === 0x2d) end += 1;

@@ -10,13 +10,38 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, rmSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync, mkdirSync, symlinkSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commitTerms, createLocalDomain, createLocalOwner, keyPairFromPrivateKey, openHistoryStore, openLocalOwner, openLocalRuntime, openLocalSimulation, signHashWith } from "@ramex-labs/irontrellis";
 import { mergeSettings, planSettings, writeSettingsAtomically, validateConfig, renderTemplate, mapTool, PROTOCOLS, controlCommand, protection, protectedTargets, hookEntryProgram, runHook, FILE_TOOLS } from "../dist/index.js";
+import { tracked } from "./support/tmp.mjs";
+import { dirLink, fileLinkOrPremise } from "./support/links.mjs";
+import { shOrPremise } from "./support/win-shell.mjs";
+import { homeEnv } from "./support/home-env.mjs";
+
+const WINDOWS = process.platform === "win32";
+/**
+ * MR-464: on Windows, install writes Codex's and Cursor's entries as `irontrellis-hook <agent> <event>`, found through PATH
+ * (README), with no wrapper. The host here: cmd.exe running the installed entry, with a PATH folder holding npm's kind of shim
+ * for this checkout's launcher (irontrellis-hook.cmd).
+ */
+function windowsHost(dir) {
+  const shim = realpathSync(tracked(mkdtempSync(join(tmpdir(), "path-shim-"))));
+  writeFileSync(join(shim, "irontrellis-hook.cmd"), `@"${process.execPath}" "${BIN}" %*\r\n`);
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH"));
+  const env = { ...base, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, PATH: `${shim};${process.env.PATH}` };
+  const host = (command, payload, extra = {}) => noHang(spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command], { cwd: dir, input: JSON.stringify(payload), encoding: "utf8", env: { ...env, ...extra }, windowsVerbatimArguments: true, timeout: HANG_MS }), "cmd.exe running the hook command: " + command);
+  return { shim, env, host };
+}
+// KNOWN-ISSUES 60's names, read from the module object so this file still loads on a build without them (a contrast run
+// then fails in the KI 60 test on the behavior: the PATH stub receives the call).
+const { hookCommand, CODEX_HOOK_WRAPPER, CURSOR_HOOK_WRAPPER } = await import("../dist/index.js");
 const { FORMAT1_TEST_TOOLING } = await import("@ramex-labs/irontrellis/internal-format1"); // A-185.3 / A-194: older formats are test tooling
 
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
+/** MR-473 item 2: every hook call here is bounded (60 s for one call); a call that hangs fails its test, named, instead of stalling the run. */
+const HANG_MS = 60_000;
+const noHang = (r, what) => { assert.notEqual(r.error?.code, "ETIMEDOUT", `the hook call hung past ${HANG_MS / 1000} s: ${what}`); return r; };
 /** What install claude-code writes by default: the /bin/sh wrapper with this node (as PATH names it, when PATH's node is this one) and the launcher's real path. */
 const DEFAULT_NODE = (() => {
   for (const dir of (process.env.PATH ?? "").split(":")) {
@@ -26,15 +51,24 @@ const DEFAULT_NODE = (() => {
   return process.execPath;
 })();
 const OURS = hookEntryProgram(DEFAULT_NODE, realpathSync(BIN));
+// MR-464: the entry install writes by default on this host, as one string. POSIX: the /bin/sh wrapper (OURS; hookCommand for
+// Codex and Cursor). Windows: Claude Code's exec form (node, launcher, then the arguments; hookExecArgv) and Codex's and
+// Cursor's bare irontrellis-hook through PATH (README).
+const { hookExecArgv } = await import("../dist/setup.js");
+const defaultEntry = (agent, event) => (process.platform === "win32"
+  ? (agent === "claude-code" ? [...hookExecArgv(process.env), "claude-code", event].join(" ") : `irontrellis-hook ${agent} ${event}`)
+  : (agent === "claude-code" ? `${OURS} claude-code ${event}` : `${hookCommand(process.env, agent)} ${agent} ${event}`));
+/** A handler as one string: the exec form's command and args joined, else the command. */
+const entryOf = (h) => (Array.isArray(h.args) ? [h.command, ...h.args].join(" ") : h.command);
 const DAY = 86_400_000;
 
 // Per-user state (~/.irontrellis) is redirected into a temporary directory for the whole run.
-const STATE_HOME = mkdtempSync(join(tmpdir(), "irontrellis-home-"));
+const STATE_HOME = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
 const RISK = "--i-understand-same-user-risk";
 
 /** Run the command in `cwd` with `stdin`; returns { code, stdout, stderr, json }. */
 function run(args, { cwd, stdin = "", env = {} } = {}) {
-  const r = spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, ...env } });
+  const r = noHang(spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, ...env }, timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
   let json;
   try { json = r.stdout.trim() === "" ? undefined : JSON.parse(r.stdout); } catch { json = undefined; }
   return claudeDeny(args, { code: r.status, stdout: r.stdout, stderr: r.stderr, json });
@@ -54,7 +88,7 @@ function claudeDeny(args, r) {
 }
 const hook = (agent, event, payload, cwd, env) => run([agent, event], { cwd, stdin: JSON.stringify(payload), env });
 
-const project = () => realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-hook-")));
+const project = () => realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-"))));
 const configOf = (dir) => JSON.parse(readFileSync(join(dir, "irontrellis-hook.json"), "utf8"));
 const historyOf = (dir) => resolve(dir, configOf(dir).history);
 const events = (dir) => openHistoryStore(historyOf(dir)).state().events;
@@ -113,7 +147,8 @@ test("init: the default layout keeps the history, the owner key and the session 
   assert.match(r.stderr, /WARNING: same-user layout/);
   assert.match(r.stderr, /no hard boundary between the agent and the owner key/);
   assert.match(r.stderr, /any run-shell grant is equivalent to owner authority/);
-  assert.match(r.stderr, /separate OS user/);
+  assert.match(r.stderr, /keep the owner key in a signer that asks a person to approve each signature/);
+  assert.doesNotMatch(r.stderr, /separate OS user/); // not supported for the hook in 1.0.0-rc.3: a hook started as another account is refused
   assert.ok(r.json.warnings.some((w) => /same-user layout/.test(w)));
   // The genesis commits the history to a next owner key (pre-rotation), whose file sits in the state directory until the operator moves it offline.
   // …and admits the hook's own connector agent and session (docs/API.md §2: it signs CONNECTOR refusals only).
@@ -179,7 +214,7 @@ test("init with a project-local --history writes a .gitignore into the state dir
 
 test("init --history <existing> writes the owner and controller the history records, and verifies the config (M4)", async () => {
   const dir = project();
-  const store = mkdtempSync(join(tmpdir(), "irontrellis-existing-"));
+  const store = tracked(mkdtempSync(join(tmpdir(), "irontrellis-existing-")));
   const history = join(store, "shared.jsonl");
   const domain = createLocalDomain();
   const alice = await createLocalOwner({ historyFile: history, domain, owner: "principal:alice", controller: "controller:ops", now: () => Date.now() });
@@ -204,7 +239,7 @@ test("init --history <existing> writes the owner and controller the history reco
   assert.equal(write.json.hookSpecificOutput.permissionDecision, "deny");
   assert.match(write.json.hookSpecificOutput.permissionDecisionReason, /^IronTrellis · DENY: claude-code may not write files in \S+ \(NO_AUTHORITY; write-file on repo:.*; head \d+\)$/);
   // A history whose owner key is not next to it is refused (the hook could not admit sessions).
-  const keyless = join(mkdtempSync(join(tmpdir(), "irontrellis-keyless-")), "k.jsonl");
+  const keyless = join(tracked(mkdtempSync(join(tmpdir(), "irontrellis-keyless-"))), "k.jsonl");
   writeFileSync(keyless, readFileSync(history));
   const noKey = run(["init", "--history", keyless], { cwd: project() });
   assert.equal(noKey.code, 1);
@@ -599,10 +634,19 @@ test("protected paths: the history, keys, sessions, handovers and the config can
   denied("Read", { file_path: `${history}.rotation.pending.json` });
   denied("Bash", { command: "cp /tmp/saved.rotation.pending.json /tmp/x" }, /references "\.rotation\.pending\."/);
   denied("mcp__fs__write_file", { path: configPath, content: "{}" });
-  // A symlink planted in the project is resolved before matching.
-  symlinkSync(`${history}.owner-key.json`, join(dir, "innocent.json"));
-  denied("Read", { file_path: "innocent.json" });
-  denied("Read", { file_path: `${dir}/innocent.json` });
+  // A symlink planted in the project is resolved before matching. MR-464: an account that cannot make one (a standard Windows
+  // user: so neither can its agent) asserts that premise, and a junction to the key's folder is resolved the same way.
+  if (fileLinkOrPremise(`${history}.owner-key.json`, join(dir, "innocent.json"))) {
+    denied("Read", { file_path: "innocent.json" });
+    denied("Read", { file_path: `${dir}/innocent.json` });
+  } else {
+    const through = dirLink(dirname(history), join(dir, "innocent"));
+    // The history itself through the junction: a name that says nothing, so only the resolution can refuse it. Where this account
+    // cannot go through its own junction (a standard Windows user), the path cannot be resolved: refused as uncheckable.
+    const why = through ? undefined : /^IronTrellis · DENY: protected: .*\((PROTECTED_PATH|UNCHECKABLE_INPUT)\)$/;
+    denied("Read", { file_path: join("innocent", basename(history)) }, why);
+    denied("Read", { file_path: join(dir, "innocent", basename(history)) }, why);
+  }
   // Ordinary calls are unaffected (and, with this config, allowed).
   assert.equal(hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Read", { file_path: `${dir}/src/a.ts` }), dir).json.hookSpecificOutput.permissionDecision, "allow");
   assert.equal(hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Bash", { command: "grep -r irontrellis src/" }), dir).json.hookSpecificOutput.permissionDecision, "allow");
@@ -712,12 +756,15 @@ test("malformed tool events fail closed (H2); non-tool events do not block", () 
   assert.equal(hook("claude-code", "SessionEnd", { ...claude.sessionEnd(dir), session_id: undefined }, dir).code, 0);
   assert.equal(hook("claude-code", "Stop", { ...claude.stop(dir), session_id: undefined }, dir).code, 0);
   // failOpen lets them through: for Claude Code exit 0 with a visible warning (the hook wrapper turns any other failure into a
-  // refusal); for Codex a non-blocking error (exit 1), as before.
+  // refusal); for Codex exit 0 with no decision and the warning on stderr, so Codex's own permissions decide (its installed
+  // wrapper refuses every other failure too: Astra's review of the KI 60 port).
   setConfig(dir, { failOpen: true });
   for (const r of [run(["claude-code", "PreToolUse"], { cwd: dir, stdin: "not json" }), hook("claude-code", "PreToolUse", { ...claude.preToolUse(dir, "Bash", { command: "ls" }), session_id: 42 }, dir)]) {
     assert.equal(r.code, 0); assert.match(r.json.systemMessage, /lets it through \("failOpen": true\)/);
   }
-  assert.equal(run(["codex", "PreToolUse"], { cwd: dir, stdin: "not json" }).code, 1);
+  const codexOpen = run(["codex", "PreToolUse"], { cwd: dir, stdin: "not json" });
+  assert.equal(codexOpen.code, 0, codexOpen.stderr); assert.equal(codexOpen.stdout, "");
+  assert.match(codexOpen.stderr, /Codex's own permissions decide \("failOpen": true\)/);
 });
 
 test("missing or invalid configuration: tool events fail closed, session events fail open", () => {
@@ -746,10 +793,12 @@ test("missing or invalid configuration: tool events fail closed, session events 
   writeFileSync(path, JSON.stringify({ history: "missing.jsonl", owner: "o", agentId: "a", policy: { sideEffecting: [{ tool: "Bash", action: "run-shell", resource: "repo:${project}" }], readOnly: [] } }));
   const missing = hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Bash", { command: "ls" }), dir);
   assert.equal(missing.code, 2);
-  assert.match(missing.stderr, /READ_UNAVAILABLE: no history at/);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(missing.stderr, /The history file has no events\. \[HISTORY_EMPTY\] \(history: ".*missing\.jsonl"\)/);
   writeFileSync(path, JSON.stringify({ history: "missing.jsonl", owner: "o", agentId: "a", failOpen: true, policy: { sideEffecting: [{ tool: "Bash", action: "run-shell", resource: "repo:${project}" }], readOnly: [] } }));
   const passed = hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Bash", { command: "ls" }), dir);
-  assert.equal(passed.code, 0); assert.match(passed.json.systemMessage, /READ_UNAVAILABLE: no history at/); // failOpen: through, with the warning
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.equal(passed.code, 0); assert.match(passed.json.systemMessage, /The history file has no events\. \[HISTORY_EMPTY\] \(history: ".*missing\.jsonl"\)/); // failOpen: through, with the warning
   // The env override and unknown events.
   const other = project();
   run(["init"], { cwd: other });
@@ -775,17 +824,21 @@ test("private files: names are sha256 of the host session id, and symlinks are r
   // A symlink planted where the handover goes is refused, and its target is not written.
   hook("claude-code", "SessionStart", claude.sessionStart(dir, "victim"), dir);
   const target = join(dir, "target.txt");
-  symlinkSync(target, handoverOf(dir, "victim"));
+  // MR-464: an account that cannot make a file symbolic link (premise asserted) plants what it can, a junction, which is not
+  // a regular file either.
+  const linked = fileLinkOrPremise(target, handoverOf(dir, "victim"));
+  if (!linked) { mkdirSync(join(dir, "target-dir")); dirLink(join(dir, "target-dir"), handoverOf(dir, "victim")); }
   const stop = hook("claude-code", "Stop", claude.stop(dir, "victim"), dir);
   assert.equal(stop.code, 1);
   assert.match(stop.stderr, /symlink or not a regular file; refusing to write it/);
   assert.ok(!existsSync(target));
+  if (!linked) assert.deepEqual(readdirSync(join(dir, "target-dir")), [], "nothing written through the junction");
   assert.ok(lstatSync(handoverOf(dir, "victim")).isSymbolicLink());
   // A symlinked sessions directory is refused too.
   const other = project();
   run(["init", "--history", "state/h.jsonl"], { cwd: other });
   mkdirSync(join(other, "elsewhere"));
-  symlinkSync(join(other, "elsewhere"), join(other, "state", "h.jsonl.sessions"));
+  dirLink(join(other, "elsewhere"), join(other, "state", "h.jsonl.sessions"));
   const start = hook("claude-code", "SessionStart", claude.sessionStart(other, "s"), other);
   assert.equal(start.code, 1);
   assert.match(start.stderr, /is not a plain directory/);
@@ -793,36 +846,38 @@ test("private files: names are sha256 of the host session id, and symlinks are r
 });
 
 test("validateConfig, templates and tool mapping", () => {
+  // MR-464: the project root in this platform's spelling ("/p" on POSIX, the current drive's C:\\p on Windows), not a POSIX literal.
+  const P = resolve("/p"), at = (...parts) => join(P, ...parts);
   const cfg = validateConfig({
     history: "h.jsonl", owner: "principal:x", agentId: "claude-code",
     policy: { sideEffecting: [{ tool: "mcp__*", action: "call-mcp", resource: "mcp:${server}" }, { tool: "Write", action: "write-file", resource: "path:${file_path}" }, { tool: "Bash", action: "run-shell", resource: "repo:${project}" }], readOnly: ["Read", "Notebook*"] },
-  }, "/p/irontrellis-hook.json");
-  assert.equal(cfg.project, "/p");
-  assert.equal(cfg.history, "/p/h.jsonl");
+  }, at("irontrellis-hook.json"));
+  assert.equal(cfg.project, P);
+  assert.equal(cfg.history, at("h.jsonl"));
   assert.equal(cfg.controller, "controller:irontrellis-hook");
   assert.equal(cfg.askFallback, "deny");
   assert.equal(cfg.sessionTtlMs, DAY);
   assert.deepEqual(cfg.decisions, { onAllow: "defer", onReadOnly: "defer" });
-  assert.deepEqual(validateConfig({ history: "h", owner: "o", agentId: "a", decisions: { onAllow: "allow" }, policy: { sideEffecting: [], readOnly: [] } }, "/p/c.json").decisions, { onAllow: "allow", onReadOnly: "defer" });
-  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", decisions: { onDeny: "allow" }, policy: { sideEffecting: [], readOnly: [] } }, "/p/c.json"), /decisions has unknown keys: onDeny/);
-  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", decisions: "allow", policy: { sideEffecting: [], readOnly: [] } }, "/p/c.json"), /decisions must be an object/);
-  const ctx = (tool, toolInput = {}, server) => ({ project: "/p", cwd: "/p/sub", tool, server, toolInput });
+  assert.deepEqual(validateConfig({ history: "h", owner: "o", agentId: "a", decisions: { onAllow: "allow" }, policy: { sideEffecting: [], readOnly: [] } }, at("c.json")).decisions, { onAllow: "allow", onReadOnly: "defer" });
+  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", decisions: { onDeny: "allow" }, policy: { sideEffecting: [], readOnly: [] } }, at("c.json")), /decisions has unknown keys: onDeny/);
+  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", decisions: "allow", policy: { sideEffecting: [], readOnly: [] } }, at("c.json")), /decisions must be an object/);
+  const ctx = (tool, toolInput = {}, server) => ({ project: P, cwd: at("sub"), tool, server, toolInput });
   assert.deepEqual(mapTool(cfg.policy, ctx("Read")), { kind: "read-only", tool: "Read" });
   assert.deepEqual(mapTool(cfg.policy, ctx("NotebookRead")), { kind: "read-only", tool: "NotebookRead" });
   assert.equal(mapTool(cfg.policy, ctx("mcp__github__create_issue")).resource, "mcp:github");
   assert.equal(mapTool(cfg.policy, ctx("mcp__x__y", {}, "explicit")).resource, "mcp:explicit");
-  assert.equal(mapTool(cfg.policy, ctx("Write", { file_path: "/p/a.txt" })).resource, "path:/p/a.txt");
+  assert.equal(mapTool(cfg.policy, ctx("Write", { file_path: at("a.txt") })).resource, `path:${at("a.txt")}`);
   assert.equal(mapTool(cfg.policy, ctx("Write", {})).kind, "unmapped");
   assert.equal(mapTool(cfg.policy, ctx("Write", { file_path: "x".repeat(200) })).kind, "unmapped");
-  assert.equal(mapTool(cfg.policy, ctx("Bash", { command: "ls" })).resource, "repo:/p");
+  assert.equal(mapTool(cfg.policy, ctx("Bash", { command: "ls" })).resource, `repo:${P}`);
   assert.equal(mapTool(cfg.policy, ctx("Other")).kind, "unmapped");
-  assert.equal(renderTemplate("repo:${cwd}", ctx("Bash")), "repo:/p/sub");
+  assert.equal(renderTemplate("repo:${cwd}", ctx("Bash")), `repo:${at("sub")}`);
   assert.equal(renderTemplate("${tool}:${tool_input.command}", ctx("Bash", { command: "ls" })), "Bash:ls");
   assert.equal(renderTemplate("x:${nope}", ctx("Bash")), undefined);
-  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", policy: { sideEffecting: [], readOnly: [], unmapped: "allow" } }, "/p/c.json"), /unmapped must be/);
-  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", protocol: "gemini", policy: { sideEffecting: [], readOnly: [] } }, "/p/c.json"), /protocol must be/);
-  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", version: "v0", policy: { sideEffecting: [], readOnly: [] } }, "/p/c.json"), /version must be/);
-  assert.throws(() => validateConfig([], "/p/c.json"), /JSON object/);
+  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", policy: { sideEffecting: [], readOnly: [], unmapped: "allow" } }, at("c.json")), /unmapped must be/);
+  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", protocol: "gemini", policy: { sideEffecting: [], readOnly: [] } }, at("c.json")), /protocol must be/);
+  assert.throws(() => validateConfig({ history: "h", owner: "o", agentId: "a", version: "v0", policy: { sideEffecting: [], readOnly: [] } }, at("c.json")), /version must be/);
+  assert.throws(() => validateConfig([], at("c.json")), /JSON object/);
 });
 
 // ---------------------------------------------------------------- install
@@ -965,14 +1020,15 @@ test("install on Cursor and Codex files: our handlers replaced in place, foreign
   assert.equal(r.code, 0, r.stderr);
   const cursor = JSON.parse(readFileSync(file, "utf8"));
   assert.equal(cursor.version, 2, "an existing version is not overwritten");
-  assert.deepEqual(cursor.hooks.beforeShellExecution, [{ command: "./audit.sh" }, { command: "irontrellis-hook cursor beforeShellExecution", timeout: 30, failClosed: true }]);
+  // KNOWN-ISSUES 60: the earlier PATH entry (here behind npx) is ours and is rewritten to the absolute-path entry.
+  assert.deepEqual(cursor.hooks.beforeShellExecution, [{ command: "./audit.sh" }, { command: defaultEntry("cursor", "beforeShellExecution"), timeout: 30, failClosed: true }]);
   assert.deepEqual(cursor.hooks.afterFileEdit, [{ command: "./fmt.sh" }]);
   assert.equal(run(["install", "cursor", "--write", "--json"], { cwd: dir }).json.changed, false);
   mkdirSync(join(dir, ".codex"));
   const codexFile = join(dir, ".codex", "hooks.json");
   writeFileSync(codexFile, JSON.stringify({ hooks: { SessionEnd: [{ hooks: [{ type: "command", command: "irontrellis-hook codex SessionEnd", timeout: 10 }] }] } }));
   const codex = run(["install", "codex", "--write", "--json"], { cwd: dir }).json;
-  assert.deepEqual(codex.changes.find((c) => c.path === "hooks.SessionEnd"), { kind: "updated", path: "hooks.SessionEnd", before: { type: "command", command: "irontrellis-hook codex SessionEnd", timeout: 10 }, after: { type: "command", command: "irontrellis-hook codex SessionEnd", timeout: 3 } });
+  assert.deepEqual(codex.changes.find((c) => c.path === "hooks.SessionEnd"), { kind: "updated", path: "hooks.SessionEnd", before: { type: "command", command: "irontrellis-hook codex SessionEnd", timeout: 10 }, after: { type: "command", command: defaultEntry("codex", "SessionEnd"), timeout: 3 } });
   assert.equal(JSON.parse(readFileSync(codexFile, "utf8")).hooks.SessionEnd[0].hooks[0].timeout, 3);
 });
 
@@ -1028,7 +1084,7 @@ test("review block 5: install counts only a catch-all guard, refuses wrappers an
   const replaced = run(["install", "claude-code", "--write", "--replace-command", "/opt/wrap/guard", "--json"], { cwd: dir });
   assert.equal(replaced.code, 0, replaced.stderr);
   const one = JSON.parse(readFileSync(file, "utf8")).hooks;
-  for (const ev of ["SessionStart", "PreToolUse", "Stop", "SessionEnd"]) assert.deepEqual(one[ev].flatMap((g) => g.hooks.map((h) => h.command)), [`${OURS} claude-code ${ev}`]);
+  for (const ev of ["SessionStart", "PreToolUse", "Stop", "SessionEnd"]) assert.deepEqual(one[ev].flatMap((g) => g.hooks.map(entryOf)), [defaultEntry("claude-code", ev)]);
   // L3, PoC A3: disableAllHooks is refused (exit 1, file untouched) unless --allow-disabled, which warns loudly.
   refused({ disableAllHooks: true, hooks: {} }, /WARNING: "disableAllHooks": true in .*settings\.json: the host runs NO hooks.*--allow-disabled/);
   const allowed = run(["install", "claude-code", "--write", "--allow-disabled"], { cwd: dir });
@@ -1053,16 +1109,20 @@ test("review block 5: install counts only a catch-all guard, refuses wrappers an
   writeFileSync(real, '{ "model": "opus" }\n', { mode: 0o600 });
   chmodSync(real, 0o600);
   rmSync(file);
-  symlinkSync(real, file);
+  // MR-464 (pass 1 at 8f82ed66): an account without the file-link privilege (a standard Windows user, premise asserted) writes the
+  // real file directly; POSIX modes only where they mean something; the entry as install writes it on this host (defaultEntry).
+  const linked = fileLinkOrPremise(real, file);
+  const target = linked ? real : file;
+  if (!linked) writeFileSync(file, '{ "model": "opus" }\n', { mode: 0o600 });
   assert.equal(run(["install", "claude-code", "--write"], { cwd: dir }).code, 0);
-  assert.ok(lstatSync(file).isSymbolicLink(), "the settings file is still a symlink");
-  assert.equal(statSync(real).mode & 0o777, 0o600, "the mode is kept");
-  assert.equal(JSON.parse(readFileSync(real, "utf8")).hooks.PreToolUse[0].hooks[0].command, `${OURS} claude-code PreToolUse`);
+  if (linked) assert.ok(lstatSync(file).isSymbolicLink(), "the settings file is still a symlink");
+  if (process.platform !== "win32") assert.equal(statSync(target).mode & 0o777, 0o600, "the mode is kept"); // POSIX modes (Windows: ACLs, docs/PLATFORMS.md §3)
+  assert.equal(entryOf(JSON.parse(readFileSync(target, "utf8")).hooks.PreToolUse[0].hooks[0]), defaultEntry("claude-code", "PreToolUse"));
   assert.deepEqual(readdirSync(dir).filter((n) => n.includes(".tmp")), []);
   assert.deepEqual(readdirSync(join(dir, ".claude")).filter((n) => n.includes(".tmp")), []);
-  const before = readFileSync(real, "utf8");
+  const before = readFileSync(target, "utf8");
   assert.throws(() => writeSettingsAtomically(file, "{}\n", "{ \"something\": \"else\" }\n"), /changed while install was running.*nothing was written/);
-  assert.equal(readFileSync(real, "utf8"), before);
+  assert.equal(readFileSync(target, "utf8"), before);
   assert.deepEqual(readdirSync(dir).filter((n) => n.includes(".tmp")), []);
 });
 
@@ -1121,7 +1181,8 @@ test("A-41 / A-85 / A-185.3: init writes format 2 without the opt-in; it refuses
   // with the remedy, not only SESSION_NOT_FOUND), and the history gains no event: nothing governed happens without its record.
   const eventsBefore = openHistoryStore(oldHistory).state().events.length;
   const started = hook("claude-code", "SessionStart", claude.sessionStart(old), old);
-  assert.match(started.stderr, /FORMAT_READ_ONLY: the history .* is format-1 and read-only \(SPEC §16\.1\): enforcement from it is read-only, so this session is not admitted and nothing is recorded; run `irontrellis migrate` to write/);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(started.stderr, /The history is format-1 and read-only \(SPEC §16\.1\): enforcement from it is read-only, so this session is not admitted and nothing is recorded; run `irontrellis migrate` to write\. \[FORMAT_READ_ONLY FORMAT_1\] \(history: ".*history\.jsonl"\)/);
   const call = () => hook("claude-code", "PreToolUse", claude.preToolUse(old, "Bash", { command: "npm test", description: "Run tests" }), old);
   const warned = call();
   assert.equal(warned.code, 2, "the read-only history's refusal is exit 2 (item 4)"); assert.equal(warned.stdout, "");
@@ -1133,7 +1194,8 @@ test("A-41 / A-85 / A-185.3: init writes format 2 without the opt-in; it refuses
   setConfig(old, { enforceFromReadOnlyHistory: false });
   const refused = call();
   assert.equal(refused.code, 2, refused.stderr);
-  assert.match(refused.stderr, /FORMAT_READ_ONLY.*enforcement callers refuse it \(A-41\)/);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(refused.stderr, /The history is a format-1 file: enforcement callers refuse it \(A-41\); .*\[FORMAT_READ_ONLY FORMAT_1\]/);
   setConfig(old, { enforceFromReadOnlyHistory: false, failOpen: true });
   assert.notEqual(call().code, 2, "failOpen: the refusal is a non-blocking error");
   // Fenced: the source is refused with the opt-in set.
@@ -1141,7 +1203,8 @@ test("A-41 / A-85 / A-185.3: init writes format 2 without the opt-in; it refuses
   setConfig(old, { enforceFromReadOnlyHistory: true, failOpen: false });
   const fenced = call();
   assert.equal(fenced.code, 2, fenced.stderr);
-  assert.match(fenced.stderr, /FORMAT_READ_ONLY.*was migrated to .*\.v2\.jsonl/);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(fenced.stderr, /The history was migrated: an enforcement caller never acts on a fenced history \(A-41\).*\[FORMAT_READ_ONLY MIGRATED\] \(target: ".*\.v2\.jsonl"/);
 });
 
 test("A-38 / A-42 (format 2): a grant DENY is recorded as a CORE refusal of the host session; past recordBudgetMs it is spooled and the next call drains it; a rule that renders tool input is recorded as a CONNECTOR refusal by digest only", async () => {
@@ -1371,7 +1434,8 @@ test("tamper findings: with failOpen true, a rolled-back history (an unattested 
   setConfig(dir, { history: join(dir, "missing.jsonl") });
   const missing = call();
   assert.equal(missing.code, 0, missing.stderr);
-  assert.match(missing.json.systemMessage, /READ_UNAVAILABLE: no history at/);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(missing.json.systemMessage, /The history file has no events\. \[HISTORY_EMPTY\] \(history: ".*missing\.jsonl"\)/);
 });
 
 test("A-38.4: a side-effecting call of an agent whose session was released is refused and recorded as a CONNECTOR refusal of the hook's own session; init admits that session once and reuses it", async () => {
@@ -1395,6 +1459,58 @@ test("A-38.4: a side-effecting call of an agent whose session was released is re
   assert.equal(refusal.data.connector.connectorId, connector);
   assert.equal(refusal.data.connector.refusalCode, "SESSION_NOT_FOUND");
   assert.equal(refusal.data.request.actorId, "claude-code");
+});
+
+// A-38.4 refusal code (the Coordinator's ruling 20261122T092627Z item 2): the gateway records, as connector.refusalCode, the
+// shared core's nonCurrentSessionCode (packages/core/src/execution.ts, SharedRecording); it must be the code this hook records
+// for the same state. Both are driven here on ONE history: the hook's own decideTool (whose refusal.code recordToolRefusal
+// writes as connector.refusalCode, refusals.ts) and the shared core the gateway borrows, at the same clock reading.
+test("A-38.4 refusal code: on one history, the hook's decideTool and the shared core's nonCurrentSessionCode (the code the gateway records) agree: a fenced session SESSION_FENCED, an expired one SESSION_EXPIRED, a terminated agent AGENT_INACTIVE, a request the grants deny their DENY code; a current session gets no refusal and no code", async (t) => {
+  const { decideTool, sessionKeyFile, SESSION_KEY_VERSION } = await import("../dist/index.js");
+  const { createLocalAttemptOwner, generateKeyPair, signHashWith } = await import("@ramex-labs/irontrellis");
+  const { openGatewaySharedCore } = await import("@ramex-labs/irontrellis/adapter");
+  const expectedFor = { current: undefined, fenced: "SESSION_FENCED", expired: "SESSION_EXPIRED", terminated: "AGENT_INACTIVE" };
+  for (const [state, expected] of Object.entries(expectedFor)) {
+    const dir = project(), clock = { now: 100 }, history = join(dir, "history.jsonl"), domain = createLocalDomain();
+    const base = { historyFile: history, domain, owner: "operations", controller: "operator", now: () => clock.now, witness: false };
+    const owner = await createLocalAttemptOwner(base);
+    t.after(() => owner.close());
+    await owner.createAgent({ id: "claude-code" });
+    await owner.createRole({ id: "coder" });
+    await owner.appoint({ agent: "claude-code", role: "coder", tenure: "shift:1", number: 1 });
+    const pair = generateKeyPair("ed25519", "a384-code");
+    await owner.admitRuntime({ session: "session:1", agent: "claude-code", epoch: 1, key: "key:1", credential: pair.credential, expiresAt: 10_000 });
+    await owner.grant({ id: "shell", to: "claude-code", actions: ["run-shell"], resources: ["project:demo"], expiresAt: 20_000 });
+    const shared = await openGatewaySharedCore({ ...base, session: "session:1", signHash: signHashWith(pair) });
+    t.after(() => shared.close().catch(() => {}));
+    const config = { project: dir, path: join(dir, "irontrellis-hook.json"), history, owner: "operations", controller: "operator", domain, agentId: "claude-code", roleId: undefined, protocol: undefined,
+      sessionTtlMs: DAY, askFallback: "deny", failOpen: false, enforceFromReadOnlyHistory: false, connector: undefined, historyId: undefined, decisions: { onAllow: "defer", onReadOnly: "defer" },
+      policy: { sideEffecting: [{ tool: "Bash", action: "run-shell", resource: "project:demo" }, { tool: "Write", action: "write-file", resource: "project:demo" }], readOnly: [], unmapped: "deny" } };
+    // The session key file SessionStart would have written for host session h-1 (sessionStatus reads it).
+    mkdirSync(`${history}.sessions`, { mode: 0o700 });
+    writeFileSync(sessionKeyFile(config, "h-1"), JSON.stringify({ version: SESSION_KEY_VERSION, agentId: "claude-code", sessionId: "session:1", hostSessionId: "h-1", privateKey: pair.privateKey }), { mode: 0o600 });
+    clock.now = 200;
+    if (state === "fenced") await owner.advanceEpoch({ agent: "claude-code", from: 1, to: 2 });
+    if (state === "expired") clock.now = 10_000;
+    if (state === "terminated") {
+      await owner.createAgent({ id: "successor" });
+      await owner.declareSuccession({ id: "rule:cc", from: "claude-code", to: "successor", role: "coder" });
+      await owner.terminate({ agent: "claude-code", succession: "rule:cc", role: "coder", tenure: "shift:1" });
+    }
+    for (const [tool, action] of [["Bash", "run-shell"], ["Write", "write-file"]]) {
+      const event = { kind: "tool", sessionId: "h-1", cwd: dir, toolName: tool, toolInput: {}, toolUseId: undefined, canAsk: true, mcpServer: undefined, deferTo: undefined };
+      // The A-38.4 refusal only (withoutSession); a current session's DENY is the ordinary CORE refusal of its own session.
+      const refusal = decideTool(owner, config, event, clock.now, { protection: null }).refusal, hookCode = refusal?.withoutSession === true ? refusal.code : undefined;
+      if (state === "current") assert.notEqual(refusal?.withoutSession, true, `current, ${tool}: not an A-38.4 refusal`);
+      const gatewayCode = shared.recording().nonCurrentSessionCode({ action, resource: "project:demo" });
+      assert.equal(gatewayCode, hookCode, `${state}, ${tool} (${action}): the gateway's code is the hook's`);
+      if (tool === "Bash") assert.equal(hookCode, expected, `${state}: the granted request`);
+      else if (state !== "current") {
+        const e = owner.authorize({ actor: "claude-code", action, resource: "project:demo" }, { at: clock.now }).evidence;
+        assert.deepEqual([e.decision, hookCode], ["DENY", e.code], `${state}: the request the grants deny is recorded with their code`);
+      }
+    }
+  }
 });
 
 test("JOB76-05 / A-206.3: readOnlyHistoryKind names a legacy and a format-1 history from line 0 (the FORMAT_READ_ONLY tool-call denial says which), and nothing for format 2", async (t) => {
@@ -1430,10 +1546,10 @@ const hostCases = (dir, codexHome, home) => [
 ];
 
 test("codex: an agent cannot rewrite Codex's or Cursor's configuration (shell or apply_patch); reads and unrelated config.toml files stay allowed", () => {
-  const dir = project(), codexHome = realpathSync(mkdtempSync(join(tmpdir(), "codex-home-"))), home = realpathSync(mkdtempSync(join(tmpdir(), "user-home-")));
+  const dir = project(), codexHome = realpathSync(tracked(mkdtempSync(join(tmpdir(), "codex-home-")))), home = realpathSync(tracked(mkdtempSync(join(tmpdir(), "user-home-"))));
   for (const d of [join(dir, ".codex"), join(dir, ".cursor"), join(home, ".cursor"), join(dir, "service")]) mkdirSync(d, { recursive: true });
   run(["init", "--agent", "codex", "--allow", "run-shell,write-file", "--expires", "+1d", RISK], { cwd: dir });
-  const env = { CODEX_HOME: codexHome, HOME: home };
+  const env = { CODEX_HOME: codexHome, ...homeEnv(home)};
   assert.equal(hook("codex", "SessionStart", codex.sessionStart(dir), dir, env).code, 0);
   const ask = (tool, input) => hook("codex", "PreToolUse", codex.preToolUse(dir, tool, input), dir, env);
   for (const [name, tool, input] of [...hostCases(dir, codexHome, home), ["apply_patch: add .codex/config.toml", "apply_patch", { command: "*** Begin Patch\n*** Add File: .codex/config.toml\n+[features]\n+hooks = false\n*** End Patch" }]]) {
@@ -1452,11 +1568,23 @@ test("codex: an agent cannot rewrite Codex's or Cursor's configuration (shell or
   assert.notEqual(ask("Bash", { command: `printf 'x' > ${codexHome}/sessions/note.txt` }).json?.hookSpecificOutput?.permissionDecision, "deny");
 });
 
+test("MR-481 (sweep, setup.ts): codex init says so when a Codex config cannot be loaded (it may turn Codex's hooks off), never passes it over; a missing one is passed over", () => {
+  // Red at 4206473b: the unreadable config was skipped without a word.
+  const dir = project(), codexHome = realpathSync(tracked(mkdtempSync(join(tmpdir(), "codex-home-"))));
+  mkdirSync(join(codexHome, "config.toml")); // a folder where the file is: it cannot be read as a config
+  const r = run(["init", "--agent", "codex", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: dir, env: { CODEX_HOME: codexHome } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout + r.stderr, /config\.toml could not be loaded \([^)]+\), so IronTrellis cannot tell whether Codex runs hooks here\./);
+  const quiet = run(["init", "--agent", "codex", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: project(), env: { CODEX_HOME: realpathSync(tracked(mkdtempSync(join(tmpdir(), "codex-home-")))) } });
+  assert.equal(quiet.code, 0, quiet.stderr);
+  assert.doesNotMatch(quiet.stdout + quiet.stderr, /could not be loaded/, "a missing Codex config: nothing to say");
+});
+
 test("cursor: an agent cannot rewrite Cursor's or Codex's configuration through the shell or a file tool", () => {
-  const dir = project(), codexHome = realpathSync(mkdtempSync(join(tmpdir(), "codex-home-"))), home = realpathSync(mkdtempSync(join(tmpdir(), "user-home-")));
+  const dir = project(), codexHome = realpathSync(tracked(mkdtempSync(join(tmpdir(), "codex-home-")))), home = realpathSync(tracked(mkdtempSync(join(tmpdir(), "user-home-"))));
   for (const d of [join(dir, ".codex"), join(dir, ".cursor"), join(home, ".cursor")]) mkdirSync(d, { recursive: true });
   run(["init", "--agent", "cursor", "--allow", "run-shell,write-file", "--expires", "+1d", RISK], { cwd: dir });
-  const env = { CODEX_HOME: codexHome, HOME: home };
+  const env = { CODEX_HOME: codexHome, ...homeEnv(home)};
   assert.equal(hook("cursor", "sessionStart", cursor.sessionStart(dir), dir, env).code, 0);
   for (const [name, , input] of hostCases(dir, codexHome, home)) {
     const r = hook("cursor", "beforeShellExecution", cursor.shell(dir, input.command), dir, env);
@@ -1465,4 +1593,208 @@ test("cursor: an agent cannot rewrite Cursor's or Codex's configuration through 
   const write = hook("cursor", "preToolUse", cursor.preToolUse(dir, "Write", { file_path: join(dir, ".cursor", "hooks.json"), content: "{}" }), dir, env);
   assert.equal(write.json?.permission, "deny");
   assert.equal(hook("cursor", "beforeShellExecution", cursor.shell(dir, `cat ${dir}/.cursor/hooks.json`), dir, env).json?.permission, "allow");
+});
+
+// ---------------------------------------------------------------- KNOWN-ISSUES 60 (A-019): Codex and Cursor without PATH
+
+// install codex / install cursor wrote `irontrellis-hook <agent> <Event>`, which the host resolves through PATH: under
+// Codex 0.163.0 (live check B) a program earlier on PATH received every event and an ungranted write went through. Now
+// they write `/bin/sh -c '<the host's wrapper>' <node> <launcher> <agent> <Event>`. Codex runs a hook command as
+// `$SHELL -lc "<command>"` (codex-rs/hooks/src/engine/command_runner.rs:384-410); the outer shell here is /bin/sh -c.
+test("KI 60: install codex and install cursor write the absolute-path entry; an irontrellis-hook earlier on PATH receives nothing; a missing node blocks only the guard events", (t) => {
+  if (WINDOWS) return windowsKi60(t);
+  const dir = project(), stub = realpathSync(tracked(mkdtempSync(join(tmpdir(), "path-stub-")))), marker = join(stub, "called");
+  writeFileSync(join(stub, "irontrellis-hook"), `#!/bin/sh\necho "$@" >> ${JSON.stringify(marker)}\nexit 0\n`, { mode: 0o755 });
+  run(["init", "--agent", "codex", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: dir });
+  assert.equal(run(["install", "codex", "--write"], { cwd: dir }).code, 0);
+  assert.equal(run(["install", "cursor", "--write"], { cwd: dir }).code, 0);
+  const env = { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, PATH: `${stub}:${process.env.PATH}` };
+  const host = (command, payload) => noHang(spawnSync("/bin/sh", ["-c", command], { cwd: dir, input: JSON.stringify(payload), encoding: "utf8", env, timeout: HANG_MS }), "/bin/sh running the hook command: " + command);
+  const codexHooks = JSON.parse(readFileSync(join(dir, ".codex", "hooks.json"), "utf8")).hooks;
+  const codexCommand = (event) => codexHooks[event][0].hooks[0].command;
+  // The behavior first: a host running the installed commands never reaches an irontrellis-hook earlier on PATH.
+  assert.equal(host(codexCommand("SessionStart"), codex.sessionStart(dir)).status, 0);
+  const pre = host(codexCommand("PreToolUse"), codex.preToolUse(dir, "Bash", { command: "ls" }));
+  assert.equal(existsSync(marker), false, "the PATH stub was never run");
+  assert.ok([0, 2].includes(pre.status), pre.stderr);
+  for (const event of ["SessionStart", "PreToolUse", "Stop", "SessionEnd"]) {
+    assert.equal(codexCommand(event), `${hookCommand(process.env, "codex")} codex ${event}`);
+    assert.ok(codexCommand(event).includes(CODEX_HOOK_WRAPPER) && !codexCommand(event).startsWith("irontrellis-hook"), event);
+  }
+  // A node that no longer exists: the guard event blocks (exit 2), the others fail (exit 1), and the stub is still not run.
+  const gone = (command) => command.replace(` ${hookCommand(process.env, "codex").split(" ").at(-2)} `, " /nonexistent/node ");
+  assert.notEqual(gone(codexCommand("PreToolUse")), codexCommand("PreToolUse"));
+  // Codex blocks on exit 2 only when stderr holds a reason (codex-rs hooks/src/events/pre_tool_use.rs:259-275).
+  const blocked = host(gone(codexCommand("PreToolUse")), codex.preToolUse(dir, "Bash", { command: "ls" }));
+  assert.equal(blocked.status, 2);
+  assert.match(blocked.stderr, /IronTrellis: .*refused/, "a blocking exit carries a reason on stderr");
+  assert.equal(host(gone(codexCommand("SessionStart")), codex.sessionStart(dir)).status, 1);
+  const cursorHooks = JSON.parse(readFileSync(join(dir, ".cursor", "hooks.json"), "utf8")).hooks;
+  for (const [event, handlers] of Object.entries(cursorHooks)) {
+    assert.equal(handlers.at(-1).command, `${hookCommand(process.env, "cursor")} cursor ${event}`);
+    assert.ok(handlers.at(-1).command.includes(CURSOR_HOOK_WRAPPER), event);
+  }
+  const shellCommand = cursorHooks.beforeShellExecution.at(-1).command;
+  const cursorBlocked = host(gone(shellCommand), cursor.shell(dir, "ls"));
+  assert.equal(cursorBlocked.status, 2);
+  assert.match(cursorBlocked.stderr, /IronTrellis: .*refused/);
+  assert.equal(host(gone(cursorHooks.sessionStart.at(-1).command), cursor.sessionStart(dir)).status, 1);
+  assert.equal(existsSync(marker), false, "the PATH stub was never run");
+  // Re-running install changes nothing.
+  assert.equal(run(["install", "codex", "--write", "--json"], { cwd: dir }).json.changed, false);
+  assert.equal(run(["install", "cursor", "--write", "--json"], { cwd: dir }).json.changed, false);
+});
+
+/**
+ * MR-464: KI 60 on Windows. install writes `irontrellis-hook <agent> <event>` (README: through PATH, no wrapper), so the entry
+ * runs the irontrellis-hook PATH finds; the guard instead refuses a planted one in an earlier PATH folder, in every name
+ * Windows resolves (MR-464 PATHEXT). The installed entries run through the PATH shim and answer as the guard does. Without a
+ * wrapper a guard that cannot start is the host's to handle (Cursor's guard events are failClosed; Codex's are not): the
+ * limitation is recorded.
+ */
+function windowsKi60(t) {
+  const dir = project();
+  run(["init", "--agent", "codex", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: dir });
+  assert.equal(run(["install", "codex", "--write"], { cwd: dir }).code, 0);
+  assert.equal(run(["install", "cursor", "--write"], { cwd: dir }).code, 0);
+  const codexHooks = JSON.parse(readFileSync(join(dir, ".codex", "hooks.json"), "utf8")).hooks;
+  for (const event of ["SessionStart", "PreToolUse", "Stop", "SessionEnd"]) assert.equal(codexHooks[event][0].hooks[0].command, `irontrellis-hook codex ${event}`, event);
+  const cursorHooks = JSON.parse(readFileSync(join(dir, ".cursor", "hooks.json"), "utf8")).hooks;
+  for (const [event, handlers] of Object.entries(cursorHooks)) assert.equal(handlers.at(-1).command, `irontrellis-hook cursor ${event}`, event);
+  for (const event of ["beforeShellExecution", "beforeMCPExecution", "preToolUse"]) assert.equal(cursorHooks[event].at(-1).failClosed, true, `${event}: Cursor refuses a failed guard event`);
+  const { env, host } = windowsHost(dir);
+  const early = realpathSync(tracked(mkdtempSync(join(tmpdir(), "path-early-"))));
+  const config = validateConfig(configOf(dir), join(dir, "irontrellis-hook.json"));
+  for (const name of ["irontrellis-hook.cmd", "irontrellis-hook.ps1", "irontrellis-hook.bat", "irontrellis-hook.exe", "irontrellis-hook"]) {
+    const p = protection(config, "Bash", { command: `echo x > ${join(early, name)}` }, dir, { ...env, PATH: `${early};${env.PATH}` });
+    assert.equal(p?.code, "PROTECTED_PATH", `a planted ${name} earlier on PATH: ${JSON.stringify(p)}`);
+  }
+  assert.equal(host(codexHooks.SessionStart[0].hooks[0].command, codex.sessionStart(dir)).status, 0);
+  const pre = host(codexHooks.PreToolUse[0].hooks[0].command, codex.preToolUse(dir, "Bash", { command: "ls" }));
+  assert.ok([0, 2].includes(pre.status), `${pre.status} ${pre.stderr}`);
+  t.diagnostic("WINDOWS-LIMITATION (README): Codex and Cursor entries on Windows are irontrellis-hook through PATH with no wrapper; a guard that cannot start is not turned into a refusal (Cursor's guard events are failClosed, Codex's are not)");
+}
+
+// A guard that crashes (any exit other than 0 or 2) is turned into a block with a reason on stderr, which Codex needs to
+// block at all (codex-rs hooks/src/events/pre_tool_use.rs:259-291: a failed run never blocks).
+// MR-464, MR-465: the wrappers are POSIX sh code, written on Linux and macOS only (Windows entries have none: windowsKi60);
+// on Windows they run under Git Bash's sh when there is one, else the premise is asserted.
+test("KI 60/61: the Codex and Cursor wrappers turn a crashing guard into exit 2 with a reason on stderr", (t) => {
+  const sh = shOrPremise(t);
+  if (sh === undefined) return;
+  const dir = project(), fake = join(dir, "crashing-launcher.mjs");
+  writeFileSync(fake, "process.stderr.write(''); process.exit(7);\n");
+  for (const [wrapper, event, other] of [[CODEX_HOOK_WRAPPER, "PreToolUse", "SessionStart"], [CURSOR_HOOK_WRAPPER, "beforeShellExecution", "sessionStart"]]) {
+    const r = noHang(spawnSync(sh, ["-c", wrapper, process.execPath, fake, "agent", event], { encoding: "utf8", input: "{}", timeout: HANG_MS }), `${sh} running the hook wrapper (${event})`);
+    assert.equal(r.status, 2, `${event}: ${r.stderr}`);
+    assert.match(r.stderr, /IronTrellis: the guard failed \(exit 7\); refused/);
+    const o = noHang(spawnSync(sh, ["-c", wrapper, process.execPath, fake, "agent", other], { encoding: "utf8", input: "{}", timeout: HANG_MS }), `${sh} running the hook wrapper (${other})`);
+    assert.equal(o.status, 7, `${other} is passed through unchanged`);
+  }
+});
+
+// Astra's KI60-R1: a guard that refuses (exit 2) without a reason on stderr, or with only whitespace, would not block under
+// Codex; the wrapper adds a reason to every non-zero guard-event exit and keeps the guard's own output before it.
+test("KI 60 (KI60-R1): a guard exit 2 with a silent or whitespace-only stderr still carries a reason; the guard's own reason is kept", (t) => {
+  const sh = shOrPremise(t); // MR-465: POSIX wrappers; on Windows only under Git Bash's sh, else the premise
+  if (sh === undefined) return;
+  const dir = project();
+  const launcher = (name, body) => { const p = join(dir, name); writeFileSync(p, body); return p; };
+  const silent = launcher("silent-refusal.mjs", "process.exit(2);\n");
+  const blank = launcher("blank-refusal.mjs", "process.stderr.write('  \\n\\t\\n'); process.exit(2);\n");
+  const reasoned = launcher("reasoned-refusal.mjs", "process.stderr.write('the guard refused: outside the grant\\n'); process.exit(2);\n");
+  for (const [wrapper, event] of [[CODEX_HOOK_WRAPPER, "PreToolUse"], [CURSOR_HOOK_WRAPPER, "beforeShellExecution"]]) {
+    const run = (fake) => noHang(spawnSync(sh, ["-c", wrapper, process.execPath, fake, "agent", event], { encoding: "utf8", input: "{}", timeout: HANG_MS }), `${sh} running the hook wrapper (${event}, ${fake})`);
+    for (const fake of [silent, blank]) {
+      const r = run(fake);
+      assert.equal(r.status, 2, `${event}: ${r.stderr}`);
+      assert.match(r.stderr, /IronTrellis: refused by the guard/, `${event}: a reason even when the guard printed none`);
+    }
+    const kept = run(reasoned);
+    assert.equal(kept.status, 2);
+    assert.match(kept.stderr, /^the guard refused: outside the grant\n[\s\S]*IronTrellis: refused by the guard/, `${event}: the guard's reason comes first and is kept`);
+  }
+});
+
+/**
+ * MR-464: the same through the entries install writes on Windows (`irontrellis-hook <agent> <event>` through PATH, run here by
+ * cmd.exe with a PATH shim): failOpen reaches Codex as no decision (exit 0) with the warning; without failOpen it refuses with
+ * the reason; Cursor's guard event with failOpen is a failed run (non-zero), which its failClosed entry refuses. A crash has no
+ * wrapper to turn it into a refusal on Windows (recorded in windowsKi60).
+ */
+function windowsFailOpen(t) {
+  const dir = project();
+  run(["init", "--agent", "codex", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: dir });
+  assert.equal(run(["install", "codex", "--write"], { cwd: dir }).code, 0);
+  assert.equal(run(["install", "cursor", "--write"], { cwd: dir }).code, 0);
+  const { host } = windowsHost(dir);
+  const codexPre = JSON.parse(readFileSync(join(dir, ".codex", "hooks.json"), "utf8")).hooks.PreToolUse[0].hooks[0].command;
+  const cursorEntry = JSON.parse(readFileSync(join(dir, ".cursor", "hooks.json"), "utf8")).hooks.beforeShellExecution.at(-1);
+  assert.equal(codexPre, "irontrellis-hook codex PreToolUse");
+  const call = () => host(codexPre, codex.preToolUse(dir, "Bash", { command: "ls" }));
+  setConfig(dir, { history: "missing.jsonl", failOpen: true });
+  const open = call();
+  assert.equal(open.status, 0, `failOpen goes to Codex's permissions, not a refusal: ${open.stderr}`);
+  assert.equal(open.stdout, "", "no decision on stdout");
+  assert.match(open.stderr, /IronTrellis could not check this call; Codex's own permissions decide \("failOpen": true\): .*The history file has no events\. \[HISTORY_EMPTY\]/);
+  const cursorOpen = host(cursorEntry.command, cursor.shell(dir, "ls"));
+  assert.equal(cursorEntry.failClosed, true, "Cursor refuses a failed guard event");
+  assert.notEqual(cursorOpen.status, 0, `Cursor's guard event with failOpen is a failed run: ${cursorOpen.stderr}`);
+  setConfig(dir, { failOpen: false });
+  const closed = call();
+  assert.equal(closed.status, 2, closed.stderr);
+  assert.match(closed.stderr, /The history file has no events\. \[HISTORY_EMPTY\]/);
+  t.diagnostic("Windows: no wrapper on these entries; a crash is the host's to handle (windowsKi60's limitation)");
+}
+
+// Astra's review of the KI 60 port (093449Z) and the Coordinator's ruling: the Codex wrapper turned every PreToolUse exit
+// other than 0 and 2 into a refusal, so the documented failOpen reply (exit 1, "the host's permissions decide") was refused.
+// failOpen now replies exit 0 with a warning, as Claude Code's does; a crash (any other exit) still blocks with a reason.
+// Through the INSTALLED entries, with a recoverable error (a missing history).
+test("KI 60, failOpen through the installed Codex entry: the host's permissions decide (exit 0, a warning); without failOpen, and on a crash, it blocks with a reason; Cursor stays refused", (t) => {
+  if (WINDOWS) return windowsFailOpen(t);
+  const dir = project();
+  run(["init", "--agent", "codex", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: dir });
+  assert.equal(run(["install", "codex", "--write"], { cwd: dir }).code, 0);
+  assert.equal(run(["install", "cursor", "--write"], { cwd: dir }).code, 0);
+  const env = { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME };
+  const host = (command, payload) => noHang(spawnSync("/bin/sh", ["-c", command], { cwd: dir, input: JSON.stringify(payload), encoding: "utf8", env, timeout: HANG_MS }), "/bin/sh running the hook command: " + command);
+  const codexPre = JSON.parse(readFileSync(join(dir, ".codex", "hooks.json"), "utf8")).hooks.PreToolUse[0].hooks[0].command;
+  const cursorShell = JSON.parse(readFileSync(join(dir, ".cursor", "hooks.json"), "utf8")).hooks.beforeShellExecution.at(-1).command;
+  const call = () => host(codexPre, codex.preToolUse(dir, "Bash", { command: "ls" }));
+  setConfig(dir, { history: "missing.jsonl", failOpen: true });
+  // The accepted same-store ordinary reader reports HISTORY_EMPTY for the absent history.
+  // The behavior first: failOpen reaches Codex as "no decision" (exit 0), so Codex's own permissions decide.
+  const open = call();
+  assert.equal(open.status, 0, `failOpen goes to Codex's permissions, not a refusal: ${open.stderr}`);
+  assert.equal(open.stdout, "", "no decision on stdout");
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(open.stderr, /IronTrellis could not check this call; Codex's own permissions decide \("failOpen": true\): .*The history file has no events\. \[HISTORY_EMPTY\] \(history: ".*missing\.jsonl"\)/);
+  assert.doesNotMatch(open.stderr, /refused/);
+  // Cursor's guard events stay refused with failOpen (its entries are failClosed; the README says so).
+  const cursorOpen = host(cursorShell, cursor.shell(dir, "ls"));
+  assert.equal(cursorOpen.status, 2, cursorOpen.stderr);
+  assert.match(cursorOpen.stderr, /IronTrellis: .*refused/);
+  // Without failOpen: blocked, with the reason on stderr.
+  setConfig(dir, { failOpen: false });
+  const closed = call();
+  assert.equal(closed.status, 2);
+  // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+  assert.match(closed.stderr, /The history file has no events\. \[HISTORY_EMPTY\] \(history: ".*missing\.jsonl"\)/);
+  // A launcher that cannot run still blocks with a reason, failOpen or not (a crashing one: the KI 60/61 test above).
+  setConfig(dir, { failOpen: true });
+  const broken = codexPre.replace(/ (\S*irontrellis-hook\.mjs'?) codex /, " /nonexistent/launcher.mjs codex ");
+  assert.notEqual(broken, codexPre, "the launcher path was replaced");
+  const crashed = host(broken, codex.preToolUse(dir, "Bash", { command: "ls" }));
+  assert.equal(crashed.status, 2, crashed.stderr);
+  assert.match(crashed.stderr, /IronTrellis: .*refused/);
+  // Astra's shell control (093515Z): a launcher that writes a warning and exits 1 is refused by the wrapper, as before; a
+  // deliberate failOpen is told apart only by exiting 0.
+  const fake = join(dir, "exit-1.mjs"), zero = join(dir, "exit-0.mjs");
+  writeFileSync(fake, "process.stderr.write('a recoverable warning\\n'); process.exit(1);\n");
+  writeFileSync(zero, "process.stderr.write('a recoverable warning\\n'); process.exit(0);\n");
+  const wrapped = (launcher) => noHang(spawnSync("/bin/sh", ["-c", CODEX_HOOK_WRAPPER, process.execPath, launcher, "codex", "PreToolUse"], { encoding: "utf8", input: "{}", timeout: HANG_MS }), "/bin/sh running the Codex hook wrapper: " + launcher);
+  const one = wrapped(fake), nil = wrapped(zero);
+  assert.equal(one.status, 2); assert.match(one.stderr, /the guard failed \(exit 1\); refused/);
+  assert.equal(nil.status, 0); assert.equal(nil.stderr, "a recoverable warning\n");
 });

@@ -11,9 +11,9 @@ Authority, duties and succession for AI agents.
 
 IronTrellis (formerly Continuity) is open-source software that keeps a checkable, append-only record of authority for AI agents. It records grants, revocations and duties; answers whether an action is allowed, denied or cannot be decided, and why; and shows which duties survive when an agent is replaced. It works alongside policy engines such as Cedar and OpenFGA rather than replacing them.
 
-This is **1.0.0-rc.2.3, history format 2**, a release candidate: 1.0.0-rc.2 with dependency fixes and security fixes ([CHANGELOG](CHANGELOG.md)). Its first worked example is anchored on Etherlink mainnet: [chapter 1](docs/examples/chapter-1-record.md), an agent-authority scenario that plays out as a storyboard, ten working days of an AI assistant at an invented company, including a refused attempt to copy files out. Finality for that record is reported by nodes we chose. A stronger mode, consensus-verified anchoring, is defined and partly vectored but is not part of this release, because the code that confirms finality against independently run Tezos nodes is not finished yet. Installation checks and passing tests do not establish production readiness, public deployment or certification.
+This is **1.0.0-rc.3, history format 2**, a release candidate: owner key recovery, co-signing by several owners, signed counts of rate-limited refusals (version set 2.2 of the format-2 rules) and witness fixes ([CHANGELOG](CHANGELOG.md)).
 
-> **Warning (releases 1.0.0-rc.2 to 1.0.0-rc.2.3):** don't re-run `irontrellis migrate` against a history that has already been migrated and used. These releases delete and rewrite the migrated history, losing any events recorded after the migration. Fixed in the next release.
+Its first worked example is anchored on Etherlink mainnet: [chapter 1](docs/examples/chapter-1-record.md), an agent-authority scenario told as a storyboard, ten working days of an AI assistant at an invented company, including a refused attempt to copy files out. Finality for that record is reported by nodes we chose. A stronger mode, consensus-verified anchoring, is defined, with some conformance vectors, but is not in this release: the code that confirms finality against independently run Tezos nodes isn't finished yet. Installation checks and passing tests do not establish production readiness, public deployment or certification.
 
 ## Start here
 
@@ -26,6 +26,7 @@ This is **1.0.0-rc.2.3, history format 2**, a release candidate: 1.0.0-rc.2 with
 | Understand how it was built | [How this is built](docs/HOW-THIS-IS-BUILT.md) and the [historical reviews](docs/history/README.md) |
 | Set it up for an organization | The [Commissioning Disclosure](docs/COMMISSIONING-DISCLOSURE.md), read and signed before commissioning, and the [Install Checklist](docs/INSTALL-CHECKLIST.md) |
 | Know why it exists | [Why IronTrellis, why now](docs/WHY-IRONTRELLIS.md) and [the origin of IronTrellis](docs/ORIGIN.md) |
+| Look up a word | The [glossary](docs/GLOSSARY.md): grants, tenures, duties, heads, anchors and the other terms used here, each with its limits |
 
 ## Why record authority
 
@@ -39,7 +40,11 @@ An AI agent acts on authority that changes while it runs. Later, someone asks ab
 
 ## See it work
 
-Use Node.js 22.18 or later.
+**Prerequisites**
+
+- **Node.js 22.18 or later** (`node --version`). Both paths below need only Node and the npm that comes with it.
+- **For a source build, also pnpm 11.19.0**, the version pinned in `package.json`. You don't install it yourself: `corepack enable` (corepack ships with Node 22; on a Node without it, `npm install -g corepack` first) makes `pnpm` fetch and run the pinned version inside this repository.
+- **For `pnpm verify:install`**, also `python3` 3.11 or later, with its `venv` module (see [Evidence](#evidence)).
 
 The quickest way to see it is from npm:
 
@@ -57,6 +62,16 @@ pnpm install
 pnpm -r build
 node packages/cli/bin/irontrellis.mjs demo
 ```
+
+On a fresh clone, `pnpm install` prints warnings like this one before the first build:
+
+```text
+[WARN] Failed to create bin at …/packages/anchor-outbox/node_modules/.bin/irontrellis-mcp-gateway. ENOENT: no such file or directory, open '…/dist/cli.js'
+```
+
+They are harmless: pnpm links workspace command files that live in `dist/`, which `pnpm -r build` has not created yet. Nothing in the build, the demo or the tests uses those links; a second `pnpm install` after the build creates them.
+
+The demo ends by printing follow-up commands to ask the history questions yourself. They start as you started the demo (`node packages/cli/bin/irontrellis.mjs …` for a source build, `npx irontrellis@<version> …` from npm), with the history path quoted for the shell, ready to paste.
 
 The demo plays this story:
 
@@ -88,15 +103,15 @@ The demo creates synthetic state. For a real integration, read [the operator gui
 - The execution path requires an admitted runtime session, current authority and a fixed adapter. Bind business identity and idempotency at the trusted host.
 - When an effect's outcome is unknown, investigate the original operation; creating a new operation identifier is not recovery.
 
-## What is in 1.0.0-rc.2
+## What is in this release
 
 **History format 2** includes signed runtime sessions, authority and budgets, checkpoints and export views, refusals, counterparty records, reconciliation observations, and duties with handover and disposition.
 
-**Owner approval policies** set how many owner signatures a change needs: M-of-N thresholds per type of change, power reduction by effect (`PR_eff`), separation of credentials and recovery using committed next keys. Replay honors a recovery rotation, but this release ships no tool that writes one: a deployment that sets `recovery` and loses its quorum needs an external producer of the event, which this release neither ships nor documents ([known issue 24](docs/records/KNOWN-ISSUES-r2.5.md); [owner policies](docs/reference/owner-policy.md)). The writer is planned after this release.
+**Owner approval policies** set how many owner signatures a change needs: M-of-N thresholds per type of change, power reduction by effect (`PR_eff`), separation of credentials and recovery using committed next keys. The CLI collects co-signatures (`--cosign-dir`), and `irontrellis owner recover` writes a recovery rotation, with limits under remote witnesses ([owner policies](docs/reference/owner-policy.md)).
 
-**The attestation policy for PHL, Proof of Human Lineage, ships in 1.0.0-rc.2.** The `ATTESTED` profile includes lapse, restoration and T1/T2 time bounds. It establishes the specified relationship to accepted attestation evidence; a key's declared class alone does not prove a physical human or a person's legal identity. See [the format guide](docs/HISTORY-FORMAT.md) and [owner-policy reference](docs/reference/owner-policy.md).
+**The attestation policy for PHL, Proof of Human Lineage, shipped in 1.0.0-rc.2.** The `ATTESTED` profile includes lapse, restoration and T1/T2 time bounds. It establishes the specified relationship to accepted attestation evidence; a key's declared class alone does not prove a physical human or a person's legal identity. See [the format guide](docs/HISTORY-FORMAT.md) and [owner-policy reference](docs/reference/owner-policy.md).
 
-**Publishing 1.0.0-rc.2 releases format 2.** A history it writes keeps its verdicts: later versions read it exactly as 1.0.0-rc.2 does, or refuse it; rule fixes after 1.0.0-rc.2 come as a new format. Format 2 as released means challenge profile `g3`; the `frozen-r2.3` profile only verifies the frozen conformance vectors. Existing histories retain their own profile; [migration](docs/MIGRATION.md) is explicit.
+**Format 2 was released with 1.0.0-rc.2.** A history 1.0.0-rc.2 writes keeps its verdicts: later versions must read it exactly as 1.0.0-rc.2 does, or refuse it; rule fixes after 1.0.0-rc.2 come as a new format. Format 2 as released means the session challenge profile `g3` (`challengeProfile` in each format-2 suite's MANIFEST.json); the `frozen-r2.3` profile only verifies the frozen conformance vectors. Existing histories retain their own profile; [migration](docs/MIGRATION.md) is explicit.
 
 | Surface | Purpose |
 |---|---|
@@ -109,18 +124,18 @@ The demo creates synthetic state. For a real integration, read [the operator gui
 | [Policy composition](integrations/policy-composition/README.md) | Cedar/OpenFGA examples alongside native authority |
 | [Evidence integrations](integrations/protected-evidence-mcp/README.md) | Protected evidence MCP and [LangChain tools](integrations/langchain-evidence/README.md) |
 
-The packaged Python verifier/evaluator is frozen at 1.0.0rc1 and the legacy/format-1 boundary; it refuses format 2 with `UNSUPPORTED_VERSION` and is not a writer. The separate spec-only format-2 checker is advisory. Do not infer whole-format parity from either name or a finite set of passing examples.
+The Python package answers legacy and format-1 histories, and a pinned subset of format-2 test vectors, identically to TypeScript (see `conformance/python-format2-support`); for everything else in format 2 it reports `UNIMPLEMENTED`. It cannot open format-2 store files. The separate spec-only format-2 checker is advisory. Do not infer whole-format parity from a finite set of passing examples.
 
 ## Evidence
 
-- **Tests.** At this commit, on Linux, every package and integration test suite passes, and `scripts/verify-install.mjs` reports 71 passed, 0 failed, 0 skipped. The install check also needs `python3` and its `venv` module (on Ubuntu: `apt install python3 python3-venv`); see [platforms](docs/PLATFORMS.md). These are build checks, not production qualification. [Conformance](docs/CONFORMANCE.md) identifies the suites and their limits; [benchmarks](docs/BENCHMARKS.md) separates historical format-1 measurements from current format-2 claims.
+- **Tests.** At this commit, on Linux, every package and integration test suite passes, and `scripts/verify-install.mjs` reports 0 failed, 0 skipped. The install check also needs `python3` 3.11 or later and its `venv` module (on Ubuntu: `apt install python3 python3-venv`); see [platforms](docs/PLATFORMS.md). These are build checks, not production qualification. [Conformance](docs/CONFORMANCE.md) identifies the suites and their limits; [benchmarks](docs/BENCHMARKS.md) separates historical format-1 measurements from current format-2 claims.
 - **Lean.** Selected Lean model properties have been checked; they do not prove the entire implementation, cryptography, host or external effects. [Why we check IronTrellis with Lean](docs/FORMAL-VERIFICATION.md) says what was checked and what was not; a selection of the proof sources is in [verification/SelectLeanProofs](verification/SelectLeanProofs/), with the commands to rebuild them.
 - **Review.** [How this is built](docs/HOW-THIS-IS-BUILT.md) explains the evidence and human review process. [Historical reviews](docs/history/README.md) are preserved as dated evidence.
 
 ## Limits
 
 - **The host.** IronTrellis does not confine a hostile host, undo a dispatched effect, or turn a service report into proof of business success.
-- **Anchoring on a public chain** isn't verified by 1.0.0-rc.2 itself: its anchor check produces no report, and the MCP gateway takes a supplied report's mode on its producer's word ([known issues 54 and 71](docs/records/KNOWN-ISSUES-r2.5.md)).
+- **Anchoring on a public chain** isn't verified by this release: `verify` checks Rekor and local anchors only, the outbox's anchor check produces no report, and the MCP gateway takes a supplied report's mode on its producer's word ([known issues 54 and 71](docs/records/KNOWN-ISSUES-r3.md)).
 - **Session-signed records** from the hook and the gateway stay unattested and unwitnessed until the owner's next write. The coding-agent hook needs the single owner key beside the history (no multi-signature or offline owner keys yet) and does not record protective-rule refusals ([SECURITY.md](SECURITY.md)).
 
 Read the threat model for the chosen deployment and keep its trust assumptions explicit.
@@ -129,4 +144,4 @@ Read the threat model for the chosen deployment and keep its trust assumptions e
 
 Run the demo, then check its history with the `verify` command it prints. To report a vulnerability, see [SECURITY.md](SECURITY.md); to contribute, [CONTRIBUTING.md](CONTRIBUTING.md); to build your own checker from the text, [conformance/IMPLEMENTERS.md](conformance/IMPLEMENTERS.md).
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

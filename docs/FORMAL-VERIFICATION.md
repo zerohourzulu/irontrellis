@@ -4,7 +4,7 @@
 
 ---
 
-IronTrellis (formerly Continuity) keeps a signed, tamper-evident history of what AI agents are allowed to do: who granted an agent authority, what it was permitted to do, what was refused, and what was later taken away. Anyone holding the history and the owner's published keys can replay it and get the same answer to "was this action allowed?" That answer has to be right every time, because people will rely on it to keep agents in check.
+IronTrellis (formerly Continuity) keeps a signed, tamper-evident history of what AI agents are allowed to do: who granted an agent authority, what it was permitted to do, what was refused, and what was later taken away. Anyone holding the history and the owner's published keys can replay it and, for the same request and evaluation time, get the same answer to "was this action allowed?" That answer has to be right every time, because people will rely on it to keep agents in check.
 
 ## The problem
 
@@ -14,7 +14,7 @@ The input is a history and a request, and the output is allow, deny, or "can't d
 
 Lean is a proof assistant: you write the rules down as a precise model, state what should always hold, and a small trusted checker confirms or refuses each proof. Writing a proof forces every case into the open; the cases that won't go through are the bugs. One finding was a signed, 12-event history in which revoking a grant turned a clear *deny* into an *allow*: the engine checked a spending limit too late, after it had already picked a path. Another: terminating an agent in the middle of a delegation chain, with a single signature, could silently switch off a prohibition that depended on that chain, so the rule was tightened. A third: two promises of the "you can always do X" kind were false in edge cases, and were withdrawn before anyone relied on them.
 
-After the first finding was fixed, we went back and proved the core of the promise: in the model of the decision procedure, revoking a permission never widens the permissions still in force, at the stage where the model works them out. The final answer comes after further checks, and the proof does not yet cover those, so it does not yet show that a "no" can never become a "yes".
+After the first finding was fixed, we went back and proved the core of the promise: in the model of the decision procedure, revoking a permission that no prohibition in force depends on never widens the permissions still in force, at the stage where the model works them out. The final answer comes after further checks, and the proof does not yet cover those, so it does not yet show that a "no" can never become a "yes".
 
 ## What we checked, and what we didn't
 
@@ -24,17 +24,17 @@ The table lists only what the theorems published with this release show.
 
 | What we checked | What the published theorems show | What they do not cover |
 |---|---|---|
-| The allow/deny decision | An "allow" passes the path checks and the modeled failure checks, every required co-approver is present, and the fixed search limit is enough, given a valid history and a validated path. Revoking a permission never widens the permissions still in force (proved for the stage before the final checks). Model and engine agree on 120,000 generated cases. | Agreement with the code is tested, not proved. The revocation proof stops before the final checks, so it does not show that the final answer can never flip from no to yes. |
+| The allow/deny decision | An "allow" passes the path checks and the modeled failure checks, every required co-approver is present, and the fixed search limit is enough, given a valid history and a validated path. Revoking a permission that no prohibition in force depends on never widens the permissions still in force (proved for the stage before the final checks). The model matched a separately written reference implementation on all 120,000 generated cases; the engine matched it on 117,500, and the other 2,500 share one known difference in how an oversized amount is classified (comparison scripts not yet published). | Agreement with the code is tested, not proved. The revocation proof stops before the final checks, so it does not show that the final answer can never flip from no to yes. |
 | Owner keys and human vouching | Accepted changes to the owner's keys use distinct keys and credentials and meet the required quorum. A valid attestation is bound to its audience, subject, attester, validity period and place in the history. | Signatures are abstract in the model: nothing here proves a signature secure or an attester human |
 | Spending limits | With a fixed registry, the accounting preserves the cap-safety property it starts with and rebuilds both usage ledgers exactly from the accepted events, revocations included. | Assumes a fixed registry and a safe starting state |
 | Committees | The committee's credential cannot authorize anything alone and does not count toward a key rotation; under an attested policy, classifying a key as a human's requires a valid attestation. | Holds in the stated committee profile; how committees are formed or kept available is not proved |
-| Blockchain anchoring | The anchor checker refuses a fork of the history it has seen and a head that moves backward; runs from an empty start only accept histories that extend one another. | Rests on a stated premise about the earlier anchor; says nothing about whether the chain itself is final or online |
+| Chain anchoring | The anchor checker refuses a fork of the history it has seen and a head that moves backward; runs from an empty start only accept histories that extend one another. | Rests on a stated premise about the earlier anchor; says nothing about whether the chain itself is final or online |
 
 The full editions behind this selection hold more results, for example about committee timestamps and renewing vouching. They are not part of this release's published selection, so we don't claim them here.
 
-We also had the proofs checked from scratch by someone other than their author. The October 17 edition, 2,048 theorems in all, was rebuilt on a separate Linux virtual machine with an independently installed copy of Lean, and every theorem depends only on Lean's three standard axioms; the revocation proof was rebuilt the same way after it was added. The retained records do not establish separate physical hardware, and this was not an external security review. A rebuild shows that Lean's checker accepts the proofs. Whether each model states the rules faithfully is a separate question, which we answer with reviews, not proofs.
+We also had the proofs checked from scratch by an agent other than their author. The October 17 edition, 2,048 theorems in all, was rebuilt on a separate Linux virtual machine with an independently installed copy of Lean, and every theorem depends only on Lean's three standard axioms; the revocation proof was rebuilt the same way after it was added. The retained records do not establish separate physical hardware, and this was not an external security review. A rebuild shows that Lean's checker accepts the proofs. Whether each model states the rules faithfully is a separate question, which we answer with reviews, not proofs.
 
-As IronTrellis grows we add rows, and when a rule changes we re-check the proofs it touches. We think checked models like these will become a normal part of programming, and we want to help bring that future sooner.
+As IronTrellis grows we add rows, and when a rule changes we aim to re-check the proofs it touches. We think checked models like these will become a normal part of programming, and we want to help bring that future sooner.
 
 ## The honest limits
 

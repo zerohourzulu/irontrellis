@@ -12,17 +12,23 @@
  * functions are the iterative algorithms of RFC 9162 §2.1.3.2 and §2.1.4.2;
  * they return false for every malformed input and never throw.
  */
+import {dedicatedArray, dedicatedDigest} from '../staging-buffer.ts';
+import {withNativeBuffers} from '../native-buffer-owner.ts';
 import { createHash } from "node:crypto";
 
 export const MERKLE_HASH_SIZE = 32;
 
-const LEAF_PREFIX = Uint8Array.of(0x00);
-const NODE_PREFIX = Uint8Array.of(0x01);
+const LEAF_PREFIX = dedicatedArray(Uint8Array, 1);
+const NODE_PREFIX = dedicatedArray(Uint8Array, 1);
+NODE_PREFIX[0] = 1;
 
 const sha256 = (...parts: readonly Uint8Array[]): Uint8Array => {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(part);
-  return new Uint8Array(hash.digest());
+  return withNativeBuffers(parts, () => {
+    const hash = createHash("sha256");
+    for (const part of parts) hash.update(part);
+    const digest = dedicatedDigest(hash);
+    return new Uint8Array(digest.buffer, digest.byteOffset, digest.byteLength);
+  });
 };
 
 const isHash = (value: unknown): value is Uint8Array => value instanceof Uint8Array && value.length === MERKLE_HASH_SIZE;

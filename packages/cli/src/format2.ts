@@ -6,17 +6,20 @@
  */
 import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { inputPathExists, readInputFileSync, resolveInputPath } from "@ramex-labs/irontrellis/platform";
 import { resolve } from "node:path";
 import {
-  MAX_MATCHING_BUDGETS, headroom, inspectDutyPolicyState, keyPairFromPrivateKey, openLocalDutyPolicy, openLocalRuntime, projectionHeadAt, replay, rootAt, signHashWith, stateRootOf,
-  exportViewState, jsonStringifyWithBigints, verifyExportView,
+  MAX_MATCHING_BUDGETS, cosignReaderPin, headroom, loadOwnerKeyFile, ownerKeyPathFor, readerPinCoverage, inspectDutyPolicyState, keyPairFromPrivateKey, openLocalDutyPolicy, openLocalRuntime, projectionHeadAt, replay, rootAt, signHashWith, stateRootOf,
+  exportViewState, jsonStringifyWithBigints, verifyExportView, readTrustedInputSync, trustedInputProfileRule,
   type BudgetDeclaration, type ContentHash, type CounterpartyKey, type ReplayState, type SignHash, type WriteResult,
 } from "@ramex-labs/irontrellis";
 import { UsageError, flag, list, need, num, positionals, str, type OptionSpec, type Parsed } from "./args.ts";
+import { causeToken, withFields } from "./refusal-text.ts";
 import type { Command, Outcome } from "./commands.ts";
-import { CliError, evaluationTime, openReader, parseAmount, parseTime, profileOf, write, writableFormat, type Global, type Reader } from "./history.ts";
+import { CliError, writeStderr, READ_RELAXATION_OPTIONS, evaluationTime, openOwnerReader, openReader, parseAmount, parseTime, profileOf, readRelaxationOf, refuseOwnerWriteHeapFor, write, writableFormat, type Global, type Reader } from "./history.ts";
 import { formatTime, plural, rows, type Lines, type Style } from "./output.ts";
 import { headLine, identityRows } from "./render.ts";
+import { argsOf, askOnTerminal, historyOverrideContext, LOG_ONLY_REMINDER, usesOf, withOverrides } from "./overrides.ts";
 import { IDENTITY_OPTIONS, expectedIdentity, historyIdOfGenesisEventHash, identityCaveat, identityOfView, identityView, mismatchesOf } from "./identity.ts";
 
 const o = (name: string, kind: OptionSpec["kind"], help: string, extra: Partial<OptionSpec> = {}): OptionSpec => ({ name, kind, help, ...extra });
@@ -38,7 +41,7 @@ const written = (what: string, result: WriteResult, extra: Rec = {}, lines: (s: 
 
 /** A command that reads format-2 records refuses an older file with a sentence, not an empty answer. */
 function format2(r: Reader, what: string): ReplayState {
-  if (r.state.format !== "irontrellis-event/2") throw new CliError("UNSUPPORTED_FORMAT", `${what} needs a format-2 history; ${r.path} is ${r.state.format} (migrate it with irontrellis migrate)`);
+  if (r.state.format !== "irontrellis-event/2") throw withFields(new CliError("UNSUPPORTED_FORMAT", `${what} needs a format-2 history; this history is ${r.state.format} (migrate it with irontrellis migrate)`), { history: r.path });
   return r.state;
 }
 
@@ -55,25 +58,35 @@ function sessionSigner(state: ReplayState, session: string, file: string): SignH
   if (record === undefined) throw new CliError("RUNTIME_NOT_CURRENT", `the history has no runtime session ${session}`);
   const path = resolve(file);
   let text: string;
-  try {
-    const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  // MR-467 (Windows): a session key file is used only under the profile rule (core trusted-input.ts: inside your own profile
+  // folder, no link or junction on its path, decided on the opened file and again after the read). POSIX keeps its 0600 rule.
+  if (trustedInputProfileRule()) {
+    const read = readTrustedInputSync(path, 4096);
+    if ("refused" in read) {
+      if (read.refused.reason === "UNREADABLE") throw withFields(new CliError("KEY_UNAVAILABLE", `--session-key: the file cannot be read (${read.errno ?? "error"})`), { path });
+      if (read.refused.reason === "NOT_REGULAR_FILE" || read.refused.reason === "SIZE") throw withFields(new CliError("KEY_UNAVAILABLE", "--session-key: the file is not a session key file"), { path });
+      throw withFields(new CliError("KEY_UNAVAILABLE", "--session-key: on Windows a session key file is used only from inside your own profile folder, with no link or junction on its path, where no other account can put one; the file was not used", { reason: "OUTSIDE_PROFILE" }), { path });
+    }
+    text = read.bytes.toString("utf8").trim();
+  } else try {
+    const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0)); // a FIFO here cannot block the open
     try {
       const st = fstatSync(fd);
-      if (!st.isFile() || st.size > 4096) throw new CliError("KEY_UNAVAILABLE", `--session-key: ${path} is not a session key file`);
-      if (process.platform !== "win32" && (st.mode & 0o077) !== 0) throw new CliError("KEY_UNAVAILABLE", `--session-key: ${path} has mode 0${(st.mode & 0o777).toString(8)}; it must be owner-only (chmod 600)`);
+      if (!st.isFile() || st.size > 4096) throw withFields(new CliError("KEY_UNAVAILABLE", "--session-key: the file is not a session key file"), { path });
+      if (process.platform !== "win32" && (st.mode & 0o077) !== 0) throw withFields(new CliError("KEY_UNAVAILABLE", `--session-key: the file has mode 0${(st.mode & 0o777).toString(8)}; it must be owner-only (chmod 600)`), { path });
       text = readFileSync(fd, "utf8").trim();
     } finally { closeSync(fd); }
   } catch (error) {
     if (error instanceof CliError) throw error;
-    throw new CliError("KEY_UNAVAILABLE", `--session-key: ${path} cannot be read (${(error as { code?: string }).code ?? "error"})`);
+    throw withFields(new CliError("KEY_UNAVAILABLE", `--session-key: the file cannot be read (${(error as { code?: string }).code ?? "error"})`), { path });
   }
   let privateKey = text;
   if (text.startsWith("{")) {
-    try { privateKey = String((JSON.parse(text) as { privateKey?: unknown }).privateKey); } catch { throw new CliError("KEY_UNAVAILABLE", `--session-key: ${path} is not valid JSON`); }
+    try { privateKey = String((JSON.parse(text) as { privateKey?: unknown }).privateKey); } catch { throw withFields(new CliError("KEY_UNAVAILABLE", "--session-key: the file is not valid JSON"), { path }); }
   }
-  if (!/^0x[0-9a-fA-F]{64}$/.test(privateKey)) throw new CliError("KEY_UNAVAILABLE", `--session-key: ${path} holds no 0x-prefixed 32-byte private key`);
+  if (!/^0x[0-9a-fA-F]{64}$/.test(privateKey)) throw withFields(new CliError("KEY_UNAVAILABLE", "--session-key: the file holds no 0x-prefixed 32-byte private key"), { path });
   const pair = keyPairFromPrivateKey(record.credentialScheme, record.credentialKeyId, privateKey);
-  if (pair.credential.toLowerCase() !== record.credentialAddressKey.toLowerCase()) throw new CliError("KEY_MISMATCH", `--session-key: ${path} does not hold the key admitted for session ${session}`);
+  if (pair.credential.toLowerCase() !== record.credentialAddressKey.toLowerCase()) throw withFields(new CliError("KEY_MISMATCH", `--session-key: the file does not hold the key admitted for session ${session}`), { path });
   return signHashWith(pair);
 }
 
@@ -293,6 +306,75 @@ const checkpointCreate = command("checkpoint create", "checkpoint create [--id <
   });
 });
 
+const checkpointEnsure = command("checkpoint ensure", "checkpoint ensure [--max-distance <n>]", "record a checkpoint only beyond the newest usable root for this owner key (default 128, 1..255)", [], [
+  o("max-distance", "number", "maximum records from the newest usable signed root (default 128; 1..255)", { value: "<n>" }),
+], async (p, g) => {
+  positionals(p, []);
+  const maxDistance = num(p, "max-distance") ?? 128;
+  if (maxDistance < 1 || maxDistance > 255) throw new UsageError("--max-distance must be an integer from 1 through 255");
+  const result = await write(g, (w) => {
+    writableFormat(w.reader.store, "checkpoint ensure");
+    return w.owner.ensureCheckpoint({ maxDistance });
+  });
+  if (!result.written) return {
+    json: result,
+    render: (_s, out) => { out.add(`UNCHANGED  ${result.distance} records since ${result.root.kind} root at ${result.root.position}`); },
+  };
+  const outcome = written("checkpoint", result, { ...result }, (s, out) => {
+    out.add(`  ${s.paint("root ", "secondary")}  ${result.stateRoot} · ${plural(result.recordCount, "record")}`);
+    out.add(`  ${s.paint("proj ", "secondary")}  ${result.projectionHead ?? "off"}`);
+  });
+  return outcome;
+});
+
+/**
+ * CHECKPOINT-READER-PINS (design 01): this history's owner key file signs a per-reader pin of the snapshot base (or
+ * --position), with the head, state root and projection head computed here from a full replay of the file. The pin goes
+ * only to <history>.reader-pins (an accelerator for that key's resume); the history, .head and anchor logs are never
+ * written. It is a separate operation from `checkpoint create`, which records a signed event in the history.
+ */
+const checkpointCosign = command("checkpoint cosign", "checkpoint cosign [--position <n>]", "sign a per-reader resume pin of the snapshot base with this history's owner key file; computed here from a full replay and written only to <history>.reader-pins, never to the history or .head (format 2)", [], [
+  o("position", "number", "the position to attest (default: the snapshot base)", { value: "<n>" }),
+], async (p, g) => {
+  positionals(p, []);
+  refuseOwnerWriteHeapFor(g); // the owner's full open comes first here
+  const r = await openOwnerReader(g);
+  format2(r, "checkpoint cosign");
+  const keyPath = ownerKeyPathFor(r.path);
+  if (!existsSync(keyPath)) throw withFields(new CliError("KEY_UNAVAILABLE", "no owner key file beside the history: checkpoint cosign signs with this history's owner key"), { keyPath });
+  const position = num(p, "position");
+  const result = await cosignReaderPin({ historyFile: r.path, signer: loadOwnerKeyFile(keyPath), ...(position === undefined ? {} : { position }) });
+  const evicted = result.cache.evicted.map((e) => ({ position: e.position, keyId: e.keyId }));
+  return {
+    json: { cosigned: { keyId: result.keyId, position: result.position, stateRoot: result.attestation.stateRoot, projectionHead: result.attestation.projectionHead, unchanged: result.cache.unchanged, evicted } },
+    render: (s, out) => {
+      out.add(`READER PIN  ${result.keyId} · position ${result.position}${result.cache.unchanged ? " (already cached)" : ""}`);
+      out.add(`  ${s.paint("root ", "secondary")}  ${result.attestation.stateRoot}`);
+      out.add(`  ${s.paint("proj ", "secondary")}  ${result.attestation.projectionHead ?? "off"}`);
+      for (const e of evicted) out.add(`  ${s.paint("evicted", "secondary")}  ${e.keyId} at ${e.position} (the cache keeps at most 128 pins)`);
+    },
+  };
+});
+
+/** Per owner key in force: what an open holding that key resumes from now, and from which owner-signed root. */
+const checkpointCoverage = command("checkpoint coverage", "checkpoint coverage", "for each owner key in force, whether an open holding it resumes from the snapshot now, and from which signed root (format 2)", [], [], async (p, g) => {
+  positionals(p, []);
+  const r = await openReader(g);
+  format2(r, "checkpoint coverage");
+  const coverage = readerPinCoverage(r.path);
+  return {
+    json: { coverage },
+    render: (s, out) => {
+      out.add(`COVERAGE  snapshot base ${coverage.snapshotBase ?? "none"} · head ${coverage.head.position}`);
+      for (const k of coverage.readers) {
+        const root = k.rootSource === null ? "no usable root" : `${k.rootSource.toLowerCase().replace("_", " ")} at ${k.rootPosition}`;
+        out.add(`  ${k.keyId.padEnd(16)}  ${k.result === "CHECKPOINT_RESUME" ? "resumes" : k.result === "FULL_REPLAY" ? "replays in full" : "indeterminate"} · ${root}${k.presentPositions.length === 0 ? "" : s.paint(` · cache: usable ${k.qualifiedPositions.length === 0 ? "none" : k.qualifiedPositions.join(", ")}${k.presentPositions.length === k.qualifiedPositions.length ? "" : `; not usable ${k.presentPositions.filter((p) => !k.qualifiedPositions.includes(p)).join(", ")}`}`, "secondary")}`);
+        if (k.refusal !== undefined) out.add(`    ${s.paint(k.refusal, "secondary")}`);
+      }
+    },
+  };
+});
+
 const checkpointList = command("checkpoint list", "checkpoint list", "the signed checkpoints recorded in the history", [], [], async (p, g) => {
   positionals(p, []);
   const r = await openReader(g), list = checkpointsOf(format2(r, "checkpoint list"));
@@ -342,15 +424,31 @@ const keysOf = (p: Parsed): CounterpartyKey[] => list(p, "key")!.map((entry) => 
   return { keyId: entry.slice(0, at), scheme: "ed25519", credential: entry.slice(at + 1) };
 });
 
-const counterpartyRegister = command("counterparty register", "counterparty register <id> --key <keyId>=<0x…> [--allow-key-rebind]", "register a counterparty whose signed receipts the history may record (format 2)", ["id"], [
-  KEY_OPTION, o("allow-key-rebind", "boolean", "re-register a retired counterparty with a key id or key it used before"),
+/** The comment and log options of every override command (4ge). */
+const OVERRIDE_OPTIONS: readonly OptionSpec[] = [
+  o("reason", "string", "with an override: your comment, one line, up to 200 characters (required when not on a terminal)", { value: "<text>" }),
+  o("disposition-log", "string", "with an override: the disposition log to write (default <history>.dispositions.jsonl)", { value: "<file>" }),
+];
+const REGISTER_REBIND = "counterparty register --allow-key-rebind", ROTATE_REBIND = "counterparty rotate --allow-key-rebind";
+
+const counterpartyRegister = command("counterparty register", "counterparty register <id> --key <keyId>=<0x…> [--allow-key-rebind --reason <text>]", "register a counterparty whose signed receipts the history may record (format 2)", ["id"], [
+  KEY_OPTION, o("allow-key-rebind", "boolean", "re-register a retired counterparty with a key id or key it used before (an override: its notice is shown and your comment recorded)"),
+  ...OVERRIDE_OPTIONS,
 ], async (p, g) => {
   const [counterpartyId] = positionals(p, ["id"]);
   const keys = keysOf(p);
-  return written(`counterparty ${counterpartyId}`, await write(g, (w) => {
+  const register = (w: Parameters<Parameters<typeof write>[1]>[0]) => {
     writableFormat(w.reader.store, "counterparty register");
     return w.owner.registerCounterparty({ counterpartyId: counterpartyId!, keys, ...(flag(p, "allow-key-rebind") ? { allowKeyRebind: true } : {}) });
-  }), { keyIds: keys.map((k) => k.keyId) });
+  };
+  const uses = usesOf(p, [[REGISTER_REBIND, "allow-key-rebind"]]);
+  if (uses.length === 0) return written(`counterparty ${counterpartyId}`, await write(g, register), { keyIds: keys.map((k) => k.keyId) });
+  const done = await withOverrides(await historyOverrideContext(p, g, uses), (run) =>
+    write(g, (w) => w.owner.withDisposition(run.sameAppend(REGISTER_REBIND), () => register(w))),
+  (r) => ({ eventIds: [...r.coveredEventIds, r.recorded].filter((x) => x !== undefined), head: r.result.head }));
+  for (const warning of done.warnings) writeStderr(`${warning}\n`);
+  return written(`counterparty ${counterpartyId}`, done.result.result, { keyIds: keys.map((k) => k.keyId), disposition: { intentId: done.run.intents[0]!.intentId, eventId: done.result.recorded ?? null, log: done.run.logPath } },
+    (s, out) => out.add(`  ${s.paint("disposition", "secondary")}  ${done.result.recorded} (your comment, recorded with the event)`));
 });
 
 const counterpartyRetire = command("counterparty retire", "counterparty retire <id>", "retire a counterparty: no further receipts from it are recorded", ["id"], [], async (p, g) => {
@@ -358,21 +456,33 @@ const counterpartyRetire = command("counterparty retire", "counterparty retire <
   return written(`retirement of counterparty ${counterpartyId}`, await write(g, (w) => { writableFormat(w.reader.store, "counterparty retire"); return w.owner.retireCounterparty({ counterpartyId: counterpartyId! }); }));
 });
 
-const counterpartyRotate = command("counterparty rotate", "counterparty rotate <id> --key <keyId>=<0x…> [--allow-key-rebind]", "replace a counterparty's keys: retire it and register it again with the new keys (its receipt chain continues)", ["id"], [
-  KEY_OPTION, o("allow-key-rebind", "boolean", "keep a key id or key it used before"),
+const counterpartyRotate = command("counterparty rotate", "counterparty rotate <id> --key <keyId>=<0x…> [--allow-key-rebind --reason <text>]", "replace a counterparty's keys: retire it and register it again with the new keys (its receipt chain continues)", ["id"], [
+  KEY_OPTION, o("allow-key-rebind", "boolean", "keep a key id or key it used before (an override: its notice is shown and your comment recorded)"),
+  ...OVERRIDE_OPTIONS,
 ], async (p, g) => {
   const [counterpartyId] = positionals(p, ["id"]);
   const keys = keysOf(p);
-  const done = await write(g, async (w) => {
+  // 4ge (Astra's G3 R2): every input is checked first, then the retirement and the new registration (and, with
+  // --allow-key-rebind, the disposition record) go in ONE append: a refused replacement retires nothing.
+  const rotate = async (w: Parameters<Parameters<typeof write>[1]>[0]) => {
     writableFormat(w.reader.store, "counterparty rotate");
-    const current = w.reader.state.counterparties.get(counterpartyId!);
-    if (current === undefined) throw new CliError("INVALID_INPUT", `the history has no counterparty ${counterpartyId}; register it first`);
-    const retired = current.status === "ACTIVE" ? await w.owner.retireCounterparty({ counterpartyId: counterpartyId! }) : undefined;
-    const registered = await w.owner.registerCounterparty({ counterpartyId: counterpartyId!, keys, ...(flag(p, "allow-key-rebind") ? { allowKeyRebind: true } : {}) });
-    return { retired, registered };
-  });
-  return written(`new keys for counterparty ${counterpartyId}`, done.registered, { retiredEventId: done.retired?.eventId ?? null, keyIds: keys.map((k) => k.keyId) }, (s, out) => {
+    return w.owner.rotateCounterparty({ counterpartyId: counterpartyId!, keys, ...(flag(p, "allow-key-rebind") ? { allowKeyRebind: true } : {}) });
+  };
+  const uses = usesOf(p, [[ROTATE_REBIND, "allow-key-rebind"]]);
+  let recorded: string | undefined;
+  let done: Awaited<ReturnType<typeof rotate>>;
+  if (uses.length === 0) done = await write(g, rotate);
+  else {
+    // The retirement and the registration are both covered, and the record is in their append.
+    const over = await withOverrides(await historyOverrideContext(p, g, uses), (run) =>
+      write(g, (w) => w.owner.withDisposition(run.sameAppend(ROTATE_REBIND), () => rotate(w))),
+    (r) => ({ eventIds: [...r.coveredEventIds, r.recorded].filter((x) => x !== undefined), head: r.result.registered.head }));
+    for (const warning of over.warnings) writeStderr(`${warning}\n`);
+    done = over.result.result; recorded = over.result.recorded;
+  }
+  return written(`new keys for counterparty ${counterpartyId}`, done.registered, { retiredEventId: done.retired?.eventId ?? null, keyIds: keys.map((k) => k.keyId), ...(recorded === undefined ? {} : { dispositionEventId: recorded }) }, (s, out) => {
     if (done.retired !== undefined) out.add(`  ${s.paint("retire", "secondary")}  ${done.retired.eventId} (the old keys)`);
+    if (recorded !== undefined) out.add(`  ${s.paint("disposition", "secondary")}  ${recorded} (your comment, recorded with the registration)`);
     out.add(s.paint("The receipt chain continues: the next receipt must name the last recorded one.", "secondary"));
   });
 });
@@ -411,9 +521,9 @@ function documentDigest(p: Parsed, name: string): Readonly<{ algorithm: "sha256"
     if (!/^0x[0-9a-f]{64}$/.test(given)) throw new UsageError(`--${name}-digest: "${given}" is not 0x + 64 lowercase hex`);
     return { algorithm: "sha256", value: given as ContentHash };
   }
-  const path = resolve(file!);
-  if (!existsSync(path)) throw new CliError("FILE_NOT_FOUND", `--${name}: no file at ${path}`);
-  return { algorithm: "sha256", value: `0x${createHash("sha256").update(readFileSync(path)).digest("hex")}` as ContentHash };
+  const path = resolveInputPath(file!);
+  if (!inputPathExists(path)) throw withFields(new CliError("FILE_NOT_FOUND", `--${name}: no file at the path given`), { path });
+  return { algorithm: "sha256", value: `0x${createHash("sha256").update(readInputFileSync(path)).digest("hex")}` as ContentHash };
 }
 const SELECTION_OPTIONS: readonly OptionSpec[] = [
   o("incident", "string", "the incident document the investigation reviews (its sha256 is recorded, never its text)", { value: "<file>" }),
@@ -492,6 +602,7 @@ const dutyActivate = command("duty activate", "duty activate <id> --duty <duty> 
     id("authority", "string", "the owner's grant of ACTIVATE_DUTY_POLICY on the described resource", { value: "<grant>", required: true }), ...SESSION_OPTIONS,
   ], async (p, g) => {
     const [activation] = positionals(p, ["id"]);
+    refuseOwnerWriteHeapFor(g); // a session-signed write: the read below comes first
     const r = await openReader(g), duties = dutyWriter(r, g, p);
     const d = duties.describe({ duty: need(p, "duty"), incidentSourceDigest: documentDigest(p, "incident"), attesterRole: need(p, "attester-role") });
     const result = await duties.activate({ id: activation!, descriptor: d.descriptor, activationAuthority: need(p, "authority") });
@@ -515,8 +626,9 @@ const dutyDispose = command("duty dispose", "duty dispose <id> --duty <duty> --d
     let checklist: Rec;
     if (str(p, "all-satisfied") !== undefined) checklist = Object.fromEntries(CRITERIA.map((k) => [k, { state: "SATISFIED", reason: str(p, "all-satisfied")! }]));
     else {
-      try { checklist = JSON.parse(readFileSync(resolve(str(p, "checklist")!), "utf8")) as Rec; } catch (error) { throw new CliError("INVALID_INPUT", `--checklist: ${(error as Error).message}`); }
+      try { checklist = JSON.parse(readInputFileSync(resolveInputPath(str(p, "checklist")!)).toString("utf8")) as Rec; } catch (error) { if ((error as { code?: unknown } | null)?.code === "INPUT_TOO_LARGE") throw error; throw new CliError("INVALID_INPUT", `--checklist: not a readable JSON checklist (${causeToken(error)})`, { reason: "CHECKLIST_INVALID" }); }
     }
+    refuseOwnerWriteHeapFor(g); // a session-signed write: the read below comes first
     const r = await openReader(g);
     const result = await dutyWriter(r, g, p).dispose({
       id: disposition!, duty: need(p, "duty"), disposition: state, checklist: checklist as never, reportDigest: documentDigest(p, "report"), nextStep: str(p, "next-step") ?? null,
@@ -533,6 +645,7 @@ const dutyContest = command("duty contest", "duty contest <id> --duty <duty> --t
     ...DIGEST_OPTIONS("report", "the challenge document"), ...AUTHORITY_OPTIONS, ...SESSION_OPTIONS,
   ], async (p, g) => {
     const [contest] = positionals(p, ["id"]);
+    refuseOwnerWriteHeapFor(g); // a session-signed write: the read below comes first
     const r = await openReader(g);
     const result = await dutyWriter(r, g, p).contest({
       id: contest!, duty: need(p, "duty"), targetDispositionId: need(p, "target"), reason: need(p, "reason"), reportDigest: documentDigest(p, "report"),
@@ -567,9 +680,10 @@ const exportView = command("export", "export [--view | --from <n> --to <n>] [--r
     o("to", "number", "the export view up to this position (default the head)", { value: "<n>" }),
     o("records", "boolean", "with the view: include the state records at both ends, so a verifier can check both roots without the earlier events"),
     o("attestations", "boolean", "with the view: include the owner head attestations held for the two ends and the owner key events"),
+    ...READ_RELAXATION_OPTIONS,
   ], async (p, g) => {
     positionals(p, []);
-    const r = await openReader(g);
+    const r = await openReader(g, readRelaxationOf(p));
     if (!VIEW_FLAGS.some((name) => p.options.has(name) && p.options.get(name) !== false)) {
       const text = g.json ? jsonStringifyWithBigints(r.state.events) : JSON.stringify(JSON.parse(jsonStringifyWithBigints(r.state.events)), null, 2);
       return { json: r.state.events, raw: `${text}\n`, render: (_s, out) => out.add(text) };
@@ -590,14 +704,18 @@ const exportView = command("export", "export [--view | --from <n> --to <n>] [--r
 
 const exportVerify = command("export verify", "export verify <file> [--genesis-event-hash <0x…>] [--expect-history-id <0x…>] [--expect-owner-key <0x…> | --expect-owner-keys <file>]", "check an export view file on its own: its history id against the value you give, the chain, both state roots, every event between them and what it carries, then its first owner keys against the values you give (exit 1 on any failure)", ["file"], [
   o("genesis-event-hash", "string", "the genesis event hash you trust for this history (default: the one the view states)", { value: "<0x…>" }),
-  o("allow-unauthenticated-start", "boolean", "accept a view that starts after the genesis with no owner signature over its state there: only the transition from it is checked, and you anchor the start's root yourself"),
+  o("allow-unauthenticated-start", "boolean", "accept a view that starts after the genesis with no owner signature over its state there: only the transition from it is checked, and you anchor the start's root yourself. An override: its notice is shown and your comment kept in your per-user disposition log, never in a history"),
+  o("reason", "string", "with --allow-unauthenticated-start, when it is used: your comment (one line, up to 200 characters; asked for on a terminal, required otherwise)", { value: "<text>" }),
+  o("disposition-log", "string", "with --allow-unauthenticated-start: the disposition log to write (default the per-user log, $IRONTRELLIS_HOME/dispositions.jsonl)", { value: "<file>" }),
   ...IDENTITY_OPTIONS(o),
 ], async (p, g) => {
   const [file] = positionals(p, ["file"], false);
-  const path = resolve(file!);
-  if (!existsSync(path)) throw new CliError("FILE_NOT_FOUND", `no export view at ${path}`);
+  const path = resolveInputPath(file!);
+  if (!inputPathExists(path)) throw withFields(new CliError("FILE_NOT_FOUND", "no export view at the path given"), { path });
   let view: unknown;
-  try { view = JSON.parse(readFileSync(path, "utf8")); } catch (error) { throw new CliError("INVALID_INPUT", `${path} is not JSON: ${(error as Error).message}`); }
+  let viewText: string;
+  try { viewText = readInputFileSync(path).toString("utf8"); } catch (error) { if ((error as { code?: unknown } | null)?.code === "INPUT_TOO_LARGE") throw error; throw withFields(new CliError("INVALID_INPUT", `cannot read the export view (${String((error as { code?: unknown } | null)?.code ?? "error")})`), { path }); }
+  try { view = JSON.parse(viewText); } catch (error) { throw withFields(new CliError("INVALID_INPUT", "the export view is not JSON"), { path }); }
   const genesis = str(p, "genesis-event-hash");
   const expected = expectedIdentity(p);
   // Founder decision 4cb: the history id (of the genesis the view states, which the verification binds to the events) is
@@ -625,8 +743,28 @@ const exportVerify = command("export verify", "export verify <file> [--genesis-e
   const failures = [...mismatches.map((m) => m.line), ...(startRefused ? [start] : []), ...(report?.failures ?? [])];
   const code = mismatches.length > 0 ? mismatches[0]!.code : startRefused ? "START_NOT_AUTHENTICATED" : undefined;
   void g;
+  // 4ge (the Coordinator's ruling on catalog 03; Astra's G3 R2): --allow-unauthenticated-start is an override when it is
+  // used, that is when the view's start is unsigned. Its notice is shown, one comment taken, and the disposition kept in
+  // the per-user log only: a view names no history this machine may write to, so it is never imported into one inferred
+  // from the view's metadata.
+  let dispositionLog: string | undefined;
+  if (report?.ok === true && !startSigned && flag(p, "allow-unauthenticated-start")) {
+    const viewSha256 = `0x${createHash("sha256").update(viewText!).digest("hex")}`;
+    const over = await withOverrides({
+      uses: [{ path: "export verify --allow-unauthenticated-start", readOnly: true }],
+      comment: { given: str(p, "reason"), isTTY: process.stdin.isTTY === true, ask: askOnTerminal },
+      args: argsOf(p.options, p.positionals, new Set(["genesis-event-hash", "expect-history-id", "expect-owner-key", "expect-owner-keys"])),
+      ...(str(p, "disposition-log") === undefined ? {} : { explicitLog: resolve(str(p, "disposition-log")!) }),
+      keyUnavailable: "export verify checks a view file: no owner key is used",
+    }, async () => ({ ok }), () => ({ view: path, viewSha256, fromPosition: report!.from.position, ok }));
+    for (const warning of over.warnings) if (warning !== LOG_ONLY_REMINDER) writeStderr(`${warning}\n`);
+    dispositionLog = over.run.logPath;
+    writeStderr(`Your comment is in the disposition log ${dispositionLog}; it belongs to no history.\n`);
+  } else if (str(p, "reason") !== undefined || str(p, "disposition-log") !== undefined) {
+    if (!flag(p, "allow-unauthenticated-start")) throw new UsageError("--reason and --disposition-log go with --allow-unauthenticated-start");
+  }
   return {
-    json: { ...(report ?? { notes: [] }), ok, ...(code === undefined ? {} : { code }), failures, identity },
+    json: { ...(report ?? { notes: [] }), ok, ...(code === undefined ? {} : { code }), failures, identity, ...(dispositionLog === undefined ? {} : { dispositionLog }) },
     render: (s, out) => {
       out.add(`${ok ? "VERIFIED" : s.strong("FAILED")}  export view ${path}`);
       out.add(...rows(s, [
@@ -665,7 +803,7 @@ export function format2Status(state: ReplayState): Rec | undefined {
 
 export const FORMAT2_COMMANDS: readonly Command[] = Object.freeze([
   budgetDeclare, budgetUpdate, budgetClose, budgetShow, budgetHeadroom,
-  checkpointCreate, checkpointList, checkpointVerify,
+  checkpointCreate, checkpointEnsure, checkpointCosign, checkpointCoverage, checkpointList, checkpointVerify,
   counterpartyRegister, counterpartyRotate, counterpartyRetire, counterpartyReceipts,
   dutyDescribe, dutyActivate, dutyDispose, dutyContest, dutyInspect,
   exportView, exportVerify,

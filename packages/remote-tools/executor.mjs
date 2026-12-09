@@ -8,7 +8,8 @@ import {record,identifier,requireCondition} from '@ramex-labs/irontrellis/adapte
 export function createCooperativeExecutor({local,client,registry,role,tenure}) {
   requireCondition(local.additionalPolicy === undefined, "UNSUPPORTED_ADDITIONAL_POLICY");
   const store=openConfiguredEventStore(local);
-  const profile=core.approvedAdapterProfileForPolicy(core.ADAPTER_POLICY_E5_HASH,core.REMOTE_SERVICE_REPORT_ADAPTER_ID);
+  // The remote-report tuple of the history's edition: renamed under E7–E9 (format 2.1), the original otherwise.
+  const profile=core.remoteServiceReportProfileFor(store.state().genesis.adapterPolicyHash);
   role=identifier(role);tenure=identifier(tenure);
   const select=input=>{
     const value=record(input,['operationId','businessKey','tool','arguments']);

@@ -4,7 +4,7 @@
  * (E6) evidence review. Recorded reports establish neither truth nor power.
  */
 import { compareProtocolStrings } from "./canonical.ts";
-import { ADAPTER_POLICY_E6_HASH, REMOTE_SERVICE_REPORT_ADAPTER_ID, policyEnablesAttemptDuties, validateAdapterAcknowledgment, type AdapterAcknowledgment } from "./adapter-editions.ts";
+import { REMOTE_SERVICE_REPORT_ADAPTER_ID, policyEnablesAttemptDuties, policyEnablesAttemptReviews, validateAdapterAcknowledgment, type AdapterAcknowledgment } from "./adapter-editions.ts";
 import type { AdministrativeEventType } from "./administration.ts";
 import { attemptDutyReviewStatus } from "./queries.ts";
 import { inspectDutyPolicyState } from "./duty-policy.ts";
@@ -80,7 +80,7 @@ export function openLocalAttemptRecorder(options: LocalRuntimeOptions) {
       const value = record(input, ["id", "duty", "summaryDigest"]);
       const id = identifier(value.id), dutyId = identifier(value.duty), summaryDigest = contentHash(value.summaryDigest);
       const state = currentState(store, config);
-      requireCondition(state.genesis.adapterPolicyHash === ADAPTER_POLICY_E6_HASH, "PROFILE_MISMATCH");
+      requireCondition(policyEnablesAttemptReviews(state.genesis.adapterPolicyHash), "PROFILE_MISMATCH");
       const duty = state.attemptDuties.get(dutyId);
       requireCondition(duty !== undefined, "TRANSITION_REJECTED");
       selectedSource(state, duty.record.sourceIntentId);
@@ -116,7 +116,7 @@ export type LocalAttemptRecorder = ReturnType<typeof openLocalAttemptRecorder>;
 export function inspectAttemptHistory(input: unknown) {
   const state = replayHistory(input);
   requireAttemptPolicy(state);
-  const e6 = state.genesis.adapterPolicyHash === ADAPTER_POLICY_E6_HASH;
+  const e6 = policyEnablesAttemptReviews(state.genesis.adapterPolicyHash);
   const attempts = [...state.intentAdmissions.values()]
     .filter((admission) => state.intentDeclarations.get(admission.intentId)?.data.adapterProfile.profileId === REMOTE_SERVICE_REPORT_ADAPTER_ID)
     .map((admission) => {

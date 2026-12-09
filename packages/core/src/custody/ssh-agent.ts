@@ -17,7 +17,10 @@
  */
 import { connect as netConnect, type Socket } from "node:net";
 import { EngineError } from "../errors.ts";
-import type { ReferencedKey, SignerBackend, SignerSpec } from "./registry.ts";
+import type { ReferencedKey, SignContext, SignerBackend, SignerSpec } from "./registry.ts";
+import { AGENT_CONNECTOR } from "#test-seams";
+import { ownSeam } from "../seam-read.ts";
+import { unknownFieldsReason } from "./shown.ts";
 
 // ---------------------------------------------------------------- wire encoding (RFC 4251 §5)
 
@@ -130,22 +133,18 @@ export function parseSshPublicKey(line: string): Buffer {
 /** Opens a duplex stream to the agent at `path` (a Unix socket path or a Windows pipe name). Injectable for tests. */
 export type AgentConnector = (path: string) => Socket;
 const defaultConnector: AgentConnector = (path) => netConnect(path);
-let connector: AgentConnector = defaultConnector;
-let platformOverride: NodeJS.Platform | undefined;
 /**
- * Test hook: replace (or with `undefined` restore) the connector every ssh-agent request uses, and optionally the
- * platform the default socket is chosen for (the Windows named-pipe path is exercised on POSIX with a fake connector).
+ * The connector every ssh-agent request uses. Tests replace it, and the platform the default socket is chosen for, through
+ * the live `#test-seams` AGENT_CONNECTOR (the Windows named-pipe path is exercised on POSIX with a fake connector).
+ * TEST-SEAMS-01: inert (frozen, empty) when published, so this is always the default connector there.
  */
-export function setAgentConnectorForTests(replacement: AgentConnector | undefined, options: Readonly<{ platform?: NodeJS.Platform }> = {}): void {
-  connector = replacement ?? defaultConnector;
-  platformOverride = replacement === undefined ? undefined : options.platform;
-}
+const connector: AgentConnector = (path) => (ownSeam(AGENT_CONNECTOR, "connector") ?? defaultConnector)(path);
 
 /**
  * Where the agent is: the reference's `socket`, else `SSH_AUTH_SOCK`, else (Windows) the OpenSSH pipe. `undefined` when
  * there is none (POSIX without SSH_AUTH_SOCK).
  */
-export function agentSocketPath(spec: Readonly<Record<string, unknown>>, env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = platformOverride ?? process.platform): string | undefined {
+export function agentSocketPath(spec: Readonly<Record<string, unknown>>, env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = ownSeam(AGENT_CONNECTOR, "platform") ?? process.platform): string | undefined {
   if (typeof spec.socket === "string" && spec.socket !== "") return spec.socket;
   const fromEnv = env.SSH_AUTH_SOCK;
   if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
@@ -157,21 +156,22 @@ const failed = (message: string, detail: Readonly<Record<string, unknown>>): Eng
 /** One agent conversation: requests are written in order, each answer is one framed message. Closed by `close()`. */
 class AgentConversation {
   readonly #socket: Socket;
-  readonly #path: string;
+  readonly #label: string;
   #waiting: { resolve: (message: Buffer) => void; reject: (error: Error) => void } | undefined;
   #error: Error | undefined;
   #timer: NodeJS.Timeout;
-  constructor(path: string, timeoutMs: number) {
-    this.#path = path;
+  // MR-491: `label` names the agent without the reference's values ("the ssh-agent the key reference names", or SSH_AUTH_SOCK's).
+  constructor(path: string, timeoutMs: number, label: string) {
+    this.#label = label;
     this.#socket = connector(path);
-    this.#timer = setTimeout(() => this.#fail(failed(`the ssh-agent at ${path} did not answer within ${timeoutMs} ms (a confirmation prompt left unanswered, or a hung agent)`, { socket: path, reason: "TIMEOUT", timeoutMs })), timeoutMs);
+    this.#timer = setTimeout(() => this.#fail(failed(`${label} did not answer in time (a confirmation prompt left unanswered, or a hung agent)`, { reason: "TIMEOUT" })), timeoutMs);
     this.#socket.on("data", (chunk: Buffer) => this.#receive(chunk));
     this.#socket.on("error", (error: NodeJS.ErrnoException) => {
       const code = error.code;
       const hint = code === "ENOENT" || code === "ECONNREFUSED" ? " (is the agent running? check SSH_AUTH_SOCK or the reference's socket)" : "";
-      this.#fail(failed(`cannot talk to the ssh-agent at ${path}: ${code ?? error.message}${hint}`, { socket: path, reason: "UNREACHABLE", cause: code ?? error.message }));
+      this.#fail(failed(`cannot talk to ${label}: ${code ?? "an error"}${hint}`, { reason: "UNREACHABLE", ...(code === undefined ? {} : { cause: code }) }));
     });
-    this.#socket.on("close", () => this.#fail(failed(`the ssh-agent at ${path} closed the connection before answering`, { socket: path, reason: "CLOSED" })));
+    this.#socket.on("close", () => this.#fail(failed(`${label} closed the connection before answering`, { reason: "CLOSED" })));
   }
   #fail(error: Error): void {
     if (this.#error !== undefined) return;
@@ -193,7 +193,7 @@ class AgentConversation {
     while (this.#error === undefined && this.#buffered >= 4) {
       if (this.#chunks[0]!.length < 4) this.#chunks = [Buffer.concat(this.#chunks)];
       const length = this.#chunks[0]!.readUInt32BE(0);
-      if (length === 0 || length > MAX_AGENT_MESSAGE) { this.#fail(failed(`the ssh-agent at ${this.#path} sent a malformed answer (length ${length})`, { socket: this.#path, reason: "MALFORMED" })); return; }
+      if (length === 0 || length > MAX_AGENT_MESSAGE) { this.#fail(failed(`${this.#label} sent a malformed answer (length ${length})`, { reason: "MALFORMED" })); return; }
       if (this.#buffered < 4 + length) return;
       const all = this.#chunks.length === 1 ? this.#chunks[0]! : Buffer.concat(this.#chunks);
       const message = Buffer.from(all.subarray(4, 4 + length));
@@ -202,7 +202,7 @@ class AgentConversation {
       this.#buffered = rest.length;
       const waiting = this.#waiting;
       this.#waiting = undefined;
-      if (waiting === undefined) { this.#fail(failed(`the ssh-agent at ${this.#path} sent an answer nobody asked for`, { socket: this.#path, reason: "MALFORMED" })); return; }
+      if (waiting === undefined) { this.#fail(failed(`${this.#label} sent an answer nobody asked for`, { reason: "MALFORMED" })); return; }
       waiting.resolve(message);
     }
   }
@@ -226,9 +226,9 @@ class AgentConversation {
 /** Every identity the agent lists: its key blob and comment. */
 export type AgentIdentity = Readonly<{ blob: Buffer; comment: string; type: string; publicKey?: Buffer }>;
 
-function parseIdentities(message: Buffer, path: string): readonly AgentIdentity[] {
-  if (message[0] === SSH_AGENT_FAILURE) throw failed(`the ssh-agent at ${path} refused to list its keys`, { socket: path, reason: "REFUSED" });
-  if (message[0] !== SSH_AGENT_IDENTITIES_ANSWER) throw failed(`the ssh-agent at ${path} answered the key list with message type ${message[0]}`, { socket: path, reason: "MALFORMED" });
+function parseIdentities(message: Buffer, label: string): readonly AgentIdentity[] {
+  if (message[0] === SSH_AGENT_FAILURE) throw failed(`${label} refused to list its keys`, { reason: "REFUSED" });
+  if (message[0] !== SSH_AGENT_IDENTITIES_ANSWER) throw failed(`${label} answered the key list with message type ${message[0]}`, { reason: "MALFORMED" });
   try {
     const r = new Reader(message.subarray(1));
     const count = r.u32();
@@ -241,26 +241,30 @@ function parseIdentities(message: Buffer, path: string): readonly AgentIdentity[
     }
     return Object.freeze(out);
   } catch (error) {
-    throw failed(`the ssh-agent at ${path} sent a malformed key list: ${error instanceof Error ? error.message : String(error)}`, { socket: path, reason: "MALFORMED" });
+    throw failed(`${label} sent a malformed key list: ${error instanceof Error ? error.message : String(error)}`, { reason: "MALFORMED" });
   }
 }
 
 /** The raw 64-byte Ed25519 signature inside an SSH_AGENT_SIGN_RESPONSE. */
-function parseSignResponse(message: Buffer, path: string): Buffer {
+function parseSignResponse(message: Buffer, label: string, own = false): Buffer {
   if (message[0] === SSH_AGENT_FAILURE || message[0] === SSH_AGENT_EXTENSION_FAILURE) {
-    throw failed(`the ssh-agent at ${path} refused to sign (SSH_AGENT_FAILURE): a confirmation was declined or could not be shown (ssh-add -c without ssh-askpass, a 1Password or gpg-agent prompt), or the key is restricted (ssh-add -h destination constraints); nothing was signed`,
-      { socket: path, reason: "REFUSED" });
+    throw failed(`${label} refused to sign (SSH_AGENT_FAILURE): a confirmation was declined or could not be shown (ssh-add -c without ssh-askpass, a 1Password or gpg-agent prompt), or the key is restricted (ssh-add -h destination constraints); nothing was signed`,
+      { reason: "REFUSED" });
   }
-  if (message[0] !== SSH_AGENT_SIGN_RESPONSE) throw failed(`the ssh-agent at ${path} answered the sign request with message type ${message[0]}`, { socket: path, reason: "MALFORMED" });
+  if (message[0] !== SSH_AGENT_SIGN_RESPONSE) throw failed(`${label} answered the sign request with message type ${message[0]}`, { reason: "MALFORMED" });
+  // MR-496: the algorithm the agent names is text the signer wrote: a refusal gives a fixed description, and only the owner-run
+  // diagnostic (signer test, ownerDiagnostic) shows the name, bounded and quoted. The numbers below (a message type, a length) stay.
+  let algorithm: string | undefined;
   try {
     const signature = new Reader(new Reader(message.subarray(1)).bytes());
     const type = signature.bytes().toString("utf8");
-    if (type !== ED25519_KEY_TYPE) throw new Error(`signature type ${type}, not ${ED25519_KEY_TYPE}`);
+    if (type !== ED25519_KEY_TYPE) { algorithm = type; throw new Error("an unexpected algorithm"); }
     const raw = signature.bytes();
     if (raw.length !== 64 || !signature.done) throw new Error(`an ssh-ed25519 signature has 64 bytes, got ${raw.length}`);
     return Buffer.from(raw);
   } catch (error) {
-    throw failed(`the ssh-agent at ${path} sent a malformed signature: ${error instanceof Error ? error.message : String(error)}`, { socket: path, reason: "MALFORMED" });
+    if (algorithm !== undefined) throw failed(`${label} answered with a signature of an unexpected algorithm${own ? ` (${JSON.stringify(algorithm.slice(0, 80))}, not ${ED25519_KEY_TYPE})` : ""}`, { reason: "MALFORMED" });
+    throw failed(`${label} sent a malformed signature: ${error instanceof Error ? error.message : String(error)}`, { reason: "MALFORMED" });
   }
 }
 
@@ -268,9 +272,10 @@ function parseSignResponse(message: Buffer, path: string): Buffer {
 export async function listAgentIdentities(options: Readonly<{ socket?: string; timeoutMs?: number }> = {}): Promise<readonly AgentIdentity[]> {
   const path = agentSocketPath(options);
   if (path === undefined) throw failed("no ssh-agent: SSH_AUTH_SOCK is not set (start one, or name its socket)", { reason: "NO_AGENT" });
-  const conversation = new AgentConversation(path, options.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS);
+  const label = `the ssh-agent at ${path}`; // a socket given on the command line or in SSH_AUTH_SOCK: not a value from a key reference
+  const conversation = new AgentConversation(path, options.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS, label);
   try {
-    return parseIdentities(await conversation.request(SSH_AGENTC_REQUEST_IDENTITIES, Buffer.alloc(0)), path);
+    return parseIdentities(await conversation.request(SSH_AGENTC_REQUEST_IDENTITIES, Buffer.alloc(0)), label);
   } finally {
     conversation.close();
   }
@@ -281,7 +286,7 @@ export async function listAgentIdentities(options: Readonly<{ socket?: string; t
 const parseSpec = (spec: Readonly<Record<string, unknown>>): SignerSpec => {
   const allowed = ["kind", "socket", "timeoutMs"];
   const extra = Object.keys(spec).filter((key) => !allowed.includes(key));
-  if (extra.length > 0) throw new Error(`unknown ssh-agent signer field(s): ${extra.join(", ")} (allowed: socket, timeoutMs)`);
+  if (extra.length > 0) throw new Error(`ssh-agent signer: ${unknownFieldsReason(extra.length)} (allowed: socket, timeoutMs)`);
   if (spec.socket !== undefined && (typeof spec.socket !== "string" || spec.socket === "" || spec.socket.length > 4096 || spec.socket.includes("\0"))) {
     throw new Error("ssh-agent signer: socket must be a non-empty path (omit it to use SSH_AUTH_SOCK)");
   }
@@ -295,28 +300,33 @@ export const SSH_AGENT_BACKEND: SignerBackend = Object.freeze({
   kind: "ssh-agent",
   parse: parseSpec,
   describe(spec: SignerSpec): string {
-    return typeof spec.socket === "string" ? `ssh-agent at ${spec.socket}` : `ssh-agent at $SSH_AUTH_SOCK${process.env.SSH_AUTH_SOCK ? ` (${process.env.SSH_AUTH_SOCK})` : process.platform === "win32" ? ` (default ${WINDOWS_AGENT_PIPE})` : " (not set here)"}`;
+    return typeof spec.socket === "string" ? "ssh-agent at the socket the key reference names" : `ssh-agent at $SSH_AUTH_SOCK${process.env.SSH_AUTH_SOCK ? ` (${process.env.SSH_AUTH_SOCK})` : process.platform === "win32" ? ` (default ${WINDOWS_AGENT_PIPE})` : " (not set here)"}`;
+  },
+  ownerDescription(spec: SignerSpec): string {
+    return typeof spec.socket === "string" ? `ssh-agent at ${spec.socket}` : this.describe(spec);
   },
   identity(spec: SignerSpec): string {
     return agentSocketPath(spec) ?? "(no agent)";
   },
-  async sign(spec: SignerSpec, key: ReferencedKey, message: Uint8Array): Promise<Uint8Array> {
+  async sign(spec: SignerSpec, key: ReferencedKey, message: Uint8Array, context: SignContext = {}): Promise<Uint8Array> {
     const path = agentSocketPath(spec);
-    if (path === undefined) throw failed(`no ssh-agent for owner key ${key.keyId}: SSH_AUTH_SOCK is not set here and the reference names no socket`, { reason: "NO_AGENT", keyId: key.keyId });
-    const conversation = new AgentConversation(path, typeof spec.timeoutMs === "number" ? spec.timeoutMs : DEFAULT_AGENT_TIMEOUT_MS);
+    // MR-493: the key id and public key the reference names are not shown here (the caller may not have matched them to a history).
+    if (path === undefined) throw failed("no ssh-agent for the key the key reference names: SSH_AUTH_SOCK is not set here and the reference names no socket", { reason: "NO_AGENT" });
+    // MR-491: a socket the reference names is never shown (in a message or the detail); SSH_AUTH_SOCK's is the environment's.
+    const label = typeof spec.socket === "string" ? "the ssh-agent the key reference names" : "the ssh-agent at SSH_AUTH_SOCK";
+    const conversation = new AgentConversation(path, typeof spec.timeoutMs === "number" ? spec.timeoutMs : DEFAULT_AGENT_TIMEOUT_MS, label);
     try {
-      const identities = parseIdentities(await conversation.request(SSH_AGENTC_REQUEST_IDENTITIES, Buffer.alloc(0)), path);
+      const identities = parseIdentities(await conversation.request(SSH_AGENTC_REQUEST_IDENTITIES, Buffer.alloc(0)), label);
       const blob = sshEd25519Blob(key.publicKeyBytes);
       if (!identities.some((identity) => identity.blob.equals(blob))) {
         const fido = identities.some((identity) => identity.type === SK_ED25519_KEY_TYPE && identity.publicKey?.equals(Buffer.from(key.publicKeyBytes)) === true);
-        const line = sshPublicKeyLine(key.publicKeyBytes);
         throw new EngineError("KEY_UNAVAILABLE", fido
-          ? `the ssh-agent at ${path} holds owner key ${key.keyId} only as a FIDO key (${SK_ED25519_KEY_TYPE}), which signs a different structure; IronTrellis needs a plain ssh-ed25519 key`
-          : `the ssh-agent at ${path} does not hold owner key ${key.keyId} (${line}); add it (ssh-add <private key file>, or unlock it in 1Password / insert the card for gpg-agent) and try again: nothing was signed`,
-          { signer: "ssh-agent", socket: path, keyId: key.keyId, publicKey: key.publicKey, sshPublicKey: line, reason: fido ? "FIDO_KEY" : "KEY_NOT_IN_AGENT", agentKeys: identities.length });
+          ? `${label} holds the key the key reference names only as a FIDO key (${SK_ED25519_KEY_TYPE}), which signs a different structure; IronTrellis needs a plain ssh-ed25519 key`
+          : `${label} does not hold the key the key reference names; add it (ssh-add <private key file>, or unlock it in 1Password / insert the card for gpg-agent) and try again: nothing was signed`,
+          { signer: "ssh-agent", reason: fido ? "FIDO_KEY" : "KEY_NOT_IN_AGENT", agentKeys: identities.length });
       }
       const answer = await conversation.request(SSH_AGENTC_SIGN_REQUEST, Buffer.concat([sshString(blob), sshString(message), u32(0)]));
-      return parseSignResponse(answer, path);
+      return parseSignResponse(answer, label, context.ownerDiagnostic === true);
     } finally {
       conversation.close();
     }

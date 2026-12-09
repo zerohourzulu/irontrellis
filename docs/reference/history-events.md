@@ -1,12 +1,10 @@
 # Legacy and format-1 event schema reference
 
-> Reference from `HISTORY-FORMAT.md` at `00ca4c0` (SHA-256 `aecc62db80fda785ca06b60107097316cdc453416d0fa61baef42c6e903bc35b`). Established scope: the retained field, byte, code, limit and ordered-check contracts below. Not established: a new engine audit, deployment test or broader edition coverage.
+This page lists the event types of the two older history formats, legacy and format 1: the exact fields each event's `data` must hold, and the order in which replay checks them. It is not the format-2 catalog, which is §5 of the [format-2 specification](../spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md). Where this page says what a writer writes, that applies to these older formats only.
 
-Source section numbers are retained for cross-reference with [HISTORY-FORMAT.md](../HISTORY-FORMAT.md). Operational guidance stays in the narrative page. Format-2 owner-policy rules remain in the unchanged [owner-policy reference](owner-policy.md).
+> **Where this page comes from.** The exact details below (fields, bytes, codes, limits and the order of checks) were moved here from an earlier edition of [HISTORY-FORMAT.md](../HISTORY-FORMAT.md) (that file's SHA-256: `aecc62db80fda785ca06b60107097316cdc453416d0fa61baef42c6e903bc35b`). Moving them was not a new audit of the engine or a deployment test, and it does not extend them to other editions.
 
-**Edition boundary:** Historical legacy/format-1 catalog, not the current format-2 type/field catalog. Retained writer descriptions apply to the historical profile only.
-
-<!-- source: HISTORY-FORMAT.md:112-245; exact text except relative Markdown links -->
+Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which keeps the how-to guidance. The sections are spread over these reference pages: §1–§4 [encoding and hashes](history-encoding.md), §5–§6 [events](history-events.md), §7–§8 [signatures](history-signatures.md), §9, §10 and §13 [storage and side files](history-storage.md), §11–§12 [migration and worked example](history-migration-examples.md), §14 [reconciliation](history-reconciliation.md). "Spec 01" to "spec 04" are the four [legacy semantics](../legacy-semantics/README.md) documents. "The reference" (or "the reference SDK") is the Continuity Core 0.2.2 engine they describe, which IronTrellis keeps compatible (Continuity is IronTrellis's former name). Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
 
 ## 5. The event envelope
 
@@ -25,7 +23,7 @@ Scalar types used below: **Identifier** as for `id`; **ProtocolString** (≤ 4,0
 
 ## 6. Event types
 
-There are 29 types. The first 25 are the Continuity 0.2 vocabulary and have the same closed schema in both formats; `ANCHOR_RECORDED`, `OWNER_KEYS_ROTATED`, `WITNESSES_BOUND` and `WITNESSES_UNBOUND` exist in format 1 only (a legacy history carrying any of them is `UNSUPPORTED_EVENT_TYPE`). Every key listed is required unless marked `?`; a key not listed is a schema violation. In format 1, the sixteen **control events** (marked ◆) additionally carry `controlAuthorization` (§7), which the schema ignores and the replay verifies.
+There are 29 types. The first 25 are the Continuity 0.2 vocabulary and have the same closed schema in both formats; `ANCHOR_RECORDED`, `OWNER_KEYS_ROTATED`, `WITNESSES_BOUND` and `WITNESSES_UNBOUND` exist in format 1 only (a legacy history carrying any of them is `UNSUPPORTED_EVENT_TYPE`). Every key listed is required unless marked `?`; a key not listed is a schema violation. In format 1, the sixteen **control events** (marked ◆) additionally carry `controlAuthorization` (§7), which the schema ignores and the replay verifies. Labels E1 to E9 below name adapter editions: E1–E6 are the six adapter policy profiles of §6.1, and E8 and E9 are defined in §5.1.1 of the [format-2 specification](../spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md) (SPEC).
 
 | type | `data` fields |
 |---|---|
@@ -50,7 +48,7 @@ There are 29 types. The first 25 are the Continuity 0.2 vocabulary and have the 
 | `OBLIGATION_PERFORMANCE_ASSIGNED` | `obligationId`, `fromAgentId`, `toAgentId`, `successionRuleId`, `actorId`, `administrativeAuthorization` |
 | `OBLIGATION_STATUS_RECORDED` | `obligationId`, `fromStatus`, `toStatus` (each one of `OPEN`, `OUTCOME_UNKNOWN`, `DISPUTED`, `DISCHARGED`, `IMPOSSIBLE_OR_ESCALATED`), `actorId`, `action`, `administrativeAuthorization`, `attesterId`, `evidenceReference` |
 | `AGENT_TERMINATED` ◆ | `agentId`, `principalId`, `successionRuleId`, `roleId`, `roleTenureId` |
-| `OUTCOME_OBSERVATION_RECORDED` | `intentId`, `sourceAdmissionEventId`, `acknowledgment` (a `continuity-remote-service-report-acknowledgment/1` record), `actorId`, `administrativeAuthorization` (E5/E6 histories only) |
+| `OUTCOME_OBSERVATION_RECORDED` | `intentId`, `sourceAdmissionEventId`, `acknowledgment` (a `continuity-remote-service-report-ack/1` record; `irontrellis-remote-service-report-ack/1` under E8/E9, SPEC §5.1.1), `actorId`, `administrativeAuthorization` (E5/E6/E8/E9 histories only) |
 | `ATTEMPT_DUTY_CREATED` | `record` (`dutyId`, `sourceIntentId`, `sourceAdmissionEventId`, `durableRoleId`, `creationRoleTenureId`, `description` (ProtocolString), `deadline` (U53), `performanceAssigneeId`, `status` (`"OPEN"`)), `actorId`, `administrativeAuthorization` (E5/E6) |
 | `ATTEMPT_DUTY_ASSIGNED` | `dutyId`, `fromAgentId`, `toAgentId`, `actorId`, `administrativeAuthorization` (E5/E6) |
 | `ATTEMPT_DUTY_REVIEW_CLOSED` | `dutyId`, `actorId`, `observationEventIds` (strictly sorted Identifier list, ≤ 128), `summaryDigest` (ContentHash), `administrativeAuthorization` (E6) |
@@ -112,7 +110,7 @@ Format 1 adds:
 | `capacity?` | `{ maxEvents: U53 \| null }`; absent or `null` means unlimited |
 | `migratedFrom?` | `{ format: "continuity-event/0.2", historyHash, position, recordHash, genesis, genesisEventId, genesisTimestamp }` — §11 |
 
-A note on version literals. Every literal in the format-1 `versions` block is the one actually used on the wire. Format 1 changes only the event schema (`irontrellis-event/1`), the history hash (`sha256`) and the receipt schema (`irontrellis-receipt/1`, §8.5), and adds the control-authorization challenge (`irontrellis-control-authorization/1`, §7). The signed and emitted authorization structures keep the reference's literals in **both** formats, and the genesis declares exactly those: an `authorizationProof.proofVersion` is `continuity-authorization-proof/0.2`, a runtime challenge's `version` is `continuity-runtime-authorization/0.2`, an administrative challenge's `version` is `continuity-administrative-authorization/0.2`, and a query envelope's `version` is `continuity-query-envelope/0.2`. An authorization result's `operationVersion` (`continuity-authorization/0.2`) is an operation literal, not a genesis version.
+**Version literals.** Every literal in the format-1 `versions` block is the one actually used on the wire. Format 1 changes only the event schema (`irontrellis-event/1`), the history hash (`sha256`) and the receipt schema (`irontrellis-receipt/1`, §8.5), and adds the control-authorization challenge (`irontrellis-control-authorization/1`, §7). The signed and emitted authorization structures keep the reference's literals in **both** formats, and the genesis declares exactly those: an `authorizationProof.proofVersion` is `continuity-authorization-proof/0.2`, a runtime challenge's `version` is `continuity-runtime-authorization/0.2`, an administrative challenge's `version` is `continuity-administrative-authorization/0.2`, and a query envelope's `version` is `continuity-query-envelope/0.2`. An authorization result's `operationVersion` (`continuity-authorization/0.2`) is an operation literal, not a genesis version.
 
 ### 6.2 Grants
 
@@ -142,4 +140,4 @@ A tagged record, one of:
 
 `{ obligationId, sourceIntentId, causalReceiptContentHash: ContentHash, durableRoleId, creationRoleTenureId, description: ProtocolString, trigger, deadline: U53, status: "OPEN" | "OUTCOME_UNKNOWN", beneficiaryId, termsCommitment: ContentHash, performanceAssigneeId, successionRuleId, counterpartyId?, transitionPolicies: [{ fromStatus, toStatus, acceptedAttesterIds (1..256), action, requiredAuthorityIds (1..256) }, …] (non-empty, distinct (from,to) pairs) }`.
 
-
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

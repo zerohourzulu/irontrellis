@@ -1,3 +1,8 @@
+import { inheritReplayGeneration } from "./replay-generation.ts";
+import {capacityQuotaValues} from "./capacity-record-values.ts";
+import {derivePrincipal,deriveAgent,deriveRole,deriveTenure,deriveSession,deriveDuty,deriveObligation,deriveReceipt,deriveSuccession} from "./entity-hydration-extended.ts";
+import {deriveNonce} from "./entity-hydration-extended.ts";
+import {deriveIntentAdmission,deriveNonceReservation,deriveIntentDeclaration,deriveIntentConsumption,deriveIntentOutcomes,deriveIntentObservations,deriveUsage,deriveBudgetUsage} from "./entity-hydration.ts";
 /**
  * Rebuild of the replay state from a §7.2 record set (SPEC-IRONTRELLIS-CORE-v2 §7.1, the normative invariant; §7.5 step 4).
  *
@@ -19,24 +24,24 @@
  * carry every per-position hash. The projection head at `p` is either given (a resume takes it from the owner-signed
  * attestation or checkpoint that vouched for the root) or recomputed over the event records' `eventHash`es (T2).
  * The capacity ledger is rebuilt from the intent, duty and obligation records; `canonicalBytes` is Σ of the canonical
- * store lines of the events unless the caller knows it (a store resuming from its own canonical file passes the end
- * offset of line `p`, which is that sum).
+ * store lines of the events unless the caller supplies the canonical prefix size.
  */
 import { canonicalEncode, captureValue, compareProtocolStrings, parseAmountString } from "./canonical.ts";
-import { deriveAdapterIdentityForAcceptedAdmission } from "./authority.ts";
+import { admittedBudgetFacts, declaredBudgetRecord, type BudgetRecord } from "./budgets.ts";
 import { formatTwoLineBytes, DUTY_CONTEST_QUOTA, DUTY_DISPOSITION_QUOTA } from "./capacity.ts";
 import { EngineError } from "./errors.ts";
 import { controlEffect, hashAlgorithmOf, MAX_EVENT_DATA_BYTES, sessionCredential, TRELLIS2_FORMAT } from "./events.ts";
-import { hexToBytes, RecordChain } from "./hash.ts";
-import { checkpointIdKey, createReplayState, indexObservation, recordCounterpartyEnvelope, reopenShadow, type MutableReplayState } from "./state.ts";
+import { RecordChain } from "./hash.ts";
+import { checkpointIdKey, createOrdinaryReplayState as createReplayState, indexDispatchEffect, indexDispatchMatch, indexLatestRefusal, indexObservation, indexOverrideCoverage, recordCounterpartyEnvelope, rememberAdmissionBudgetFacts, setAdmissionFactsRebuilder, reopenShadow, rebuildRelayIndexes, type MutableReplayState } from "./state.ts";
 import { envelopeDigest } from "./session-auth.ts";
 import { leafOf, projectionHeadAfter, projectionRow, reconciliationCursorKey, recordKey, STATE_RECORD_KINDS, type StateRecordKind } from "./state-records.ts";
-import { RecordTree, rootOfLeaves } from "./state-roots.ts";
+import { RecordTree, rootOfHashStream } from "./state-roots.ts";
+import { OrderedRecordKeys } from "./ordered-record-keys.ts";
 import { CONTROL_EVENT_TYPES } from "./types.ts";
 import { invertTranscription } from "./transcription.ts";
 import type {
   AuthorityGrant, AuthorityRecord, BoundWitness, CanonicalEvent, ContentHash, EventType, HistoryHead, IntentOutcomeState, NonceReservation, OutcomeRecord, OwnerPolicy,
-  RoleRecord, RoleTenureRecord, TransactionIntent, U53,
+  RelayPolicyRecord, RelayStateRecord, RoleRecord, RoleTenureRecord, TransactionIntent, U53,
 } from "./types.ts";
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -55,6 +60,7 @@ export type RebuildOptions = Readonly<{
    */
   tree?: RecordTree;
 }>;
+type InternalRebuildOptions = RebuildOptions & Readonly<{ exportView?: boolean }>;
 
 const invalid = (reason: string): EngineError => new EngineError("INVALID_INPUT", `rebuildReplayState: ${reason}`);
 const num = (value: unknown, what: string): number => { if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw invalid(`${what} must be a U53`); return value; };
@@ -69,7 +75,7 @@ const KINDS: ReadonlySet<string> = new Set(STATE_RECORD_KINDS);
  * reference. Throws `INVALID_INPUT` when the records are not a consistent format-2 record set or an event they
  * reference is missing or differs from its `event` record (id, type, timestamp).
  */
-export function rebuildReplayState(records: Iterable<RecordInput>, events: ArrayLike<CanonicalEvent>, options: RebuildOptions = {}): MutableReplayState {
+function rebuildReplayStateInner(records: Iterable<RecordInput>, events: ArrayLike<CanonicalEvent>, options: InternalRebuildOptions = {}): MutableReplayState {
   // ---- index the records by kind
   const byKind = new Map<StateRecordKind, Map<string, Rec>>();
   for (const kind of STATE_RECORD_KINDS) byKind.set(kind, new Map());
@@ -114,7 +120,7 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
   const genesisEvent = eventAt(0, "genesis");
   if (genesisEvent.type !== "DEPLOYMENT_INITIALIZED" || (genesisEvent.data.versions as Rec | undefined)?.eventSchemaVersion !== TRELLIS2_FORMAT) throw invalid("the genesis is not a format-2 genesis");
 
-  const s = createReplayState(TRELLIS2_FORMAT);
+  const s = inheritReplayGeneration(events, createReplayState(TRELLIS2_FORMAT));
   s.genesis = genesisEvent.data as unknown as MutableReplayState["genesis"];
   s.signatureScheme = s.genesis.versions.signatureScheme as MutableReplayState["signatureScheme"];
   s.events = events.length === p + 1 ? (events as CanonicalEvent[]) : Array.prototype.slice.call(events, 0, p + 1) as CanonicalEvent[];
@@ -151,7 +157,7 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
     try { reopenShadow(s, migrated, inverted, p); } catch (error) { throw invalid(error instanceof Error ? error.message : "shadow"); }
     const shadowRecord = of("shadow").get("0");
     const hashes = s.shadowHashes ?? [];
-    if (shadowRecord === undefined || shadowRecord.count !== hashes.length || shadowRecord.root !== rootOfLeaves(hashes.map(hexToBytes))) throw invalid("the shadow record does not match the recomputed source hashes");
+    if (shadowRecord === undefined || shadowRecord.count !== hashes.length || shadowRecord.root !== rootOfHashStream(hashes)) throw invalid("the shadow record does not match the recomputed source hashes");
   } else if (of("shadow").size > 0) throw invalid("a shadow record without migratedFrom");
   /** The head including `position` as the runtime-signed records of that position bound it (the source's head inside a migrated prefix). */
   const headAt = (position: number): HistoryHead => Object.freeze({
@@ -163,73 +169,37 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
 
   // ---- principals, agents, roles, succession rules, tenures (in event order)
   for (const r of byPosition(of("principal").values())) {
-    s.principals.set(r.principalId as string, Object.freeze({ id: r.principalId as string, creationEventId: r.eventId as string, creationEventPosition: num(r.position, "principal.position") }));
+    const h=derivePrincipal(r);s.principals.set(h.key,h.value);
   }
   for (const r of byPosition(of("agent").values())) {
-    const id = r.agentId as string;
-    s.agents.set(id, Object.freeze({ id, principalId: r.principalId as string, controllerId: r.controllerId as string, currentControlEpoch: num(r.controlEpoch, "agent.controlEpoch"), terminated: r.status === "TERMINATED" }));
-    s.recordRefs.set(recordKey("agent", id), Object.freeze({ eventId: r.eventId, position: r.position, ...(r.terminatedEventId === null ? {} : { terminatedEventId: r.terminatedEventId, terminatedPosition: r.terminatedPosition }) }));
+    const h=deriveAgent(r);s.agents.set(h.entry.key,h.entry.value);
+    s.recordRefs.set(recordKey("agent",h.entry.key),h.refs);
   }
   const tenureRecords = byPosition(of("tenure").values());
   const latestTenureNumber = new Map<string, number>();
   for (const t of tenureRecords) latestTenureNumber.set(t.roleId as string, Math.max(latestTenureNumber.get(t.roleId as string) ?? 0, num(t.tenureNumber, "tenure.tenureNumber")));
   for (const r of byPosition(of("role").values())) {
-    const id = r.roleId as string;
-    const role: RoleRecord = Object.freeze({ id, principalId: r.principalId as string, ...(r.currentTenureId === null ? {} : { currentTenureId: r.currentTenureId as string }), latestTenureNumber: latestTenureNumber.get(id) ?? 0 });
-    s.roles.set(id, role);
-    s.recordRefs.set(recordKey("role", id), Object.freeze({ eventId: r.eventId, position: r.position }));
+    const h=deriveRole(r,latestTenureNumber.get(r.roleId as string)??0);s.roles.set(h.entry.key,h.entry.value);
+    s.recordRefs.set(recordKey("role",h.entry.key),h.refs);
   }
   for (const r of byPosition(of("succession").values())) {
-    const rule = r.rule as Rec & { ruleId: string; successorAgentId: string };
-    s.successionRules.set(rule.ruleId, Object.freeze({ data: rule as never }));
-    s.recordRefs.set(recordKey("succession", rule.ruleId), Object.freeze({ eventId: r.eventId, position: r.position }));
-    const reserved = s.reservedAgentIds.get(rule.successorAgentId) ?? new Set<string>();
-    reserved.add(rule.ruleId);
-    s.reservedAgentIds.set(rule.successorAgentId, reserved);
+    const h=deriveSuccession(r);
+    s.successionRules.set(h.entry.key,h.entry.value);
+    s.recordRefs.set(recordKey("succession",h.entry.key),h.refs);
+    const reserved=s.reservedAgentIds.get(h.reserved.agentId)??new Set<string>();
+    reserved.add(h.reserved.ruleId);s.reservedAgentIds.set(h.reserved.agentId,reserved);
   }
+  const entityContext={eventAt,headAt,algorithmAt,timestampAt,formatAt:(position:number)=>inPrefix(position)&&migrated!==undefined?migrated.format:s.format,admissionSourceEvent:(position:number)=>inPrefix(position)&&migrated!==undefined?invertTranscription(eventAt(position,"admission"),migrated.format):eventAt(position,"admission")};
   for (const t of tenureRecords) {
-    const id = t.roleTenureId as string, roleId = t.roleId as string, agentId = t.agentId as string, position = num(t.position, "tenure.position");
-    const role = s.roles.get(roleId);
-    if (role === undefined) throw invalid(`tenure ${id} names an unknown role`);
-    const opening = eventAt(position, `tenure ${id}`);
-    const successionRuleId = opening.type === "AGENT_APPOINTED" ? opening.data.successionRuleId as string | undefined : undefined;
-    const closed = t.status === "ENDED";
-    // The lock (AGENT_TERMINATED, A-189.4): the AGENT_TERMINATED event at agent.terminatedPosition names this tenure. As in the
-    // live engine, it persists after the tenure ends (CURRENT or ENDED).
-    let lock: RoleTenureRecord["successionLock"];
-    const agentRefs = s.recordRefs.get(recordKey("agent", agentId));
-    if (agentRefs?.terminatedPosition !== undefined) {
-      const termination = eventAt(agentRefs.terminatedPosition as number, `agent ${agentId} termination`).data as { agentId: string; principalId: string; successionRuleId: string; roleId: string; roleTenureId: string };
-      if (termination.roleTenureId === id) lock = Object.freeze({ agentId: termination.agentId, principalId: termination.principalId, successionRuleId: termination.successionRuleId, roleId: termination.roleId, roleTenureId: termination.roleTenureId });
-    }
-    const tenure: RoleTenureRecord = Object.freeze({
-      id, roleId, agentId, principalId: role.principalId, tenureNumber: num(t.tenureNumber, "tenure.tenureNumber"), ...(successionRuleId === undefined ? {} : { successionRuleId }), closed, ...(lock === undefined ? {} : { successionLock: lock }),
-    });
-    s.tenures.set(id, tenure);
-    s.recordRefs.set(recordKey("tenure", id), Object.freeze({ eventId: t.eventId, position, ...(t.endedEventId === null ? {} : { endedEventId: t.endedEventId, endedPosition: t.endedPosition }) }));
-    if (!closed) {
-      const current = s.currentTenureIdsByAgent.get(agentId) ?? new Set<string>();
-      current.add(id);
-      s.currentTenureIdsByAgent.set(agentId, current);
-    }
+    const h=deriveTenure(t,s.roles.get(t.roleId as string),s.recordRefs.get(recordKey("agent",t.agentId as string)),entityContext);
+    s.tenures.set(h.entry.key,h.entry.value);s.recordRefs.set(recordKey("tenure",h.entry.key),h.refs);
+    if(h.current!==undefined){const current=s.currentTenureIdsByAgent.get(h.current.agentId)??new Set<string>();current.add(h.current.tenureId);s.currentTenureIdsByAgent.set(h.current.agentId,current);}
   }
-
   // ---- sessions
   for (const r of byPosition(of("session").values())) {
-    const id = r.sessionId as string, agentId = r.agentId as string, position = num(r.position, "session.position");
-    const credential = sessionCredential(eventAt(position, `session ${id}`).data, inPrefix(position) && migrated !== undefined ? migrated.format : s.format);
-    s.runtimeSessions.set(id, Object.freeze({
-      id, agentId, controllerId: r.controllerId as string, controlEpoch: num(r.controlEpoch, "session.controlEpoch"), credentialKeyId: r.credentialKeyId as string,
-      credentialAddressKey: credential.key, credentialScheme: credential.scheme, admissionEventId: r.eventId as string, admissionEventPosition: position,
-      ...(r.expiresAt === null ? {} : { expiresAt: num(r.expiresAt, "session.expiresAt") }),
-    }));
-    s.credentialKeyIds.add(r.credentialKeyId as string);
-    const keys = s.credentialAddressKeysByAgent.get(agentId) ?? new Set<string>();
-    keys.add(credential.key);
-    s.credentialAddressKeysByAgent.set(agentId, keys);
-    const ids = s.runtimeSessionIdsByAgent.get(agentId) ?? [];
-    ids.push(id);
-    s.runtimeSessionIdsByAgent.set(agentId, ids);
+    const h=deriveSession(r,entityContext);s.runtimeSessions.set(h.entry.key,h.entry.value);s.credentialKeyIds.add(h.credentialKeyId);
+    const keys=s.credentialAddressKeysByAgent.get(h.agentCredential.agentId)??new Set<string>();keys.add(h.agentCredential.key);s.credentialAddressKeysByAgent.set(h.agentCredential.agentId,keys);
+    const ids=s.runtimeSessionIdsByAgent.get(h.agentSession.agentId)??[];ids.push(h.agentSession.sessionId);s.runtimeSessionIdsByAgent.set(h.agentSession.agentId,ids);
   }
 
   // ---- authorities, recognized roots, capped usage (grant order)
@@ -254,40 +224,29 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
       }
     }
   }
-  for (const [key, r] of of("usage")) {
-    s.usageCounters.set(key, Object.freeze({ authorityId: r.authorityId as string, admittedTransactionCount: num(r.admittedTransactionCount, "usage.admittedTransactionCount"), admittedCumulativeAmount: amountField(r.admittedCumulativeAmount, "usage.admittedCumulativeAmount") }));
-  }
-  for (const [key, r] of of("nonce")) s.nonceRecords.set(key, Object.freeze({ actorId: r.actorId as string, nonce: r.nonce as string, intentId: r.intentId as string, position: num(r.position, "nonce.position") }));
+  // AT-M09: the whole-state rebuild derives each record through the same function the bounded hydration uses.
+  for (const [key, r] of of("usage")) {const entry=deriveUsage(key,r);s.usageCounters.set(entry.key,entry.value);}
+  for (const [key, r] of of("nonce")) {const entry=deriveNonce(key,r);s.nonceRecords.set(entry.key,entry.value);}
 
   // ---- intents: declarations, admissions, consumptions, outcomes, observations (each in its own event order)
   const intents = byPosition(of("intent").values(), "declarationPosition");
   for (const r of intents) {
-    const id = r.intentId as string, position = num(r.declarationPosition, "intent.declarationPosition");
-    const event = eventAt(position, `intent ${id}`);
-    const fields = digestFree(event.data, "declarationAuthorization") as Rec & { amount?: unknown };
-    const amount = engineAmount(fields.amount);
-    const data = Object.freeze({ ...fields, ...(amount === undefined ? {} : { amount }) }) as unknown as TransactionIntent;
-    s.intentDeclarations.set(id, Object.freeze({ data, declarationDigest: (r.declarationDigest as ContentHash | null) ?? null }));
-    s.declarationPositions.set(id, position);
+    const entry=deriveIntentDeclaration(r,{eventAt});
+    s.intentDeclarations.set(entry.key,entry.value);
+    s.declarationPositions.set(entry.key,entry.position);
   }
   const admitted = intents.filter((r) => r.admissionPosition !== null).sort((a, b) => (a.admissionPosition as number) - (b.admissionPosition as number));
   for (const r of admitted) {
     const id = r.intentId as string, position = num(r.admissionPosition, "intent.admissionPosition");
     const event = eventAt(position, `admission of ${id}`);
     const proof = event.data.authorizationProof as Rec & { request: Rec & { actorId: string; amount?: unknown }; controllingAuthorityIds: readonly string[] };
-    const head = headAt(position);
     const declaration = s.intentDeclarations.get(id);
     if (declaration === undefined) throw invalid(`admitted intent ${id} has no declaration`);
-    const admission = Object.freeze({
-      intentId: id, actorId: proof.request.actorId, nonce: proof.nonce as string, admissionEventId: event.id, admissionEventPosition: position, admissionHead: head,
-      runtimeSessionId: proof.runtimeSessionId as string, credentialKeyId: proof.credentialKeyId as string, controlEpoch: proof.controlEpoch as U53, roleId: proof.roleId as string, roleTenureId: proof.roleTenureId as string,
-      // Inside a migrated prefix the identity was derived over the source-form event (the view's), SPEC §16.2 step 3.
-      adapterIdentity: deriveAdapterIdentityForAcceptedAdmission(inPrefix(position) && migrated !== undefined ? invertTranscription(event, migrated.format) : event, head, declaration.data.adapterProfile, algorithmAt(position)),
-    });
-    s.intentAdmissions.set(id, admission);
-    const reservations = s.nonceReservationsByActor.get(admission.actorId) ?? new Map<string, NonceReservation>();
-    reservations.set(admission.nonce, Object.freeze({ intentId: id, admissionEventId: event.id, admissionEventPosition: position, admissionHead: head }));
-    s.nonceReservationsByActor.set(admission.actorId, reservations);
+    const admission=deriveIntentAdmission(r,declaration,entityContext)!.value;
+    s.intentAdmissions.set(id,admission);
+    const reservation=deriveNonceReservation(admission);
+    const reservations=s.nonceReservationsByActor.get(reservation.actorId)??new Map<string,NonceReservation>();
+    reservations.set(reservation.nonce,reservation.value);s.nonceReservationsByActor.set(reservation.actorId,reservations);
     // The format-1 capped usage: per controlling authority, only the dimension it caps (authority.ts validateIntentAdmissionTransition).
     const amount = engineAmount(proof.request.amount);
     for (const authorityId of proof.controllingAuthorityIds) {
@@ -300,47 +259,25 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
     }
   }
   for (const r of intents.filter((r) => r.consumptionPosition !== null).sort((a, b) => (a.consumptionPosition as number) - (b.consumptionPosition as number))) {
-    const id = r.intentId as string, position = num(r.consumptionPosition, "intent.consumptionPosition");
-    const event = eventAt(position, `consumption of ${id}`);
-    const d = event.data as { adapterId: string; idempotencyKey: ContentHash; submissionFingerprint: ContentHash; transactionReference: string; acknowledgment: Rec; evidenceReference: Rec };
-    s.intentConsumptions.set(id, Object.freeze({
-      intentId: id, eventId: event.id, eventPosition: position, head: headAt(position), adapterId: d.adapterId, idempotencyKey: d.idempotencyKey, submissionFingerprint: d.submissionFingerprint,
-      transactionReference: d.transactionReference, acknowledgment: d.acknowledgment, evidenceReference: d.evidenceReference,
-    }));
+    const entry=deriveIntentConsumption(r,{eventAt,headAt})!;
+    s.intentConsumptions.set(entry.key,entry.value);
   }
   const outcomeLists = intents.map((r) => ({ id: r.intentId as string, outcomes: (r.outcomes as readonly Rec[]) })).filter((x) => x.outcomes.length > 0).sort((a, b) => (a.outcomes[0]!.position as number) - (b.outcomes[0]!.position as number));
   for (const { id, outcomes } of outcomeLists) {
-    const list: OutcomeRecord[] = [];
-    let terminal: OutcomeRecord | undefined;
-    for (const o of outcomes) {
-      const position = num(o.position, "intent.outcomes[].position");
-      const event = eventAt(position, `outcome of ${id}`);
-      const d = event.data as { status: string; attesterId: string; evidenceReference: Rec; noEffect?: Rec };
-      const record: OutcomeRecord = Object.freeze({ intentId: id, eventId: event.id, eventPosition: position, head: headAt(position), status: d.status, attesterId: d.attesterId, evidenceReference: d.evidenceReference as never, ...(d.noEffect === undefined ? {} : { noEffect: d.noEffect }) });
-      list.push(record);
-      terminal ??= d.status === "CONFIRMED" || d.status === "FAILED" ? record : undefined;
-    }
-    const state: IntentOutcomeState = Object.freeze({ latest: list.at(-1)!, ...(terminal === undefined ? {} : { terminal }) });
-    s.intentOutcomeStates.set(id, state);
-    s.recordRefs.set(recordKey("intentOutcomes", id), Object.freeze({ outcomes: Object.freeze(list) }));
+    const hydrated=deriveIntentOutcomes({intentId:id,outcomes},{eventAt,headAt})!;
+    s.intentOutcomeStates.set(hydrated.entry.key,hydrated.entry.value);
+    s.recordRefs.set(recordKey("intentOutcomes",id),hydrated.refs);
   }
   const observationLists = intents.map((r) => ({ id: r.intentId as string, observations: (r.observations as readonly Rec[]) })).filter((x) => x.observations.length > 0).sort((a, b) => (a.observations[0]!.position as number) - (b.observations[0]!.position as number));
   for (const { id, observations } of observationLists) {
-    s.outcomeObservations.set(id, Object.freeze(observations.map((o) => {
-      const position = num(o.position, "intent.observations[].position");
-      const event = eventAt(position, `observation of ${id}`);
-      const d = event.data as { sourceAdmissionEventId: string; acknowledgment: Rec; actorId: string };
-      return Object.freeze({ intentId: id, sourceAdmissionEventId: d.sourceAdmissionEventId, acknowledgment: d.acknowledgment, actorId: d.actorId, eventId: event.id, eventPosition: position, observedAt: event.timestamp });
-    })));
+    const entry=deriveIntentObservations({intentId:id,observations},{eventAt})!;
+    s.outcomeObservations.set(entry.key,entry.value);
   }
 
   // ---- receipts, obligations, duties
   for (const r of byPosition(of("receipt").values())) {
-    const position = num(r.position, "receipt.position");
-    const event = eventAt(position, "receipt");
-    // A-51: the commitment keeps the receipt data without the format-2 `recordAuthorization` (as replay's `applyLifecycle2` hands it on).
-    const { recordAuthorization: _signed, ...receiptData } = event.data as Rec;
-    s.receiptCommitments.set(r.receiptContentHash as string, Object.freeze({ ...receiptData, eventId: event.id, eventPosition: position, head: headAt(position) }) as never);
+    const h=deriveReceipt(r,{eventAt,headAt});
+    s.receiptCommitments.set(h.entry.key,h.entry.value);
     // A-51.5: the per-intent receipt count (state.ts `receiptCountOf`).
     const countKey = recordKey("intentReceipts", r.intentId as string);
     s.recordRefs.set(countKey, Object.freeze({ count: (((s.recordRefs.get(countKey) as Rec | undefined)?.count as number | undefined) ?? 0) + 1 }));
@@ -354,68 +291,24 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
   // A-36.1: the counterparty envelope index (bookkeeping, no state record), from the accepted type-40 bodies in order.
   for (const r of eventRecords) {
     if (r.type !== "COUNTERPARTY_RECEIPT_RECORDED") continue;
-    const d = eventAt(r.position as number, "counterparty receipt").data as { intentId: string; envelope: Rec & { counterpartyId: string; amount: string } };
-    recordCounterpartyEnvelope(s, d.intentId, d.envelope.counterpartyId, envelopeDigest(d.envelope), d.envelope.amount);
+    const event = eventAt(r.position as number, "counterparty receipt");
+    const d = event.data as { intentId: string; envelope: Rec & { counterpartyId: string; amount: string } };
+    recordCounterpartyEnvelope(s, d.intentId, d.envelope.counterpartyId, envelopeDigest(d.envelope), d.envelope.amount, event.id);
   }
   for (const r of byPosition(of("obligation").values())) {
-    const position = num(r.position, "obligation.position");
-    const record = r.record as Rec & { obligationId: string; sourceIntentId: string };
-    s.obligations.set(record.obligationId, Object.freeze({ record: record as never, status: r.status as string, performanceAssigneeId: r.performanceAssigneeId as string, creationEventId: r.eventId as string, creationEventPosition: position, creationHead: headAt(position) }));
-    s.obligationIdsBySourceIntent.set(record.sourceIntentId, record.obligationId);
-    // A-189.2: like the live engine, an entry only once an assignment (type 18) or a status (type 19) exists.
-    if (r.assignmentEventId !== null || r.statusEventId !== null) s.recordRefs.set(recordKey("obligation", record.obligationId), Object.freeze({
-      ...(r.assignmentEventId === null ? {} : { assignmentEventId: r.assignmentEventId, assignmentPosition: r.assignmentPosition }),
-      ...(r.statusEventId === null ? {} : { statusEventId: r.statusEventId, statusPosition: r.statusPosition }),
-    }));
+    const h=deriveObligation(r,{headAt});
+    s.obligations.set(h.entry.key,h.entry.value);
+    s.obligationIdsBySourceIntent.set(h.sourceIntent.intentId,h.sourceIntent.obligationId);
+    if(h.refs!==undefined)s.recordRefs.set(recordKey("obligation",h.entry.key),h.refs);
   }
   const dutyRecords = byPosition(of("duty").values());
   for (const r of dutyRecords) {
-    const position = num(r.position, "duty.position");
-    const record = r.record as Rec & { dutyId: string; sourceIntentId: string };
-    const assignments = (r.assignments as readonly Rec[]).map((a) => {
-      const at = num(a.position, "duty.assignments[].position");
-      const event = eventAt(at, `assignment of ${record.dutyId}`);
-      const d = event.data as { fromAgentId: string; toAgentId: string; actorId: string };
-      return Object.freeze({ fromAgentId: d.fromAgentId, toAgentId: d.toAgentId, actorId: d.actorId, eventId: event.id, eventPosition: at, assignedAt: event.timestamp });
-    });
-    s.attemptDuties.set(record.dutyId, Object.freeze({ record: record as never, creationEventId: r.eventId as string, creationEventPosition: position, creationActorId: r.creationActorId as string, currentAssigneeId: r.currentAssigneeId as string, assignments: Object.freeze(assignments) }));
-    s.attemptDutyIdsBySourceIntent.set(record.sourceIntentId, record.dutyId);
-    const reviews = (r.reviews as readonly Rec[]);
-    if (reviews.length > 0) {
-      s.attemptDutyReviews.set(record.dutyId, Object.freeze(reviews.map((v) => {
-        const at = num(v.position, "duty.reviews[].position");
-        const event = eventAt(at, `review of ${record.dutyId}`);
-        const d = event.data as { actorId: string; observationEventIds: readonly string[]; summaryDigest: ContentHash };
-        return Object.freeze({ dutyId: record.dutyId, actorId: d.actorId, observationEventIds: d.observationEventIds, summaryDigest: d.summaryDigest, eventId: event.id, eventPosition: at, reviewedAt: event.timestamp });
-      })));
-    }
-    // SPEC §13 (E4 open item 1, closed at the merge): the activation record from `duty.policy` — `eventPosition = position`,
-    // the full `priorHead` = the short record head + the timestamp of the event at its position (the head the activation
-    // challenge bound, `state.ts applyDutyPolicyActivated`: `priorHead: s.head`), the descriptor as written by the event.
-    const policy = r.policy as Rec | null | undefined;
-    if (policy !== null && policy !== undefined) {
-      const at = num(policy.position, "duty.policy.position");
-      const prior = policy.priorHead as Rec;
-      const priorPosition = num(prior?.position, "duty.policy.priorHead.position");
-      if (priorPosition !== at - 1) throw invalid(`duty.policy.priorHead of ${record.dutyId} is not the head before the activation`);
-      const event = eventAt(at, `activation of ${record.dutyId}`);
-      if (event.type !== "ATTEMPT_DUTY_POLICY_ACTIVATED" || event.id !== policy.eventId) throw invalid(`duty.policy of ${record.dutyId} does not reference its activation event`);
-      s.attemptDutyPolicies.set(record.dutyId, Object.freeze({
-        descriptor: (event.data as Rec).descriptor as never, descriptorHash: str(policy.descriptorHash, "duty.policy.descriptorHash") as ContentHash,
-        activationAuthorityId: str(policy.activationAuthorityId, "duty.policy.activationAuthorityId"), actorId: str(policy.actorId, "duty.policy.actorId"),
-        eventId: event.id, eventPosition: at, activatedAt: num(policy.activatedAt, "duty.policy.activatedAt"),
-        priorHead: Object.freeze({ hash: str(prior.hash, "duty.policy.priorHead.hash") as ContentHash, position: priorPosition, canonicalTime: timestampAt(priorPosition) }),
-        dispositionCount: num(policy.dispositionCount, "duty.policy.dispositionCount"), contestCount: num(policy.contestCount, "duty.policy.contestCount"),
-      }));
-    }
-    const dispositions = r.dispositions as readonly Rec[] | null | undefined;
-    if (dispositions !== null && dispositions !== undefined && dispositions.length > 0) {
-      s.attemptDutyDispositions.set(record.dutyId, Object.freeze(byPosition(dispositions).map((d) => Object.freeze({
-        eventId: str(d.eventId, "duty.dispositions[].eventId"), position: num(d.position, "duty.dispositions[].position"),
-        type: str(d.type, "duty.dispositions[].type") as "ATTEMPT_DUTY_DISPOSITION_RECORDED" | "ATTEMPT_DUTY_CONTEST_RECORDED",
-        findingHash: str(d.findingHash, "duty.dispositions[].findingHash") as ContentHash,
-      }))));
-    }
+    const h=deriveDuty(r,{eventAt,headAt,timestampAt});
+    s.attemptDuties.set(h.entry.key,h.entry.value);
+    s.attemptDutyIdsBySourceIntent.set(h.sourceIntent.intentId,h.sourceIntent.dutyId);
+    if(h.reviews!==undefined)s.attemptDutyReviews.set(h.reviews.key,h.reviews.value);
+    if(h.policy!==undefined)s.attemptDutyPolicies.set(h.policy.key,h.policy.value);
+    if(h.dispositions!==undefined)s.attemptDutyDispositions.set(h.dispositions.key,h.dispositions.value);
   }
 
   // ---- anchors, witnesses
@@ -445,15 +338,27 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
 
   // ---- format-2 maps kept as their §7.2 records
   for (const r of byPosition(of("budget").values(), "declaredAtPosition")) s.budgets.set(r.budgetId as string, r);
-  for (const key of [...of("budgetUsage").keys()].sort(compareProtocolStrings)) s.budgetUsage.set(key, of("budgetUsage").get(key)!);
+  for (const key of [...of("budgetUsage").keys()].sort(compareProtocolStrings)) {const entry=deriveBudgetUsage(key,of("budgetUsage").get(key)!);s.budgetUsage.set(entry.key,entry.value);}
   for (const r of byPosition(of("counterparty").values())) s.counterparties.set(r.counterpartyId as string, r);
-  for (const r of byPosition(of("refusal").values())) s.refusals.set(r.refusalId as string, r);
-  for (const r of byPosition(of("effect").values())) s.effects.set(r.effectId as string, r);
+  for (const r of byPosition(of("refusal").values())) { s.refusals.set(r.refusalId as string, r); indexLatestRefusal(s, r.actorId as string, r.refusalId as string); }
+  for (const r of byPosition(of("rateCountBatch").values())) s.rateCountBatches.set(r.batchId as string, r);
+  { const level = of("historyVersion").get("level"); if (level !== undefined) s.historyVersion = level as unknown as MutableReplayState["historyVersion"]; }
+  for (const r of byPosition(of("overrideDisposition").values())) { s.overrideDispositions.set(r.intentId as string, r); indexOverrideCoverage(s, r.path as string, r.coveredEventIds as readonly string[]); }
+  for (const r of byPosition(of("admissionLapse").values())) s.admissionLapses.set(r.intentId as string, r);
+  // Version set 2.4: the storage generation, slot and retention-policy records, keyed as replay keys them.
+  for (const r of byPosition(of("storageGeneration").values())) s.storageGenerations.set(r.storageId as string, r);
+  for (const r of byPosition(of("storageSlot").values())) s.storageSlots.set(r.slot as string, r);
+  for (const r of byPosition(of("recordRetention").values())) s.recordRetentions.set(`${r.storageId as string}@${r.effectivePosition as number}`, r);
+  s.relayPolicy = of("relayPolicy").get("level") as RelayPolicyRecord | undefined;
+  for (const [key, r] of of("relay")) s.relays.set(key, r as RelayStateRecord);
+  rebuildRelayIndexes(s);
+  for (const r of byPosition(of("effect").values())) { s.effects.set(r.effectId as string, r); indexDispatchEffect(s, r.intentId as string); }
   // A-71.4: observations and cursors as their records (each cursor where replay creates it: at its pair's first observation);
   // the (streamId, eventRef) index from the observations in position order.
   const cursors = of("reconciliation-cursor");
   for (const r of byPosition(of("observation").values())) {
     s.reconciliationObservations.set(r.observationId as string, r);
+    indexDispatchMatch(s, r.match as { result?: unknown; position?: unknown });
     const source = r.source as Readonly<{ streamId: string; eventRef: string; eventDigest: string }>;
     indexObservation(s, source.streamId, source.eventRef, source.eventDigest, num(r.position, "observation.position"));
     const key = reconciliationCursorKey(str(r.reconcilerAgentId, "observation.reconcilerAgentId"), source.streamId);
@@ -471,7 +376,7 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
     const id = r.intentId as string;
     if (r.admissionPosition !== null) mark(id, "TRANSACTION_INTENT_ADMITTED");
     if (r.consumptionPosition !== null) mark(id, "TRANSACTION_INTENT_CONSUMED");
-    if ((r.outcomes as readonly unknown[]).length > 0) mark(id, "TRANSACTION_OUTCOME_RECORDED");
+    if ((r.outcomes as readonly unknown[]).length > 0 || s.admissionLapses.has(id)) mark(id, "TRANSACTION_OUTCOME_RECORDED");
     if ((r.observations as readonly unknown[]).length > 0) mark(id, "OUTCOME_OBSERVATION_RECORDED");
   }
   for (const r of of("receipt").values()) mark(r.intentId as string, "RECEIPT_RECORDED");
@@ -483,7 +388,7 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
     if ((r.reviews as readonly unknown[]).length > 0) mark(record.sourceIntentId, "ATTEMPT_DUTY_REVIEW_CLOSED");
     const dutyPolicy = r.policy as Rec | null;
     if (dutyPolicy !== null && dutyPolicy !== undefined) {
-      const dispositions = Math.min(num(dutyPolicy.dispositionCount, "duty.policy.dispositionCount"), DUTY_DISPOSITION_QUOTA), contests = Math.min(num(dutyPolicy.contestCount, "duty.policy.contestCount"), DUTY_CONTEST_QUOTA);
+      const {dispositions,contests}=capacityQuotaValues(num(dutyPolicy.dispositionCount,"duty.policy.dispositionCount"),num(dutyPolicy.contestCount,"duty.policy.contestCount"));
       s.capacityDutyQuota.set(record.dutyId, Object.freeze({ dispositions, contests }));
       s.dutyReserved += DUTY_DISPOSITION_QUOTA + DUTY_CONTEST_QUOTA - dispositions - contests;
     }
@@ -502,7 +407,7 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
   const keys: string[] = [];
   for (const [kind, map] of byKind) for (const [key, record] of map) { const k = recordKey(kind, key); keys.push(k); s.stateRecords.set(k, Object.freeze({ kind, key, record, leaf: options.leaves?.get(k) ?? leafOf(kind, key, record) })); }
   keys.sort(compareProtocolStrings);
-  s.sortedRecordKeys = keys;
+  s.sortedRecordKeys = OrderedRecordKeys.fromSorted(keys);
   if (keys.length !== count) throw invalid("record count mismatch");
   const leaves = keys.map((k) => s.stateRecords.get(k)!.leaf);
   const given = options.tree;
@@ -517,8 +422,79 @@ export function rebuildReplayState(records: Iterable<RecordInput>, events: Array
       s.projectionHeads[p] = previous!;
     }
   }
+  // Reconstruct historical facts only when a later transition actually needs them. Export
+  // stand-ins then reveal only bodies consumed by a relevant validation, as required by A-53.
+  const rebuiltFacts = new Map<string, import("./budgets.ts").AdmittedBudgetFacts>();
+  const starts = new Map<number, Rec[]>(), ends = new Map<number, Rec[]>();
+  const addDelta = (map: Map<number, Rec[]>, at: number, record: Rec) => {
+    const list = map.get(at); if (list === undefined) map.set(at, [record]); else list.push(record);
+  };
+  for (const t of tenureRecords) {
+    addDelta(starts, num(t.position, "tenure.position"), t);
+    if (t.endedPosition !== null) addDelta(ends, num(t.endedPosition, "tenure.endedPosition"), t);
+  }
+  const historicalBudgets = new Map<string, BudgetRecord>();
+  const historicalTenures = new Map<string, RoleTenureRecord>();
+  const historicalCurrent = new Map<string, Set<string>>();
+  const historical = { budgets: historicalBudgets, tenures: historicalTenures, currentTenureIdsByAgent: historicalCurrent } as unknown as import("./types.ts").ReplayState;
+  let sweptThrough = -1;
+  const rebuildFacts = (intentId: string): ReadonlyMap<string, import("./budgets.ts").AdmittedBudgetFacts> => {
+    const target = s.intentAdmissions.get(intentId)?.admissionEventPosition;
+    if (target === undefined || target > p || target <= sweptThrough) return rebuiltFacts;
+    try {
+      for (let q = sweptThrough + 1; q <= target; q += 1) {
+        for (const t of starts.get(q) ?? []) {
+          const id = t.roleTenureId as string, agentId = t.agentId as string;
+          historicalTenures.set(id, { id, agentId, roleId: t.roleId as string, principalId: "", tenureNumber: 0, closed: false });
+          const held = historicalCurrent.get(agentId) ?? new Set<string>(); held.add(id); historicalCurrent.set(agentId, held);
+        }
+        for (const t of ends.get(q) ?? []) {
+          const id = t.roleTenureId as string, agentId = t.agentId as string;
+          historicalTenures.delete(id); const held = historicalCurrent.get(agentId); held?.delete(id); if (held?.size === 0) historicalCurrent.delete(agentId);
+        }
+        const type = eventRecords[q]!.type;
+        if (type !== "BUDGET_DECLARED" && type !== "BUDGET_UPDATED" && type !== "BUDGET_CLOSED" && type !== "TRANSACTION_INTENT_ADMITTED") continue;
+        const e = eventAt(q, "admission budget facts");
+        if (e.type === "BUDGET_DECLARED") {
+          const d = controlEffect(e.data); historicalBudgets.set(d.budgetId as string, declaredBudgetRecord(d, q, e.timestamp));
+        } else if (e.type === "BUDGET_UPDATED") {
+          const d = controlEffect(e.data), old = historicalBudgets.get(d.budgetId as string);
+          if (old === undefined) throw invalid("budget update without historical declaration");
+          historicalBudgets.set(old.budgetId, Object.freeze({ ...old, subjects: d.subjects, amountCap: d.amountCap, countCap: d.countCap,
+            perOperationCap: d.perOperationCap, expiresAt: d.expiresAt }) as BudgetRecord);
+        } else if (e.type === "BUDGET_CLOSED") {
+          const d = controlEffect(e.data), old = historicalBudgets.get(d.budgetId as string);
+          if (old === undefined) throw invalid("budget close without historical declaration");
+          historicalBudgets.set(old.budgetId, Object.freeze({ ...old, status: "CLOSED" }));
+        } else if (e.type === "TRANSACTION_INTENT_ADMITTED") {
+          const d = e.data as Rec & { intentId: string; authorizationProof: { request: Rec } };
+          rebuiltFacts.set(d.intentId, admittedBudgetFacts(historical, d.authorizationProof.request as unknown as import("./types.ts").ActionRequest, e.timestamp));
+        }
+      }
+      sweptThrough = target;
+    } catch (error) {
+      // A failed lazy read cannot leave a partially built historical view for a later retry.
+      historicalBudgets.clear(); historicalTenures.clear(); historicalCurrent.clear(); rebuiltFacts.clear(); sweptThrough = -1;
+      throw error;
+    }
+    return rebuiltFacts;
+  };
+  if (options.exportView === true) setAdmissionFactsRebuilder(s, rebuildFacts);
+  else {
+    // Normal rebuilds preserve the same derived recordRefs as ordinary replay.
+    let last: string | undefined, lastPosition = -1;
+    for (const [id, admission] of s.intentAdmissions) if (admission.admissionEventPosition > lastPosition) { last = id; lastPosition = admission.admissionEventPosition; }
+    if (last !== undefined) for (const [id, facts] of rebuildFacts(last)) rememberAdmissionBudgetFacts(s, id, facts);
+  }
   return s;
 }
+
+/** Public rebuild retains the normal complete derived-state behavior. */
+export const rebuildReplayState = (records: Iterable<RecordInput>, events: ArrayLike<CanonicalEvent>, options: RebuildOptions = {}): MutableReplayState =>
+  rebuildReplayStateInner(records, events, options);
+/** Internal to export-view: missing historical bodies are read only when used. */
+export const rebuildReplayStateForExport = (records: Iterable<RecordInput>, events: ArrayLike<CanonicalEvent>, options: RebuildOptions = {}): MutableReplayState =>
+  rebuildReplayStateInner(records, events, { ...options, exportView: true });
 
 /** The §7.1 root and leaf count of a record set (SPEC §7.5 step 3: always recomputed, never read from a stored field); `leaves` lets a rebuild reuse the work. */
 export function recomputeRoot(records: Iterable<RecordInput>): Readonly<{ root: ContentHash; count: number; leaves: ReadonlyMap<string, Uint8Array> }> {

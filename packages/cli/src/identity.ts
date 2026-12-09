@@ -4,17 +4,24 @@
  * own terms; only the id and the keys published by the history's owner tell the two apart.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { RECORD_CHAIN_VERSION, openHistoryStore, ownerKeysAt, parsePublicKey, type OwnerKey } from "@ramex-labs/irontrellis";
+import { inputPathExists, readInputFileSync, resolveInputPath } from "@ramex-labs/irontrellis/platform";
+import { readTrustedFile } from "./trusted-file.ts";
+import {
+  RECORD_CHAIN_VERSION, historyIdentityOf, identityCredentials, identityMismatches, identityReport, openHistoryStore, parsePublicKey,
+  type ExpectedIdentity, type HistoryIdentity, type IdentityMismatch, type OwnerKey,
+} from "@ramex-labs/irontrellis";
 import { UsageError, list, str, type OptionSpec, type Parsed } from "./args.ts";
+import { withFields } from "./refusal-text.ts";
+import { inputError } from "./input-rows.ts";
 import { CliError } from "./history.ts";
+import { IDENTITY } from "#test-seams";
+import { ownSeam } from "./seam-read.ts";
 
-/** What the file states: the position-0 hash (what init prints as historyId) and the genesis owner keys as credentials. */
-export type Identity = Readonly<{ historyId: string; ownerKeys: readonly string[] }>;
+/** What the file states: the position-0 hash (what init prints as historyId) and the genesis owner keys as credentials (core's comparison, KNOWN-ISSUES 69). */
+export type Identity = HistoryIdentity;
 /** What the verifier was given; either part may be absent. */
-export type Expected = Readonly<{ historyId?: string; ownerKeys?: readonly string[] }>;
-export type Mismatch = Readonly<{ code: "HISTORY_ID_MISMATCH" | "OWNER_KEYS_MISMATCH"; expected: unknown; found: unknown; line: string }>;
+export type Expected = ExpectedIdentity;
+export type Mismatch = IdentityMismatch;
 /** The JSON `identity` of verify and export verify. `confirmed` is true only when every part was given and matched. */
 export type IdentityView = Readonly<{
   confirmed: boolean;
@@ -39,7 +46,7 @@ export const IDENTITY_OPTIONS = (o: (name: string, kind: OptionSpec["kind"], hel
 function keyOf(text: string, where: string): string {
   const trimmed = text.trim();
   if (ADDRESS.test(trimmed)) return trimmed.toLowerCase();
-  try { return parsePublicKey(trimmed); } catch (error) { throw new UsageError(`${where}: ${error instanceof Error ? error.message : String(error)}`); }
+  try { return parsePublicKey(trimmed); } catch (error) { throw inputError(where, "PUBLIC_KEY_INVALID", error); }
 }
 
 /** The expectations given on the command line, or undefined when there are none. */
@@ -49,30 +56,33 @@ export function expectedIdentity(p: Parsed): Expected | undefined {
   const keys: string[] = (list(p, "expect-owner-key") ?? []).map((k) => keyOf(k, `--expect-owner-key "${k}"`));
   const file = str(p, "expect-owner-keys");
   if (file !== undefined) {
-    const path = resolve(file);
-    if (!existsSync(path)) throw new CliError("FILE_NOT_FOUND", `--expect-owner-keys: no file at ${path}`);
-    const lines = readFileSync(path, "utf8").split(/\r?\n/);
+    const path = resolveInputPath(file);
+    if (!inputPathExists(path)) throw withFields(new CliError("FILE_NOT_FOUND", "--expect-owner-keys: no file at the path given"), { path });
+    // MR-467: the owner keys to expect are a trust anchor: read under the trusted-input rule (trusted-file.ts); /dev/stdin, the
+    // operator's own pipe, as before. A file that cannot be opened is refused by its errno, as before.
+    // A file that cannot be opened: its own open error, rethrown by opening it again (the errno refusal, as before).
+    const lines = readTrustedFile("--expect-owner-keys", file, () => { readInputFileSync(path); return new UsageError("--expect-owner-keys: the file cannot be read"); }, { stdin: true }).toString("utf8").split(/\r?\n/);
     lines.forEach((line, n) => { if (line.trim() !== "" && !line.trim().startsWith("#")) keys.push(keyOf(line, `--expect-owner-keys ${path}:${n + 1}`)); });
-    if (keys.length === 0) throw new UsageError(`--expect-owner-keys: ${path} lists no key`);
+    if (keys.length === 0) throw withFields(new UsageError("--expect-owner-keys: the file lists no key"), { path });
   }
   if (id === undefined && keys.length === 0) return undefined;
   return { ...(id === undefined ? {} : { historyId: id.toLowerCase() }), ...(keys.length === 0 && file === undefined ? {} : { ownerKeys: [...new Set(keys)].sort() }) };
 }
 
-const credentialsOf = (keys: readonly OwnerKey[]): readonly string[] => [...new Set(keys.map((k) => k.credential.toLowerCase()))].sort();
+const credentialsOf = (keys: readonly OwnerKey[]): readonly string[] => identityCredentials(keys);
 
 /**
- * Test-only hooks (this module is internal: the package exports dist/cli.js alone). `afterIdentity` runs between verify's
- * identity read and its verification, `beforeRecheck` between the verification and the re-check.
+ * Test-only hooks, through the live `#test-seams` IDENTITY (inert when published, TEST-SEAMS-01 commit 2): `afterIdentity`
+ * runs between verify's identity read and its verification, `beforeRecheck` between the verification and the re-check.
  */
-export const IDENTITY_TEST_SEAMS: { afterIdentity?: () => void; beforeRecheck?: () => void } = {};
+export const afterIdentityForVerify = (): void => { ownSeam(IDENTITY, "afterIdentity")?.(); };
 
 /** One read-only open (no remote witness): the identity, and the head hashes to place a head on this file's chain. */
 function readFile(path: string): Readonly<{ identity: Identity; hashes: readonly string[] }> {
   const store = openHistoryStore(path, { inspect: true, witness: false });
   try {
     const state = store.state();
-    return { identity: { historyId: state.eventHistoryHashes[0]!, ownerKeys: credentialsOf(ownerKeysAt(state, 0)) }, hashes: state.eventHistoryHashes };
+    return { identity: historyIdentityOf(state), hashes: state.eventHistoryHashes };
   } finally { store.close(); }
 }
 
@@ -85,7 +95,7 @@ export const identityOfFile = (path: string): Identity => readFile(path).identit
  * is not on its chain (the file was replaced for the verification and put back). Undefined when it is the same history.
  */
 export function changedSince(path: string, first: Identity, head: Readonly<{ hash: string; position: number }> | undefined): string | undefined {
-  IDENTITY_TEST_SEAMS.beforeRecheck?.();
+  ownSeam(IDENTITY, "beforeRecheck")?.();
   let again: ReturnType<typeof readFile>;
   try { again = readFile(path); } catch (error) {
     return `HISTORY_CHANGED: the file could not be read again after the verification (${error instanceof Error ? error.message : String(error)}), so the identity checked first may not be the verified file's`;
@@ -112,32 +122,15 @@ export function identityOfView(genesisEventHash: string, epochs: readonly Readon
   return { historyId: historyIdOfGenesisEventHash(genesisEventHash), ownerKeys: epochs.length === 0 ? [] : credentialsOf(epochs[0]!.keys) };
 }
 
-/** Each part that was given and does not match; the key sets are compared as sets. */
-export function mismatchesOf(expected: Expected, found: Identity): readonly Mismatch[] {
-  const out: Mismatch[] = [];
-  if (expected.historyId !== undefined && expected.historyId !== found.historyId.toLowerCase()) {
-    out.push({ code: "HISTORY_ID_MISMATCH", expected: expected.historyId, found: found.historyId, line: `HISTORY_ID_MISMATCH: the history id is ${found.historyId}, not the expected ${expected.historyId}` });
-  }
-  if (expected.ownerKeys !== undefined) {
-    const missing = expected.ownerKeys.filter((k) => !found.ownerKeys.includes(k)), extra = found.ownerKeys.filter((k) => !expected.ownerKeys!.includes(k));
-    if (missing.length > 0 || extra.length > 0) {
-      out.push({
-        code: "OWNER_KEYS_MISMATCH", expected: expected.ownerKeys, found: found.ownerKeys,
-        line: `OWNER_KEYS_MISMATCH: the first owner keys are ${found.ownerKeys.length === 0 ? "none" : found.ownerKeys.join(", ")}, not the expected ${expected.ownerKeys.join(", ")}${missing.length === 0 ? "" : ` (missing ${missing.join(", ")})`}${extra.length === 0 ? "" : ` (not expected ${extra.join(", ")})`}`,
-      });
-    }
-  }
-  return out;
-}
+/** Each part that was given and does not match; the key sets are compared as sets (core's comparison). */
+export const mismatchesOf = (expected: Expected, found: Identity): readonly Mismatch[] => identityMismatches(expected, found);
 
 /** `found` parts are null when not established (an unreadable file, or keys of a view that did not verify). */
 export function identityView(expected: Expected | undefined, found: Readonly<{ historyId: string | null; ownerKeys: readonly string[] | null }> | undefined, mismatches: readonly Mismatch[], changed?: string): IdentityView {
+  const report = identityReport(expected, found, mismatches);
   return {
     ...(changed === undefined ? {} : { changed }),
-    confirmed: changed === undefined && expected?.historyId !== undefined && expected.ownerKeys !== undefined && found?.historyId != null && found.ownerKeys !== null && mismatches.length === 0,
-    historyId: found?.historyId ?? null, ownerKeys: found?.ownerKeys ?? null,
-    expected: { historyId: expected?.historyId ?? null, ownerKeys: expected?.ownerKeys ?? null },
-    mismatches,
+    ...report, confirmed: changed === undefined && report.confirmed,
   };
 }
 

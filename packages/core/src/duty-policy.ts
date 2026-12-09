@@ -1,3 +1,5 @@
+import { dutyEvidenceEvents } from "./replay-event-positions.ts";
+import { withOwnedStateRead } from "./owned-state-read.ts";
 /**
  * The ported duty-policy machinery (SPEC-IRONTRELLIS-CORE-v2 §13; LEFT-OUT-SWEEP B1–B7, B9, B14), ported line for
  * line from Continuity v0.3.0-preview.10.2 (`packages/reference-0.3/packages/core-0.2/src/core/duty-policy.ts` and
@@ -25,7 +27,7 @@
 import { canonicalEncode, captureValue } from "./canonical.ts";
 import { hashCanonical } from "./hash.ts";
 import { createAdministrativePolicyProof, verifySessionSignature } from "./authority.ts";
-import { ADAPTER_POLICY_E5_HASH, ADAPTER_POLICY_E6_HASH, REMOTE_SERVICE_REPORT_ADAPTER_ID, type AdapterIdentity } from "./adapter-editions.ts";
+import { policyEnablesAttemptDuties, REMOTE_SERVICE_REPORT_ADAPTER_ID, type AdapterIdentity } from "./adapter-editions.ts";
 import { DUTY_CRITERIA, DUTY_FINDING_VERSION, DUTY_POLICY_RULES_HASH, DUTY_POLICY_VERSION } from "./events.ts";
 import { identifier, record } from "./input.ts";
 import { sessionExpiredAt } from "./session-auth.ts";
@@ -219,7 +221,7 @@ const hashOf = (state: ReplayState, value: unknown): ContentHash => hashCanonica
 /** `duty-policy.ts:131-149`: every source fact derived from the verified prefix; `undefined` when the selection does not match an existing E5/E6 duty. */
 export function deriveDutyPolicyDescriptor(state: ReplayState, selection: DutyPolicySelection): DutyPolicyDescriptor | undefined {
   // duty-policy.ts:132-133 — E5 or E6 genesis only
-  if (state.genesis.adapterPolicyHash !== ADAPTER_POLICY_E5_HASH && state.genesis.adapterPolicyHash !== ADAPTER_POLICY_E6_HASH) return undefined;
+  if (!policyEnablesAttemptDuties(state.genesis.adapterPolicyHash)) return undefined; // E8/E9 are E5/E6 with the renamed remote-report literal
   const duty = state.attemptDuties.get(selection.dutyId); // :134-135
   if (duty === undefined) return undefined;
   const source = state.intentDeclarations.get(duty.record.sourceIntentId)?.data; // :136
@@ -320,7 +322,7 @@ export function deriveDutyEvidenceIndex(state: ReplayState, dutyId: string): Dut
   const sourceIntentId = duty.record.sourceIntentId;
   const records: { eventId: string; eventType: string; contentHash: ContentHash }[] = [];
   const counts: Record<string, number> = {};
-  for (const e of state.events) { // :36-38
+  for (const e of dutyEvidenceEvents(state, dutyId, sourceIntentId)) { // :36-38
     const d = e.data;
     if (e.id === duty.creationEventId || e.id === policy.eventId || (SOURCE_TYPES.has(e.type) && d.intentId === sourceIntentId) || (DUTY_TYPES.has(e.type) && d.dutyId === dutyId)) {
       records.push({ eventId: e.id, eventType: e.type, contentHash: hashOf(state, e) });
@@ -490,7 +492,8 @@ export function dutyDispositionProjection(state: ReplayState, dutyId: string): P
 }
 
 /** `duty-policy.ts:209-217` (`inspectPortableDutyPolicy`): the `continuity-attempt-duty-view/1` record of a duty with an active policy, else `null` (SPEC §13.3). */
-export function inspectDutyPolicyState(state: ReplayState, dutyId: string): DutyPolicyView | null {
+export function inspectDutyPolicyState(state: ReplayState, dutyId: string): DutyPolicyView | null { return withOwnedStateRead(state, () => inspectDutyPolicyStateOwned(state, dutyId)); }
+function inspectDutyPolicyStateOwned(state: ReplayState, dutyId: string): DutyPolicyView | null {
   const policy = state.attemptDutyPolicies?.get(dutyId), duty = state.attemptDuties.get(dutyId); // :211 (a reference-shaped state may lack the map)
   if (policy === undefined || duty === undefined) return null; // :212
   return captureValue({ // :213-216

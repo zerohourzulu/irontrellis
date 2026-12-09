@@ -16,6 +16,7 @@
 *.tgz binary
 *.gz binary
 *.zip binary
+*.vk binary
 
 # A third-party license text kept exactly as its upstream ships it (CRLF).
 brand/fonts/OFL-IBMPlex.txt -text

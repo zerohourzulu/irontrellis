@@ -9,18 +9,19 @@
  * is not the `STATE_CHECKPOINT` event; a transferred history carries its `STATE_CHECKPOINT` events, and the view's
  * verification checks them. Never expose these handles as agent tools.
  */
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeSync, type Stats } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { types } from "node:util";
 import { canonicalEncode, captureValue, isContentHash } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
+import { formatLabelMessage } from "./format-releases.ts";
 import { TRELLIS2_FORMAT } from "./events.ts";
 import { EXPORT_VERSION, exportViewState, verifyExportView, type ExportEndAuthentication, type ExportView } from "./export-view.ts";
 import { sha256Hex } from "./hash.ts";
 import { captureData, IronTrellisError, type IronTrellisErrorCode } from "./input.ts";
 import { replayHistory } from "./observation.ts";
 import { translate } from "./owner.ts";
-import { replaceFileSync, syncDirectorySync } from "./platform.ts";
+import { openNewFileAtName, readRegularFileSync, replaceFileSync, syncDirectorySync, writeAllSync } from "./platform.ts";
 import { replay } from "./replay.ts";
 import { rootAt } from "./state-records.ts";
 import { openHistoryStore, type HistoryStore, type TrustMode } from "./store.ts";
@@ -28,6 +29,8 @@ import { parseStrictJson } from "./strict-json.ts";
 import type { Signer } from "./signer.ts";
 import type { WitnessPolicy } from "./witness-client.ts";
 import type { AuthorizationDomain, CanonicalEvent, ContentHash, HistoryHead, ReplayState, U53 } from "./types.ts";
+import { TEST_HOOKS } from "#test-seams";
+import { ownSeam } from "./seam-read.ts";
 
 // ---------------------------------------------------------------- the configured store
 
@@ -137,7 +140,7 @@ export const TRANSFER_STORAGE_LIMITS = Object.freeze({
 });
 let L: typeof TRANSFER_STORAGE_LIMITS = TRANSFER_STORAGE_LIMITS;
 /** TEST ONLY: lower the limits in force (no argument restores `TRANSFER_STORAGE_LIMITS`); returns the limits now in force. */
-export function setTransferLimitsForTests(override?: Partial<typeof TRANSFER_STORAGE_LIMITS>): typeof TRANSFER_STORAGE_LIMITS {
+function setTransferLimitsForTests(override?: Partial<typeof TRANSFER_STORAGE_LIMITS>): typeof TRANSFER_STORAGE_LIMITS {
   L = Object.freeze({ ...TRANSFER_STORAGE_LIMITS, ...override });
   return L;
 }
@@ -221,9 +224,10 @@ function validManifest(input: unknown): TransferManifest {
   let m: unknown;
   try { m = captureData(input, L.manifestBytes, Number.MAX_SAFE_INTEGER, 40); } catch { return refuse("TRANSFER_INVALID", "the manifest is not a canonical record within the manifest limit"); }
   const bad = (reason: string): never => refuse("TRANSFER_INVALID", `transfer manifest: ${reason}`);
-  if (!isRecord(m) || !exactKeys(m, ["version", "view", "segments"]) || m.version !== TRANSFER_VERSION) bad(`not a ${TRANSFER_VERSION} record`);
+  const labelled = (reason: string, found: unknown, expected: string): string => { const sentence = formatLabelMessage(found, expected, "transfer"); return sentence === undefined ? reason : `${reason}: ${sentence}`; };
+  if (!isRecord(m) || !exactKeys(m, ["version", "view", "segments"]) || m.version !== TRANSFER_VERSION) bad(labelled(`not a ${TRANSFER_VERSION} record`, isRecord(m) ? m.version : undefined, TRANSFER_VERSION));
   const { view, segments } = m as Record<string, unknown>;
-  if (!isRecord(view) || !exactKeys(view, HEADER_REQUIRED, HEADER_OPTIONAL) || view.version !== EXPORT_VERSION) bad(`view is not an ${EXPORT_VERSION} header`);
+  if (!isRecord(view) || !exactKeys(view, HEADER_REQUIRED, HEADER_OPTIONAL) || view.version !== EXPORT_VERSION) bad(labelled(`view is not an ${EXPORT_VERSION} header`, isRecord(view) ? view.version : undefined, EXPORT_VERSION));
   const h = view as Record<string, unknown>, v = view as Record<string, Record<string, unknown>>;
   const count = h.eventCount;
   if (!isPosition(count) || count < 1 || !isContentHash(h.historyId) || !isContentHash(h.genesisEventHash)) bad("eventCount, historyId or genesisEventHash is malformed");
@@ -287,14 +291,16 @@ export function openCheckpointStorage(parent: string, hooks: CheckpointStorageHo
     const info = kindOf(join(root, name));
     if (info === undefined) return undefined;
     if (!info.isFile() || info.size > limit) refuse("TRANSFER_STORAGE_INVALID", `${name} is not a regular file within its limit`);
-    try { return readFileSync(join(root, name)); } catch (error) { return fail("READ_UNAVAILABLE", `cannot read ${name}`, { cause: errno(error) }); }
+    try { return readRegularFileSync(join(root, name)); } catch (error) { return fail("READ_UNAVAILABLE", `cannot read ${name}`, { cause: errno(error) }); }
   };
   const write = (name: string, bytes: Uint8Array): void => {
     const path = join(root, name), temporary = `${path}.tmp`;
     try {
-      const fd = openSync(temporary, "w", 0o600);
+      // A leftover temporary (a crash, or something planted, such as a FIFO) is removed, then the file is created exclusively.
+      try { unlinkSync(temporary); } catch (error) { if (errno(error) !== "ENOENT") throw error; }
+      const fd = openNewFileAtName(temporary, 0o600); // MR-483: never through a link at the name (Windows CREATE_NEW)
       try {
-        for (let done = 0; done < bytes.length;) done += writeSync(fd, bytes, done, bytes.length - done);
+        writeAllSync(fd, bytes);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
@@ -455,3 +461,7 @@ export function openCheckpointStorage(parent: string, hooks: CheckpointStorageHo
     inspect() { return Object.freeze({ active: active(), ...bounded() }); },
   });
 }
+
+// TEST-SEAMS-01 commit 2: test-only setters are module-private; they are handed to the live `#test-seams` (tests run with
+// --conditions=irontrellis-test). Published, the seams are inert: nothing is registered and nothing outside can call them.
+ownSeam(TEST_HOOKS, "register")?.("setTransferLimitsForTests", setTransferLimitsForTests);

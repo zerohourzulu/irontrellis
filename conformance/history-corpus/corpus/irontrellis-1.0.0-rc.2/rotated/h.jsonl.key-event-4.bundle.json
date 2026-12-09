@@ -1,0 +1,63 @@
+{
+  "version": "irontrellis-key-event-bundle/1",
+  "historyId": "0x8b939bee25385449cca61ecb30107b698998e576fb2a9b646d26e28720187d79",
+  "event": {
+    "id": "event:51910eb8-63b9-420d-b807-b698264bad6a",
+    "type": "OWNER_KEYS_ROTATED",
+    "timestamp": 1793741421995,
+    "data": {
+      "controlAuthorization": {
+        "keyId": "owner:1",
+        "signature": "0x578508f6df872f68f8153fccac5c91ea20f5e64f9b4c3eea87e5e0976265c4c7807d283e7d59e2bcaba268983139879a80204b561c61c6698edd4de32076eb0a"
+      },
+      "nextKeyAuthorizations": [
+        {
+          "keyId": "owner:2",
+          "scheme": "ed25519",
+          "signature": "0x999b80e49c6028c866bb540e73e85b83df8d6ed1561e35f36ccc886e42ee6eb2b2562d3bf023773b30af591d9e4d1f4712d1d1b7c8575760ccf408238f2bac07"
+        }
+      ],
+      "nextKeyDigests": [
+        "0x4f6274328ae1a68af4b1dba1e3732ca91a79eea019acd755ebe58ba5c4058de2"
+      ],
+      "ownerKeys": [
+        {
+          "credential": "0xff93acaf4d1f3089a1ad7044b88ec7274de9f0734f72fba0d2b3e1b63e7688b6",
+          "keyId": "owner:2",
+          "scheme": "ed25519"
+        }
+      ]
+    }
+  },
+  "previousHead": {
+    "hash": "0x3141192e88ad6f95ccf0af5161b6743d64237df4f4aafa8df9b172bc95ec00c2",
+    "position": 3
+  },
+  "eventHead": {
+    "hash": "0xf014598d44dcda325f2572e11a6436701e317971a01acdfade0de7a296ba54b6",
+    "position": 4
+  },
+  "statement": {
+    "statement": {
+      "version": "irontrellis-head-statement/1",
+      "historyId": "0x8b939bee25385449cca61ecb30107b698998e576fb2a9b646d26e28720187d79",
+      "domain": {
+        "protocol": "irontrellis",
+        "version": "2",
+        "deploymentId": "local:fccdd6d4-1cf7-4544-8ba9-30a089a085a5"
+      },
+      "head": {
+        "hash": "0xf014598d44dcda325f2572e11a6436701e317971a01acdfade0de7a296ba54b6",
+        "position": 4,
+        "canonicalTime": 1793741421995
+      },
+      "previous": {
+        "hash": "0x3141192e88ad6f95ccf0af5161b6743d64237df4f4aafa8df9b172bc95ec00c2",
+        "position": 3
+      }
+    },
+    "keyId": "owner:1",
+    "scheme": "ed25519",
+    "signature": "0x9df68dcf9626217278339abb71e1053b9195ea8e41b049494892d4598a89a112c51c467ffce2e8d2c0efa5bc662b7f5bcd244e92190dfdc770d2a84d76887a0c"
+  }
+}

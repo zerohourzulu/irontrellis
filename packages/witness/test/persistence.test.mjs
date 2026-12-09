@@ -322,3 +322,75 @@ test("start-up takes each leaf's bytes from its canonical log line: byte-identic
     cleanup();
   }
 });
+
+// ---------------------------------------------------------------- K1 #16: start-up verifies every entry past the last checkpoint
+test("K1 #16: the start-up boundary is the last complete, verified checkpoint; entries past it are re-verified (a forged statement there is refused, naming the line, never signed); absent, size-0, invalid, oversized and torn checkpoints and a root mismatch are each handled; no checkpoint is written on a refusal, and the lock is released", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    await populate(dir);
+    const logPath = join(dir, "log.jsonl"), checkpointsPath = join(dir, "checkpoints.jsonl");
+    const lines = logLines(dir), log = readFileSync(logPath, "utf8");
+    const records = readFileSync(checkpointsPath, "utf8").split("\n").filter((line) => line.length > 0);
+    const sizeOf = (record) => JSON.parse(record).size;
+    // The last HEAD line no later entry quotes (an EQUIVOCATION embeds its `first` statement byte for byte, which an
+    // existing replay check would catch on its own): only the tail verification can refuse a forgery there.
+    const lastHead = lines.findLastIndex((line, i) => line.includes('"kind":"HEAD"') && !lines.slice(i + 1).some((later) => later.includes(JSON.parse(line).entry.signedStatement.signature)));
+    const forge = (index) => { const out = [...lines]; out[index] = out[index].replace(/"signature":"0x([0-9a-f]{4})/, '"signature":"0xffff'); assert.notEqual(out[index], lines[index]); return `${out.join("\n")}\n`; };
+    const setCheckpoints = (keep) => writeFileSync(checkpointsPath, keep.length === 0 ? "" : `${keep.join("\n")}\n`);
+    /** Start-up refuses with `pattern`; no checkpoint is written; then a genuine log starts again without --force-unlock (the lock was released). */
+    const refuses = async (logText, keep, pattern) => {
+      writeFileSync(logPath, logText); setCheckpoints(keep);
+      const before = readFileSync(checkpointsPath, "utf8");
+      await assert.rejects(openWitness(dir), (error) => { assert.ok(error instanceof DataError, String(error)); assert.match(error.message, pattern); return true; });
+      assert.equal(readFileSync(checkpointsPath, "utf8"), before, `no checkpoint written (${pattern})`);
+      writeFileSync(logPath, log); setCheckpoints(records);
+      const again = await openWitness(dir);
+      await again.close();
+    };
+    const statementLine = (index) => new RegExp(`log\\.jsonl line ${index + 1}: statement signature does not verify`);
+    // A crash before the checkpoint: a boundary before the last HEAD line.
+    const before = records.filter((record) => sizeOf(record) <= lastHead);
+    assert.ok(before.length > 0);
+    // 1. Forged tail: refused, naming the line, nothing signed. (On 93ae3e0 it starts and signs a checkpoint over it.)
+    await refuses(forge(lastHead), before, statementLine(lastHead));
+    // 2. The genuine tail: starts, verifies, signs one checkpoint covering the whole log.
+    writeFileSync(logPath, log); setCheckpoints(before);
+    let witness = await openWitness(dir);
+    assert.equal(witness.size, lines.length);
+    await witness.close();
+    const after = readFileSync(checkpointsPath, "utf8").split("\n").filter((line) => line.length > 0);
+    assert.equal(after.length, before.length + 1);
+    assert.equal(sizeOf(after.at(-1)), lines.length);
+    setCheckpoints(records);
+    // 3. No checkpoint at all: no boundary, every entry verified; a forged early statement is refused by its line.
+    const firstHead = lines.findIndex((line) => line.includes('"kind":"HEAD"'));
+    await refuses(forge(firstHead), [], statementLine(firstHead));
+    // 4. A last checkpoint of size 0: the same.
+    const empty = records.filter((record) => sizeOf(record) === 0);
+    if (empty.length > 0) await refuses(forge(firstHead), empty, statementLine(firstHead));
+    // 5. A last checkpoint beyond the log (lines lost): refused as before, naming checkpoints.jsonl.
+    await refuses(`${lines.slice(0, -1).join("\n")}\n`, records, /checkpoints\.jsonl line \d+: .*has only \d+ entries/);
+    // 6. An invalid last checkpoint (its signature altered): no boundary is trusted; refused naming checkpoints.jsonl.
+    const tampered = [...records];
+    const lastRecord = JSON.parse(tampered.at(-1));
+    lastRecord.note = lastRecord.note.replace(/ ([A-Za-z0-9+/]{8})/, " AAAAAAAA");
+    tampered[tampered.length - 1] = JSON.stringify(lastRecord);
+    await refuses(log, tampered, /checkpoints\.jsonl line \d+: the last checkpoint does not verify/);
+    // 7. A root mismatch at the boundary (an unsigned field of a covered line edited), with a forged tail as well: the root
+    //    is refused first, before any tail line is judged.
+    const edited = [...lines];
+    edited[1] = edited[1].replace(/"receivedAt":(\d+)/, (_, n) => `"receivedAt":${Number(n) + 1}`);
+    edited[lastHead] = forge(lastHead).split("\n")[lastHead];
+    await refuses(`${edited.join("\n")}\n`, before, /checkpoints\.jsonl line \d+: .*does not match the root/);
+    // 8. A torn last checkpoint line: cut; the boundary is the previous complete record; a forged tail past it is refused.
+    writeFileSync(logPath, forge(lastHead)); writeFileSync(checkpointsPath, `${before.join("\n")}\n{"size":`);
+    await assert.rejects(openWitness(dir), (error) => error instanceof DataError && statementLine(lastHead).test(error.message));
+    assert.equal(readFileSync(checkpointsPath, "utf8"), `${before.join("\n")}\n`, "the torn record was cut, nothing signed");
+    writeFileSync(logPath, log); setCheckpoints(records);
+    witness = await openWitness(dir);
+    assert.equal(witness.size, lines.length, "the genuine data directory still opens");
+    await witness.close();
+  } finally {
+    cleanup();
+  }
+});

@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "scope": "Measured ordinary two-run unstaged shared-Core validation profile only; no relay writer/policy and no whole-acceptance/VM claim.",
+  "acceptedBase": {
+    "head": "ffa247d0da82e567cb611d827a356be9b9b99bf6",
+    "tree": "a525c4ff1cce7bf25e0226de739b6d90c57520ba",
+    "coreSourceTree": "a6a15fe741f35997713aa02ae0838a58b34e0800"
+  },
+  "measurement": {
+    "harnessFile": "ordinary-shared-validation.test.mjs",
+    "harnessSha256": "05bfb536b3e29e212aa252db4c8f971b1b7e8fd47c8d384bc1f42341a543e082",
+    "sourceSha256": {
+      "execution.ts": "4535a19256e2cec6fdbfee6f69fdfd019b78d51199d42ca098e69564659850c4",
+      "coordinators.ts": "97f1a11004b7155c34b88978536a6995ca1d283d2f2224b1a64d7eba1b9e5049",
+      "store.ts": "d3b420cece06b96861ea335ab7b443861ad20ecc41ab990fdbfcaf8faf27f2f9",
+      "h2-boundaries.ts": "1b319d213f9f0e48d83a308a76c4753461dbcc6f7847af449725a175f0b89db6"
+    },
+    "rawLogFile": "ffa-ordinary-03.tap",
+    "rawLogSha256": "c8381b9a1c494f3f90add9967d672451017de5ae8bb4c501acde9f4240025e55",
+    "receiptFile": "ffa-ordinary-03.json",
+    "receiptSha256": "4c72023622e00e4f19fd340a90f65243e63c47fb0b5e4617621146712124be0b",
+    "counts": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "ordinaryRuns": 2
+  },
+  "projection": [
+    {
+      "run": 1,
+      "type": "TRANSACTION_INTENT_DECLARED",
+      "validation": [
+        {
+          "kind": "CHEAP_CHECK",
+          "name": "UNCLASSIFIED"
+        }
+      ],
+      "prefixHashDelta": 0,
+      "prefixByteDelta": 0
+    },
+    {
+      "run": 1,
+      "type": "TRANSACTION_INTENT_ADMITTED",
+      "validation": [
+        {
+          "kind": "CHEAP_CHECK",
+          "name": "UNCLASSIFIED"
+        }
+      ],
+      "prefixHashDelta": 0,
+      "prefixByteDelta": 0
+    },
+    {
+      "run": 1,
+      "type": "TRANSACTION_INTENT_CONSUMED",
+      "validation": [
+        {
+          "kind": "VALIDATE",
+          "name": "V2"
+        }
+      ],
+      "prefixHashDelta": 1
+    },
+    {
+      "run": 2,
+      "type": "TRANSACTION_INTENT_DECLARED",
+      "validation": [
+        {
+          "kind": "CHEAP_CHECK",
+          "name": "UNCLASSIFIED"
+        }
+      ],
+      "prefixHashDelta": 0,
+      "prefixByteDelta": 0
+    },
+    {
+      "run": 2,
+      "type": "TRANSACTION_INTENT_ADMITTED",
+      "validation": [
+        {
+          "kind": "CHEAP_CHECK",
+          "name": "UNCLASSIFIED"
+        }
+      ],
+      "prefixHashDelta": 0,
+      "prefixByteDelta": 0
+    },
+    {
+      "run": 2,
+      "type": "TRANSACTION_INTENT_CONSUMED",
+      "validation": [
+        {
+          "kind": "VALIDATE",
+          "name": "V2"
+        }
+      ],
+      "prefixHashDelta": 1
+    }
+  ]
+}

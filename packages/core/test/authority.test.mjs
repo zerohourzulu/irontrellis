@@ -5,6 +5,7 @@
  * benchmark. Run with: node --test --experimental-strip-types test/authority.test.mjs
  */
 import { test } from "node:test";
+import * as seamsLive from "#test-seams";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 
@@ -1248,7 +1249,7 @@ test("benchmark: authorizeState on 10,000 events / 3,000 grants for one actor", 
 // for none (Infinity) or at the default threshold, and identical to the reference engine.
 
 test("plausible-candidate pass: generated corpora and fixtures decide identically with the pass forced on (reference parity)", () => {
-  const previous = A.setCandidateIndexThresholdForTests(0);
+  const previous = seamsLive.setCandidateIndexThresholdForTests(0);
   try {
     const before = compared;
     for (const [name, events] of Object.entries(HISTORIES)) {
@@ -1284,7 +1285,7 @@ test("plausible-candidate pass: generated corpora and fixtures decide identicall
     }
     assert.ok(compared - before > 5000, `${compared - before} comparisons`);
   } finally {
-    A.setCandidateIndexThresholdForTests(previous);
+    seamsLive.setCandidateIndexThresholdForTests(previous);
   }
 });
 
@@ -1312,12 +1313,12 @@ test("plausible-candidate pass: an actor with 1,200 candidates (ties, revocation
   const requests = [];
   for (const action of ["act0", "act3", "act6", "shared", "nothing"]) for (const resource of ["res0", "res5", "res12", "common", "nowhere"]) for (const amount of [undefined, 50n, 500n]) for (const at of [clock, 2000]) requests.push({ actor: "w", action, resource, amount, at });
   const decide = (threshold) => {
-    const previous = A.setCandidateIndexThresholdForTests(threshold);
+    const previous = seamsLive.setCandidateIndexThresholdForTests(threshold);
     try {
       const fresh = { ...state }; // a new memo key: the corpus and the index are built under this threshold
       return requests.map((request) => norm(A.authorizeState(fresh, body(events, { ...request, head: fresh.head }))));
     } finally {
-      A.setCandidateIndexThresholdForTests(previous);
+      seamsLive.setCandidateIndexThresholdForTests(previous);
     }
   };
   const full = decide(Infinity), forced = decide(0), standard = decide(32);
@@ -1334,4 +1335,22 @@ test("plausible-candidate pass: an actor with 1,200 candidates (ties, revocation
     const b = body(events, { ...request, head: state.head });
     same(A.authorizeState({ ...state }, b), referenceAuthorize(raw, b), `reference ${request.action} ${request.resource}`);
   }
+});
+
+
+test('dense authority denial stops collecting after a decisive evidence count', {timeout:120000}, async()=>{
+ const owner=suites.keyPairFromPrivateKey('ed25519','owner:dense',`0x${'a'.padStart(64,'0')}`);
+ const b=trellisHistory(owner);
+ await b.add({id:'genesis',type:'DEPLOYMENT_INITIALIZED',timestamp:0,data:b.genesisData});
+ await b.add({id:'principal',type:'PRINCIPAL_CREATED',timestamp:1,data:{principalId:'owner'}});
+ await b.add({id:'agent',type:'AGENT_CREATED',timestamp:2,data:{agentId:'agent:actor',principalId:'owner',controllerId:'controller',initialControlEpoch:1}});
+ for(let i=0;i<10000;i++)await b.add({id:`g${i}`,type:'AUTHORITY_GRANTED',timestamp:i+3,data:{grant:widePermission(`auth:${i}`,'agent:actor',{constraints:wideConstraints({actions:['allowed'],expiresAt:1000000,maxDelegationDepth:0})})}});
+ const state=b.state;let reads=0;
+ class CountingMap extends Map {get(key){reads++;return super.get(key);}}
+ state.authorities=new CountingMap(state.authorities);
+ const ask=action=>A.authorizeState(state,body(b.history,{actor:'agent:actor',action,resource:'doc:1',head:state.head}));
+ const warm=ask('allowed');assert.equal(warm.decision,'ALLOW',JSON.stringify(warm));reads=0;
+ const denied=ask('missing');assert.equal(denied.code,'OUTPUT_LIMIT_EXCEEDED',JSON.stringify(denied));
+ console.log(`dense authority record gets: ${reads}; result ${hashMod.hashCanonical(denied,'sha256')}`);
+ assert.ok(reads<=4100,`authority record gets ${reads}`);
 });

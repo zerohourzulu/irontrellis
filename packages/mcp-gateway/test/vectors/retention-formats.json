@@ -1,0 +1,871 @@
+{
+  "version": "irontrellis-retention-format-vectors/1",
+  "spec": "B3 spec r3 §3.8",
+  "vectors": [
+    {
+      "format": "removal-intent",
+      "case": "accepted",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0xae018967353f4cf040a40208d1a297e9ce17f4947212c5cadc9ebe22abd7a97f",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "accepted",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":0,\"operations\":1,\"round\":4,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":12,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0x2c7b66212c4727887e53651b631ce633208714eb9da0a1518d92becb0d5e01c8",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "extra key",
+      "text": "{\"extra\":1,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0xec1b5e85d200ef98b75e61f0701bead082ad3ec1498828bc914f1bd3cbdcf980",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "missing key",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"}",
+      "sha256": "0x50d0fbd1b74f17359ac086e20c31da277def9f015b999c4c01cca3c71baebad2",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "keys out of canonical order",
+      "text": "{\"members\":4,\"operations\":2,\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"slot\":\"attempts\",\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"round\":1,\"seq\":1,\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0xff02be2b9a9acf36aa1620feebf5dc46e4339968345b482114c864afa823e387",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "trailing newline",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}\n",
+      "sha256": "0x660b6c34ae159dfe7e403593b09fb91ea7e833b4ee4862fdbc8e8e009bbb0e2f",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "wrong version",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/2\"}",
+      "sha256": "0xcaa35a46c8258c34cf20ac76c06852d8dfc9e1146c9435812ab1b64f49e833e3",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "upper-case hash",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0x286654bef3ceb8ee600e3ba5ab1b3abf3564db46e6b9315bb721602f1d6ee9bc",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "4,097 bytes",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       }",
+      "sha256": "0xb1c253aa25670d2a9d743768aaebe0f4f2c803b7d62aca21319ce5254faa7609",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "round 0",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":0,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0x35ee079de6992f32a3753f753af73f8cbded6cd8cb56d9bdd2c3967c6808aff7",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-intent",
+      "case": "round 5",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":5,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0x3818ff75fb49eab94a3372d741b7354aaaa327afc776ae6d41fe69d87cb0cdbe",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "accepted",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":1,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"}",
+      "sha256": "0x754f1244c18cb6bdd8a01c3334f5be107e77fd1a36f16e65aa9d56e4999e4023",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "accepted",
+      "text": "{\"alreadyAbsent\":3,\"completedAfterRestart\":true,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x9999999999999999999999999999999999999999999999999999999999999999\",\"removed\":1,\"round\":2,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"}",
+      "sha256": "0xef7efc55c671621666a14b5cad120cacf4660240da0b08581c714db10dd1d82c",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "extra key",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"extra\":1,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":1,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"}",
+      "sha256": "0xf9359de6f487b809be60f04624b695c73c2aeefa26219a9778d2271cbc6ddec4",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "missing key",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":1,\"seq\":1}",
+      "sha256": "0x2f3c0be9bcec637114048c31149685c73d1af972e9ca86651de31b439787a46f",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "keys out of canonical order",
+      "text": "{\"completedAfterRestart\":false,\"alreadyAbsent\":0,\"removed\":4,\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"round\":1,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"}",
+      "sha256": "0x342ddd5f0607954a572dfccb8e7b875bfe663e767326f7f8e0af10f0a770cdf7",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "trailing newline",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":1,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"}\n",
+      "sha256": "0xafc261ff0192f023ce1b76f68bcd1a8e15edea47781b370f2cb7424d6c296e7c",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "wrong version",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":1,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/2\"}",
+      "sha256": "0x45dadb2aa4133afc8d280a2485594a40bc9de3e7f039cdb13f8eabb0d0bbf886",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "upper-case hash",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":1,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"}",
+      "sha256": "0xea1a03c6d57f12f0796b472331309ddbf251bc2554ac26ff83fea3361b60dc6d",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "4,097 bytes",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":1,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          }",
+      "sha256": "0x162589a9f521863a8286a3bff4e3c2b7097b1b8ef1c10da3a5f8e6d760176df6",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "round 0",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":0,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"}",
+      "sha256": "0xfc00155873c407850f18251ab6d41135c637e86fb5ffd4822ec1806eee1861fe",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "removal-result",
+      "case": "round 5",
+      "text": "{\"alreadyAbsent\":0,\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"removed\":4,\"round\":5,\"seq\":1,\"version\":\"irontrellis-mcp-removal-result/1\"}",
+      "sha256": "0x79d160659f07177df78ad016f43faefc19c85e31c6b0d6a808c2be0bfc8f9616",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "accepted",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"}",
+      "sha256": "0xddb802c1524ab6dee98005fc3589d5abb897eb262ddcdb4b8cb038856dd3e0d0",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "accepted",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune-2\",\"position\":1234567890123456},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":3,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"}",
+      "sha256": "0xc8799663e4c4aeb378a7b7442509ddd322597c111e1165d7babdfed849f1bf72",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "extra key",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"extra\":1,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"}",
+      "sha256": "0xb777229047abb36522b0b2bd6e030e7e4e884558dd666dab7bb6afc4fe4ef02b",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "missing key",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"}",
+      "sha256": "0xa84a31241dc9bc44b1ce804320112b2f5b9ba891382e5a95bf97eab70b0656d1",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "keys out of canonical order",
+      "text": "{\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"slot\":\"attempts\",\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"seq\":1,\"version\":\"irontrellis-mcp-prune-intent/1\"}",
+      "sha256": "0xd74f0cddbc24ed2c7a7d34376fcf74e4e1225f50f094c8862e9f4bfc78bcbbaa",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "trailing newline",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"}\n",
+      "sha256": "0x0050c07c908241c8e4b286ed6784b96b1c4ac00ffb9c896e2d3977247f9c1510",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "wrong version",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/2\"}",
+      "sha256": "0x7f907dc8a57c26f9911bef6ef1c2d93fb03b234b925090ed29fcaa708d1865fa",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "upper-case hash",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"}",
+      "sha256": "0xcd06e99ce710e6f17bb5cc8bfb684ee350a9056c7cefced99f8cadbd2b6ba37d",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-intent",
+      "case": "4,097 bytes",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       }",
+      "sha256": "0xbe84f64c1d398055b38abb94c7822d0b190e66108fc560dddc5698834c1a8be3",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "accepted",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"segmentBytes\":4096,\"seq\":1,\"version\":\"irontrellis-mcp-prune-result/1\"}",
+      "sha256": "0x1449d381940319d5c25f9e8a5041b9504cf66a785edb185212bfbfe7663ad41d",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "accepted",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune-2\",\"position\":10},\"completedAfterRestart\":true,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x9999999999999999999999999999999999999999999999999999999999999999\",\"segmentBytes\":0,\"seq\":3,\"version\":\"irontrellis-mcp-prune-result/1\"}",
+      "sha256": "0xb2affb11bcc771a4d40cf24ef479a4930bb26c8b341feb2af3c46040c7f4eb7a",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "extra key",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"completedAfterRestart\":false,\"extra\":1,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"segmentBytes\":4096,\"seq\":1,\"version\":\"irontrellis-mcp-prune-result/1\"}",
+      "sha256": "0x269574b1934ba77b9368e8809ea44feebd5f007f9c05e7acb42b4c38b3a1f9fc",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "missing key",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"segmentBytes\":4096,\"seq\":1}",
+      "sha256": "0xc0bc91161cfcc882f514890ee9f0433069166452bd167598371b0c0ccf2ec4f1",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "keys out of canonical order",
+      "text": "{\"completedAfterRestart\":false,\"segmentBytes\":4096,\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"seq\":1,\"version\":\"irontrellis-mcp-prune-result/1\"}",
+      "sha256": "0x28a792ce7a0cd0cbd4cce4bec3b97f7953cde9a9d6d5762a3a9be9ffcdffddf9",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "trailing newline",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"segmentBytes\":4096,\"seq\":1,\"version\":\"irontrellis-mcp-prune-result/1\"}\n",
+      "sha256": "0xa606d2194e2825cb9b19371be015a31b0a815e4944a55056d108b50b9a9a5813",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "wrong version",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"segmentBytes\":4096,\"seq\":1,\"version\":\"irontrellis-mcp-prune-result/2\"}",
+      "sha256": "0x3a941dcff57833670d533deef48eaacc4b41551cb1e6baa57a4696a16602e2ea",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "upper-case hash",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"segmentBytes\":4096,\"seq\":1,\"version\":\"irontrellis-mcp-prune-result/1\"}",
+      "sha256": "0x46a1b8f83334f646707f52467505492a18a6be4ea54f1d49b94901ffeedc5414",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "prune-result",
+      "case": "4,097 bytes",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"completedAfterRestart\":false,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"intentSha256\":\"0x8888888888888888888888888888888888888888888888888888888888888888\",\"segmentBytes\":4096,\"seq\":1,\"version\":\"irontrellis-mcp-prune-result/1\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         }",
+      "sha256": "0xbd090ad902f0c2b124df61c13b4ba2feb4dbac29c28e0f081f95413ef3585077",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "marker",
+      "case": "accepted",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pending\":null,\"policy\":\"default\",\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-retention-marker/1\"}",
+      "sha256": "0x36a1bdc7440faa9245a8330a9f41006a47169935cae9c737b87cebc08ae29cea",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "marker",
+      "case": "accepted",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pending\":{\"eventId\":\"event:next\"},\"policy\":{\"eventId\":\"event:policy\",\"position\":4},\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-retention-marker/1\"}",
+      "sha256": "0x007e220568d591c5dd2aaec1eb65f1f93c44ba23e8520faadcf328bd878c3701",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "marker",
+      "case": "extra key",
+      "text": "{\"extra\":1,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pending\":null,\"policy\":\"default\",\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-retention-marker/1\"}",
+      "sha256": "0x161aa9162a4c8cd3b8c3c8328d25ac7946ba4ddfffdcc60d0e70bf5c5c15077e",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "marker",
+      "case": "missing key",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pending\":null,\"policy\":\"default\",\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"}",
+      "sha256": "0x6a8a8eef6b4f5cd71394873c0976e3757d36b694946a132541bfe07c4d3fea2f",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "marker",
+      "case": "keys out of canonical order",
+      "text": "{\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"pending\":null,\"policy\":\"default\",\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"slot\":\"attempts\",\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":\"irontrellis-mcp-retention-marker/1\"}",
+      "sha256": "0x7d1116427a06296fdaed1b7742ae5c4844feb7466fcb753e7676c37d6f41b8f0",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "marker",
+      "case": "trailing newline",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pending\":null,\"policy\":\"default\",\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-retention-marker/1\"}\n",
+      "sha256": "0x797112b81225124fbc87382db4b743023997e1b0fca302d0d1e8c184916e73a2",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "marker",
+      "case": "wrong version",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pending\":null,\"policy\":\"default\",\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-retention-marker/2\"}",
+      "sha256": "0xa9d888f0e52488416ce4c0fdbd2d9a799d4027abc5a86323bfe9c0fccf2f9597",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "marker",
+      "case": "upper-case hash",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"pending\":null,\"policy\":\"default\",\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-retention-marker/1\"}",
+      "sha256": "0x6536728f44a07f7eff1b9333580d7aa976e75a42a28a2dee3b13664d729c191a",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "marker",
+      "case": "4,097 bytes",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pending\":null,\"policy\":\"default\",\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-retention-marker/1\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     }",
+      "sha256": "0x18f560a51f64a1507c08b1e1a87aecdf3d203809283c06e282fd29a44db81e65",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "seal",
+      "case": "accepted",
+      "text": "{\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\",\"version\":\"irontrellis-storage-seal/1\"}",
+      "sha256": "0x10754aebe8ba5bb68eae0ac8dad11a2de48a6ef883844d1d887557d114e14220",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "seal",
+      "case": "accepted",
+      "text": "{\"historyId\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\",\"version\":\"irontrellis-storage-seal/1\"}",
+      "sha256": "0xa4b79ca15464e1fb6ee3fd346b6fedff626b79ba402e4cad8eb888f840b02b20",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "seal",
+      "case": "extra key",
+      "text": "{\"extra\":1,\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\",\"version\":\"irontrellis-storage-seal/1\"}",
+      "sha256": "0xf5b5c30f562dde1b7e86b57fb5c32795e6bd1c9051fefe19c4bf691a336a9c70",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "seal",
+      "case": "missing key",
+      "text": "{\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\"}",
+      "sha256": "0xb18d8e82236afeb669f783ca8e3dc67c8bc38176ccd47efb22dd85c1700a43a4",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "seal",
+      "case": "keys out of canonical order",
+      "text": "{\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\",\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":\"irontrellis-storage-seal/1\"}",
+      "sha256": "0xad307c426e2e6cf9dc67d9c4ebfe397e6f7cc74c3df5139d3b6b822f297a45ba",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "seal",
+      "case": "trailing newline",
+      "text": "{\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\",\"version\":\"irontrellis-storage-seal/1\"}\n",
+      "sha256": "0x12d1e3fc050613fc08dd9d033caa3f55e28c38ae795dd5e18aec2daeb066212e",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "seal",
+      "case": "wrong version",
+      "text": "{\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\",\"version\":\"irontrellis-storage-seal/2\"}",
+      "sha256": "0xb0ee50b8202d9aca414c725fb29d2f1111537e2bd6df7c3b68ff23eb4b37fce1",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "seal",
+      "case": "upper-case hash",
+      "text": "{\"historyId\":\"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\",\"version\":\"irontrellis-storage-seal/1\"}",
+      "sha256": "0xedf3e12579725f1f27f5cc48969dddc68eadbefdb65e1c92fc829d7ba3c58629",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "seal",
+      "case": "4,097 bytes",
+      "text": "{\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notice\":\"This record directory holds packed records. It needs IronTrellis 1.0.0-rc.3 or later. Earlier releases cannot read packed records and must not use it. Do not delete this file.\",\"version\":\"irontrellis-storage-seal/1\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             }",
+      "sha256": "0x1aa8e16d7703896bc1e1cd8e9acd73d0fac5ebac73e72dd6cecd8307969508b7",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "accepted",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":1,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0xb760643cd1a7dbff9088672ce0c5c0513a89b2fcbc7f1267d5712ebea7014675",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "accepted",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":99999999,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0xffa2dc749b25bba38d046030a7de109411966b83061d43c294251c7e642f92d9",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "extra key",
+      "text": "{\"extra\":1,\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":1,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0x615465f666f8d262bb852f6319c612de49daea24397324e6de8789f07dbae4b6",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "missing key",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":1,\"slot\":\"attempts\"}",
+      "sha256": "0xba0cde07608600a2f1a1ab57ee349913c7202f1434533e9f935fd98c273114e6",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "keys out of canonical order",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"segments\":1,\"slot\":\"attempts\",\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0xb7d4e833afbe06a0fcab1eeae670451a2ca3e888c9f93b185fa4d1bdaad3936e",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "trailing newline",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":1,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}\n",
+      "sha256": "0x207907d9caa6942f4b8ca29f2348a94638923947a9be0a88bca9ca1fb5bd6c39",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "wrong version",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":1,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/2\"}",
+      "sha256": "0x03647896de1b2ba45fe4ffd57f443ec52cad46096c13ed5c731a955d5c1adf16",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "upper-case hash",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"segments\":1,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0xe12235abade624b144d0ddaa2a112fdfb1b3384c05bb30c6634901e653c9c8d8",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "4,097 bytes",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":1,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 }",
+      "sha256": "0x924c111f5e81964de62edb29a25a4ae325ee15ece4283d70cbc5ba782c0775f7",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "segments 0",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":0,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0x1e62ef1dcba8e1f6d20280b2d81266bbd1b553dda374327963a1289056e2f234",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "segments -1",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":-1,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0x3b6cb63347cb879ad30ed18a90142ddd1aca880e958a6adda4a7684d5ad745f3",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "segments 1.5",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":1.5,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0x070a2a0a264dcc8a1db07ab64f63d95394920ddae1e7ceb532dcf3ebd739586e",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "segments 100000000",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":100000000,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0xa9952c7e4aa4d02554c54b198c0121616b1d0de4d5d2acea466979a93b81132f",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "segments 9007199254740993",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":9007199254740993,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0x21c6e82b8e7d8fb99c67c7d25f5f56d856bc01770b81ac0028b1932427dad775",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "segments 01",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":01,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0x02cf830bdb8b217303c19f7d4b33670264404d3beeeb26157fd4d6cb93ca087d",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "segments 1e3",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":1e3,\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0xa756a2b1dfdc0aef61e08810b5a15df125064bbad7e8cb56e3bdc3798594b9cb",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "high-water",
+      "case": "segments \"3\"",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segments\":\"3\",\"slot\":\"attempts\",\"version\":\"irontrellis-mcp-high-water/1\"}",
+      "sha256": "0x2dfb426c263f669c101971dc5ebcd0a901c3cfce78d400c42cb46fc4e1f12af7",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "HIGH_WATER_INVALID"
+      }
+    },
+    {
+      "format": "name",
+      "case": "name <n> differs from round",
+      "name": "seg-00000001.removal-2.json",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0xae018967353f4cf040a40208d1a297e9ce17f4947212c5cadc9ebe22abd7a97f",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "name",
+      "case": "name <seq> differs from seq",
+      "name": "seg-00000002.removal-1.json",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0xae018967353f4cf040a40208d1a297e9ce17f4947212c5cadc9ebe22abd7a97f",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "name",
+      "case": "name <p> differs from authorization.position",
+      "name": "seg-00000001.prune-8.json",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"}",
+      "sha256": "0xddb802c1524ab6dee98005fc3589d5abb897eb262ddcdb4b8cb038856dd3e0d0",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_TAMPERED",
+        "reason": "RECORD_INVALID"
+      }
+    },
+    {
+      "format": "name",
+      "case": "leading zero in <p>",
+      "name": "seg-00000001.prune-09.json",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"}",
+      "sha256": "0xddb802c1524ab6dee98005fc3589d5abb897eb262ddcdb4b8cb038856dd3e0d0",
+      "expect": {
+        "accepted": false,
+        "code": "PACK_UNKNOWN_ENTRY",
+        "reason": null
+      }
+    },
+    {
+      "format": "name",
+      "case": "name agrees",
+      "name": "seg-00000001.removal-1.json",
+      "text": "{\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"members\":4,\"operations\":2,\"round\":1,\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-removal-intent/1\"}",
+      "sha256": "0xae018967353f4cf040a40208d1a297e9ce17f4947212c5cadc9ebe22abd7a97f",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "format": "name",
+      "case": "name agrees",
+      "name": "seg-00000001.prune-9.json",
+      "text": "{\"authorization\":{\"eventId\":\"event:prune\",\"position\":9},\"generationId\":\"0x7777777777777777777777777777777777777777777777777777777777777777\",\"head\":{\"hash\":\"0x6666666666666666666666666666666666666666666666666666666666666666\",\"position\":6},\"historyId\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"segment\":{\"indexSha256\":\"0x4444444444444444444444444444444444444444444444444444444444444444\",\"segmentSha256\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\"},\"seq\":1,\"slot\":\"attempts\",\"storageId\":\"0x5555555555555555555555555555555555555555555555555555555555555555\",\"version\":\"irontrellis-mcp-prune-intent/1\"}",
+      "sha256": "0xddb802c1524ab6dee98005fc3589d5abb897eb262ddcdb4b8cb038856dd3e0d0",
+      "expect": {
+        "accepted": true
+      }
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import { setup } from "./fixtures.mjs";
 import { guardedInput, rateWindow } from "../dist/guard.js";
 import { ProtectedStdioTransport } from "../dist/stdio.js";
 import { createGateway } from "../dist/gateway.js";
+import { tracked } from "./support/tmp.mjs";
 
 const ping = (id) => JSON.stringify({ jsonrpc: "2.0", id, method: "ping" }) + "\n";
 /** Feeds `count` frames through the guard, the clock advancing `stepMs` per frame; returns frames passed and the refusal. */
@@ -62,11 +63,11 @@ async function upstreamFrames(count, stepMs) {
 test("1,500 upstream frames over time keep the connection; a burst inside one window closes it", async () => {
   assert.deepEqual(await upstreamFrames(1500, 100), { received: 1500, error: null });
   const burst = await upstreamFrames(1100, 0);
-  assert.deepEqual(burst, { received: 1024, error: "UPSTREAM_INVALID_FRAME" });
+  assert.deepEqual(burst, { received: 1024, error: "UPSTREAM_RATE_LIMIT" }, "the rate has its own code, not INVALID_FRAME");
 });
 
 test("after an upstream closes, the next governed call reconnects and verifies; the lost-reply call stays OUTCOME_UNKNOWN, never re-dispatched", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "irontrellis-gateway-rate-")), f = await setup(join(root, "case"));
+  const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-gateway-rate-"))), f = await setup(join(root, "case"));
   const dir = join(root, "case"), gateways = [];
   t.after(async () => { for (const g of gateways) await g.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   const count = () => (existsSync(join(dir, "tickets.calls.jsonl")) ? readFileSync(join(dir, "tickets.calls.jsonl"), "utf8").trim().split("\n").length : 0);

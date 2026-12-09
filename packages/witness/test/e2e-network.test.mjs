@@ -6,10 +6,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
-  checkLog, checkpointOf, cliFor, core, diskHead, freshProcess, historyIdOf, historyLog, http, ownerOn, PYTHON_SRC, restoreFiles, scratch, snapshotFiles, startProxy,
-  startWitnessServer, t as transparency, witnessHistory, witnessLatest,
+  PYTHON_SRC, checkLog, checkpointOf, cliFor, committedWithFinding, core, diskHead, freshProcess, historyIdOf, historyLog, http, ownerOn, restoreFiles, scratch, snapshotFiles, startProxy, startWitnessServer, t as transparency, witnessHistory, witnessLatest,
 } from "./e2e-harness.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("@ramex-labs/irontrellis/internal-format1"); // A-185.3 / A-194: older formats are test tooling
 
@@ -49,9 +50,13 @@ test("(7) split view: a second server with the SAME witness key and another log,
     proxy.target = b;
     const sizeB = (await checkpointOf(b)).size;
     // The live owner process: its next write asks the witness, which cannot prove B's tree extends the one it saw from A.
-    await assert.rejects(owner.createAgent({ id: "agent:2" }), (e) => e.code === "WITNESS_SPLIT_VIEW");
+    // CHECKPOINT-OUTCOME-01: agent:2's append committed before the witness was asked, so the split view is reported as
+    // COMMITTED_WITH_FINDING naming WITNESS_SPLIT_VIEW; the next write is refused before anything is appended (sticky).
+    await assert.rejects(owner.createAgent({ id: "agent:2" }), committedWithFinding("WITNESS_SPLIT_VIEW"));
     assert.throws(() => owner.capacity(), (e) => e.code === "WITNESS_SPLIT_VIEW", "sticky: reads refuse too");
+    const headBefore3 = diskHead(history);
     await assert.rejects(owner.createAgent({ id: "agent:3" }), (e) => e.code === "WITNESS_SPLIT_VIEW");
+    assert.deepEqual(diskHead(history), headBefore3, "the sticky refusal appends nothing");
     owner.close?.();
     const recorded = splitViewRecorded(history);
     assert.ok(recorded !== undefined, "recorded in the side file");
@@ -102,7 +107,7 @@ test("(7) split view by a SMALLER log under the same key (a witness rolled back 
     const verdict = await cli(["verify"], { json: true });
     assert.equal(verdict.code, 1, verdict.stdout);
     assert.ok(verdict.json.failures.some((f) => f.startsWith("REMOTE_WITNESS_SPLIT_VIEW")), verdict.stdout);
-    const allowed = await cli(["verify", "--allow-unreachable-witness"], { json: true });
+    const allowed = await cli(["verify", "--allow-unreachable-witness", "--reason", "test: a split view is not unreachability"], { json: true });
     assert.equal(allowed.code, 1, "a split view is not an unreachable witness: --allow-unreachable-witness does not accept it");
     const write = await cli(["agent", "create", "agent:2"], { json: true });
     assert.equal(write.code, 1, write.stdout);
@@ -132,6 +137,9 @@ const mapReceipts = (value, change) => {
 const stripSignatures = (note) => note.split("\n").filter((line) => !line.startsWith("— ")).join("\n");
 
 test("(9) attacker-controlled network: tampered receipts, stripped signatures, another history's latest, a replayed old answer — never counted as witnessed, never a false OK", { timeout: 180_000 }, async () => {
+  // The loaded core build records head refusals on the refresh path (a stale dist cannot pass this test).
+  const sessionDist = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../core/dist/witness-session.js"), "utf8");
+  assert.match(sessionDist, /const roundRefusals = this\.#recordRefreshRefusals\(heardSet, round, startPosition, started\);/, "core/dist/witness-session.js is built from the current source (pnpm -r build)");
   const space = scratch();
   try {
     const server = await startWitnessServer(space, { name: "mitm.witness" });
@@ -168,7 +176,26 @@ test("(9) attacker-controlled network: tampered receipts, stripped signatures, a
     let k = 0;
     for (const [name, transform] of Object.entries(attacks)) {
       proxy.transform = transform;
-      const written = await owner.createAgent({ id: `agent:attack:${(k += 1)}` });
+      // CHECKPOINT-OUTCOME-01 (Astra-Sec 061826Z: an answer that does not verify is a finding, not a pending delivery): the
+      // append committed and the forged answer is reported as COMMITTED_WITH_FINDING (WITNESS_UNAVAILABLE, cause
+      // WITNESS_INVALID_RESPONSE), never plain success. The statement stays queued; it is not counted as witnessed.
+      const before = diskHead(history);
+      await assert.rejects(owner.createAgent({ id: `agent:attack:${(k += 1)}` }), committedWithFinding("WITNESS_UNAVAILABLE", { cause: "WITNESS_INVALID_RESPONSE" }), name);
+      const written = { head: diskHead(history) };
+      assert.equal(written.head.position, before.position + 1, `${name}: the event is in the history`);
+      // Ruling B (Astra-Sec 20261109T111756Z), on the refresh path too: the forged answer holds that head as refused, so a
+      // DISTINCT consequential write is refused before anything is appended, and nothing is sent to the witness.
+      {
+        const head = diskHead(history), size = (await checkpointOf(server)).size;
+        let requests = 0;
+        proxy.before = (request) => { if (request.method === "POST" && /\/heads$/.test(request.path)) requests += 1; return undefined; };
+        await assert.rejects(owner.grant({ id: `grant:attack:${k}`, to: "agent:0", actions: ["read"], resources: ["r"], expiresAt: 9_999_999_999_999 }),
+          (e) => e.code === "WITNESS_REJECTED" && e.detail?.reason === "HEAD_REFUSED", `${name}: the next consequential write is refused (HEAD_REFUSED)`);
+        proxy.before = undefined;
+        assert.deepEqual(diskHead(history), head, `${name}: nothing appended`);
+        assert.equal(requests, 0, `${name}: no head statement sent to the witness (the check before the write may read it)`);
+        assert.equal((await checkpointOf(server)).size, size, `${name}: the witness log is unchanged`);
+      }
       // The real witness may well hold the head (the statement reached it) — but the client does not count it.
       const status = owner.witnessStatus();
       assert.ok(status.unwitnessedEvents >= 1, `${name}: not counted as witnessed`);
@@ -186,6 +213,9 @@ test("(9) attacker-controlled network: tampered receipts, stripped signatures, a
       assert.deepEqual(await witnessLatest(server, id), written.head);
     }
 
+    // Cleared by the verified answers above: a consequential write goes through again.
+    await owner.grant({ id: "grant:after-attacks", to: "agent:0", actions: ["read"], resources: ["r"], expiresAt: 9_999_999_999_999 });
+
     // A replayed earlier POST answer (a genuine receipt, but for an earlier head) is not the receipt of this statement.
     let lastHeadAnswer;
     proxy.transform = (request, response) => {
@@ -194,14 +224,64 @@ test("(9) attacker-controlled network: tampered receipts, stripped signatures, a
       return { status: lastHeadAnswer.status, body: lastHeadAnswer.body };
     };
     await owner.createAgent({ id: "agent:record-answer" });
-    await owner.createAgent({ id: "agent:replayed-answer" });
+    // CHECKPOINT-OUTCOME-01: the replayed answer does not verify for this statement: COMMITTED_WITH_FINDING, never plain success.
+    let replayed;
+    await assert.rejects(owner.createAgent({ id: "agent:replayed-answer" }), (e) => { replayed = e; return committedWithFinding("WITNESS_UNAVAILABLE", { cause: "WITNESS_INVALID_RESPONSE" })(e); });
     assert.equal(owner.witnessStatus().witnesses[0].lastError?.code, "WITNESS_INVALID_RESPONSE");
+    // Ruling B on the bring-up path (the statement POST): the refresh was answered and verified, the POST answer was not, and
+    // the same sticky refusal follows. A distinct consequential write is refused before anything is appended or sent.
+    assert.doesNotMatch(replayed.cause?.message ?? replayed.message, /needed before signing did not answer/, "the invalid answer came on the statement POST, not the refresh");
+    {
+      const head = diskHead(history), size = (await checkpointOf(server)).size;
+      let requests = 0;
+      const replaying = proxy.transform;
+      proxy.transform = undefined;
+      proxy.before = (request) => { if (request.method === "POST" && /\/heads$/.test(request.path)) requests += 1; return undefined; };
+      await assert.rejects(owner.grant({ id: "grant:replayed", to: "agent:0", actions: ["read"], resources: ["r"], expiresAt: 9_999_999_999_999 }),
+        (e) => e.code === "WITNESS_REJECTED" && e.detail?.reason === "HEAD_REFUSED", "the next consequential write is refused (HEAD_REFUSED)");
+      proxy.before = undefined;
+      proxy.transform = replaying;
+      assert.deepEqual(diskHead(history), head, "nothing appended");
+      assert.equal(requests, 0, "no head statement sent to the witness (the check before the write may read it)");
+      assert.equal((await checkpointOf(server)).size, size, "the witness log is unchanged");
+    }
     assert.ok(owner.witnessStatus().unwitnessedEvents >= 1);
     proxy.transform = undefined;
     await owner.flush();
     assert.equal(owner.witnessStatus().unwitnessedEvents, 0);
     owner.close?.();
     assert.equal(checkLog(server.dataDir).status, "VALID");
+  } finally {
+    await space.cleanup();
+  }
+});
+
+test("(9b) ruling B's scope: an unreachable witness (no answer at all) is not a head refusal: writes queue and go on, nothing goes sticky", { timeout: 120_000 }, async () => {
+  const space = scratch();
+  try {
+    const server = await startWitnessServer(space, { name: "unreachable.witness" });
+    const proxy = await startProxy(space, server);
+    const history = space.path("history.jsonl");
+    const cli = cliFor(history);
+    await cli.ok(["init", "--owner", "ops"]);
+    await cli.ok(["witness", "add", proxy.url, "--verifier-key", server.verifierKey, "--token", server.token, "--mode", "sync"]);
+    freshProcess();
+    const owner = ownerOn(history);
+    await owner.createAgent({ id: "agent:0" });
+    assert.equal(owner.witnessStatus().unwitnessedEvents, 0);
+    proxy.down = true;
+    const head = diskHead(history);
+    await owner.createAgent({ id: "agent:down" }); // pending delivery, not a finding
+    await owner.grant({ id: "grant:down", to: "agent:0", actions: ["read"], resources: ["r"], expiresAt: 9_999_999_999_999 });
+    assert.equal(diskHead(history).position, head.position + 2, "both writes are appended while the witness cannot be reached");
+    const status = owner.witnessStatus();
+    assert.ok(status.unwitnessedEvents >= 2);
+    assert.notEqual(status.witnesses[0].lastError?.code, "WITNESS_INVALID_RESPONSE");
+    proxy.down = false;
+    await owner.flush();
+    assert.equal(owner.witnessStatus().unwitnessedEvents, 0, "counted once the witness answers");
+    await owner.createAgent({ id: "agent:after" });
+    owner.close?.();
   } finally {
     await space.cleanup();
   }
@@ -219,11 +299,12 @@ test("B1 (review), real server: a network attacker (plain http over loopback) wh
     const plain = await cli(["witness", "add", "http://witness.example.invalid:8411", "--verifier-key", server.verifierKey], { json: true });
     assert.equal(plain.code, 1, plain.stdout);
     assert.equal(plain.json.error.code, "INVALID_INPUT");
-    assert.match(plain.stdout, /plain http is refused/);
+    // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
+    assert.match(plain.stdout, /Plain http is refused for a remote witness that is not on loopback/);
     assert.throws(() => core.normalizeWitnessConfig({ url: "http://10.0.0.5:8411", verifierKey: server.verifierKey }), (e) => e.code === "INVALID_INPUT" && e.detail.reason === "INSECURE_HTTP");
     for (const url of ["https://witness.example.org", "http://localhost:8411", "http://127.3.4.5:1", "http://[::1]:8411"]) assert.equal(core.normalizeWitnessConfig({ url, verifierKey: server.verifierKey }).url.startsWith("http"), true, url);
     assert.equal(core.normalizeWitnessConfig({ url: "http://10.0.0.5:8411", verifierKey: server.verifierKey, allowInsecureHttp: true }).allowInsecureHttp, true);
-    const insecure = await cli(["witness", "add", "http://witness.example.invalid:8411", "--verifier-key", server.verifierKey, "--allow-insecure-http", "--timeout-ms", "200"], { json: true });
+    const insecure = await cli(["witness", "add", "http://witness.example.invalid:8411", "--verifier-key", server.verifierKey, "--allow-insecure-http", "--reason", "test: accept a plain-http URL that is then unreachable", "--timeout-ms", "200"], { json: true });
     assert.equal(insecure.json.error.code, "WITNESS_UNAVAILABLE", "accepted as a URL, then simply unreachable");
     // The attack over loopback, where the proxy is the network path to the bound witness.
     await cli.ok(["witness", "add", proxy.url, "--verifier-key", server.verifierKey, "--token", server.token, "--mode", "sync", "--require-on-open", "--cache-ms", "0"]);
@@ -255,7 +336,7 @@ test("B1 (review), real server: a network attacker (plain http over loopback) wh
     const fooled = await cli(["verify"], { json: true });
     assert.equal(fooled.code, 1, `a replayed old answer must not pass: ${fooled.stdout}`);
     assert.ok(fooled.json.failures.some((f) => f.startsWith("REMOTE_WITNESS_INVALID") && /latest note/.test(f) && /NONCE_MISMATCH/.test(f)), fooled.stdout);
-    assert.equal((await cli(["verify", "--allow-unreachable-witness"], { json: true })).code, 1, "an invalid answer is not unreachability");
+    assert.equal((await cli(["verify", "--allow-unreachable-witness", "--reason", "test: an invalid answer is not unreachability"], { json: true })).code, 1, "an invalid answer is not unreachability");
     // requireOnOpen readers stay closed.
     freshProcess();
     const reader = core.openHistoryStore(history);
@@ -380,7 +461,7 @@ test("(9) an unauthenticated 404 (\"not registered\") from a BOUND witness contr
     const verdict = await cli(["verify"], { json: true });
     assert.equal(verdict.code, 1, verdict.stdout);
     assert.ok(verdict.json.failures.some((f) => f.startsWith("REMOTE_WITNESS_INVALID") && /denies a registration it signed/.test(f) && /lost data|attacker in the path/.test(f)), verdict.stdout);
-    const allowed = await cli(["verify", "--allow-unreachable-witness"], { json: true });
+    const allowed = await cli(["verify", "--allow-unreachable-witness", "--reason", "test: a denial is not unreachability"], { json: true });
     assert.equal(allowed.code, 1, "a denial is not unreachability");
     freshProcess();
     const reader = core.openHistoryStore(history);

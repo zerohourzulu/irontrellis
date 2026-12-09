@@ -7,9 +7,12 @@
 // (Provenance: OWNER_NEXT_KEYS_COMMITTED, a separate commitment event, was removed by the coherence pass.)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { replaceFileSync } from "../src/platform.ts";
+import { tracked } from "./support/tmp.mjs";
+const renameRetry = process.platform === "win32" ? (from, to) => { replaceFileSync(from, to); } : renameSync; // f21 round 3: on Windows a just-written file can be held for a moment (EPERM, EBUSY); the product's own replace retries, so the simulated steps do too;
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const signer = await import("../src/signer.ts");
@@ -335,7 +338,7 @@ test("verifyRotationEvent never drops a genesis commitment: a bare key set is re
 // ---------------------------------------------------------------- key files
 
 test("next-key files: same record as an owner key file under another version; neither loader accepts the other's file", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-next-key-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-next-key-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const nextPath = join(dir, "h.owner-next-key.json"), keyPath = join(dir, "h.owner-key.json");
   const next = signer.createNextOwnerKeyFile(nextPath, "owner:2");
@@ -363,7 +366,7 @@ test("next-key files: same record as an owner key file under another version; ne
 
 const TD = { protocol: "irontrellis", version: "1", deploymentId: "pre-rotation-owner" };
 async function setup(t, extra = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-pre-rotation-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-pre-rotation-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), owner: "operations", controller: "operator", now: () => (tick += 1), domain: TD, ...extra };
@@ -376,7 +379,7 @@ async function setup(t, extra = {}) {
 const stateOf = (history) => openHistoryStore(history).state();
 const keyAt = (path, load = signer.loadOwnerKeyFile) => load(path).credential;
 /** Moves the next key off the host (here: another directory), as the operator should. */
-const offline = (h) => { const to = join(h.dir, "..", `${h.dir.split("/").at(-1)}-usb.json`); renameSync(h.paths.next, to); h.t?.after(() => rmSync(to, { force: true })); return to; };
+const offline = (h) => { const to = join(h.dir, "..", `${basename(h.dir)}-usb.json`); renameRetry(h.paths.next, to); h.t?.after(() => rmSync(to, { force: true })); return to; };
 
 test("createLocalOwner commits a next key by default, in the genesis; the key file is 0600 and cannot be loaded as the owner key", async (t) => {
   const { owner, history, paths } = await setup(t);
@@ -409,7 +412,7 @@ test("createLocalOwner: nextKey false opts out; nextSigner commits to a given ke
   const hsm = await setup(t, { nextSigner: s4 });
   assert.deepEqual(hsm.owner.exportHistory()[0].data.nextKeyDigests, [digest(k4)]);
   assert.equal(existsSync(hsm.paths.next), false);
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-pre-rotation-exists-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-pre-rotation-exists-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const historyFile = join(dir, "h.jsonl");
   const base = { historyFile, owner: "o", controller: "o", now: () => 5, domain: TD };
@@ -419,10 +422,10 @@ test("createLocalOwner: nextKey false opts out; nextSigner commits to a given ke
   const reused = await createLocalOwner({ ...base, reuseExistingKey: true });
   assert.deepEqual(reused.exportHistory()[0].data.nextKeyDigests, [keys.ownerKeyDigest(planted)]);
   // A creation that fails after both files were made removes both.
-  const failDir = mkdtempSync(join(tmpdir(), "irontrellis-pre-rotation-fail-"));
+  const failDir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-pre-rotation-fail-")));
   t.after(() => rmSync(failDir, { recursive: true, force: true }));
   const failing = { ...base, historyFile: join(failDir, "h.jsonl"), witness: { witnesses: [{ url: "https://127.0.0.1:1/", verifierKey: "x+00000000+AQ==" }] } };
-  await assert.rejects(createLocalOwner(failing));
+  await assert.rejects(createLocalOwner(failing), (e) => e.code === "INVALID_INPUT" && /invalid verifier key/.test(e.message));
   assert.deepEqual(readdirSync(failDir), []);
   await assert.rejects(createLocalOwner({ ...base, historyFile: join(failDir, "same.jsonl"), signer: s1, nextSigner: s1 }), hasCode("INVALID_INPUT"));
   assert.deepEqual(readdirSync(failDir), []);
@@ -568,7 +571,7 @@ test("commitNextKey: a commitment-only rotation (the owner keys unchanged), once
   const q = await setup(t, { nextKey: false });
   await assert.rejects(q.owner.commitNextKey({ nextPublicKey: "not a key" }), hasCode("INVALID_INPUT"));
   // Legacy histories have no owner keys.
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-pre-rotation-legacy-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-pre-rotation-legacy-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const legacy = await createLocalOwner({
     historyFile: join(dir, "legacy.jsonl"), owner: "operations", controller: "operator", now: () => 100, format: "continuity-event/0.2", [FORMAT1_TEST_TOOLING]: true,
@@ -705,14 +708,14 @@ test("crash window 4: recorded and the old key archived, the staged owner key no
 });
 
 test("crash window 5: recorded, the owner key file swapped, the fresh next key still pending (the next-key file still holds the revealed key)", async (t) => {
-  const s = await crashAt(t, ({ h, record }) => { record(); copyFileSync(h.paths.key, retiredPath(h)); renameSync(h.paths.pending, h.paths.key); });
+  const s = await crashAt(t, ({ h, record }) => { record(); copyFileSync(h.paths.key, retiredPath(h)); renameRetry(h.paths.pending, h.paths.key); });
   assert.equal(ownerKeyStatusOf(s.h.history, stateOf(s.h.history)).nextKeyFile.state, "IN_FORCE", "before recovery: a stale copy");
   await assertCompleted(s);
 });
 
 test("crash window 6: every file in place (the last rename done), nothing left to settle", async (t) => {
   await assertCompleted(await crashAt(t, ({ h, record }) => {
-    record(); copyFileSync(h.paths.key, retiredPath(h)); renameSync(h.paths.pending, h.paths.key); renameSync(h.paths.pendingNext, h.paths.next);
+    record(); copyFileSync(h.paths.key, retiredPath(h)); renameRetry(h.paths.pending, h.paths.key); renameRetry(h.paths.pendingNext, h.paths.next);
   }));
 });
 
@@ -720,7 +723,7 @@ test("crash window 7: recorded while the revealed key came from outside the dire
   const h = await setup(t);
   const A = signer.loadOwnerKeyFile(h.paths.key), B = signer.loadNextOwnerKeyFile(h.paths.next);
   const usb = join(h.dir, "usb-next.json");
-  renameSync(h.paths.next, usb);
+  renameRetry(h.paths.next, usb);
   const prepared = await h.owner.prepareOwnerKeyRotation({ nextKeyFile: usb });
   const C = signer.loadNextOwnerKeyFile(h.paths.pendingNext);
   h.owner.close();
@@ -782,7 +785,7 @@ test("recovery never overwrites a next-key file that holds the committed key or 
   const owner = openLocalOwner(h.config);
   assert.equal(existsSync(h.paths.pendingNext), true);
   await assert.rejects(owner.rotateOwnerKey(), hasCode("KEY_EXISTS"));
-  assert.ok(owner.ownerKeyStatus().pending.includes(h.paths.pendingNext));
+  assert.ok(owner.ownerKeyStatus().pending.includes(realpathSync(h.paths.pendingNext)));
   rmSync(h.paths.pendingNext);
   assert.equal((await owner.rotateOwnerKey()).preRotated, true);
 });

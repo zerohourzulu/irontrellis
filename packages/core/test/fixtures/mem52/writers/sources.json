@@ -1,0 +1,26 @@
+[
+  {
+    "case": "owner-runtime",
+    "producer": "helpers/format2-histories.mjs richHistory(relayCoverage), produceAdministrativeEventState, openLocalOwner.checkpoint",
+    "historySha256": "ebeff5e5ee2c13c2db756b20966ef9b132fca4044b14ad4938b2e56b1cb7ef0e",
+    "events": 86
+  },
+  {
+    "case": "attempt-duty-contest-recorded",
+    "producer": "format2-duty.test.mjs",
+    "historySha256": "475489cf2d564989b9e99f47dac479930b3e235c04725de2959e1c7a68e8fd51",
+    "events": 21
+  },
+  {
+    "case": "admission-lapse-recorded",
+    "producer": "int06-reconcile-witness.test.mjs",
+    "historySha256": "8b5b7000679fd1f7f89580a5abf3792e1bdb8798a4e6b05471adf84621de7796",
+    "events": 12
+  },
+  {
+    "case": "relay-compensation-recorded",
+    "producer": "relay-prefix-cas.test.mjs",
+    "historySha256": "32a292d11671c850a844e82d0ed4fde5938ed892eddd683037298abc9bdaceb0",
+    "events": 17
+  }
+]

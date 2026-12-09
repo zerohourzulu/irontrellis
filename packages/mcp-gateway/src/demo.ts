@@ -10,15 +10,22 @@ import { mkdirSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  REMOTE_SERVICE_REPORT_ADAPTER_ID, approvedAdapterProfileForPolicy, commitTerms, createLocalDomain, createLocalAttemptOwner, deriveAdapterIdentity, generateKeyPair,
-  openHistoryStore, openLocalAttemptRecorder, openLocalExecution, signHashWith, type KeyPair, type LocalExecutionOptions, type LocalOwner,
+  REMOTE_SERVICE_REPORT_ADAPTER_ID, approvedAdapterProfileForPolicy, commitTerms, createLocalDomain, createLocalAttemptOwner, createLocalReviewOwner, deriveAdapterIdentity, generateKeyPair,
+  openHistoryStore, openLocalAttemptRecorder, openLocalExecution, signHashWith, versionSetAtLeast, type KeyPair, type LocalExecutionOptions, type LocalOwner,
 } from "@ramex-labs/irontrellis";
-import type { GatewayConfigFile } from "./config.ts";
+import { readGatewayConfig, type GatewayConfigFile } from "./config.ts";
 import { pathField } from "./data.ts";
+import { recoverAttemptStorage } from "./operations.ts";
 
 export const HOUR = 3600000;
 const DAY = 24 * HOUR;
-export type DemoOptions = Readonly<{ mode?: "exactly-once" | "per-call"; recordCalls?: boolean; maxEvents?: number; investigation?: boolean }>;
+export type DemoOptions = Readonly<{
+  mode?: "exactly-once" | "per-call"; recordCalls?: boolean; maxEvents?: number; investigation?: boolean;
+  /** The genesis version set (default: Core's, 2.1, so E8; "2.0" writes E5). */
+  versionSet?: "2.0" | "2.1" | "2.2" | "2.3" | "2.4";
+  /** Write the review edition (E6, or E9 under 2.1) instead of the attempt-duty one (E5/E8). */
+  review?: boolean;
+}>;
 export type DemoCase = Readonly<{
   local: LocalExecutionOptions; owner: LocalOwner; config: GatewayConfigFile; configFile: string; pair: KeyPair; directory: string;
   /** The gateway's own connector identity: agent `gateway`, session `gateway`, its key pair. */
@@ -32,7 +39,7 @@ export type DemoCase = Readonly<{
 /** The investigation case's ids (SPEC §13): the duty the duty-policy commands continue. */
 export const INVESTIGATION = Object.freeze({ duty: "duty:incident-42", intent: "intent:incident-42-restrict", role: "analyst" });
 
-export async function createDemoCase(target: string, { mode = "exactly-once", recordCalls = false, maxEvents, investigation = false }: DemoOptions = {}): Promise<DemoCase> {
+export async function createDemoCase(target: string, { mode = "exactly-once", recordCalls = false, maxEvents, investigation = false, versionSet, review = false }: DemoOptions = {}): Promise<DemoCase> {
   mkdirSync(target, { mode: 0o700 });
   const directory = realpathSync(target);
   mkdirSync(join(directory, "records"), { mode: 0o700 });
@@ -41,7 +48,7 @@ export async function createDemoCase(target: string, { mode = "exactly-once", re
   const local: LocalExecutionOptions = {
     historyFile: join(directory, "history.jsonl"), domain: createLocalDomain(), owner: "operator", controller: "host", session: "worker:1", now: Date.now, signHash: signHashWith(pair),
   };
-  const owner = await createLocalAttemptOwner({ ...local, ...(maxEvents === undefined ? {} : { maxEvents }) });
+  const owner = await (review ? createLocalReviewOwner : createLocalAttemptOwner)({ ...local, ...(maxEvents === undefined ? {} : { maxEvents }), ...(versionSet === undefined ? {} : { versionSet }) });
   await owner.createAgent({ id: "worker" });
   await owner.createRole({ id: "analyst" });
   await owner.appoint({ agent: "worker", role: "analyst", tenure: "shift:1", number: 1 });
@@ -70,7 +77,7 @@ export async function createDemoCase(target: string, { mode = "exactly-once", re
   // A-19.4: the configuration names the history it serves (recordHash(0) of the genesis line).
   const historyId = owner.exportHistory().length > 0 ? openHistoryStore(local.historyFile, { inspect: true, witness: false }).state().eventHistoryHashes[0]! : undefined;
   const base = { historyFile: local.historyFile, domain: local.domain, owner: local.owner, controller: local.controller, session: local.session, keyFile: join(directory, "worker.key"), upstreams, connector, ...(historyId === undefined ? {} : { historyId }) };
-  const config: GatewayConfigFile = mode === "per-call"
+  let config: GatewayConfigFile = mode === "per-call"
     ? { ...base, mode, tools, ...(recordCalls ? { recordCalls: true, storage: join(directory, "records"), role: "analyst", tenure: "shift:1" } : {}) }
     : { ...base, mode, storage: join(directory, "records"), operations };
   // A-185.6: setup validates the path fields with the loader's own validator, so it never writes a config the loader refuses.
@@ -79,6 +86,15 @@ export async function createDemoCase(target: string, { mode = "exactly-once", re
   writeFileSync(connector.keyFile, connectorPair.privateKey + "\n", { mode: 0o600 });
   const configFile = join(directory, "gateway.json");
   writeFileSync(configFile, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
+  // Version set 2.4 (design 02): the demo records its first storage recovery the way an owner does (recover-storage), which
+  // also writes storageId and storageSlot into gateway.json. A demo history pinned below 2.4 gets none: its effect paths
+  // then refuse STORAGE_GENERATION_REQUIRED, as a real one does.
+  if (config.storage !== undefined && historyId !== undefined) {
+    const store = openHistoryStore(local.historyFile, { inspect: true, witness: false });
+    let at24: boolean;
+    try { at24 = versionSetAtLeast(store.state(), "2.4"); } finally { store.close(); }
+    if (at24) { await recoverAttemptStorage(configFile); config = readGatewayConfig(configFile); }
+  }
   return {
     local, owner, config, configFile, pair, directory, connector: { agent: "gateway", session: "gateway", pair: connectorPair },
     connectorSigner: { session: "gateway", signHash: signHashWith(connectorPair) },

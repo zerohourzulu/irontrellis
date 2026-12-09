@@ -76,9 +76,9 @@ test('lost commit response remains unknown locally; recovery reads without redel
 test('wrong pinned coordinator or destination keys never authenticate an operation',async t=>{
   const s=await setup(t),wrong=generateKeyPairSync('ed25519'),unknown='0x'+'f'.repeat(64),before=s.destination.inspect().sequence;
   const wrongCoordinator=remote.createCooperativeClient({url:s.destination.url,serviceId:s.serviceId,coordinatorPrivateKey:wrong.privateKey,servicePublicKey:s.provider.publicKey});
-  await assert.rejects(wrongCoordinator.status(unknown));assert.equal(s.destination.inspect().sequence,before);
+  await assert.rejects(wrongCoordinator.status(unknown),code('TRANSPORT_UNAVAILABLE'));assert.equal(s.destination.inspect().sequence,before);
   const wrongService=remote.createCooperativeClient({url:s.destination.url,serviceId:s.serviceId,coordinatorPrivateKey:s.coordinator.privateKey,servicePublicKey:wrong.publicKey});
-  await assert.rejects(wrongService.status(unknown));assert.equal(s.destination.inspect().effects.length,0);
+  await assert.rejects(wrongService.status(unknown),code('INVALID_SIGNATURE'));assert.equal(s.destination.inspect().effects.length,0);
 });
 
 test('format-2 transfers refuse incomplete/chunk equivocation and allow exact duplicate delivery',async t=>{
@@ -142,7 +142,7 @@ test('legacy storage/profile/API inputs are rejected without dual acceptance',as
 
 test('transport preserves scalar types and rejects duplicate keys, bad tags and forged signatures',async t=>{
   const s=await setup(t),value={zero:'000',integer:0,amount:0n,empty:'',nil:null};assert.deepEqual({...decodeTransport(encodeTransport(value))},value);
-  assert.throws(()=>decodeTransport(Buffer.from('["object",[["x",["number",1]],["x",["number",2]]]]')));
+  assert.throws(()=>decodeTransport(Buffer.from('["object",[["x",["number",1]],["x",["number",2]]]]')),code('INVALID_TRANSPORT_OBJECT'));
   const body={version:'continuity-cooperative-request/1',serviceId:s.serviceId,nonce:'a'.repeat(64),operation:'status',payload:{key:'0x'+'e'.repeat(64)}};
   const signed={...signRequest(body,s.coordinator.privateKey),signature:'0'.repeat(128)};
   const response=await fetch(s.destination.url+'/cooperative',{method:'POST',body:encodeTransport(signed)});assert.equal(response.status,400);
@@ -203,4 +203,33 @@ test('a clock conflict under COORDINATOR_AUTHENTICATED : the same refusal, and t
   assert.equal((await s.checkpoint()).result.code,'CHECKPOINT_CONFLICT');
   assert.doesNotMatch(run.diagnostic,/The destination requires an owner-attested head/);
   assert.match(run.diagnostic,/One possible cause.*A clock or history conflict also refuses it/);
+});
+
+// SPEC §5.1.1: version set 2.1 writes E7–E9 (the renamed remote-report acknowledgment); the executor takes its profile
+// tuple from the history's genesis (remoteServiceReportProfileFor), never from a fixed edition.
+test('editions: E5 (2.0) and E8 (2.1), and E6 (2.0) and E9 (2.1), run the same cooperative call; each admission names its own edition\'s tuple',async t=>{
+  const main=await import('@ramex-labs/irontrellis');
+  for(const [createOwner,[older,newer]] of [[main.createLocalAttemptOwner,['E5','E8']],[main.createLocalReviewOwner,['E6','E9']]]){
+    const runs=[];
+    for(const [versionSet,edition] of [['2.0',older],['2.1',newer]]){
+      const s=await setup(t,{versionSet,createOwner});
+      const hash=s.store.state().genesis.adapterPolicyHash;
+      assert.equal(hash,main.ADAPTER_POLICY_HASHES[edition],`${versionSet}: ${edition}`);
+      const first=await s.executor.run(s.request);
+      const profile=s.store.state().intentAdmissions.get(s.request.operationId).adapterIdentity.adapterProfile;
+      assert.deepEqual(profile,main.approvedAdapterProfileForPolicy(hash,main.REMOTE_SERVICE_REPORT_ADAPTER_ID),`${edition}: the admission's tuple is its edition's`);
+      assert.deepEqual(profile,main.remoteServiceReportProfileFor(hash));
+      runs.push({invocation:first.execution.invocation.status,report:first.serviceReport.result.state,effects:s.destination.inspect().effects.length,external:first.externalOutcome});
+    }
+    assert.deepEqual(runs[1],runs[0],`${older} and ${newer} behave alike`);
+  }
+});
+
+test('editions: a 2.1 genesis naming E4–E6 and a 2.0 genesis naming E7–E9 are refused before any cooperative call',async t=>{
+  const main=await import('@ramex-labs/irontrellis');
+  const s=await setup(t,{versionSet:'2.1'});
+  const genesis=s.store.state().events[0];
+  const rebuilt=(versions,adapterPolicyHash,writtenBy)=>{const data={...genesis.data,adapterPolicyHash,versions:{...genesis.data.versions,...versions}};if(!writtenBy)delete data.writtenBy;return [{...genesis,data}];};
+  for(const e of ['E4','E5','E6']){const r=main.replay(rebuilt({},main.ADAPTER_POLICY_HASHES[e],true));assert.deepEqual([r.status,r.code,r.position],['REJECTED','EVENT_DATA_INVALID',0],`2.1 with ${e}`);}
+  for(const e of ['E7','E8','E9']){const r=main.replay(rebuilt({queryEnvelopeVersion:'continuity-query-envelope/0.2'},main.ADAPTER_POLICY_HASHES[e],false));assert.deepEqual([r.status,r.code,r.position],['REJECTED','EVENT_DATA_INVALID',0],`2.0 with ${e}`);}
 });

@@ -12,11 +12,15 @@ const WORKER = join(FUZZ, 'python', 'worker.py');
 const PYTHON = process.env.IRONTRELLIS_FUZZ_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 
 /**
- * KNOWN-ISSUES 50 (FO-08): the Python checker is format-1 only, so the TypeScript/Python differential runs on legacy and format-1
- * inputs and is skipped for format-2 ones: an input whose genesis declares `irontrellis-event/2`, or a store file whose first
- * line is a format-2 record. Format-1 and legacy seeds keep the differential.
+ * KNOWN-ISSUES 50 (FO-08): the Python package replays the format-2 owner control plane (`irontrellis.format2`) and answers
+ * `{unsupported: feature}` for every other format-2 input (intents, receipts, refusals, effects, duties, migration, …):
+ * the replay and events differentials compare every format-2 input Python answers and skip (feature `py:unsupported:…`)
+ * the rest. The Python store reader still reads legacy and format-1 lines only, so the store differential keeps skipping
+ * format-2 files (`format2Input`).
  */
-export const PYTHON_SKIP_REASON = 'Python checker is format-1 only, KNOWN-ISSUES 50';
+export const PYTHON_SKIP_REASON = 'Python store reader is format-1 only, KNOWN-ISSUES 50';
+/** The feature that marks an input Python left unanswered (a format-2 feature outside its subset). */
+export const pythonUnsupported = (answer) => (answer !== null && typeof answer === 'object' && typeof answer.unsupported === 'string' ? `py:unsupported:${answer.unsupported.slice(0, 60)}` : undefined);
 const declaresFormat2 = (event) => event?.data?.versions?.eventSchemaVersion === 'irontrellis-event/2';
 export function format2Input({ format, events, event, text } = {}) {
   if (format === 'irontrellis-event/2' || declaresFormat2(event) || (Array.isArray(events) && declaresFormat2(events[0]))) return true;

@@ -9,13 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { randomBytes } from "node:crypto";
+import { tracked } from "./support/tmp.mjs";
 
 const { createLocalDomain, createLocalOwner, openHistoryStore, openLocalSimulation, commitTerms, spooledRefusalCount } = await import("../src/index.ts");
 const { generateKeyPair, signHashWith } = await import("../src/crypto/suites.ts");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("A-38.1 (KNOWN-ISSUES 70): a refused call's drain and its own refusal share one recordBudgetMs; the rest stays spooled and a later drain records it", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-drain-deadline-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-drain-deadline-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, witness: false };
@@ -76,7 +77,7 @@ test("A-38.1 (KNOWN-ISSUES 70): a refused call's drain and its own refusal share
 
 test("A-38.1: a drained write that never settles is KEPT at the deadline and the drain returns, reporting the deadline and the write still running; when the write later succeeds the next drain finds it ALREADY_RECORDED and starts no second write (Astra's stalled-write control, review 20261028T214227Z)", async (t) => {
   const { drainRefusalSpool, REFUSAL_SPOOL_VERSION } = await import("../src/refusal-spool.ts");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-drain-stalled-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-drain-stalled-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const history = join(dir, "history");
   const entry = { version: REFUSAL_SPOOL_VERSION, refusalId: "synthetic-stalled-id", attemptedAt: 1, request: { actorId: "bea", action: "read", resource: "denied" } };
@@ -101,7 +102,7 @@ test("A-38.1: a drained write that never settles is KEPT at the deadline and the
 });
 
 test("A-38.1: when the drain reaches the shared deadline with a write still running, the call's own refusal waits no further and is spooled, though its own write may still start (deterministic: the drain's write never settles)", { timeout: 10_000 }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-drain-own-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-drain-own-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100;
   const config = { historyFile: join(dir, "history.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => tick, witness: false };
@@ -132,4 +133,35 @@ test("A-38.1: when the drain reaches the shared deadline with a write still runn
   assert.equal(next.status, "NOT_AUTHORIZED");
   assert.equal(next.refusalNotRecorded?.reason, "SPOOLED", "the call's own refusal adds no wait while the drain's write is still running");
   assert.equal(spooledRefusalCount(config.historyFile), 2, "the drained entry and the call's own refusal both wait in the spool");
+});
+
+// MR-474 (named for Astra): the drain's deadline is decided by its timer's own result (OUTLASTED), never by a clock read after
+// it. Clock lag: from the moment the deciding timer (withinDeadline's, for the first entry's write) is set, performance.now()
+// reads 20 ms behind, while the timer still fires at its time; a clock read afterwards still says time is left.
+test("MR-474 (4): once a drained write OUTLASTED the deadline (its timer decided), no further entry's write starts, though a lagging clock still reads time left; both entries stay spooled", { timeout: 10_000 }, async (t) => {
+  const { drainRefusalSpool, REFUSAL_SPOOL_VERSION } = await import("../src/refusal-spool.ts");
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-drain-mr474-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const history = join(dir, "history");
+  const entries = [1, 2].map((n) => ({ version: REFUSAL_SPOOL_VERSION, refusalId: "synthetic-mr474-" + n, attemptedAt: 1, request: { actorId: "bea", action: "read", resource: "denied:" + n } }));
+  appendFileSync(`${history}.refusals.spool`, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  const realSetTimeout = globalThis.setTimeout, own = Object.getOwnPropertyDescriptor(globalThis.performance, "now"), realNow = globalThis.performance.now.bind(globalThis.performance);
+  let lag = 0, lagged = false;
+  Object.defineProperty(globalThis.performance, "now", { configurable: true, writable: true, value: () => realNow() - lag });
+  globalThis.setTimeout = function (fn, ms, ...args) {
+    if (!lagged && (new Error().stack ?? "").includes("withinDeadline")) { lagged = true; lag = 20; } // the deciding timer is set
+    return realSetTimeout.call(this, fn, ms, ...args);
+  };
+  const releases = [];
+  t.after(() => { globalThis.setTimeout = realSetTimeout; if (own !== undefined) Object.defineProperty(globalThis.performance, "now", own); else delete globalThis.performance.now; for (const r of releases) r({}); });
+  let writes = 0;
+  const report = { deadlineReached: false, writeStillRunning: false };
+  // Every write stays unresolved (released at the end): the first outlasts the deadline.
+  const recordRefusal = () => { writes += 1; return new Promise((resolve) => { releases.push(resolve); }); };
+  const result = await drainRefusalSpool(history, { recordRefusal }, "bea", () => 2, () => false, { deadlineMs: 100, report });
+  assert.ok(lagged, "premise: the drain's deadline timer was set and the clock lag switched on");
+  assert.equal(writes, 1, "a second entry's write started after the first write OUTLASTED the deadline (its timer decided; the clock read 20 ms behind still said time was left)");
+  assert.deepEqual(result, entries.map((e) => ({ refusalId: e.refusalId, outcome: "KEPT" })));
+  assert.deepEqual(report, { deadlineReached: true, writeStillRunning: true });
+  assert.deepEqual(readFileSync(`${history}.refusals.spool`, "utf8").trim().split("\n").map((l) => JSON.parse(l)), entries, "both entries are back in the spool");
 });

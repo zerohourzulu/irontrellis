@@ -1,0 +1,14 @@
+import crypto from 'node:crypto';
+export function evaluateStoreSupplement(ts,source){
+const file=ts.createSourceFile('store.ts',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+const sha=s=>crypto.createHash('sha256').update(s).digest('hex');const text=n=>n.getText(file).replace(/\s+/g,'');const find=(node,p)=>{const out=[];function walk(n){if(p(n))out.push(n);ts.forEachChild(n,walk);}walk(node);return out;};const one=(xs,name)=>{if(xs.length!==1)throw Error(name+': expected one, got '+xs.length);return xs[0];};const need=(ok,s)=>{if(!ok)throw Error(s);};
+const owner=one(file.statements.filter(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='openGatewaySharedCore'),'owner');
+const open=one(find(owner,n=>ts.isCallExpression(n)&&text(n.expression)==='openHistoryStore'),'actual store open');const options=open.arguments[1];need(ts.isObjectLiteralExpression(options),'literal store options');const callback=one(options.properties.filter(n=>ts.isMethodDeclaration(n)&&text(n.name)==='expectIdentity'),'own callback');
+need(find(callback,ts.isAwaitExpression).length===0,'no await');const calls=find(callback,n=>ts.isCallExpression(n)||ts.isNewExpression(n));need(calls.length===1&&ts.isNewExpression(calls[0])&&text(calls[0].expression)==='EngineError','scalar-only callback with one identity error construction');
+need(text(callback.body).includes('state.eventHistoryHashes[0]')&&text(callback.body).includes('format:state.format,historyId:observed'),'accepted replay scalar fields');need(find(owner,n=>ts.isCallExpression(n)&&text(n.expression)==='readGenesisLine').length===0,'no hint acquisition');
+const cls=one(file.statements.filter(n=>ts.isClassDeclaration(n)&&n.name?.text==='FileHistoryStore'),'store class');const receiverNames=['#validateOpenedSideFiles','#lockedRepin'];const nodes=[owner,callback];
+for(const name of receiverNames){const m=one(cls.members.filter(n=>ts.isMethodDeclaration(n)&&text(n.name)===name),name);need(find(m,n=>ts.isCallExpression(n)&&text(n.expression)==='this.#expectIdentity').length===1,name+' exact callback receiver');nodes.push(m);}
+const allReceivers=find(cls,n=>ts.isCallExpression(n)&&text(n.expression)==='this.#expectIdentity');need(allReceivers.length===2,'no extra receiver');
+const records=nodes.map(n=>({kind:ts.SyntaxKind[n.kind],name:n.name?.getText(file)??'owner',line:file.getLineAndCharacterOfPosition(n.getStart(file)).line+1,sourceSha256:sha(n.getText(file)),calls:find(n,x=>ts.isCallExpression(x)||ts.isNewExpression(x)).map(x=>x.expression.getText(file))}));
+const result={status:'UNBOUND_SOURCE_SUPPLEMENT_PASS',sourceSha256:sha(source),records,scope:'Exact ordinary owner and two existing live-store callback receiver methods. Callback may run again on reload/repin, not startup-only. No native IO or whole-program claim.',callbackWorkExemption:false};return result;
+}

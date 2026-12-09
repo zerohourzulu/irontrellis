@@ -3,11 +3,12 @@
  * inspection and the public adapter-identity derivation. Nothing here
  * persists; the coordinators (coordinators.ts) append what is proposed.
  */
-import { canonicalEncode, captureValue, CanonicalError, isIdentifier, isU53, isAmount, isContentHash, isEthereumAddress, isChainId } from "./canonical.ts";
-import { replay as replayEvents, admissionControlIsCurrent as controlRecordsMatch, withProspectiveEvent } from "./replay.ts";
-import { AUTHORIZATION_VERSION, ROOT_RECOGNITION_POLICY, admissionEventCollision, createRuntimeAuthorizationChallenge, hashRuntimeAuthorizationChallenge, intentProjection, sameDomain, sameIntent, stageAuthorization } from "./authority.ts";
+import { canonicalEncode, captureValue, CanonicalError, isIdentifier, isU53, isAmount, isContentHash, isEthereumAddress, isChainId, parseAmountString } from "./canonical.ts";
+import { TRELLIS2_FORMAT } from "./events.ts";
+import { replay as replayEvents, admissionControlIsCurrent as controlRecordsMatch, withPrivateProspectiveEvent } from "./replay.ts";
+import { AUTHORIZATION_VERSION, ROOT_RECOGNITION_POLICY, admissionEventCollision, createRuntimeAuthorizationChallenge, evidenceFor, hashRuntimeAuthorizationChallenge, intentProjection, sameDomain, sameIntent, stageAuthorization } from "./authority.ts";
 export { intentProjection, sameDomain, sameIntent } from "./authority.ts";
-import { boundedResult, createEvidenceContext, eventReference, indeterminate, intentDecisionEvidence, simpleDenial } from "./authority-evidence.ts";
+import { boundedResult, eventReference, indeterminate, intentDecisionEvidence, MAX_RESULT_EVIDENCE, simpleDenial } from "./authority-evidence.ts";
 import { suiteFor } from "./crypto/suites.ts";
 import { ADAPTER_SUBMISSION_VERSION, type AdapterIdentity } from "./adapter-editions.ts";
 import type {
@@ -118,7 +119,7 @@ export const proposeIntentAdmission = (input: unknown, replayFn: ReplayFn = repl
  * `proposeIntentAdmission` over an already-replayed, accepted `state` (e.g. a
  * store's cached `state()`); `input` is the portable input without `events`.
  * Never replays: the prospective admission event is applied to a private fork
- * of `state` (`withProspectiveEvent`). Results equal the portable form's for
+ * of `state`. Results equal the portable form's for
  * `events = state.events`.
  */
 export const proposeIntentAdmissionState = (state: ReplayState, input: unknown): IntentAdmissionResult => {
@@ -144,34 +145,47 @@ const proposeOnState = (state: ReplayState, body: Record<string, unknown>): Inte
     if (error instanceof CanonicalError && error.limit) return unresolved("OUTPUT_LIMIT_EXCEEDED", "REPLAY_VERIFIED");
     throw error;
   }
-  const prospective = withProspectiveEvent(state, admissionEvent);
+  // This synchronous fork never escapes: the public result carries only the event and head.
+  const prospective = withPrivateProspectiveEvent(state, admissionEvent);
   if (!prospective.ok) return bounded(Object.freeze({ ...unresolved("STATE_NOT_AUTHORITATIVE", "REPLAY_VERIFIED"), replayCode: prospective.code }));
   return bounded(Object.freeze({ operationVersion: INTENT_ADMISSION_VERSION, status: "PROPOSED", authorization: proof, expectedHead, admissionEvent, prospectiveHead: prospective.head }));
+};
+
+/** The request with a format-2 wire Amount string read as the engine Amount; anything else is returned unchanged. */
+const engineAmountRequest = (request: ActionRequest): ActionRequest => {
+  const amount: unknown = (request as { amount?: unknown }).amount;
+  const parsed = typeof amount === "string" ? parseAmountString(amount) : undefined;
+  return parsed === undefined ? request : Object.freeze({ ...request, amount: parsed });
 };
 
 type Authorized = Readonly<{ status: "AUTHORIZED"; proof: AuthorizationProof; admissionEventId: string; expectedHead: HistoryHead; evaluationTime: U53;
   binding: ConsequentialBinding & Readonly<{ credentialKeyId: string; intentId: string; nonce: string; runtimeSignature: HexSignature }> }>;
 const evaluateAdmission = (state: ReplayState, body: AdmissionBody): Authorized | Readonly<{ status: "RESOLVED"; result: IntentAdmissionResult }> => {
   const done = (result: IntentAdmissionResult) => Object.freeze({ status: "RESOLVED" as const, result });
-  const ctx = createEvidenceContext(state), version = AUTHORIZATION_VERSION;
+  const ctx = evidenceFor(state), version = AUTHORIZATION_VERSION;
   const evaluationTime: unknown = body.evaluationTime;
   if (!isU53(evaluationTime) || evaluationTime < state.head.canonicalTime) {
     return done(wrap(INTENT_ADMISSION_VERSION, indeterminate(version, "CAUSAL_TIME_INVALID", "SUPPLIED_SCOPE", [eventReference(ctx, state.events.length - 1)])));
   }
   const { domain, policyVersion, expectedHistoryHead: expectedHead, request, binding } = body;
   const scopeMatches = sameDomain(domain, state.genesis.domain) && policyVersion === state.genesis.policyVersion && state.genesis.rootRecognitionPolicy === ROOT_RECOGNITION_POLICY;
-  const requestFailure = requestProblem(request as unknown as Record<string, unknown>);
+  // A format-2 request may carry its Amount as the SPEC §3.3 wire string, which is also how the admission's own proof
+  // records it. Compare it as the engine Amount, exactly as replay does (authority.ts `engineRequest`), so the RETRY
+  // short-circuit and the early INTENT_MISMATCH apply to it as they do to a bigint. `stageAuthorization` still receives
+  // the request as supplied; legacy and format-1 requests are unchanged (a string amount there stays INVALID_AMOUNT).
+  const compared = state.format === TRELLIS2_FORMAT ? engineAmountRequest(request) : request;
+  const requestFailure = requestProblem(compared as unknown as Record<string, unknown>);
   const { intentId, nonce } = binding;
   const declaration = intentId === undefined ? undefined : state.intentDeclarations.get(intentId);
   const comparable = scopeMatches && requestFailure === undefined && intentId !== undefined && nonce !== undefined && declaration !== undefined;
-  const matches = comparable && sameIntent(declaration.data, intentProjection(request, binding, declaration.data.adapterProfile));
+  const matches = comparable && sameIntent(declaration.data, intentProjection(compared, binding, declaration.data.adapterProfile));
   if (matches) {
     const existing = state.intentAdmissions.get(intentId);
     if (existing !== undefined) return done(Object.freeze({ operationVersion: INTENT_ADMISSION_VERSION, status: "RETRY", intentId, existingAdmissionEventId: existing.admissionEventId, existingAdmissionHead: existing.admissionHead }));
   }
   if (!sameHead(expectedHead, state.head)) return done(Object.freeze({ operationVersion: INTENT_ADMISSION_VERSION, status: "CONFLICT", expectedHead, observedHead: state.head }));
   if (comparable && !matches) {
-    return done(wrap(INTENT_ADMISSION_VERSION, boundedResult(simpleDenial(version, "REPLAY_VERIFIED", "INTENT_MISMATCH", intentDecisionEvidence(ctx, request.actorId, intentId, nonce), intentId), version, "REPLAY_VERIFIED")));
+    return done(wrap(INTENT_ADMISSION_VERSION, boundedResult(simpleDenial(version, "REPLAY_VERIFIED", "INTENT_MISMATCH", intentDecisionEvidence(ctx, request.actorId, intentId, nonce, MAX_RESULT_EVIDENCE), intentId), version, "REPLAY_VERIFIED")));
   }
   const staged = stageAuthorization(state, { expectedHistoryHead: expectedHead, domain, policyVersion, rootRecognitionPolicy: ROOT_RECOGNITION_POLICY, request, evaluationTime, consequential: true, binding });
   if (staged.status !== "ALLOW_CANDIDATE") return done(wrap(INTENT_ADMISSION_VERSION, staged.result));
@@ -252,10 +266,12 @@ const identityOf = (state: ReplayState, value: Record<string, unknown>, admissio
 };
 
 /**
- * The portable part of an adapter submission: a coordinator-supplied `state`
- * (see `AdmittedTransactionSubmission` in coordinators.ts) is not identity
- * input and is dropped. Own property descriptors are copied, never read, so
- * capture still sees the other fields (and refuses accessors) as before.
+ * The portable part of an adapter submission: a `state` field that a legacy or
+ * caller-built submission carries is not identity input and is dropped. (The
+ * coordinator's own envelope no longer exposes live state; its fast path is the
+ * private, phase-bound provenance in coordinators.ts.) Own property descriptors
+ * are copied, never read, so capture still sees the other fields (and refuses
+ * accessors) as before.
  */
 export const portableSubmission = (input: unknown): unknown => {
   if (!isRecord(input) || !Object.hasOwn(input, "state")) return input;
@@ -264,7 +280,7 @@ export const portableSubmission = (input: unknown): unknown => {
   return copy;
 };
 
-/** Spec 03 §F.7: the identity of an admission that is the last event of `admittedHistory` (a submission's `state`, see `portableSubmission`, is ignored). */
+/** Spec 03 §F.7: the identity of an admission that is the last event of `admittedHistory` (a legacy or caller-supplied `state` field is ignored; see `portableSubmission`). */
 export const deriveAdapterIdentity = (input: unknown, replayFn: ReplayFn = replayEvents): AdapterIdentityResult => {
   const value = captureIdentityInput(portableSubmission(input), [...IDENTITY_KEYS, "admittedHistory"]);
   const state = acceptedState(value.admittedHistory, replayFn);

@@ -1,0 +1,13 @@
+{
+  "package": "@ramex-labs/continuity",
+  "version": "0.3.0-preview.10",
+  "migrationId": "6a5331e4-f3fb-4342-897e-345ce2fd625f",
+  "instance": "190714ce-2f34-4b4b-b833-02f3f7c9266c",
+  "head": {
+    "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8",
+    "position": 14,
+    "canonicalTime": 100
+  },
+  "count": 15,
+  "dispatchReady": true
+}

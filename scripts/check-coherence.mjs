@@ -14,7 +14,9 @@
  *  - identifiers that do not exist in this release (the anchor layer's old witness names and codes, endpoints and
  *    wire versions that were never published);
  *  - a hard-coded count of format-1 conformance vectors (conformance/README.md has the generated table);
- *  - a page set over its word cap (WORD_CAPS below), counted in prose words.
+ *  - a page set over its word cap (WORD_CAPS below), counted in prose words;
+ *  - a dependency version stated as pinned or tested in README.md, docs/ or a package README that differs from the
+ *    one the repository declares (package.json, or the lockfile for a range; see dep-version below).
  *
  * What it does not scan: tests (any `test/` or `tests/` directory and `*.test.*` files, which may keep provenance
  * comments), docs/reviews/ and docs/history/ (the labelled pre-release review record), docs/spec/ and docs/records/ (the
@@ -51,6 +53,8 @@ const SKIP_PREFIXES = [
   "conformance/v2/", "conformance/inputs-ref/", "conformance/v1/histories/",
   // the frozen architect's generator re-run under A-54 and its README (frozen like conformance/v2/; never edited)
   "conformance/v2-g3/",
+  // the old-history corpus and its gate name the past releases that wrote each history, by design (README.md there)
+  "conformance/history-corpus/",
   "fuzz/out/", "fuzz/regressions/", "bench/out/", "bench/results/",
   // the chapter 1 record's evidence files, verbatim: their sha256 are published on its page (the publication gate still scans them)
   "docs/examples/chapter-1/",
@@ -69,9 +73,28 @@ const SCAN_DIRS = ["docs", "packages", "integrations", "plugins", "python", "con
 
 const coreVersion = JSON.parse(readFileSync(join(ROOT, "packages/core/package.json"), "utf8")).version;
 const currentRc = /-rc\.(\d+)(?:\.\d+)?$/.exec(coreVersion)?.[1];
-// A fix release of a release candidate (1.0.0-rc.2.3) ships that candidate's documentation: the docs may name the
-// candidate it fixes (1.0.0-rc.2) as well as the fix release itself.
-const RC_VERSIONS = new Set([coreVersion, coreVersion.replace(/^(\d+\.\d+\.\d+-rc\.\d+)\.\d+$/, "$1")]);
+/**
+ * The releases that were published: the CHANGELOG's released headings, in one of two anchored forms with a full semver,
+ * `## [<semver>] — <title>` or the single legacy form `## <semver> - YYYY-MM-DD`. A heading for a release in
+ * preparation ("## Next release (in preparation) — …", or a bracketed label that is not a semver, like `[Unreleased]`)
+ * matches neither, so it never adds a name.
+ */
+function publishedReleases(changelog) {
+  const SEMVER = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?`;
+  const bracketed = new RegExp(`^## \\[(${SEMVER})\\] — \\S`), legacy = new RegExp(`^## (${SEMVER}) - \\d{4}-\\d{2}-\\d{2}$`);
+  const found = new Set();
+  for (const line of changelog.split("\n")) {
+    const match = bracketed.exec(line) ?? legacy.exec(line);
+    if (match !== null) found.add(match[1]);
+  }
+  return found;
+}
+// The docs may name this release, the candidate a fix release fixes (1.0.0-rc.2 for 1.0.0-rc.2.3), and any published
+// release (history: which release published a format, what older releases refuse); any other candidate is a finding.
+const PUBLISHED = publishedReleases(readFileSync(join(ROOT, "CHANGELOG.md"), "utf8"));
+const RC_VERSIONS = new Set([coreVersion, coreVersion.replace(/^(\d+\.\d+\.\d+-rc\.\d+)\.\d+$/, "$1"), ...PUBLISHED]);
+/** Every release-candidate version on the line is allowed (the other-rc-version rule's exemption). */
+const rcNamesAllowed = (line, allowed) => [...line.matchAll(/\b\d+\.\d+\.\d+-rc\.\d+(?:\.\d+)?\b/g)].every((m) => allowed.has(m[0]));
 
 // The vector generators write deliberately invalid inputs (unknown anchor kinds, wrong wire versions) into negative
 // vectors; the identifier rules do not apply to them, the prose rules do (their purposes are published in MANIFEST.json).
@@ -85,7 +108,18 @@ const FORMAT1_READERS = [
 ];
 const FORMAT1_PAGES = new Set(["docs/HISTORY-FORMAT.md", "docs/MIGRATION.md", "docs/GLOSSARY.md", "docs/OPERATOR.md", "docs/API.md", "CHANGELOG.md", "docs/reviews/2026-09-26-production-readiness-review.md",
   // The read-only legacy/format-1 byte reference (docs/HISTORY-FORMAT.md and docs/API.md moved it there).
-  "docs/reference/api-migration-store.md", "docs/reference/api-owner.md", "docs/reference/history-encoding.md", "docs/reference/history-events.md", "docs/reference/history-migration-examples.md", "docs/reference/history-signatures.md", "docs/reference/history-storage.md"]);
+  "docs/reference/api-migration-store.md", "docs/reference/api-owner.md", "docs/reference/history-encoding.md", "docs/reference/history-events.md", "docs/reference/history-migration-examples.md", "docs/reference/history-signatures.md", "docs/reference/history-storage.md",
+  // Which release reads each format and version label, format-1 labels included (generated from packages/core/src/format-releases.ts).
+  "docs/reference/format-releases.md"]);
+
+/**
+ * The one allow-list of the stale-wire rule: record versions past `/2` that exist. Each is a side-file record listed in
+ * FORMAT_RELEASES (packages/core/src/format-releases.ts), not a history literal, so the "format 2 is the wire" reading does
+ * not apply to it. Map: label -> reason.
+ */
+const WIRE_VERSIONS_ABOVE_2 = new Map([
+  ["irontrellis-pending-rotation/3", "the pending rotation record with the sealed batch's file identity, byte digest and disposition heads (rotation-pending.ts PHYSICAL_ROTATION_VERSION; a FORMAT_RELEASES side-file row)"],
+]);
 
 /** @type {{ id: string, re: RegExp, why: string, skip?: (file: string, line: string, match: RegExpMatchArray) => boolean }[]} */
 const RULES = [
@@ -114,16 +148,16 @@ const RULES = [
     id: "other-rc-version",
     re: /\b\d+\.\d+\.\d+-rc\.(\d+)(?:\.\d+)?\b/,
     why: `names a release candidate other than this one (${[...RC_VERSIONS].join(" or ")})`,
-    skip: (file, line) => file === "CHANGELOG.md" || (currentRc !== undefined && [...line.matchAll(/\b\d+\.\d+\.\d+-rc\.\d+(?:\.\d+)?\b/g)].every((m) => RC_VERSIONS.has(m[0]))),
+    skip: (file, line) => file === "CHANGELOG.md" || (currentRc !== undefined && rcNamesAllowed(line, RC_VERSIONS)),
   },
   // Identifiers that do not exist in this release.
   { id: "stale-identifier", skip: inGenerator, re: /\b(?:ANCHOR_WITNESSES|httpWitness|rekorWitness|localWitness|http-witness|WITNESS_(?:ROLLBACK|INVALID|MISSING|NONE|IGNORED|LOG_\w+|AFTER_ACCEPTED_ROLLBACK)|OWNER_NEXT_KEYS_COMMITTED|LATEST_NOTE_VERSIONS|witness-binding\/\d+|WitnessContext|witnessContextOf|CommittedEntry|ROTATION_(?:INVALID|HEAD_UNKNOWN)|WitnessRotateResult|HASH_SIZE|verifyKeyCommitmentEvent)\b/, why: "names an identifier this release does not have" },
   // The fuzz targets and the generators feed retired options on purpose (negative inputs the CLI must refuse).
-  { id: "stale-cli", skip: (file) => inGenerator(file) || file.startsWith("fuzz/targets/"), re: /\banchor\b[^\n]{0,60}?--(?:witness|kind[ =]http)\b/, why: "the CLI anchor command has no --witness or --kind http (bind a remote witness with init --witness or witness bind)" },
+  { id: "stale-cli", skip: (file) => inGenerator(file) || file.startsWith("fuzz/targets/"), re: /\banchor\b[^\n]{0,60}?--(?:witness(?!-)|kind[ =]http)\b/, why: "the CLI anchor command has no --witness or --kind http (bind a remote witness with init --witness or witness bind)" },
   { id: "stale-field", re: /\bdata\.witness\b|ANCHOR_RECORDED[^\n]{0,80}\bwitness:/, why: "ANCHOR_RECORDED names its target in data.anchor" },
   // Format 2 (SPEC-IRONTRELLIS-CORE-v2 §5.1, §19) is the current history format: its `/2` literals are the wire. A `/3`
   // or later literal, or the retired rotations endpoint, does not exist.
-  { id: "stale-wire", skip: inGenerator, re: /\/v1\/histories\/[^\s`'"]*\/rotations\b|\birontrellis-[a-z-]+\/[3-9]\b/, why: "names an endpoint or wire version that does not exist" },
+  { id: "stale-wire", skip: (file, line, match) => inGenerator(file) || WIRE_VERSIONS_ABOVE_2.has(match[0]), re: /\/v1\/histories\/[^\s`'"]*\/rotations\b|\birontrellis-[a-z-]+\/[3-9]\b/, why: "names an endpoint or wire version that does not exist" },
   // The format-1 history literals (genesis `versions`, store line, attestation, policy) are read, never written, by this
   // release (SPEC §16.1): they belong in the reader and the migration (packages/core/src), the frozen Python verifier,
   // the conformance suites and their adapters, the fuzz seeds, the benchmarks of format-1 files, the packages that still
@@ -250,6 +284,7 @@ const SELF_TEST = {
     ["internal-note", "See NOTES-C3.md."],
   ],
   clean: [
+    "irontrellis anchor verify --witness-threshold 2 checks each anchor against two witnesses.",
     "The genesis carries the next-key commitment (HISTORY-FORMAT §7.2).",
     "Continuity Core 0.2.2 ships 34 legacy vectors.",
     "RFC 8032 test vectors are checked.",
@@ -317,17 +352,39 @@ function selfTest() {
  * whitespace-separated word does. docs/*.md means the top-level pages only, so reference/, history/, legacy-semantics/,
  * reviews/, spec/ and records/ are outside the budget.
  */
+/**
+ * The docs owner's scope ruling (5 Nov 2026, "the word cap's scope"): pages outside the 36,000-word budget, by name, each
+ * with its reason. Listed by name, never by pattern, so a new top-level page is counted by default.
+ */
+export const WORD_CAP_EXCLUDED = new Map([
+  ["WHY-IRONTRELLIS.md", "a why-document (outside the budget by the scope rule)"],
+  ["ORIGIN.md", "a why-document (outside the budget by the scope rule)"],
+  ["HOW-THIS-IS-BUILT.md", "a why-document (outside the budget by the scope rule)"],
+  ["TESTING.md", "a test report (outside the budget by the scope rule)"],
+  ["BENCHMARKS.md", "a test report (outside the budget by the scope rule)"],
+  ["FORMAL-VERIFICATION.md", "a verification report (outside the budget by the scope rule)"],
+]);
+/**
+ * Generated reference pages: outside the budget by their place (docs/reference/ is not counted) and named here so that the
+ * exclusion is explicit and survives a move to the top level. scripts/generate-refusals.test.mjs checks the entry.
+ */
+export const GENERATED_OUTSIDE_BUDGET = new Map([
+  ["reference/REFUSALS.md", "generated by scripts/generate-refusals.mjs from the refusal tables: a lookup table, not prose to read through"],
+  ["reference/WINDOWS-TEST-CLASSES.md", "checked by scripts/windows-test-classes.test.mjs against the test trees: a classification table, not prose to read through"],
+]);
+/** The pages the docs budget counts: every top-level docs/*.md not in WORD_CAP_EXCLUDED or GENERATED_OUTSIDE_BUDGET. */
+export const docsBudgetFiles = (names) => names.filter((n) => n.endsWith(".md") && !WORD_CAP_EXCLUDED.has(n) && !GENERATED_OUTSIDE_BUDGET.has(n) && !GENERATED_OUTSIDE_BUDGET.has(`reference/${n}`)).map((n) => `docs/${n}`);
 const WORD_CAPS = [
-  { name: "the documentation budget (docs/*.md)", cap: 36_000, files: () => readdirSync(join(ROOT, "docs")).filter((n) => n.endsWith(".md")).map((n) => `docs/${n}`) },
+  { name: "the documentation budget (docs/*.md)", cap: 36_000, files: () => docsBudgetFiles(readdirSync(join(ROOT, "docs"))) },
   { name: "README.md", cap: 1_200, files: () => ["README.md"] },
   { name: "packages/hooks/README.md", cap: 1_500, files: () => ["packages/hooks/README.md"] },
 ];
 /** A named, dated allowance for a page set known to be over its cap, removed by the commit that brings it under. */
 // A dated exception to a cap: { words, why }. Documentation batch 03 brought the hooks README under its cap; the docs/*.md
 // budget has one (the coordinator's rulings of 2026-10-28, launch commits 8 and 10).
-const WORD_CAP_ALLOWANCES = new Map([
-  ["the documentation budget (docs/*.md)", { words: 37_900, why: "4eb public documents plus 4ex legal notices (28 Oct 2026); revisit at rc.3" }],
-]);
+// The docs budget's 37,900 allowance (4eb public documents plus 4ex legal notices, 28 Oct 2026, "revisit at the next release candidate") was
+// removed by the docs owner's scope ruling: the counted set is back under 36,000.
+const WORD_CAP_ALLOWANCES = new Map([]);
 export function proseWords(text) {
   let fence = null, words = 0;
   for (const raw of text.split(/\r?\n/)) {
@@ -359,12 +416,227 @@ function wordCapSelfTest() {
   const one = [{ name: "P", cap: 3, files: () => ["p.md"] }];
   if (wordCapFindings(() => "a b c", one, new Map()).length !== 0) failures.push("a page at its cap is flagged");
   if (wordCapFindings(() => "a b c d", one, new Map()).length !== 1) failures.push("a page over its cap is not flagged");
+  // The scope ruling: a new page is counted by default; an excluded page is not; nothing but .md counts.
+  const scoped = docsBudgetFiles(["NEW-PAGE.md", "TESTING.md", "WHY-IRONTRELLIS.md", "notes.txt", "API.md"]);
+  if (JSON.stringify(scoped) !== JSON.stringify(["docs/NEW-PAGE.md", "docs/API.md"])) failures.push(`the docs budget counts ${JSON.stringify(scoped)}, not the new page and API.md only`);
+  for (const name of ["GLOSSARY.md", "COMMISSIONING-DISCLOSURE.md", "HISTORY-FORMAT.md"]) if (WORD_CAP_EXCLUDED.has(name)) failures.push(`${name} is excluded from the docs budget`);
   if (wordCapFindings(() => "a b c d", one, new Map([["P", { words: 4, why: "test" }]])).length !== 0) failures.push("an allowance is not honoured");
   if (wordCapFindings(() => "a b c d e", one, new Map([["P", { words: 4, why: "test" }]])).length !== 1) failures.push("a page over its allowance is not flagged");
   return failures;
 }
 
-const selfTestFailures = [...selfTest(), ...wordCapSelfTest()];
+// ---------------------------------------------------------------- dependency versions
+/**
+ * A dependency version that README.md, a docs/ page or a package README states as pinned or tested (the line says
+ * "pinned", "tested with" or "exactly") equals what the repository declares. A package's README is held to its own
+ * package.json; every other page to any workspace package.json (the root, packages/*, integrations/*). Where a
+ * declaration is a range (^ or ~), the lockfile's resolved versions also count. A version followed by "or later" or
+ * "or a later" is a lower bound and is not compared. Each version is paired with the nearest dependency named before it
+ * on the line (a declared name, or an alias in DEP_ALIASES).
+ */
+const DEP_PAGE = /^(?:README\.md|docs\/.+\.md|(?:packages|integrations)\/[^/]+\/README\.md)$/;
+const DEP_TRIGGER = /\b(?:pinned|tested with|exactly)\b/i;
+const DEP_ALIASES = [[/\bMCP (?:SDK|client and server)\b/g, "@modelcontextprotocol/client"]];
+const DEP_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+const DEP_VERSION = /(?<![\w.-])(\d+\.\d+\.\d+)(?![\w-]|\.\d)/g;
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
+/** `{ manifests: Map<dir, Map<name, { versions: Set, ranged }>>, locked: Map<name, Set> }` from the workspace and pnpm-lock.yaml. */
+function loadDependencyVersions(root = ROOT) {
+  const manifests = new Map();
+  const dirs = ["", ...["packages", "integrations"].flatMap((d) => {
+    try { return readdirSync(join(root, d), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${d}/${e.name}`); } catch { return []; }
+  })];
+  for (const dir of dirs) {
+    let pkg;
+    try { pkg = JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8")); } catch { continue; }
+    const deps = new Map();
+    for (const field of DEP_FIELDS) {
+      for (const [name, spec] of Object.entries(pkg[field] ?? {})) {
+        const m = /^([\^~]?)(\d+\.\d+\.\d+)$/.exec(String(spec));
+        if (m === null) continue;
+        const entry = deps.get(name) ?? { versions: new Set(), ranged: false };
+        entry.versions.add(m[2]);
+        entry.ranged ||= m[1] !== "";
+        deps.set(name, entry);
+      }
+    }
+    manifests.set(dir, deps);
+  }
+  const locked = new Map();
+  let lock = "";
+  try { lock = readFileSync(join(root, "pnpm-lock.yaml"), "utf8"); } catch { /* no lockfile: declarations only */ }
+  for (const m of lock.matchAll(/^ {2}'?((?:@[^@/'\s]+\/)?[^@'\s]+)@(\d+\.\d+\.\d+)[^\n]*:\s*$/gm)) {
+    if (!locked.has(m[1])) locked.set(m[1], new Set());
+    locked.get(m[1]).add(m[2]);
+  }
+  return { manifests, locked };
+}
+
+/** What `file` may state for `name`: the versions and where they come from (undefined for a name nothing declares). */
+function expectedVersions(file, name, { manifests, locked }) {
+  const own = /^((?:packages|integrations)\/[^/]+)\/README\.md$/.exec(file)?.[1];
+  const entries = own !== undefined && manifests.get(own)?.has(name)
+    ? [[`${own}/package.json`, manifests.get(own).get(name)]]
+    : [...manifests].flatMap(([dir, deps]) => (deps.has(name) ? [[dir === "" ? "package.json" : `${dir}/package.json`, deps.get(name)]] : []));
+  if (entries.length === 0) return undefined;
+  const versions = new Set(entries.flatMap(([, e]) => [...e.versions]));
+  const ranged = entries.some(([, e]) => e.ranged);
+  if (ranged) for (const v of locked.get(name) ?? []) versions.add(v);
+  return { versions, from: `${entries.map(([f]) => f).join(", ")}${ranged ? " and pnpm-lock.yaml" : ""}` };
+}
+
+function depVersionFindings(file, text, deps) {
+  if (!DEP_PAGE.test(file)) return [];
+  const names = [...new Set([...deps.manifests.values()].flatMap((d) => [...d.keys()]))].sort((a, b) => b.length - a.length);
+  if (names.length === 0) return [];
+  const nameRe = new RegExp(`(?<![\\w@/.-])(${names.map(escapeRe).join("|")})(?![\\w/.-])`, "g");
+  const found = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!DEP_TRIGGER.test(line)) return;
+    const mentions = [...line.matchAll(nameRe)].map((m) => ({ at: m.index, name: m[1] }));
+    for (const [re, name] of DEP_ALIASES) if (names.includes(name)) for (const m of line.matchAll(re)) mentions.push({ at: m.index, name });
+    mentions.sort((a, b) => a.at - b.at);
+    for (const m of line.matchAll(DEP_VERSION)) {
+      if (/^\**\)?\s*(?:or (?:a )?later)\b/.test(line.slice(m.index + m[0].length))) continue;
+      const name = mentions.filter((n) => n.at < m.index).at(-1)?.name;
+      if (name === undefined) continue;
+      const expected = expectedVersions(file, name, deps);
+      if (expected === undefined || expected.versions.has(m[1])) continue;
+      found.push({ file, line: i + 1, rule: "dep-version", match: `${name} ${m[1]}`, why: `the repository declares ${name} ${[...expected.versions].join(" or ")} (${expected.from})`, text: line.trim().slice(0, 200) });
+    }
+  });
+  return found;
+}
+
+function depVersionSelfTest() {
+  const failures = [];
+  const dep = (versions, ranged = false) => ({ versions: new Set(versions), ranged });
+  const fixture = {
+    manifests: new Map([
+      ["", new Map([["zod", dep(["4.6.5"])]])],
+      ["packages/x", new Map([["zod", dep(["4.6.6"])], ["@langchain/core", dep(["1.3.2"])]])],
+      ["packages/gw", new Map([["@modelcontextprotocol/client", dep(["2.3.0"])], ["jose", dep(["6.2.12"])]])],
+      ["packages/r", new Map([["zod", dep(["4.6.6"], true)]])],
+    ]),
+    locked: new Map([["zod", new Set(["4.6.6", "4.7.0"])], ["jose", new Set(["5.10.0", "6.2.12"])]]),
+  };
+  const flagged = [
+    ["packages/x/README.md", "This release is tested with `zod` 4.6.5."], // the package's own pin wins over the root's
+    ["docs/A.md", "The MCP client and server libraries are pinned to **2.2.0**."],
+    ["packages/gw/README.md", "Dependencies: (jose 6.2.11 and the MCP SDK 2.3.0, pinned exactly)."],
+    ["packages/gw/README.md", "Dependencies: (jose 5.10.0 and the MCP SDK 2.3.0, pinned exactly)."], // an exact pin ignores the lockfile
+    ["packages/x/README.md", "accepts `@langchain/core` 1.2.18 or a later 1.x (tested with 1.3.1)."],
+    ["README.md", "The SDK packages (`@modelcontextprotocol/client`) are pinned at exactly **2.2.0** for this release."],
+  ];
+  const clean = [
+    ["packages/x/README.md", "This release is tested with `zod` 4.6.6."],
+    ["docs/A.md", "The MCP client and server libraries are pinned to **2.3.0**."],
+    ["packages/gw/README.md", "Dependencies: (jose 6.2.12 and the MCP SDK 2.3.0, pinned exactly)."],
+    ["packages/x/README.md", "accepts `@langchain/core` 1.2.18 or a later 1.x (tested with 1.3.2)."],
+    ["docs/A.md", "zod 4.6.1 was an earlier version."], // no pinned/tested statement on the line
+    ["docs/A.md", "This is 1.0.0-rc.2.3, tested with Node 22.18.0."], // not a dependency, and the release string is no version token
+    ["packages/r/README.md", "requires `zod` (4.6.6 or a later 4.x, tested with 4.7.0)."], // a range: the lockfile's version counts
+    ["docs/history/x.txt", "pinned to `zod` 1.0.0"], // not a documentation page
+  ];
+  for (const [file, line] of flagged) if (!depVersionFindings(file, line, fixture).some((f) => f.rule === "dep-version")) failures.push(`dep-version does not flag ${file}: ${line}`);
+  for (const [file, line] of clean) {
+    const hits = depVersionFindings(file, line, fixture);
+    if (hits.length > 0) failures.push(`dep-version flags ${file}: ${line} (${hits.map((f) => f.match).join(", ")})`);
+  }
+  return failures;
+}
+
+const DEPS = loadDependencyVersions();
+const liveDepFailures = DEPS.manifests.size === 0 || DEPS.locked.size === 0 || expectedVersions("docs/A.md", "zod", DEPS) === undefined
+  ? [`the dependency table did not load (${DEPS.manifests.size} manifests, ${DEPS.locked.size} locked names)`]
+  : [];
+/** The published-release set and the other-rc-version exemption, on a fixture CHANGELOG (the Coordinator's conditions). */
+function publishedReleasesSelfTest() {
+  const failures = [];
+  const fixture = [
+    "## Next release (in preparation) — Something for 1.0.0-rc.9",
+    "## [Unreleased] — not yet",
+    "## [1.0.0-rc.8]",
+    "## [1.0.0-rc.2.3] — Dependency updates",
+    "## [1.0.0-rc.2] — IronTrellis Core",
+    "## 1.0.0-rc.1 - 2026-09-30",
+    "## 1.0.0-rc.0 - draft",
+  ].join("\n");
+  const published = publishedReleases(fixture);
+  const want = ["1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.2.3"];
+  if (JSON.stringify([...published].sort()) !== JSON.stringify(want)) failures.push(`publishedReleases gives ${JSON.stringify([...published].sort())}, want ${JSON.stringify(want)}`);
+  const allowed = new Set(["1.0.0-rc.3", ...published]);
+  const cases = [
+    ["1.0.0-rc.4 is a nonexistent candidate.", false],
+    ["1.0.0-rc.2.4 was never published.", false],
+    ["Releases 1.0.0-rc.2.3 and earlier refuse it.", true],
+    ["This is 1.0.0-rc.3.", true],
+    ["1.0.0-rc.9 is named only by the in-preparation heading.", false],
+    ["1.0.0-rc.8 has a bracketed heading without a title.", false],
+    ["1.0.0-rc.0 has a legacy heading without a date.", false],
+    ["1.0.0-rc.2 published format 2; 1.0.0-rc.2.3 reads it.", true],
+    ["1.0.0-rc.2.3 reads it, 1.0.0-rc.4 will not.", false],
+  ];
+  for (const [line, ok] of cases) if (rcNamesAllowed(line, allowed) !== ok) failures.push(`other-rc-version exemption ${ok ? "refuses" : "allows"}: ${line}`);
+  return failures;
+}
+
+// ---- test-orphan: a test file that no script runs is a silent skip. Every tracked
+// *.test.mjs, *.test.ts or *.test.js must match a test-file path or glob named in some package.json script, or be named
+// by a runner file such a script starts (`node run-openfga-tests.mjs`, one level). Globs read as node --test does: "*"
+// within one path segment, "**/" any depth.
+const TEST_FILE = /\.test\.(?:mjs|ts|js)$/;
+const TEST_WALK_SKIP = new Set(["node_modules", "dist", "build", "coverage"]);
+function* repoFiles(dir = "") {
+  let entries;
+  try { entries = readdirSync(join(ROOT, dir), { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || TEST_WALK_SKIP.has(entry.name)) continue;
+    const rel = dir === "" ? entry.name : `${dir}/${entry.name}`;
+    if (entry.isDirectory()) yield* repoFiles(rel);
+    else if (entry.isFile()) yield rel;
+  }
+}
+const testGlob = (g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\//g, "(?:.*/)?").replace(/\*/g, "[^/]*")}$`);
+const normalize = (p) => { const out = []; for (const part of p.split("/")) { if (part === "" || part === ".") continue; if (part === "..") out.pop(); else out.push(part); } return out.join("/"); };
+function testFilePatterns(all, read) {
+  const patterns = [];
+  for (const manifest of all.filter((f) => f === "package.json" || f.endsWith("/package.json"))) {
+    let scripts;
+    try { scripts = JSON.parse(read(manifest)).scripts ?? {}; } catch { continue; }
+    const dir = manifest.slice(0, -"package.json".length);
+    for (const script of Object.values(scripts)) {
+      for (const raw of String(script).split(/\s+/)) {
+        const token = raw.replace(/^\\?["']|\\?["'];?$/g, "").replace(/;$/, "");
+        if (TEST_FILE.test(token)) { patterns.push(testGlob(normalize(dir + token))); continue; }
+        if (!/\.mjs$/.test(token) || token.includes("*")) continue;
+        const runner = normalize(dir + token);
+        let text;
+        try { text = read(runner); } catch { continue; }
+        const runnerDir = runner.includes("/") ? runner.slice(0, runner.lastIndexOf("/") + 1) : "";
+        for (const m of text.matchAll(/["'`]((?:\.\.?\/)?[\w./-]+\.test\.(?:mjs|ts|js))["'`]/g)) patterns.push(testGlob(normalize(runnerDir + m[1])));
+      }
+    }
+  }
+  return patterns;
+}
+function testOrphanFindings(all = [...repoFiles()], read = (f) => readFileSync(join(ROOT, f), "utf8")) {
+  const patterns = testFilePatterns(all, read);
+  return all.filter((f) => TEST_FILE.test(f) && !patterns.some((re) => re.test(f)))
+    .map((f) => ({ file: f, line: 0, rule: "test-orphan", match: f, why: "no package.json script runs this test file (name it in a test script or a runner the script starts, or rename it to match one)", text: "" }));
+}
+function testOrphanSelfTest() {
+  const files = { "package.json": JSON.stringify({ scripts: { "test:x": "node --test x/*.test.mjs" } }),
+    "a/package.json": JSON.stringify({ scripts: { test: 'node --test "test/**/*.test.mjs"', live: "node run.mjs" } }),
+    "a/run.mjs": 'spawnSync("node", ["--test", new URL("./tests/z.test.mjs", import.meta.url)])' };
+  const all = [...Object.keys(files), "x/one.test.mjs", "x/deep/two.test.mjs", "a/test/b/c.test.mjs", "a/src/y.test.mjs", "a/tests/z.test.mjs"];
+  const found = testOrphanFindings(all, (f) => { if (!(f in files)) throw new Error("absent"); return files[f]; }).map((f) => f.file).sort();
+  const want = ["a/src/y.test.mjs", "x/deep/two.test.mjs"];
+  return JSON.stringify(found) === JSON.stringify(want) ? [] : [`test-orphan found ${JSON.stringify(found)}, expected ${JSON.stringify(want)}`];
+}
+
+const selfTestFailures = [...selfTest(), ...wordCapSelfTest(), ...testOrphanSelfTest(), ...depVersionSelfTest(), ...publishedReleasesSelfTest(), ...liveDepFailures];
 if (selfTestFailures.length > 0) {
   for (const failure of selfTestFailures) process.stderr.write(`check-coherence self-test: ${failure}\n`);
   process.exit(2);
@@ -378,7 +650,7 @@ const files = [...ROOT_FILES.filter((f) => { try { return statSync(join(ROOT, f)
   .filter(scanned)
   .sort();
 
-const findings = [...files.flatMap((file) => scanText(file, readFileSync(join(ROOT, file), "utf8"))), ...wordCapFindings()];
+const findings = [...files.flatMap((file) => { const text = readFileSync(join(ROOT, file), "utf8"); return [...scanText(file, text), ...depVersionFindings(file, text, DEPS)]; }), ...wordCapFindings(), ...testOrphanFindings()];
 
 if (json) {
   process.stdout.write(`${JSON.stringify({ ok: findings.length === 0, filesScanned: files.length, findings }, null, 2)}\n`);

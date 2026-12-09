@@ -1,41 +1,138 @@
 {
   "name": "@ramex-labs/irontrellis",
-  "version": "1.0.0-rc.2.3",
+  "version": "1.0.0-rc.3",
   "description": "IronTrellis core: a signed, replayable record of authority, duties and succession for AI agents. Agents change. The structure holds.",
   "license": "Apache-2.0",
   "type": "module",
-  "engines": { "node": ">=22.18.0" },
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./local": { "types": "./dist/local.d.ts", "default": "./dist/local.js" },
-    "./attempts": { "types": "./dist/attempts.d.ts", "default": "./dist/attempts.js" },
-    "./store": { "types": "./dist/store-public.d.ts", "default": "./dist/store-public.js" },
-    "./internal-format1": { "types": "./dist/internal-format1.d.ts", "default": "./dist/internal-format1.js" },
-    "./transparency": { "types": "./dist/transparency/index.d.ts", "default": "./dist/transparency/index.js" },
-    "./platform": { "types": "./dist/platform.d.ts", "default": "./dist/platform.js" },
-    "./custody": { "types": "./dist/custody/index.d.ts", "default": "./dist/custody/index.js" },
-    "./adapter": { "types": "./dist/adapter.d.ts", "default": "./dist/adapter.js" },
-    "./duties": { "types": "./dist/duties.d.ts", "default": "./dist/duties.js" },
-    "./evidence": { "types": "./dist/evidence.d.ts", "default": "./dist/evidence.js" },
-    "./policy": { "types": "./dist/policy.d.ts", "default": "./dist/policy.js" },
-    "./runtime": { "types": "./dist/runtime.d.ts", "default": "./dist/runtime.js" },
-    "./simulation": { "types": "./dist/simulation.d.ts", "default": "./dist/simulation.js" },
-    "./package.json": "./package.json"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./local": {
+      "types": "./dist/local.d.ts",
+      "default": "./dist/local.js"
+    },
+    "./attempts": {
+      "types": "./dist/attempts.d.ts",
+      "default": "./dist/attempts.js"
+    },
+    "./store": {
+      "types": "./dist/store-public.d.ts",
+      "default": "./dist/store-public.js"
+    },
+    "./internal-format1": {
+      "irontrellis-test": "./dist/internal-format1.js"
+    },
+    "./test-seams": {
+      "irontrellis-test": "./test/support/seams-live.mjs"
+    },
+    "./transparency": {
+      "types": "./dist/transparency/index.d.ts",
+      "default": "./dist/transparency/index.js"
+    },
+    "./platform": {
+      "types": "./dist/platform.d.ts",
+      "default": "./dist/platform.js"
+    },
+    "./custody": {
+      "types": "./dist/custody/index.d.ts",
+      "default": "./dist/custody/index.js"
+    },
+    "./adapter": {
+      "types": "./dist/adapter.d.ts",
+      "default": "./dist/adapter.js"
+    },
+    "./duties": {
+      "types": "./dist/duties.d.ts",
+      "default": "./dist/duties.js"
+    },
+    "./evidence": {
+      "types": "./dist/evidence.d.ts",
+      "default": "./dist/evidence.js"
+    },
+    "./policy": {
+      "types": "./dist/policy.d.ts",
+      "default": "./dist/policy.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "default": "./dist/runtime.js"
+    },
+    "./simulation": {
+      "types": "./dist/simulation.d.ts",
+      "default": "./dist/simulation.js"
+    },
+    "./package.json": "./package.json",
+    "./internal-memory/cleanup-error": {
+      "types": "./dist/mem-internal/cleanup-error.d.ts",
+      "default": "./dist/mem-internal/cleanup-error.js"
+    },
+    "./internal-memory/work-file": {
+      "types": "./dist/mem-internal/work-file.d.ts",
+      "default": "./dist/mem-internal/work-file.js"
+    },
+    "./internal-memory/gateway": {
+      "types": "./dist/internal-memory-gateway.d.ts",
+      "default": "./dist/internal-memory-gateway.js"
+    },
+    "./internal-memory/start-reexec": {
+      "types": "./dist/mem-internal/start-reexec.d.ts",
+      "default": "./dist/mem-internal/start-reexec.js"
+    },
+    "./internal-memory/heap-start": {
+      "types": "./dist/mem-internal/heap-start.d.ts",
+      "default": "./dist/mem-internal/heap-start.js"
+    },
+    "./internal-operator": {
+      "types": "./dist/operator-records.d.ts",
+      "default": "./dist/operator-records.js"
+    }
   },
-  "files": ["dist", "README.md", "LICENSE", "NOTICE"],
+  "imports": {
+    "#test-seams": {
+      "types": "./dist/seams-inert.d.ts",
+      "irontrellis-test": "./test/support/seams-live.mjs",
+      "default": "./dist/seams-inert.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test --experimental-strip-types \"test/**/*.test.mjs\"",
+    "test": "node ../../scripts/with-test-seams.mjs --test --experimental-strip-types \"test/**/*.test.mjs\"",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test:async-signers": "node ../../scripts/test-async-signers.mjs core"
+    "test:async-signers": "node ../../scripts/with-test-seams.mjs ../../scripts/test-async-signers.mjs core"
   },
   "devDependencies": {
     "@types/node": "^24.6.0",
     "typescript": "^5.9.2"
   },
-  "publishConfig": { "access": "public", "provenance": true },
-  "repository": { "type": "git", "url": "https://github.com/zerohourzulu/irontrellis.git", "directory": "packages/core" },
-  "keywords": ["ai-agents", "authorization", "delegation", "succession", "audit", "event-sourcing", "mcp"]
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zerohourzulu/irontrellis.git",
+    "directory": "packages/core"
+  },
+  "keywords": [
+    "ai-agents",
+    "authorization",
+    "delegation",
+    "succession",
+    "audit",
+    "event-sourcing",
+    "mcp"
+  ]
 }

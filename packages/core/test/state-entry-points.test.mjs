@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
 import { fixturesRoot as FIXTURES, cryptoVectorsPath } from "./reference.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 const A = await import("../src/admission.ts");
 const R = await import("../src/receipts.ts");
@@ -71,7 +72,7 @@ function snapshot(state) {
 }
 
 test("migrated history: the state forms keep the portable refusals inside the re-recorded legacy prefix; forks inside it fall back to a private rebuild", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-state-migrated-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-state-migrated-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   createHistoryStore(join(dir, "legacy.jsonl"), history, { fsync: false });
   await migrateHistory({ source: join(dir, "legacy.jsonl"), target: join(dir, "migrated.jsonl"), now: () => 5000 });
@@ -201,7 +202,7 @@ const stateOnly = (store) => ({
 });
 
 test("coordinators over a HistoryStore use its cached state() and reproduce the fixture history byte for byte", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-state-entry-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-state-entry-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = createHistoryStore(join(dir, "history.jsonl"), history.slice(0, 14), { fsync: false }), store = stateOnly(file);
   let now = 15;
@@ -243,7 +244,7 @@ test("coordinators over a HistoryStore use its cached state() and reproduce the 
 
 // ---------------------------------------------------------------- benchmark
 test("benchmark: proposeIntentAdmissionState over a 2,000-event format-1 state takes < 50 ms", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-state-bench-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-state-bench-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let tick = 100, ids = 0;
   const domain = createLocalDomain({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true });

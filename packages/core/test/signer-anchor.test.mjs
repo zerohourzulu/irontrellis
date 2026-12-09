@@ -8,6 +8,7 @@ import { appendFileSync, chmodSync, copyFileSync, mkdtempSync, readFileSync, ren
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixturePath } from "./reference.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const signer = await import("../src/signer.ts");
@@ -38,7 +39,7 @@ const genesisEvent = () => ({
 const principalEvent = { id: "principal", type: "PRINCIPAL_CREATED", timestamp: 1, data: { principalId: "owner" } };
 const agentEvent = (n) => ({ id: `agent:${n}`, type: "AGENT_CREATED", timestamp: n + 2, data: { agentId: `agent:${n}`, principalId: "owner", controllerId: "controller", initialControlEpoch: 1 } });
 const workspace = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-anchor-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-anchor-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
@@ -254,42 +255,43 @@ test("anchors are evidence about a head, never a witness binding: there is no ht
   assert.equal(store.state().boundPolicy, undefined);
 });
 
-test("rekor witness: hashedrekord v2 request shape over the attestation hash, with an injected fetch", async (t) => {
+test("rekor anchor: Rekor v2 hashedrekord over the attestation bytes, signed by the publisher key, verified before it is recorded", async (t) => {
+  const { fakeRekorV2 } = await import("./helpers/fake-rekor.mjs");
+  const rekor = await import("../src/rekor.ts");
+  const { generateKeyPairSync, createHash } = await import("node:crypto");
   const dir = workspace(t);
   const store = await trellisStore(join(dir, "rekor.jsonl"), 1);
-  const calls = [];
-  const entry = { logIndex: "1234", logId: { keyId: "abc=" }, kindVersion: { kind: "hashedrekord", version: "0.0.2" }, integratedTime: "1700000000",
-    inclusionProof: { logIndex: "1234", rootHash: "cm9vdA==", treeSize: "1235", hashes: ["aGFzaA=="], checkpoint: { envelope: "rekor.sigstore.dev - 1\n1235\nroot\n" } } };
-  const fetchImpl = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 201, text: async () => JSON.stringify(entry) }; };
-  const witness = anchor.rekorAnchor({ baseUrl: "https://rekor.example/", fetch: fetchImpl });
+  const log = fakeRekorV2();
+  const publisherKey = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+  const witness = anchor.rekorAnchor({ baseUrl: "http://127.0.0.1:3003/", log: log.log, publisherKey, fetch: log.fetch });
   assert.equal(witness.kind, "rekor");
   assert.equal(witness.name, "rekor-v2");
   const result = await anchor.anchorHead(store, local, witness, { id: "anchor:rekor", anchoredAt: 90 });
-  assert.deepEqual(result.receipt, entry);
   assert.equal(result.event.data.anchor, "rekor-v2");
-  assert.equal(calls[0].url, "https://rekor.example/api/v2/log/entries");
-  assert.equal(calls[0].init.method, "POST");
-  const body = JSON.parse(calls[0].init.body);
+  assert.equal(result.receipt.version, "irontrellis-rekor-v2-receipt/1");
+  assert.deepEqual(result.receipt.attestation, result.attestation);
+  assert.equal(log.requests[0].url, "http://127.0.0.1:3003/api/v2/log/entries");
+  assert.equal(log.requests[0].init.method, "POST");
+  const body = JSON.parse(log.requests[0].init.body);
   assert.deepEqual(Object.keys(body), ["hashedRekordRequestV002"]);
   const request = body.hashedRekordRequestV002;
-  const artifact = Buffer.from(signer.headAttestationHash(DOMAIN, result.attestation.head, "sha256").slice(2), "hex");
-  assert.equal(request.digest, Buffer.from(sha256Hex(artifact).slice(2), "hex").toString("base64"));
-  assert.equal(request.signature.content, Buffer.from(result.attestation.signature.slice(2), "hex").toString("base64"));
-  assert.equal(request.signature.verifier.keyDetails, "PKIX_ED25519");
-  const spki = Buffer.from(request.signature.verifier.publicKey.rawBytes, "base64");
-  assert.equal(spki.subarray(-32).toString("hex"), owner.credential.slice(2));
-  // The block is self-consistent: the DER public key verifies the signature over the artifact.
-  const key = createPublicKey({ key: spki, format: "der", type: "spki" });
-  assert.equal(nodeVerify(null, artifact, key, Buffer.from(request.signature.content, "base64")), true);
+  // The artifact is the canonical attestation (owner-signed), not the bare attestation hash; the owner key does not sign for Rekor.
+  const artifact = rekor.rekorArtifactOf(result.attestation);
+  assert.equal(request.digest, createHash("sha256").update(artifact).digest("base64"));
+  assert.equal(request.signature.verifier.keyDetails, "PKIX_ECDSA_P256_SHA_256");
+  assert.equal(request.signature.verifier.publicKey.rawBytes, rekor.publisherSpkiOf(publisherKey));
+  const key = createPublicKey({ key: Buffer.from(request.signature.verifier.publicKey.rawBytes, "base64"), format: "der", type: "spki" });
+  assert.equal(nodeVerify("sha256", artifact, key, Buffer.from(request.signature.content, "base64")), true);
   assert.equal(store.verify().anchors[0].status, "PREFIX_OK");
-  // Without context, or with a non-Ed25519 owner key, the witness refuses before any network call.
+  // Without context, or with an attestation the owner keys do not verify, the target refuses before any network call.
   await code(() => witness.submit(result.attestation), "INVALID_INPUT");
   const secp = suites.generateKeyPair("eip191-personal-sign-keccak256", "owner:secp");
   const secpAttestation = await signer.attestHead(signer.signerFromKeyPair(secp), DOMAIN, store.head(), "sha256");
-  await code(() => witness.submit(secpAttestation, { domain: DOMAIN, algorithm: "sha256", ownerKeys: [{ keyId: secp.keyId, scheme: secp.scheme, credential: secp.credential }] }), "UNSUPPORTED_VERSION");
-  await code(() => witness.submit(secpAttestation, { domain: DOMAIN, algorithm: "sha256", ownerKeys }), "KEY_UNAVAILABLE");
-  assert.equal(calls.length, 1);
-  assert.equal(anchor.REKOR_DEFAULT_BASE_URL, "https://rekor.sigstore.dev");
+  await code(() => witness.submit(secpAttestation, { domain: DOMAIN, algorithm: "sha256", ownerKeys }), "ANCHOR_LOG_REJECTED");
+  assert.equal(log.requests.length, 1);
+  // There is no default URL any more (the old default, rekor.sigstore.dev, is the Rekor v1 API).
+  assert.equal(anchor.REKOR_DEFAULT_BASE_URL, undefined);
+  await code(() => anchor.rekorAnchor({ log: log.log, publisherKey, fetch: log.fetch }).submit(result.attestation, anchor.anchorContextOf(store.state())), "INVALID_INPUT");
 });
 
 // ---------------------------------------------------------------- B1: verify() consults the witnesses

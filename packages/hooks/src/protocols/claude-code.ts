@@ -39,6 +39,7 @@
  *   session); other = non-blocking error, stderr shown to the user.
  */
 import { json, objOrUndefined, str, type HookEvent, type InstallEntry, type Protocol, type Reply, type ToolDecision } from "./types.ts";
+import { GUARD_EVENTS } from "../../bin/guard-events.mjs";
 
 /** A refusal's text, starting "IronTrellis · DENY:" (BRAND-001; an "IronTrellis: " or "irontrellis-hook: " opening is replaced, any other kept after it). */
 export const deniedText = (message: string): string => {
@@ -84,7 +85,7 @@ export const claudeCode: Protocol = Object.freeze({
   docs: "https://code.claude.com/docs/en/hooks",
   docsCheckedOn: "2026-09-24",
   events: CLAUDE_CODE_EVENTS,
-  toolEvents: Object.freeze(["PreToolUse"]),
+  toolEvents: GUARD_EVENTS["claude-code"], // MR-465: the one list (bin/guard-events.mjs)
   parse,
   replySessionStart: (context: string, warning?: string): Reply => ({
     stdout: json({ ...(warning === undefined ? {} : { systemMessage: warning }), hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }),
@@ -107,10 +108,15 @@ export const claudeCode: Protocol = Object.freeze({
   replyError: (message: string, blocking: boolean): Reply => ({ stdout: "", stderr: blocking ? `${DENY_LEAD}${deniedText(message)}` : message, exitCode: blocking ? 2 : 1 }),
   // failOpen: exit 0 (the wrapper turns any other failure into a refusal) and a systemMessage the user sees.
   replyFailOpen: (message: string): Reply => ({ stdout: json({ systemMessage: `IronTrellis could not check this call and lets it through ("failOpen": true): ${message}` }), stderr: message, exitCode: 0 }),
-  install: (command: string): InstallEntry => {
+  install: (command: string, exec?: readonly string[]): InstallEntry => {
     // PreToolUse fails closed on a timeout too (KI 61): Claude Code's "onFailure": "block" counts a hook that times out, cannot
     // start or exits with another code as exit 2. Claude Code ignores the key on Stop and SessionEnd, and SessionStart guards no action.
-    const hook = (event: string, timeout: number, extra: Readonly<Record<string, unknown>> = {}) => [{ hooks: [{ type: "command", command: `${command} claude-code ${event}`, timeout, ...extra }] }];
+    // On Windows (MR-439 item 4, `exec`) the exec form: Claude Code spawns `command` with `args` and no shell, so a missing
+    // node or launcher, or a guard exiting with another code, is a failure "onFailure": "block" turns into a refusal (the
+    // wrapper's job on POSIX).
+    const hook = (event: string, timeout: number, extra: Readonly<Record<string, unknown>> = {}) => [{ hooks: [exec === undefined
+      ? { type: "command", command: `${command} claude-code ${event}`, timeout, ...extra }
+      : { type: "command", command: exec[0], args: [...exec.slice(1), "claude-code", event], timeout, ...extra }] }];
     return {
       path: ".claude/settings.json",
       content: { hooks: { SessionStart: hook("SessionStart", 30), PreToolUse: hook("PreToolUse", 30, { onFailure: "block" }), Stop: hook("Stop", 30), SessionEnd: hook("SessionEnd", 10) } },
@@ -119,6 +125,10 @@ export const claudeCode: Protocol = Object.freeze({
   defaultPolicy: () => ({
     sideEffecting: [
       { tool: "Bash", action: "run-shell", resource: "repo:${project}" },
+      // MR-478 (Astra-class HIGH found in the F-C proof's authoring): Claude Code's PowerShell tool (on by default on Windows) and
+      // Monitor run a shell command too (protect.ts SHELL_TOOLS); unmapped, they were referred to the user, never authorized.
+      { tool: "PowerShell", action: "run-shell", resource: "repo:${project}" },
+      { tool: "Monitor", action: "run-shell", resource: "repo:${project}" },
       { tool: "Write", action: "write-file", resource: "repo:${project}" },
       { tool: "Edit", action: "write-file", resource: "repo:${project}" },
       { tool: "MultiEdit", action: "write-file", resource: "repo:${project}" },

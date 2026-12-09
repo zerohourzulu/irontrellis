@@ -100,6 +100,26 @@ export function isRecoveryRotation(epoch: OwnerKeyEpoch | undefined, event: Cano
   return admissible.slice(epoch!.keys.length).some((key) => signers.includes(key.keyId));
 }
 
+/**
+ * The witness recovery signer: the key `keyId` when it is a recovery signer of `event` out of `epoch`, else `undefined`.
+ * That is a key the rotation reveals (in its owner keys, not in force in `epoch`, its digest in the epoch's commitment;
+ * `admissibleKeys`), with its proof of possession in `nextKeyAuthorizations`, in a rotation that is a recovery
+ * (`isRecoveryRotation`). Structural only: the rotation's signatures and proofs are verified by replay or
+ * `verifyRotationEvent`, and a statement by this key gets standing at the recovery's position from nothing else.
+ */
+export function recoverySignerKey(epoch: OwnerKeyEpoch | undefined, event: CanonicalEvent, keyId: string): OwnerKey | undefined {
+  // Never throws on a malformed event (callers may meet one in a request or a log): only a record with an owner key list.
+  const data = (event as { data?: unknown } | null)?.data as Record<string, unknown> | null | undefined;
+  if (data === null || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.ownerKeys)) return undefined;
+  if (!data.ownerKeys.every((key) => key !== null && typeof key === "object" && typeof (key as { keyId?: unknown }).keyId === "string" && typeof (key as { credential?: unknown }).credential === "string" && typeof (key as { scheme?: unknown }).scheme === "string")) return undefined;
+  if (data[ADDITIONAL_CONTROL_AUTHORIZATIONS] !== undefined && !Array.isArray(data[ADDITIONAL_CONTROL_AUTHORIZATIONS])) return undefined;
+  if (event.type !== "OWNER_KEYS_ROTATED" || !isRecoveryRotation(epoch, event)) return undefined;
+  const key = admissibleKeys(epoch, event).slice(epoch?.keys.length ?? 0).find((candidate) => candidate.keyId === keyId);
+  if (key === undefined) return undefined;
+  const proofs = event.data.nextKeyAuthorizations;
+  return Array.isArray(proofs) && proofs.some((proof) => (proof as { keyId?: unknown } | null)?.keyId === keyId) ? key : undefined;
+}
+
 const sameKey = (a: OwnerKey, b: OwnerKey): boolean => a.scheme === b.scheme && suiteFor(a.scheme).normalizeCredential(a.credential) === suiteFor(b.scheme).normalizeCredential(b.credential);
 
 /**
@@ -164,6 +184,32 @@ export function controlSignatureFailure(event: CanonicalEvent, context: ControlS
     effectHash: controlEffectHash(event, context.algorithm),
   }, context.algorithm);
   return suite.verify(hash, signature, suite.normalizeCredential(ownerKey.credential)) ? undefined : "control signature does not verify";
+}
+
+/**
+ * Addendum A-19.3, the architect's reading (the Coordinator, 9 Nov 2026; recorded for Astra-Sec's recheck): a reader holding
+ * an owner signer accepts a STATE_CHECKPOINT as a seeding root when the reader's own key signed it, either as the primary
+ * `controlAuthorization` or as a verified additional authorization (`additionalControlAuthorizations`) over the same control
+ * challenge. The signature must verify, and the key must be in force at the checkpoint's position (`context.keys`).
+ * Whether the checkpoint meets its policy threshold is checked where it is replayed (the tail replay, or the accepted state).
+ * Nothing is relaxed: the reader still needs its own verified signature on the root. Resume (store.ts) and the detector
+ * (rotationCheckpointMissing) both use this one function.
+ */
+export function checkpointSignedFor(event: CanonicalEvent, context: ControlSignatureContext, reader: Readonly<{ keyId: string; scheme: string; credential: string }>): boolean {
+  if (event.type !== "STATE_CHECKPOINT") return false;
+  const key = context.keys.find((k) => k.keyId === reader.keyId && k.scheme === reader.scheme && k.credential.toLowerCase() === reader.credential.toLowerCase());
+  if (key === undefined) return false;
+  const entries = [event.data.controlAuthorization, ...((event.data[ADDITIONAL_CONTROL_AUTHORIZATIONS] ?? []) as readonly unknown[])];
+  const entry = entries.find((e) => e !== null && typeof e === "object" && (e as { keyId?: unknown }).keyId === reader.keyId) as { signature?: unknown } | undefined;
+  if (entry === undefined) return false;
+  const suite = suiteFor(key.scheme);
+  if (!suite.isSignature(entry.signature)) return false;
+  const hash = controlAuthorizationHash({
+    domain: context.domain, eventId: event.id, eventType: event.type, timestamp: event.timestamp,
+    previousHead: context.previousHead === null ? null : { hash: context.previousHead.hash, position: context.previousHead.position },
+    effectHash: controlEffectHash(event, context.algorithm),
+  }, context.algorithm);
+  return suite.verify(hash, entry.signature, suite.normalizeCredential(key.credential));
 }
 
 /** One signature of a ◆ event (`controlAuthorization` first, then each co-signature) as the quorum rule sees it. */
@@ -358,6 +404,20 @@ export function resumeRootFailure(key: OwnerKey, canonicalTime: U53, atHead: Own
 }
 
 /**
+ * A-19.3 / A-20.1 / A-101.0 for a pin attestation as a seeding root, shared by resume (store.ts) and the detector
+ * (rotationCheckpointMissing): `undefined` when the attestation by `key` (the owner key in force at the attested head) is a
+ * root for `reader` (its own key, same credential; any reader when `reader` is undefined) under `resumeRootFailure`
+ * (signer class at the attested head and in the append epoch, and a single-key checkpoint threshold); else the reason.
+ * Whether `key` is still in force at the file's head is checked by the caller on the state it has.
+ */
+export function pinRootFailureFor(key: OwnerKey, reader: Readonly<{ keyId: string; scheme: string; credential: string }> | undefined, canonicalTime: U53, atHead: OwnerKeyEpoch, last: OwnerKeyEpoch): string | undefined {
+  if (reader !== undefined && !(key.keyId === reader.keyId && key.scheme === reader.scheme && key.credential.toLowerCase() === reader.credential.toLowerCase())) {
+    return `the pin's attestation is by ${key.keyId}, not by the reader's own key ${reader.keyId} (A-19.3)`;
+  }
+  return resumeRootFailure(key, canonicalTime, atHead, last);
+}
+
+/**
  * True iff `attestation` is a well-formed head attestation signed by an owner
  * key in force at the position of the head it names (`ownerKeysAt`), for this
  * history's domain and hash algorithm. Whether that head is a prefix of the
@@ -525,7 +585,30 @@ const introducedDigestFailure = (next: readonly ContentHash[], current: OwnerKey
  * and rule 4 are waived for it); out of an uncommitted epoch it may start a commitment. The new epoch records the policy
  * as written. Without the option (format 1) HF1 applies literally, and no epoch carries a policy.
  */
-export function ownerKeyEventTransition(epochs: readonly OwnerKeyEpoch[], event: CanonicalEvent, context: OwnerKeyEventContext, options: Readonly<{ policies?: boolean; foreignDigests?: () => ReadonlySet<ContentHash> }> = {}): OwnerKeyEventOutcome {
+type EpochChecks = Readonly<{ policies?: boolean; foreignDigests?: () => ReadonlySet<ContentHash> }>;
+
+export function ownerKeyEventTransition(epochs: readonly OwnerKeyEpoch[], event: CanonicalEvent, context: OwnerKeyEventContext, options: EpochChecks = {}): OwnerKeyEventOutcome {
+  return evaluateOwnerKeyEvent(epochs, event, context, options, []);
+}
+
+/** Inspect a proposed recovery before all proof owners have replied. No epoch or replay state is returned. */
+export function pendingRecoveryProofFailure(epochs: readonly OwnerKeyEpoch[], event: CanonicalEvent, context: OwnerKeyEventContext,
+  pending: readonly string[], foreignDigests: () => ReadonlySet<ContentHash>): string | undefined {
+  const epoch = epochs.at(-1);
+  if (!epoch?.nextKeyDigests || epoch.policy?.recovery !== "COMMITTED_NEXT_KEYS" || !pending.length)
+    return "Expected a committed-key recovery with outstanding proofs.";
+  const revealed = (event.data.ownerKeys as readonly OwnerKey[]).filter(key => !epoch.keys.some(old => old.keyId === key.keyId));
+  const given = (event.data.nextKeyAuthorizations ?? []) as readonly { keyId: string }[];
+  const missing = revealed.filter(key => !given.some(proof => proof.keyId === key.keyId)).map(key => key.keyId);
+  if (missing.length !== pending.length || missing.some((key, i) => key !== pending[i]) ||
+      given.length + missing.length !== revealed.length)
+    return "The requested proofs must identify each outstanding revealed key exactly once.";
+  const checked = evaluateOwnerKeyEvent(epochs, event, context, { policies: true, foreignDigests }, pending);
+  return checked.ok ? undefined : checked.reason;
+}
+
+function evaluateOwnerKeyEvent(epochs: readonly OwnerKeyEpoch[], event: CanonicalEvent, context: OwnerKeyEventContext,
+  options: EpochChecks, pending: readonly string[]): OwnerKeyEventOutcome {
   const current = epochs.at(-1);
   const position = context.previousHead.position + 1;
   if (current === undefined) return { ok: false, reason: "no owner keys are in force" };
@@ -571,10 +654,10 @@ export function ownerKeyEventTransition(epochs: readonly OwnerKeyEpoch[], event:
     }
     if (revealed.length === 0) return { ok: false, reason: "owner key rotation: the owner keys in force committed to next keys; the rotation must reveal at least one of them" };
     // A-108.2: under G(e, p) rule 4 is per revealed key (exactly one proof each); HF1's literal text otherwise.
-    if (guarded && revealed.some((key) => authorizations.filter((proof) => proof.keyId === key.keyId).length !== 1)) {
+    if (guarded && revealed.some((key) => !pending.includes(key.keyId) && authorizations.filter((proof) => proof.keyId === key.keyId).length !== 1)) {
       return { ok: false, reason: "owner key rotation: every revealed key must prove possession" };
     }
-    if (authorizations.length === 0) {
+    if (authorizations.length === 0 && pending.length === 0) {
       return { ok: false, reason: "owner key rotation: no revealed next key signed nextKeyAuthorizations; a rotation out of a committed epoch must prove possession of a committed key" };
     }
     if (event.data.nextKeyDigests === undefined) {
@@ -622,6 +705,12 @@ export type KeyEventVerification = RotationVerification;
 
 export type RotationContext = Readonly<{
   domain: AuthorizationDomain;
+  /**
+   * Whether the history is at version set 2.3 at the rotation (its `reason` is then a comment string, notice-catalog
+   * ruling 1). Unknown (undefined): a reason valid under either rule is accepted here; full replay applies the rule of
+   * the history's version set.
+   */
+  commentReasons?: boolean;
   /**
    * The head the rotation extends (its signed `previousHead`): the rotation sits at `previousHead.position + 1`.
    * `canonicalTime` is `τ` for rule T2 (A-119.1, A-120.1); without it a rotation that T2 would decide is refused as
@@ -701,7 +790,11 @@ export function verifyRotationEvent(event: unknown, context: RotationContext): R
   const position = previous.position + 1;
   // The rotation is a format-2 event under a format-2 domain (`version: "2"`, SPEC §7.4), else format 1.
   const format2 = context.domain.version === "2";
-  const validation = validateEvent(event, format2 ? TRELLIS2_FORMAT : TRELLIS_FORMAT, position);
+  let validation = validateEvent(event, format2 ? TRELLIS2_FORMAT : TRELLIS_FORMAT, position, context.commentReasons === true && format2 ? { commentReasons: true } : undefined);
+  if (!validation.ok && format2 && context.commentReasons === undefined) {
+    const asComment = validateEvent(event, TRELLIS2_FORMAT, position, { commentReasons: true });
+    if (asComment.ok) validation = asComment;
+  }
   if (!validation.ok) return validation;
   const valid = validation.event;
   if (valid.type !== type) return { ok: false, code: "INVALID_INPUT", reason: `expected ${type}, got ${valid.type}` };

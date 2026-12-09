@@ -1,0 +1,153 @@
+{
+ "note": "Recorded from two LOCAL rekor-tiles POSIX servers (127.0.0.1) by test/fixtures/record-rekor-v2.mjs; never a public log. The owner and publisher private keys were not kept.",
+ "recordedAt": "2026-11-03T21:46:59.478Z",
+ "algorithm": "sha256",
+ "ownerKeys": [
+  {
+   "keyId": "owner:rekor-fixture",
+   "scheme": "ed25519",
+   "credential": "0x0ecbeb93d7d44beabe162a5c34357dcead3b8f40bcb248bd76869f0ff0c618c4"
+  }
+ ],
+ "cases": [
+  {
+   "label": "ed25519",
+   "log": {
+    "origin": "rekor-local.irontrellis.test",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8hmTYBP8xFrkD4tfCSubQtXvMmoH6eT8O7UCmZwCuXA=\n-----END PUBLIC KEY-----\n",
+    "checkpointKeyId": "0xb64ee8b55b039ad8208c4435acb9fbbb7f512748a89f63c2632a153765318e4b"
+   },
+   "domain": {
+    "protocol": "irontrellis",
+    "version": "1",
+    "deploymentId": "deployment:rekor-fixture"
+   },
+   "anchoredHead": {
+    "hash": "0x3d81bff40ebb49296a641bea997ac8c7e1e5d01862fd1db951ee37eb8d313266",
+    "position": 7,
+    "canonicalTime": 1793740000000
+   },
+   "receipt": {
+    "attestation": {
+     "head": {
+      "canonicalTime": 1793740000000,
+      "hash": "0x3d81bff40ebb49296a641bea997ac8c7e1e5d01862fd1db951ee37eb8d313266",
+      "position": 7
+     },
+     "keyId": "owner:rekor-fixture",
+     "scheme": "ed25519",
+     "signature": "0x26625fc04765fec6ea55e03c264c0e2dff982252dd5a72a3a092bdb073d26af24f79e68edab50215f1ade2b47e9af98bf46e2edafcf0624189d1e647db0b9c0c",
+     "version": "irontrellis-head-attestation/1"
+    },
+    "entry": {
+     "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl8yNTYiLCJkaWdlc3QiOiJsYXFJZTRDUVlKMlZyU1cxaXpGZDlibFhmdWpSdURWU05Fc3lOQjBvdGJVPSJ9LCJzaWduYXR1cmUiOnsiY29udGVudCI6Ik1FVUNJSFFPekRmai9TZHMzUmdqOTdabm9RdUVSOU1aYTgzajJLMGdha0hpYjRNOUFpRUFtbFBOVTJ2N09iRS84QnNva1dZcjZaQ08zamtmZWVlNitHNWhuRGhmUlMwPSIsInZlcmlmaWVyIjp7ImtleURldGFpbHMiOiJQS0lYX0VDRFNBX1AyNTZfU0hBXzI1NiIsInB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRVNnWlNLNU9GRUZ2c1k1RGV5aEhKNTJ5UjBmeW9CTUhvV2tTLzhSQ2JKcnNwaUtBeEN4YWxacmxVZDR6elQyc0FtQ3h2c0tjSGc0ZGI5TmZVNUR0UWZnPT0ifX19fX19",
+     "inclusionPromise": null,
+     "inclusionProof": {
+      "checkpoint": {
+       "envelope": "rekor-local.irontrellis.test\n4\nqEPCR+w5qJkZ5XcsUOHTXpZnGog0r5FTGby2lALpKYU=\n\n— rekor-local.irontrellis.test tk7otWoien0unSF/n4NkJ14ykp/tnaVj2dUErT1qPANYli02Vw4wh3SkWb3uDNUdrwrk2H1X1FkjSkVQvVNKSyk+FAU=\n"
+      },
+      "hashes": [
+       "wPhIwOvlxMuFymLmTa6pns2SpYU/LOBfGVsG5jjxlyY=",
+       "7SzNg9TdoXhjx+ZgN6i75a5LwFDJ9IHf2IaFUie7RVc="
+      ],
+      "logIndex": "3",
+      "rootHash": "qEPCR+w5qJkZ5XcsUOHTXpZnGog0r5FTGby2lALpKYU=",
+      "treeSize": "4"
+     },
+     "integratedTime": "0",
+     "kindVersion": {
+      "kind": "hashedrekord",
+      "version": "0.0.2"
+     },
+     "logId": {
+      "keyId": "tk7otVsDmtggjEQ1rLn7u39RJ0ion2PCYyoVN2Uxjks="
+     },
+     "logIndex": "3"
+    },
+    "log": {
+     "checkpointKeyId": "0xb64ee8b55b039ad8208c4435acb9fbbb7f512748a89f63c2632a153765318e4b",
+     "origin": "rekor-local.irontrellis.test"
+    },
+    "publisher": {
+     "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESgZSK5OFEFvsY5DeyhHJ52yR0fyoBMHoWkS/8RCbJrspiKAxCxalZrlUd4zzT2sAmCxvsKcHg4db9NfU5DtQfg==",
+     "scheme": "ecdsa-p256-sha256"
+    },
+    "url": "http://127.0.0.1:3003",
+    "version": "irontrellis-rekor-v2-receipt/1"
+   }
+  },
+  {
+   "label": "ecdsa",
+   "log": {
+    "origin": "rekor-ec.irontrellis.test",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGHML44iD/WFuOnF4ILFd77naxPC+\n3q+bNpBpVx+tK15MZgSUqye5Hwk6CVAkAxziOo+W+HL6ZgSkeFy/BuN++g==\n-----END PUBLIC KEY-----\n",
+    "checkpointKeyId": "0x89b5a9ba8ef4ef78cc2fd4a26c60802a8e9480bf513f72a6c8e14bacee7a25d4"
+   },
+   "domain": {
+    "protocol": "irontrellis",
+    "version": "2",
+    "deploymentId": "deployment:rekor-fixture"
+   },
+   "anchoredHead": {
+    "hash": "0x3d81bff40ebb49296a641bea997ac8c7e1e5d01862fd1db951ee37eb8d313266",
+    "position": 7,
+    "canonicalTime": 1793740000000
+   },
+   "receipt": {
+    "attestation": {
+     "domain": {
+      "deploymentId": "deployment:rekor-fixture",
+      "protocol": "irontrellis",
+      "version": "2"
+     },
+     "head": {
+      "canonicalTime": 1793740000000,
+      "hash": "0x3d81bff40ebb49296a641bea997ac8c7e1e5d01862fd1db951ee37eb8d313266",
+      "position": 7
+     },
+     "keyId": "owner:rekor-fixture",
+     "projectionHead": null,
+     "scheme": "ed25519",
+     "signature": "0x7f57026ca023f474e8e19e3cbf93cd0fac2bff487503c327ad53af99852a3d5d9a3a34b301faa3f3eeb840f22dfdf7ee6d568e35c4a976b9abd847788a072e0e",
+     "stateRoot": "0x879dc88348e2078ee7b3fcdb65915e754b19b6d47d910739c167c4c1eb832c9d",
+     "version": "irontrellis-head-attestation/2"
+    },
+    "entry": {
+     "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl8yNTYiLCJkaWdlc3QiOiIvVW51VmZINXhERFprbDkxVWdFdVJYNWRGRTcvSXJLOVg3NHMzSGZUUmkwPSJ9LCJzaWduYXR1cmUiOnsiY29udGVudCI6Ik1FUUNJQU5HMzB4YUNySXU1LzQxUVE3dUFGNmhLWVd5c1FOejYzOFpRV1U5SnRHRkFpQTdsY0dCbnZnd2pTYk1FcGtkZjFVMmRIMXA4NXZyQTVGR3UzZG1DeDF1RkE9PSIsInZlcmlmaWVyIjp7ImtleURldGFpbHMiOiJQS0lYX0VDRFNBX1AyNTZfU0hBXzI1NiIsInB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRVNnWlNLNU9GRUZ2c1k1RGV5aEhKNTJ5UjBmeW9CTUhvV2tTLzhSQ2JKcnNwaUtBeEN4YWxacmxVZDR6elQyc0FtQ3h2c0tjSGc0ZGI5TmZVNUR0UWZnPT0ifX19fX19",
+     "inclusionPromise": null,
+     "inclusionProof": {
+      "checkpoint": {
+       "envelope": "rekor-ec.irontrellis.test\n4\nUFMfu4o0AGDghx6PrJOJetAjMvDPVQZnIaOSptaEr14=\n\n— rekor-ec.irontrellis.test ibWpujBFAiA6nVJ2S3IFe/G9v+qklkVQGn8fzOLtDbW1QhWZ78fOLwIhAJhAl1UERJqNsF1p1I0Ga/Vmx78jwAYBU0NUFjXHkXWQ\n"
+      },
+      "hashes": [
+       "ZgrSalnIMfA+jK8UEx3P1+DflJK9bh2IDSPUqmY/ZTk=",
+       "Mh0h/TqdGNCZ+H20xrZvJA0EFWxunx8mjDUihbN0Nd0="
+      ],
+      "logIndex": "3",
+      "rootHash": "UFMfu4o0AGDghx6PrJOJetAjMvDPVQZnIaOSptaEr14=",
+      "treeSize": "4"
+     },
+     "integratedTime": "0",
+     "kindVersion": {
+      "kind": "hashedrekord",
+      "version": "0.0.2"
+     },
+     "logId": {
+      "keyId": "ibWpuo7073jML9SibGCAKo6UgL9RP3KmyOFLrO56JdQ="
+     },
+     "logIndex": "3"
+    },
+    "log": {
+     "checkpointKeyId": "0x89b5a9ba8ef4ef78cc2fd4a26c60802a8e9480bf513f72a6c8e14bacee7a25d4",
+     "origin": "rekor-ec.irontrellis.test"
+    },
+    "publisher": {
+     "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESgZSK5OFEFvsY5DeyhHJ52yR0fyoBMHoWkS/8RCbJrspiKAxCxalZrlUd4zzT2sAmCxvsKcHg4db9NfU5DtQfg==",
+     "scheme": "ecdsa-p256-sha256"
+    },
+    "url": "http://127.0.0.1:3013",
+    "version": "irontrellis-rekor-v2-receipt/1"
+   }
+  }
+ ]
+}

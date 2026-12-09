@@ -6,11 +6,11 @@ IronTrellis (formerly Continuity) keeps a checkable record of who may act for wh
 
 Need several approved tools, or tools the model may call repeatedly? Use [`@ramex-labs/irontrellis-mcp-gateway`](../mcp-gateway/README.md) (exactly-once jobs and per-call mode). This package is the smallest complete example of the same boundary: your application chooses the agent, the source files, the destination and the key before launching the server; none of them is a tool argument. Concepts: [docs/PRINCIPLES.md](../../docs/PRINCIPLES.md), [docs/GLOSSARY.md](../../docs/GLOSSARY.md).
 
-This is 1.0.0-rc.2.3; install it from the `next` tag.
+This is 1.0.0-rc.3; install it from the `next` tag.
 
 ## What happens, call by call
 
-The quickstart below builds this case and runs its first two steps: an agent, bea, holds a grant to collect the evidence packet for `incident:42`, and one input file is selected.
+The quickstart below builds this example in a new case directory and runs its first two steps: an agent, bea, holds a grant to collect the evidence packet for `incident:42`, and one input file is selected.
 
 | Step | What the server does | The tool answers |
 |---|---|---|
@@ -44,13 +44,13 @@ Annotations: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: t
 | Result | Meaning | MCP tool error |
 |---|---|---|
 | `RECORDED` | Admitted, copied, acknowledged in the history; `acknowledgment` is the recorded packet acknowledgment. | no |
-| `RECONCILIATION_ONLY` | The original attempt was inspected; nothing was copied. If that attempt's acknowledgment was never recorded, it may be recorded now; `packetVerified` and `disposition` say what the attempt achieved. | no |
+| `RECONCILIATION_ONLY` | The original attempt was inspected; nothing was copied. If that attempt's acknowledgment was never recorded, it may be recorded now; `packetVerified` and `disposition` say what the attempt achieved. | yes when `disposition` is `OUTCOME_UNKNOWN` (the original attempt's outcome is still unknown); otherwise no |
 | `OUTCOME_UNKNOWN` | Admitted, but the copy or its acknowledgment is not confirmed (for example the selected input changed); `packetVerified` says whether the packet verified. Investigate; do not pick a new id. | yes |
 | `DENIED` | `reason: CORE_POLICY` (no current grant): the agent's own session records the refusal in the history, unless an identical refusal was recorded in the last minute or the agent's refusals pass six a minute; the reply's `refusal` says which (`recorded: true` with the `eventId`, or `recorded: false` with the reason). `reason: ADDITIONAL_POLICY`: an additional policy supplied by an embedding host refused the call or could not answer; the history records no refusal for it, and the policy's own audit holds the decision. | yes |
 | `REFUSED` | A bounded code: `INVALID_ARGUMENTS`, `RUNTIME_NOT_CURRENT` (retired or expired session), `OPERATION_CONFLICT`, `CAPACITY_CONTROL_ONLY`, … or `GATEWAY_UNAVAILABLE`. | yes |
 | `BUSY` | One collection at a time; repeat the same call. | yes |
 
-An MCP tool error is a reply with `isError: true`. `externalOutcome`, which `RECORDED`, `RECONCILIATION_ONLY` and `OUTCOME_UNKNOWN` replies carry, is always `NOT_PROVEN`: a packet proves which selected bytes were copied, not that their contents are true.
+An MCP tool error is a reply with `isError: true`. A repeat of an attempt whose outcome is still unknown is one too, so an agent that branches on `isError` does not take it for success; read `disposition` for what the attempt achieved. `externalOutcome`, which `RECORDED`, `RECONCILIATION_ONLY` and `OUTCOME_UNKNOWN` replies carry, is always `NOT_PROVEN`: a packet proves which selected bytes were copied, not that their contents are true.
 
 ## Configuration
 
@@ -95,6 +95,6 @@ pnpm --filter @ramex-labs/irontrellis-mcp test
 
 The tests drive the server over stdio, through a real MCP client and with raw frames: a retry, a revoked grant, a retired session, a replaced key, attempts to substitute the actor, paths or resource, duplicate keys, oversized or unfinished frames, and a message flood. They check this package as it ships. They do not test your deployment, and the limits stated above still apply.
 
-Dependencies: `@ramex-labs/irontrellis`, `@modelcontextprotocol/server` and `@modelcontextprotocol/client` (2.2.0, pinned exactly). Apache-2.0.
+Dependencies: `@ramex-labs/irontrellis`, `@modelcontextprotocol/server` and `@modelcontextprotocol/client` (2.3.0, pinned exactly). Apache-2.0.
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

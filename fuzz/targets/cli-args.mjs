@@ -15,7 +15,7 @@
 import { fork } from 'node:child_process';
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { FUZZ, t } from '../lib/env.mjs';
 import { clone, interestingString, mutateString } from '../lib/mutate.mjs';
 
@@ -36,14 +36,29 @@ class CliWorker {
   }
   run(request, timeoutMs = 20_000) {
     const id = (this.id += 1);
+    if (request.cwd) this.cwd = request.cwd; // the worker chdirs there for the request (cli-worker.mjs)
     return new Promise((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(id); resolve({ hang: true }); }, timeoutMs);
       this.pending.set(id, { resolve, timer });
       this.child.send({ ...request, id });
     });
   }
-  async restart() { try { this.child.kill('SIGKILL'); } catch { /* gone */ } await this.start(); }
-  close() { try { this.child.kill('SIGKILL'); } catch { /* gone */ } }
+  async restart() { await this.close(); this.cwd = undefined; await this.start(); }
+  /** MR-464: a folder is removed only when no live worker has it as its working directory (Windows refuses that: EPERM). */
+  remove(folder) {
+    if (this.cwd !== undefined && this.child?.exitCode === null && this.child?.signalCode === null && (this.cwd === folder || this.cwd.startsWith(folder + sep)))
+      throw new Error(`harness: ${folder} is the live worker's working directory; Windows cannot remove it`);
+    rmSync(folder, { recursive: true, force: true });
+  }
+  // MR-464: resolves once the worker has exited. Its working directory is a case folder under the work folder (cli-worker.mjs
+  // chdir), and Windows will not remove a folder a live process has as its working directory (EPERM in teardown).
+  close() {
+    const child = this.child;
+    if (child === undefined || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    const gone = new Promise((resolve) => child.once('exit', resolve));
+    try { child.kill('SIGKILL'); } catch { /* gone */ }
+    return gone;
+  }
 }
 
 const vkey = t.verifierKey('fuzz.cli.witness', new Uint8Array(32).fill(3));
@@ -112,8 +127,12 @@ export default {
     return { argv: argv.filter((a) => typeof a === 'string'), json: rng.chance(0.85) };
   },
   async check(input, state) {
+    // MR-464 (Windows pass 1): the worker runs each case with its working directory in the case folder (cli-worker.mjs chdir),
+    // and Windows will not remove a folder a live process has as its working directory (EPERM). So the old case folder is removed
+    // only after the next run, which moves the worker into the new one.
+    let stale;
     if (state.dir === undefined || state.runs % 25 === 0) {
-      if (state.dir) rmSync(state.dir, { recursive: true, force: true });
+      stale = state.dir;
       state.dir = join(state.work, `case-${state.runs}`);
       cpSync(state.template, state.dir, { recursive: true });
     }
@@ -122,6 +141,7 @@ export default {
     if (input.json !== false && !argv.includes('--json')) argv.push('--json');
     state.worker.stray = '';
     const result = await state.worker.run({ argv, env: { IRONTRELLIS_HISTORY: join(state.dir, 'h.jsonl') }, cwd: state.dir });
+    if (stale !== undefined && result.hang === undefined) state.worker.remove(stale); // after a hang the restart below ends the worker; teardown removes the rest
     const failures = [];
     const head = argv.slice(0, 2).join(' ').replace(/\{[^}]*\}|[^\x20-\x7e]/g, '?').slice(0, 30);
     if (result.hang) { failures.push({ invariant: 'HANG', key: `CLI_HANG:${head}`, message: `irontrellis ${argv.join(' ').slice(0, 200)} did not finish in 20 s` }); await state.worker.restart(); }
@@ -154,7 +174,7 @@ export default {
     return { failures, features: ['abnormal'] };
   },
   async teardown(state) {
-    state.worker.close();
+    await state.worker.close();
     rmSync(state.work, { recursive: true, force: true });
     rmSync(state.template, { recursive: true, force: true });
   },

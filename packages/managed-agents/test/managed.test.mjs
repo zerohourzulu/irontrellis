@@ -98,7 +98,10 @@ test("bounded capture rejects getters proxies symbols sparse arrays cycles befor
     { sparse: new Array(2) },
     cycle,
   ])
-    await assert.rejects(s.backend.record({ ...s.call, arguments: args }));
+    await assert.rejects(s.backend.record({ ...s.call, arguments: args }), {
+      name: "IronTrellisError",
+      code: "INVALID_INPUT",
+    });
   assert.equal(ran, 0);
   assert.equal(s.effects, 0);
 });
@@ -258,14 +261,22 @@ test("journal corruption duplicate keys arrays oversized file symlink and unsafe
   const s = await setup(t),
     path = s.options.journalPath,
     original = readFileSync(path);
-  for (const body of [
-    "{}",
-    original.toString().replace('"calls":{}', '"calls":{},"calls":{}'),
-    original.toString().replace('"calls":{}', '"calls":[]'),
-    " ".repeat(4_194_305),
+  for (const [body, expected] of [
+    ["{}", "JOURNAL_INVALID"],
+    [
+      original.toString().replace('"calls":{}', '"calls":{},"calls":{}'),
+      "DUPLICATE_KEY",
+    ],
+    [
+      original.toString().replace('"calls":{}', '"calls":[]'),
+      "JOURNAL_INVALID",
+    ],
+    [" ".repeat(4_194_305), "JOURNAL_SIZE_OR_TYPE"],
   ]) {
     writeFileSync(path, body);
-    assert.throws(() => governed({ ...s.options, initializeJournal: false }));
+    assert.throws(() => governed({ ...s.options, initializeJournal: false }), {
+      message: expected,
+    });
   }
   writeFileSync(path, original);
   chmodSync(path, 0o644);
@@ -276,7 +287,10 @@ test("journal corruption duplicate keys arrays oversized file symlink and unsafe
   chmodSync(path, 0o600);
   renameSync(path, path + ".real");
   symlinkSync(path + ".real", path);
-  assert.throws(() => governed({ ...s.options, initializeJournal: false }));
+  // The journal is opened with O_NOFOLLOW: the link itself is refused.
+  assert.throws(() => governed({ ...s.options, initializeJournal: false }), {
+    code: "ELOOP",
+  });
   unlinkSync(path);
   renameSync(path + ".real", path);
   assert.equal(s.effects, 0);
@@ -814,4 +828,53 @@ test("reconcile() rejects, never throws synchronously: a caller using only .catc
   await assert.rejects(pending, /RECONCILIATION_NOT_CONFIGURED/);
   s.backend.close();
   await assert.rejects(s.backend.reconcile({}), /CLOSED/);
+});
+
+// SPEC §5.1.1: version set 2.1 renames the remote-report acknowledgment through the editions E7–E9. The integration
+// reads the edition from the genesis (policyIsAttemptDutyEdition, the history's own profile tuple), never a fixed hash.
+test("editions: E5 under version set 2.0 and E8 under 2.1 record the same governed call; only the profile tuple and its ACK literal differ", async (t) => {
+  const core = await import("@ramex-labs/irontrellis");
+  const runs = [];
+  for (const [versionSet, expected] of [["2.0", core.ADAPTER_POLICY_E5_HASH], ["2.1", core.ADAPTER_POLICY_E8_HASH]]) {
+    const s = await setup(t, { local: { versionSet } });
+    const hash = s.events()[0].data.adapterPolicyHash;
+    assert.equal(hash, expected, versionSet);
+    const a = await s.backend.record(s.call);
+    assert.equal(a.status, "CORE_RESULT", JSON.stringify(a));
+    const text = JSON.stringify(s.events(), (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+    const own = core.approvedAdapterProfileForPolicy(hash, core.REMOTE_SERVICE_REPORT_ADAPTER_ID);
+    assert.ok(text.includes(own.descriptorHash), `${versionSet}: the admission names its edition's profile tuple`);
+    const other = core.approvedAdapterProfileForPolicy(versionSet === "2.0" ? core.ADAPTER_POLICY_E8_HASH : core.ADAPTER_POLICY_E5_HASH, core.REMOTE_SERVICE_REPORT_ADAPTER_ID);
+    assert.equal(text.includes(other.descriptorHash), false, `${versionSet}: never the other edition's tuple`);
+    runs.push({ status: a.status, receipt: a.receipt?.status, effects: s.effects, types: s.events().map((e) => e.type) });
+  }
+  assert.deepEqual(runs[1], runs[0], "the same behaviour under E5 and E8");
+});
+
+test("editions: E6 (2.0) and E9 (2.1) are both refused alike (reviews are not this integration's edition); E1 is refused too", async (t) => {
+  const core = await import("@ramex-labs/irontrellis");
+  for (const [versionSet, createOwner, expected] of [
+    ["2.0", core.createLocalReviewOwner, core.ADAPTER_POLICY_E6_HASH], ["2.1", core.createLocalReviewOwner, core.ADAPTER_POLICY_E9_HASH],
+    ["2.1", core.createLocalOwner, core.ADAPTER_POLICY_HASH],
+  ]) {
+    await assert.rejects(setup(t, { local: { versionSet }, createOwner }), (e) => e.message === "REMOTE_REPORT_PROFILE_REQUIRED", `${versionSet} ${expected}`);
+  }
+});
+
+test("editions: a 2.1 genesis naming E4–E6, and a 2.0 genesis naming E7–E9, never open: the store refuses them before this integration reads the edition", async (t) => {
+  const core = await import("@ramex-labs/irontrellis");
+  const s = await setup(t, { local: { versionSet: "2.1" } });
+  const genesis = s.events()[0];
+  const as = (versions, adapterPolicyHash) => [{ ...genesis, data: { ...genesis.data, adapterPolicyHash, versions: { ...genesis.data.versions, ...versions } } }];
+  const old = { queryEnvelopeVersion: "continuity-query-envelope/0.2" };
+  for (const e of ["E4", "E5", "E6"]) {
+    const r = core.replay(as({}, core.ADAPTER_POLICY_HASHES[e]));
+    assert.deepEqual([r.status, r.code, r.position], ["REJECTED", "EVENT_DATA_INVALID", 0], `2.1 with ${e}`);
+  }
+  for (const e of ["E7", "E8", "E9"]) {
+    const data = { ...as(old, core.ADAPTER_POLICY_HASHES[e])[0].data };
+    delete data.writtenBy; // a 2.0 genesis has no writtenBy
+    const r = core.replay([{ ...genesis, data }]);
+    assert.deepEqual([r.status, r.code, r.position], ["REJECTED", "EVENT_DATA_INVALID", 0], `2.0 with ${e}`);
+  }
 });

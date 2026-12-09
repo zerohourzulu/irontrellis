@@ -13,9 +13,10 @@ import { createGateway } from "../dist/gateway.js";
 import { createRecorder } from "../dist/records.js";
 import { loadGatewayConfig, readGatewayConfig } from "../dist/config.js";
 import { inspectCase } from "../dist/operations.js";
+import { tracked } from "./support/tmp.mjs";
 
 async function fixture(t, options) {
-  const root = mkdtempSync(join(tmpdir(), "irontrellis-gateway-f2-")), dir = join(root, "case"), f = await setup(dir, options), gateways = [];
+  const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-gateway-f2-"))), dir = join(root, "case"), f = await setup(dir, options), gateways = [];
   t.after(async () => { for (const g of gateways) await g.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   return {
     ...f, root, dir,

@@ -4,24 +4,21 @@
 // child process, asynchronously, so the fake in this process can answer it. Build first (`pnpm build`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { runBounded } from "./support/bounded-child.mjs";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFakeWitness } from "../../core/test/helpers/fake-witness.mjs";
+import { tracked } from "./support/tmp.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const BIN = resolve(here, "../bin/irontrellis.mjs");
 assert.ok(existsSync(resolve(here, "../dist/cli.js")), "build the package first: pnpm build");
 
-const run = (args, env = {}) => new Promise((done) => {
-  const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", ...env } });
-  let stdout = "", stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
-  child.on("close", (code) => done({ code, stdout, stderr }));
-});
+// MR-475 item 3: bound to the test (killed with its process group past 120 s; the wait then rejects naming the command).
+const run = (args, env = {}) => runBounded(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", ...env } })
+  .then(({ code, stdout, stderr }) => ({ code, stdout, stderr }));
 const json = async (args, env) => {
   const r = await run([...args, "--json"], env);
   let value;
@@ -33,10 +30,53 @@ const SUFFIXES = ["", ".head", ".anchors", ".witness.json"];
 const snapshot = (h) => Object.fromEntries(SUFFIXES.map((x) => [x, existsSync(h + x) ? readFileSync(h + x) : undefined]));
 const restore = (h, snap) => { for (const [x, bytes] of Object.entries(snap)) { if (bytes === undefined) rmSync(h + x, { force: true }); else writeFileSync(h + x, bytes, { mode: 0o600 }); } };
 
+test("witness add, status, sync and remove omit registration credentials from all JSON fields", async t => {
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-output-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const history = join(dir, "history.jsonl");
+  const env = { IRONTRELLIS_HISTORY: history };
+  const removedToken = "fixture-removed-witness-credential", retainedToken = "fixture-retained-witness-credential";
+  const first = await startFakeWitness({ name: "first", seed: 781, token: removedToken });
+  t.after(() => first.close());
+  const second = await startFakeWitness({ name: "second", seed: 782, token: retainedToken });
+  t.after(() => second.close());
+
+  // Inspect decoded keys and string values, including credentials embedded in longer text.
+  function containsCredential(value) {
+    if (typeof value === "string") return value.includes(removedToken) || value.includes(retainedToken);
+    return value !== null && typeof value === "object" &&
+      Object.entries(value).some(([key, child]) => containsCredential(key) || containsCredential(child));
+  }
+
+  ok(await run(["init", "--owner", "ops"], env));
+  const add = (witness, token) => json(["witness", "add", witness.url, "--verifier-key", witness.verifierKey, "--token", token, "--mode", "sync"], env);
+  const firstAdd = await add(first, removedToken);
+  const secondAdd = await add(second, retainedToken);
+  assert.equal(firstAdd.code, 0);
+  assert.equal(secondAdd.code, 0);
+  const privatePolicy = () => JSON.parse(readFileSync(history + ".witness.json", "utf8")).policy;
+  assert.ok(privatePolicy().witnesses.some(w => w.url === first.url && w.token === removedToken));
+  assert.ok(privatePolicy().witnesses.some(w => w.url === second.url && w.token === retainedToken));
+  assert.ok(containsCredential(privatePolicy()), "the check must detect the private configuration");
+
+  const status = await json(["witness", "status"], env);
+  const sync = await json(["witness", "sync"], env);
+  const remove = await json(["witness", "remove", first.url], env);
+  for (const [command, result] of [["add first", firstAdd], ["add second", secondAdd], ["status", status], ["sync", sync], ["remove", remove]]) {
+    assert.equal(result.code, 0, command);
+    assert.equal(containsCredential(result.value), false, command + " returned a credential in JSON");
+    assert.equal(containsCredential(result.stderr), false, command + " printed a credential on stderr");
+  }
+  assert.equal(remove.value.witness.url, first.url);
+  assert.deepEqual(remove.value.removed.map(w => w.url), [first.url]);
+  assert.deepEqual(remove.value.status.policy.witnesses.map(w => w.url), [second.url]);
+  assert.ok(privatePolicy().witnesses.some(w => w.url === second.url && w.token === retainedToken));
+});
+
 test("witness add / status / sync / remove, and verify asking the witness", async (t) => {
   const w = await startFakeWitness({ name: "cli-witness" });
   t.after(() => w.close());
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   const history = join(dir, "history.jsonl");
   const env = { IRONTRELLIS_HISTORY: history };
@@ -66,7 +106,7 @@ test("witness add / status / sync / remove, and verify asking the witness", asyn
   const verified = await json(["verify"], env);
   ok(verified);
   assert.equal(verified.value.report.remoteWitnessStatus, "OK");
-  const offline = await json(["verify", "--no-remote"], env);
+  const offline = await json(["verify", "--no-remote", "--reason", "test: offline verify without asking the witness"], env);
   ok(offline);
   assert.equal(offline.value.report.remoteWitnessStatus, "NOT_CONSULTED");
 
@@ -76,7 +116,7 @@ test("witness add / status / sync / remove, and verify asking the witness", asyn
   const down = await json(["verify"], env);
   assert.equal(down.code, 1);
   assert.ok(down.value.failures.some((f) => f.startsWith("REMOTE_WITNESS_UNREACHABLE")));
-  ok(await run(["verify", "--allow-unreachable-witness"], env));
+  ok(await run(["verify", "--allow-unreachable-witness", "--reason", "test: verify while the fake witness is down"], env));
   const queued = await json(["witness", "sync"], env);
   assert.equal(queued.code, 1);
   assert.equal(queued.value.synced, false);
@@ -94,7 +134,7 @@ test("witness add / status / sync / remove, and verify asking the witness", asyn
 test("the rc.1 residual attack through the CLI: verify, readers with --require-on-open and the next write refuse the restored copy", async (t) => {
   const w = await startFakeWitness({ name: "cli-attack" });
   t.after(() => w.close());
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   const history = join(dir, "history.jsonl");
   const env = { IRONTRELLIS_HISTORY: history };
@@ -106,7 +146,7 @@ test("the rc.1 residual attack through the CLI: verify, readers with --require-o
   for (const id of ["agent:b", "agent:c", "agent:d"]) ok(await run(["agent", "create", id], env));
   restore(history, old);
 
-  const offline = await run(["verify", "--no-remote"], env);
+  const offline = await run(["verify", "--no-remote", "--reason", "test: offline verify of the restored copy"], env);
   ok(offline, "the copy is flawless on its own");
   const verdict = await json(["verify"], env);
   assert.equal(verdict.code, 1);
@@ -131,7 +171,7 @@ test("a recorded equivocation (§9.1) is a warning in verify and witness status,
   const { signHeadStatement, HEAD_STATEMENT_VERSION } = await import("@ramex-labs/irontrellis/transparency");
   const w = await startFakeWitness({ name: "cli-equivocation" });
   t.after(() => w.close());
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   const history = join(dir, "history.jsonl");
   const env = { IRONTRELLIS_HISTORY: history };
@@ -181,7 +221,7 @@ test("a recorded equivocation (§9.1) is a warning in verify and witness status,
   ok(await run(["agent", "create", "agent:c"], env));
   assert.equal(w.latest(state.eventHistoryHashes[0]).position, state.head.position + 1);
   // Clean histories carry no warnings.
-  const clean = mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-"));
+  const clean = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
   t.after(() => rmSync(clean, { recursive: true, force: true, maxRetries: 10 }));
   const cleanEnv = { IRONTRELLIS_HISTORY: join(clean, "history.jsonl") };
   ok(await run(["init", "--owner", "ops"], cleanEnv));
@@ -192,10 +232,40 @@ test("a recorded equivocation (§9.1) is a warning in verify and witness status,
   assert.doesNotMatch((await run(["verify"], cleanEnv)).stdout, /WARNING/);
 });
 
+// verify-install (9 Nov 2026, first run in the full run): `init --witness ... --no-next-key --reason` failed with
+// WITNESS_UNAVAILABLE (NOT_CHECKED). With an override, init collected the disposition ids through the new owner handle,
+// whose reads stay closed under requireOnOpen until the witnesses are checked. Init with an override must work exactly as
+// init without one, every override init offers with a witness. The default (async) mode, as verify-install runs it: in
+// sync mode the creation itself asks the witness first, which hid the bug.
+for (const override of [["--no-next-key"], ["--reuse-existing-key"]]) {
+  test(`init --witness with an override (${override[0]}): the history is created, the witness holds the head, the disposition is recorded`, async (t) => {
+    const w = await startFakeWitness({ name: `cli-init-override-${override[0].slice(2)}`, seed: 53 + override[0].length });
+    t.after(() => w.close());
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
+    t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+    const history = join(dir, "history.jsonl");
+    const env = { IRONTRELLIS_HISTORY: history };
+    if (override[0] === "--reuse-existing-key") {
+      // A key left at the path, as after a removed history.
+      ok(await run(["init", "--owner", "ops"], { IRONTRELLIS_HISTORY: join(dir, "first.jsonl") }));
+      writeFileSync(`${history}.owner-key.json`, readFileSync(join(dir, "first.jsonl.owner-key.json")), { mode: 0o600 });
+    }
+    const created = await json(["init", "--owner", "ops", "--witness", w.url, "--verifier-key", w.verifierKey, ...override, "--reason", "install check: witnessed history with an override"], env);
+    ok(created, `init with ${override[0]}`);
+    assert.equal(created.value.witnesses.length, 1);
+    const status = (await json(["witness", "status"], env)).value;
+    assert.equal(status.policy.requireOnOpen, true);
+    const { openHistoryStore } = await import("@ramex-labs/irontrellis");
+    const events = openHistoryStore(history, { inspect: true, witness: false }).state().events;
+    assert.ok(events.some((e) => e.type === "OVERRIDE_DISPOSITION_RECORDED"), "the override's disposition is in the history");
+    ok(await run(["verify"], env), "the new history verifies with its witness");
+  });
+}
+
 test("owner rotate-key with a witness down: the output says to keep the retired key until every witness has recorded the rotation (never to destroy it); witness status shows the rotation pending, then recorded", async (t) => {
   const w = await startFakeWitness({ name: "cli-rotation-witness", seed: 51 });
   t.after(() => w.close());
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   const history = join(dir, "history.jsonl");
   const env = { IRONTRELLIS_HISTORY: history };
@@ -230,4 +300,31 @@ test("owner rotate-key with a witness down: the output says to keep the retired 
   assert.match((await run(["witness", "status"], env)).stdout, /rotations\s+recorded \(every owner key rotation\)/);
   const offline = await json(["witness", "status", "--no-remote"], env);
   assert.equal(offline.value.witnesses[0].pendingRotations, null, "not asked: unknown");
+});
+
+// The 31 Oct 2026 security review (verify --accept-rollback): verify re-pinned at open without the witness guard repin
+// applies. Both commands now write an accepted rollback through the same store path, so a history whose bound witness
+// holds a later head than the copy is refused the same way by both, and nothing is re-pinned.
+test("verify --accept-rollback and repin --accept-rollback both refuse a copy whose witness holds a later head, with the same code; the pin is untouched", async (t) => {
+  const w = await startFakeWitness({ name: "cli-accept-rollback-guard" });
+  t.after(() => w.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const history = join(dir, "history.jsonl");
+  const env = { IRONTRELLIS_HISTORY: history };
+  ok(await run(["init", "--owner", "ops"], env));
+  ok(await run(["witness", "add", w.url, "--verifier-key", w.verifierKey, "--mode", "sync", "--cache-ms", "0"], env));
+  ok(await run(["agent", "create", "agent:a"], env));
+  const older = readFileSync(history);
+  for (const id of ["agent:b", "agent:c"]) ok(await run(["agent", "create", id], env));
+  // Only the history file goes back: its pin and the witness side file still hold the later head.
+  writeFileSync(history, older, { mode: 0o600 });
+  const pinBefore = readFileSync(`${history}.head`), statements = w.state.statements.length;
+  const repinned = await json(["repin", "--accept-rollback", "--reason", "test: accept the older copy (repin)"], env);
+  const verified = await json(["verify", "--accept-rollback", "--reason", "test: accept the older copy (verify)"], env);
+  assert.notEqual(repinned.code, 0, `repin refused: ${JSON.stringify(repinned.value)}`);
+  assert.notEqual(verified.code, 0, `verify refused: ${JSON.stringify(verified.value)}`);
+  assert.equal(verified.value.error.code, repinned.value.error.code, "the same refusal from both commands");
+  assert.deepEqual(readFileSync(`${history}.head`), pinBefore, "nothing was re-pinned");
+  assert.equal(w.state.statements.length, statements, "no statement for the rolled-back copy");
 });

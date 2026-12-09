@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFakeWitness } from "./helpers/fake-witness.mjs";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const { TRELLIS_FORMAT } = await import("../src/events.ts");
@@ -23,7 +24,11 @@ const { openHistoryStore: openHistoryStoreStrict } = await import("../src/store.
 const openHistoryStore = (path, options = {}) => openHistoryStoreStrict(path, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true, ...options });
 const { createOwnerKeyFile, loadOwnerKeyFile, ownerKeyPathFor, retiredOwnerKeyPathFor, retiredOwnerKeyFilesFor } = await import("../src/signer.ts");
 const { readWitnessState, witnessStatePathFor, minimumWitnessPolicy, WITNESS_POLICY_ENV } = await import("../src/witness-state.ts");
-const { boundRegistrationOf, boundWitnessesOf, resetWitnessViews } = await import("../src/witness-session.ts");
+const { boundPolicyOf, boundRegistrationOf, boundWitnessesOf, resetWitnessViews } = await import("../src/witness-session.ts");
+// MR-469 (an expectation change): the witness policy's reader is declared per program, process-wide, once at its start; undeclared
+// is "agent" (a policy the reading account owns is refused READER_OWNED, POSIX). These tests model the operator's own program (its stores and its IRONTRELLIS_WITNESS_POLICY), whose minimum
+// policy file is its own, so the program declares itself the operator before any policy is read.
+(await import("../src/trusted-input.ts")).setWitnessPolicyReader("operator");
 const { normalizeWitnessConfig, isLoopbackHost } = await import("../src/witness-client.ts");
 
 let clock = 5_000_000;
@@ -33,7 +38,7 @@ const policyOf = (witnesses, extra = {}) => ({ witnesses: witnesses.map((w) => c
 const SUFFIXES = ["", ".head", ".anchors", ".witness.json"];
 
 function space() {
-  const directory = mkdtempSync(join(tmpdir(), "whard-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "whard-")));
   return { directory, historyFile: join(directory, "history.jsonl"), domain: createLocalDomain() };
 }
 async function setup(witness, events = 2, extra = {}) {
@@ -57,6 +62,40 @@ const withEnv = async (name, value, run) => {
   if (value === undefined) delete process.env[name]; else process.env[name] = value;
   try { return await run(); } finally { if (before === undefined) delete process.env[name]; else process.env[name] = before; }
 };
+
+test("SDK witness status and owner write results omit registration credentials", async (t) => {
+  const firstToken = "itw_synthetic_sdk_first";
+  const secondToken = "itw_synthetic_sdk_second";
+  const first = await startFakeWitness({ name: "first", seed: 751, token: firstToken });
+  t.after(() => first.close());
+  const second = await startFakeWitness({ name: "second", seed: 752, token: secondToken });
+  t.after(() => second.close());
+  const h = await setup(undefined, 0);
+  const firstAdd = await h.owner.addWitness(config(first, { token: firstToken }), { mode: "sync" });
+  const secondAdd = await h.owner.addWitness(config(second, { token: secondToken }));
+  const privateTokens = () => readWitnessState(witnessStatePathFor(h.historyFile)).policy.witnesses.map(w => w.token);
+  assert.deepEqual(privateTokens(), [firstToken, secondToken]);
+
+  const store = openHistoryStore(h.historyFile, { inspect: true });
+  t.after(() => store.close());
+  const storeStatus = store.witnessStatus();
+  const ownerStatus = h.owner.witnessStatus();
+  const removed = await h.owner.removeWitness(first.url);
+  for (const [status, urls] of [
+    [firstAdd.status, [first.url]], [secondAdd.status, [first.url, second.url]],
+    [storeStatus, [first.url, second.url]], [ownerStatus, [first.url, second.url]],
+    [removed.status, [second.url]],
+  ]) {
+    assert.deepEqual(status.policy.witnesses.map(w => w.url), urls);
+    assert.ok(status.policy.witnesses.every(w => !Object.hasOwn(w, "token")));
+  }
+  for (const result of [firstAdd, secondAdd, storeStatus, ownerStatus, removed]) {
+    const json = JSON.stringify(result);
+    assert.ok(!json.includes(firstToken) && !json.includes(secondToken));
+  }
+  assert.deepEqual(removed.removed.map(w => w.url), [first.url]);
+  assert.deepEqual(privateTokens(), [secondToken]);
+});
 
 // ---------------------------------------------------------------- creation (items 4, 11)
 
@@ -381,7 +420,7 @@ test("IRONTRELLIS_WITNESS_POLICY: a minimum every store open merges (adds witnes
   const w = await startFakeWitness({ name: "minimum", seed: 18 });
   t.after(() => w.close());
   const h = await setup(undefined, 2); // no witness at all in the history or its side file
-  const dir = mkdtempSync(join(tmpdir(), "whard-policy-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "whard-policy-")));
   const file = join(dir, "irontrellis-witness-policy.json");
   writeFileSync(file, JSON.stringify({ witnesses: [config(w)], requireOnOpen: true }), { mode: 0o600 });
   const old = snapshot(h.historyFile);
@@ -389,6 +428,15 @@ test("IRONTRELLIS_WITNESS_POLICY: a minimum every store open merges (adds witnes
     assert.equal(minimumWitnessPolicy().witnesses.length, 1);
     assert.equal(minimumWitnessPolicy().maxUnwitnessedEvents, undefined, "absent fields constrain nothing");
     resetWitnessViews();
+    const unregistered = await verifyHistoryWithWitnesses(h.historyFile);
+    assert.equal(unregistered.ok, false);
+    assert.equal(unregistered.remoteWitnesses[0].status, "UNREACHABLE");
+    assert.equal(unregistered.remoteWitnesses[0].receiptVerified, false);
+    const registrationCount = w.state.registrations;
+    const reader = openHistoryStore(h.historyFile);
+    try { await assert.rejects(reader.checkWitnesses(), error => error.code === "WITNESS_UNAVAILABLE"); }
+    finally { reader.close(); }
+    assert.equal(w.state.registrations, registrationCount);
     const owner = h.open();
     const status = owner.witnessStatus();
     assert.equal(status.minimumPolicyFile, file);
@@ -427,7 +475,7 @@ test("IRONTRELLIS_WITNESS_POLICY at creation: its witnesses are registered and b
   const own = await startFakeWitness({ name: "own", seed: 19 });
   const operator = await startFakeWitness({ name: "operator", seed: 20 });
   t.after(() => Promise.all([own.close(), operator.close()]));
-  const dir = mkdtempSync(join(tmpdir(), "whard-policy-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "whard-policy-")));
   const file = join(dir, "policy.json");
   writeFileSync(file, JSON.stringify({ witnesses: [config(operator)], mode: "sync", maxUnwitnessedEvents: 5, cacheMs: 1000 }), { mode: 0o600 });
   await withEnv(WITNESS_POLICY_ENV, file, async () => {
@@ -492,4 +540,23 @@ test("regression (coherence F1): no anchor path (http, rekor, custom, a hand-bui
     assert.deepEqual(bound(), [verifierKey]);
     assert.equal(policy(), policyBefore);
   }
+});
+
+test("addWitness of a witness the history already binds, with only a new maxUnwitnessedEvents: one new owner-signed binding signs the changed policy minimum (the docs: `witness add <same witness> --max-unwitnessed <n>` rebinds it with the new limit); the same call again writes nothing", async (t) => {
+  const w = await startFakeWitness({ name: "limit", seed: 21 });
+  t.after(() => w.close());
+  const h = await setup(policyOf([w], { mode: "sync" }), 1);
+  const bindings = () => h.disk().events.filter((e) => e.type === "WITNESSES_BOUND").length;
+  const before = bindings();
+  assert.ok(before >= 1, "the history binds the witness from its creation");
+  assert.notEqual(boundPolicyOf(h.disk())?.maxUnwitnessedEvents, 5);
+  const changed = await h.owner.addWitness(config(w), { maxUnwitnessedEvents: 5 });
+  assert.notEqual(changed.eventId, undefined, "a binding was written");
+  assert.equal(bindings(), before + 1, "exactly one new binding");
+  assert.equal(boundPolicyOf(h.disk()).maxUnwitnessedEvents, 5, "the signed minimum carries the new limit");
+  assert.deepEqual(boundWitnessesOf(h.disk()).map((b) => b.verifierKey), [w.verifierKey], "still the one witness");
+  assert.equal(readWitnessState(witnessStatePathFor(h.historyFile)).policy.maxUnwitnessedEvents, 5, "the side-file policy too");
+  const again = await h.owner.addWitness(config(w), { maxUnwitnessedEvents: 5 });
+  assert.equal(again.eventId, undefined, "nothing changed: no binding");
+  assert.equal(bindings(), before + 1);
 });

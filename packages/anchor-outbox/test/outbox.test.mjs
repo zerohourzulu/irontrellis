@@ -9,12 +9,13 @@ import {canonicalEncode,hashCanonical} from '@ramex-labs/irontrellis';
 import {signSyntheticClearance} from '../../../conformance/anchor-attempt/synthetic-signing-generator.mjs';
 import {keccak256,serializeTransaction} from 'viem';
 import {openAnchorOutbox,encodeRawStatementCall,decodeClearance,createSingleHttpSender} from '../src/index.ts';
-import {openAnchorOutboxInternalForTests} from '../src/internal.ts'; // CR-A195-01: the fixture is the synthetic test pair
+import { tracked } from "./support/tmp.mjs";
+import '../src/index.ts'; import {openAnchorOutboxInternalForTests} from '#test-seams'; // CR-A195-01: the fixture is the synthetic test pair (TEST-SEAMS-01: test-only)
 const HERE=dirname(fileURLToPath(import.meta.url)),ROOT=resolve(HERE,'../../..');
 const f=JSON.parse(readFileSync(resolve(ROOT,'conformance/anchor-attempt/vector.json'),'utf8'));
 const history=JSON.parse(readFileSync(resolve(ROOT,f.provenance.history),'utf8')),canonical=v=>Buffer.from(canonicalEncode(v));
 const tx={...f.transaction,gas:BigInt(f.transaction.gas),gasPrice:BigInt(f.transaction.gasPrice),value:BigInt(f.transaction.value)};
-const directory=()=>{const d=mkdtempSync(join(realpathSync(tmpdir()),'irontrellis-synthetic-outbox-'));chmodSync(d,0o700);return d;};
+const directory=()=>{const d=tracked(mkdtempSync(join(realpathSync(tmpdir()),'irontrellis-synthetic-outbox-')));chmodSync(d,0o700);return d;};
 const zeroObservation={accountNonce:0,txAtNonce:null,bytesMatchOurs:null,includedStatementDigest:null,l1Level:null,observedAt:0};
 function setup(overrides={}) {
  const counts={sign:0,send:0,reconcile:0,nonceRead:0,immutableRead:0};
@@ -34,6 +35,7 @@ const enqueue=o=>o.enqueueAnchor({statementBytes:canonical(f.statement),attestat
 const claim=o=>o.claimAttempt({statementDigest:f.identity.statementDigest,transaction:tx});
 const refuse=(fn,code)=>assert.throws(fn,e=>e.code===code),refuseAsync=(fn,code)=>assert.rejects(fn,e=>e.code===code);
 function fault(s,target){s.control.hook=p=>{if(p===target){s.control.hook=()=>{};throw new Error('SYNTHETIC_CRASH');}};}
+const crashed=e=>e instanceof Error&&e.code===undefined&&e.message==='SYNTHETIC_CRASH';
 const signedClearance=signSyntheticClearance;
 
 test('SYNTHETIC fixture independent statement and closed-eight identity hashes',()=>{
@@ -55,10 +57,10 @@ test('closed configuration and T5 failures precede signer/send',async()=>{
  let calls=0;const x=setup();Object.defineProperty(x.options,'adapterIdentity',{enumerable:true,get(){calls++;return 'fake';}});
  await refuseAsync(()=>x.open(),'INVALID_INPUT');assert.equal(calls,0);
 });
-for(const [field,value] of [['stateRoot','0x'+'ee'.repeat(32)],['attestationDigest','0x'+'ee'.repeat(32)],['head',{...f.statement.head,hash:'0x'+'ee'.repeat(32)}],
- ['profile',{...f.statement.profile,manifestHash:'0x'+'ee'.repeat(32)}],['domain',{...f.statement.domain,deploymentId:'foreign'}]])
+for(const [field,value,code] of [['stateRoot','0x'+'ee'.repeat(32),'ROOT_BINDING_INVALID'],['attestationDigest','0x'+'ee'.repeat(32),'ATTESTATION_BINDING_INVALID'],['head',{...f.statement.head,hash:'0x'+'ee'.repeat(32)},'HEAD_NOT_PREFIX'],
+ ['profile',{...f.statement.profile,manifestHash:'0x'+'ee'.repeat(32)},'PROFILE_BINDING_INVALID'],['domain',{...f.statement.domain,deploymentId:'foreign'},'GENESIS_BINDING_INVALID']])
  test('enqueue rejects actual replay substitution '+field,async()=>{
-  const s=setup(),o=await s.open();assert.throws(()=>o.enqueueAnchor({statementBytes:canonical({...f.statement,[field]:value}),attestationBytes:canonical(f.attestation)}));
+  const s=setup(),o=await s.open();refuse(()=>o.enqueueAnchor({statementBytes:canonical({...f.statement,[field]:value}),attestationBytes:canonical(f.attestation)}),code);
   assert.deepEqual(readdirSync(join(s.d,'jobs')),[]);assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
  });
 for(const suffix of ['\n',' ','\r\n'])test('exact statement bytes refuse suffix '+JSON.stringify(suffix),async()=>{
@@ -71,12 +73,12 @@ test('one account claim wins for two independent cores',async()=>{
 });
 for(const label of ['JOB','SEQUENCE_INDEX','PREDECESSOR_INDEX'])for(const side of ['before','after'])
  test('enqueue fault '+side+':'+label+' is completable without callbacks',async()=>{
-  const s=setup(),o=await s.open();fault(s,side+':'+label);assert.throws(()=>enqueue(o));const resumed=await s.open();enqueue(resumed);claim(resumed);
+  const s=setup(),o=await s.open();fault(s,side+':'+label);assert.throws(()=>enqueue(o),crashed);const resumed=await s.open();enqueue(resumed);claim(resumed);
   assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
  });
 for(const label of ['ACCOUNT_RESERVATION','NONCE_RESERVATION','ATTEMPT'])for(const side of ['before','after'])
  test('claim fault '+side+':'+label+' recovers exact reservation',async()=>{
-  const s=setup(),o=await s.open();enqueue(o);fault(s,side+':'+label);assert.throws(()=>claim(o));const resumed=await s.open();
+  const s=setup(),o=await s.open();enqueue(o);fault(s,side+':'+label);assert.throws(()=>claim(o),crashed);const resumed=await s.open();
   if(label==='ACCOUNT_RESERVATION'&&side==='before')claim(resumed);
   await resumed.advanceAttempt(f.attemptId);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
  });
@@ -86,12 +88,12 @@ for(const [label,side,expected] of [
  ['SUBMISSION_STARTED','before',[1,1,0]],['SUBMISSION_STARTED','after',[1,0,1]],
  ['OBSERVATION','before',[1,1,1]],['OBSERVATION','after',[1,1,1]]
 ])test('callback ladder fault '+side+':'+label+' exact counts',async()=>{
- const s=setup(),o=await s.open();enqueue(o);claim(o);fault(s,side+':'+label);await assert.rejects(()=>o.advanceAttempt(f.attemptId));
+ const s=setup(),o=await s.open();enqueue(o);claim(o);fault(s,side+':'+label);await assert.rejects(()=>o.advanceAttempt(f.attemptId),crashed);
  const resumed=await s.open();await resumed.advanceAttempt(f.attemptId);assert.deepEqual([s.counts.sign,s.counts.send,s.counts.reconcile],expected);
 });
 test('stop after SIGN_STARTED fsync prevents signer',async()=>{
  const s=setup(),o=await s.open();enqueue(o);claim(o);s.control.hook=p=>{if(p==='after:SIGN_STARTED')s.control.halt=true;};
- await assert.rejects(()=>o.advanceAttempt(f.attemptId));assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
+ await assert.rejects(()=>o.advanceAttempt(f.attemptId),e=>e instanceof Error&&e.code===undefined&&e.message==='SYNTHETIC_STOPPED');assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
 });
 test('stop after SUBMISSION_STARTED fsync leaves unknown with zero send',async()=>{
  const s=setup(),o=await s.open();enqueue(o);claim(o);s.control.hook=p=>{if(p==='after:SUBMISSION_STARTED')s.control.halt=true;};
@@ -103,9 +105,9 @@ test('substituted signer bytes halt and never sign again',async()=>{
  assert.deepEqual([s.counts.sign,s.counts.send],[1,0]);
 });
 test('single-link custody refusal before send',async()=>{
- const s=setup(),o=await s.open();enqueue(o);claim(o);fault(s,'after:SIGNED');await assert.rejects(()=>o.advanceAttempt(f.attemptId));
+ const s=setup(),o=await s.open();enqueue(o);claim(o);fault(s,'after:SIGNED');await assert.rejects(()=>o.advanceAttempt(f.attemptId),crashed);
  const path=join(s.d,'jobs',f.identity.statementDigest,'attempt-1.signed.json');linkSync(path,path+'.extra-link');
- await assert.rejects(()=>o.advanceAttempt(f.attemptId));assert.deepEqual([s.counts.sign,s.counts.send],[1,0]);
+ await assert.rejects(()=>o.advanceAttempt(f.attemptId),e=>e.code==='STORAGE_UNAVAILABLE'&&/hard links/.test(e.detail));assert.deepEqual([s.counts.sign,s.counts.send],[1,0]);
 });
 for(const vector of f.clearances)test('clearance primitive real signature '+vector.record.disposition,async()=>{
  const s=setup(),o=await s.open();assert.deepEqual(decodeClearance(canonical(vector.record),o.selectedProfile),vector.record);
@@ -113,11 +115,11 @@ for(const vector of f.clearances)test('clearance primitive real signature '+vect
 });
 test('A169 presence/disposition negatives cannot append',async()=>{
  const s=setup(),o=await s.open(),base=f.clearances[0].record;
- for(const change of [{keyExposure:'KNOWN_OWN_USE'},{disposition:'NONCE_FOREIGN_CONSUMED'},{observed:{...base.observed,bytesMatchOurs:false}},{extra:true}])
-  assert.throws(()=>decodeClearance(canonical({...base,...change}),o.selectedProfile));
- const {keyExposure,...omitted}=base;assert.throws(()=>decodeClearance(canonical(omitted),o.selectedProfile));assert.deepEqual(readdirSync(join(s.d,'clearances')),[]);
+ for(const [change,code] of [[{keyExposure:'KNOWN_OWN_USE'},'CLEARANCE_DISPOSITION_INVALID'],[{disposition:'NONCE_FOREIGN_CONSUMED'},'CLEARANCE_DISPOSITION_INVALID'],[{observed:{...base.observed,bytesMatchOurs:false}},'CLEARANCE_OBSERVED_INVALID'],[{extra:true},'INVALID_INPUT']])
+  refuse(()=>decodeClearance(canonical({...base,...change}),o.selectedProfile),code);
+ const {keyExposure,...omitted}=base;refuse(()=>decodeClearance(canonical(omitted),o.selectedProfile),'INVALID_INPUT');assert.deepEqual(readdirSync(join(s.d,'clearances')),[]);
 });
-async function uncertainty(s,o){enqueue(o);claim(o);fault(s,'after:SIGN_STARTED');await assert.rejects(()=>o.advanceAttempt(f.attemptId));await o.advanceAttempt(f.attemptId);}
+async function uncertainty(s,o){enqueue(o);claim(o);fault(s,'after:SIGN_STARTED');await assert.rejects(()=>o.advanceAttempt(f.attemptId),crashed);await o.advanceAttempt(f.attemptId);}
 test('clearance requires own read agreement; mismatched signed evidence remains appended',async()=>{
  const s=setup(),o=await s.open();await uncertainty(s,o);s.control.observed={...zeroObservation,accountNonce:1,txAtNonce:'0x'+'cc'.repeat(32),bytesMatchOurs:false,l1Level:1};
  assert.equal((await o.clearHalt({clearanceBytes:canonical(f.clearances[0].record)})).status,'CLEARANCE_OBSERVATION_MISMATCH');
@@ -132,7 +134,7 @@ test('one-time same-nonce same-statement reclaim',async()=>{
 });
 for(const label of ['CLEARANCE','RECLAIM','TERMINAL','HALT_RESOLVED'])for(const side of ['before','after'])
  test('clearance fault '+side+':'+label+' never automatically calls signer/send',async()=>{
-  const s=setup(),o=await s.open();await uncertainty(s,o);fault(s,side+':'+label);await assert.rejects(()=>o.clearHalt({clearanceBytes:canonical(f.clearances[0].record)}));
+  const s=setup(),o=await s.open();await uncertainty(s,o);fault(s,side+':'+label);await assert.rejects(()=>o.clearHalt({clearanceBytes:canonical(f.clearances[0].record)}),crashed);
   const resumed=await s.open();
   if(side==='after'&&label==='HALT_RESOLVED')assert.equal(resumed.status(f.attemptId).status,'CLEARED_RECLAIM');
   else assert.equal((await resumed.clearHalt({clearanceBytes:canonical(f.clearances[0].record)})).status,'CLEARED');
@@ -176,19 +178,19 @@ test('cross-process O_EXCL account claim exactly one winner and zero callbacks',
 });
 for(const label of ['PROFILE','PROFILE_OBSERVATION'])for(const side of ['before','after'])
  test('profile durable fault '+side+':'+label+' performs no signer/send',async()=>{
- const s=setup();fault(s,side+':'+label);await assert.rejects(()=>s.open());await s.open();assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
+ const s=setup();fault(s,side+':'+label);await assert.rejects(()=>s.open(),crashed);await s.open();assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
 });
 test('signed compromise evidence remains monotone after crash before exposure marker',async()=>{
  const s=setup(),o=await s.open();enqueue(o);claim(o);s.control.submit={status:'CONSUMED_BY_OTHER',transactionHash:f.transactionHash,reason:'SYNTHETIC_FOREIGN'};
  await o.advanceAttempt(f.attemptId);s.control.observed=f.clearances[1].record.observed;
  const c=await signedClearance({...f.clearances[1].record,keyExposure:'COMPROMISE_SUSPECTED'});fault(s,'before:PUBLISHER_EXPOSED');
- await assert.rejects(()=>o.clearHalt({clearanceBytes:canonical(c)}));const resumed=await s.open();assert.equal(resumed.status(f.attemptId).publisherExposed,true);
+ await assert.rejects(()=>o.clearHalt({clearanceBytes:canonical(c)}),crashed);const resumed=await s.open();assert.equal(resumed.status(f.attemptId).publisherExposed,true);
  await resumed.clearHalt({clearanceBytes:canonical(await signedClearance({...f.clearances[1].record,keyExposure:'KNOWN_OWN_USE'}))});
  refuse(()=>resumed.claimAttempt({statementDigest:f.identity.statementDigest,transaction:{...tx,nonce:1}}),'PUBLISHER_EXPOSED');
 });
 test('clearance signature cannot authorize a second reclaim for a nonce',async()=>{
  const s=setup(),o=await s.open();await uncertainty(s,o);await o.clearHalt({clearanceBytes:canonical(f.clearances[0].record)});claim(o);
- fault(s,'after:SIGN_STARTED');await assert.rejects(()=>o.advanceAttempt(f.attemptId));await o.advanceAttempt(f.attemptId);
+ fault(s,'after:SIGN_STARTED');await assert.rejects(()=>o.advanceAttempt(f.attemptId),crashed);await o.advanceAttempt(f.attemptId);
  const second=await signedClearance({...f.clearances[0].record,observed:{...zeroObservation,observedAt:1}});await refuseAsync(()=>o.clearHalt({clearanceBytes:canonical(second)}),'RECLAIM_ALREADY_USED');
  assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
 });
@@ -242,7 +244,7 @@ for(const side of ['before','after'])test('included terminal fault '+side+' neve
  const s=setup(),o=await s.open();enqueue(o);claim(o);await o.advanceAttempt(f.attemptId);
  s.control.reconcile={status:'INCLUDED_SUCCESS',transactionHash:f.transactionHash,reason:'SYNTHETIC_INCLUDED'};
  s.control.observed={accountNonce:1,txAtNonce:f.transactionHash,bytesMatchOurs:true,includedStatementDigest:f.identity.statementDigest,l1Level:77,observedAt:0};
- fault(s,side+':TERMINAL');await assert.rejects(()=>o.reconcileAttempt(f.attemptId));const resumed=await s.open();
+ fault(s,side+':TERMINAL');await assert.rejects(()=>o.reconcileAttempt(f.attemptId),crashed);const resumed=await s.open();
  assert.equal((await resumed.advanceAttempt(f.attemptId)).status,'INCLUDED_SUCCESS');assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
  assert.equal(s.counts.reconcile,side==='before'?2:1);
 });
@@ -251,7 +253,7 @@ for(const label of ['SUPERSEDED','SURVIVOR','CONFLICT_REUSE'])for(const side of 
  const s=setup(),o=await s.open();enqueue(o);claim(o);const survivor={...f.statement,evidence:{...f.statement.evidence,checkpointEventId:'survivor'}},survivorDigest=hashCanonical(survivor);
  refuse(()=>o.enqueueAnchor({statementBytes:canonical(survivor),attestationBytes:canonical(f.attestation)}),'OUTBOX_CONFLICT');
  const c=await signedClearance({...f.clearances[2].record,attemptId:f.attemptId,canonicalStatementDigest:survivorDigest});fault(s,side+':'+label);
- await assert.rejects(()=>o.clearHalt({clearanceBytes:canonical(c)}));const resumed=await s.open();await resumed.clearHalt({clearanceBytes:canonical(c)});
+ await assert.rejects(()=>o.clearHalt({clearanceBytes:canonical(c)}),crashed);const resumed=await s.open();await resumed.clearHalt({clearanceBytes:canonical(c)});
  resumed.claimAttempt({statementDigest:survivorDigest,transaction:{...tx,data:encodeRawStatementCall(canonical(survivor))}});assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
 });
 test('operator signature is required; publisher and owner signatures refuse',async()=>{
@@ -271,34 +273,35 @@ test('old signer callback is fenced after same-identity authorized reclaim',asyn
 });
 
 for(const side of ['before','after'])test('new directory sync fault '+side+' recovers with zero callbacks',async()=>{
- const s=setup();fault(s,side+':DIRECTORY_SYNC');await assert.rejects(()=>s.open());await s.open();assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
+ const s=setup();fault(s,side+':DIRECTORY_SYNC');await assert.rejects(()=>s.open(),crashed);await s.open();assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
 });
 for(const side of ['before','after'])test('durable foreign observation restores ACCOUNT_HALT after '+side+' crash',async()=>{
  const s=setup(),o=await s.open();enqueue(o);claim(o);s.control.submit={status:'CONSUMED_BY_OTHER',transactionHash:f.transactionHash,reason:'SYNTHETIC_FOREIGN'};
- fault(s,side+':ACCOUNT_HALT');await assert.rejects(()=>o.advanceAttempt(f.attemptId));const resumed=await s.open();
+ fault(s,side+':ACCOUNT_HALT');await assert.rejects(()=>o.advanceAttempt(f.attemptId),crashed);const resumed=await s.open();
  await refuseAsync(()=>resumed.advanceAttempt(f.attemptId),'OUTBOX_HALTED');
  assert.equal(resumed.status(f.attemptId).accountHalt.haltCode,'CONSUMED_BY_OTHER');assert.deepEqual([s.counts.sign,s.counts.send,s.counts.reconcile],[1,1,0]);
 });
 for(const side of ['before','after'])test('SIGNING_UNCERTAIN ACCOUNT_HALT fault '+side+' never signs',async()=>{
- const s=setup(),o=await s.open();enqueue(o);claim(o);fault(s,'after:SIGN_STARTED');await assert.rejects(()=>o.advanceAttempt(f.attemptId));
- fault(s,side+':ACCOUNT_HALT');await assert.rejects(()=>o.advanceAttempt(f.attemptId));const resumed=await s.open();
+ const s=setup(),o=await s.open();enqueue(o);claim(o);fault(s,'after:SIGN_STARTED');await assert.rejects(()=>o.advanceAttempt(f.attemptId),crashed);
+ fault(s,side+':ACCOUNT_HALT');await assert.rejects(()=>o.advanceAttempt(f.attemptId),crashed);const resumed=await s.open();
  if(side==='after')await refuseAsync(()=>resumed.advanceAttempt(f.attemptId),'OUTBOX_HALTED');else assert.equal((await resumed.advanceAttempt(f.attemptId)).status,'HALTED');
  assert.deepEqual([s.counts.sign,s.counts.send,s.counts.reconcile],[0,0,0]);
 });
 for(const side of ['before','after'])test('HISTORY_HALT conflict fault '+side+' preserves both candidates and zero callbacks',async()=>{
  const s=setup(),o=await s.open();enqueue(o);const changed={...f.statement,evidence:{...f.statement.evidence,checkpointEventId:'loser'}};
- fault(s,side+':HISTORY_HALT');assert.throws(()=>o.enqueueAnchor({statementBytes:canonical(changed),attestationBytes:canonical(f.attestation)}));
- const resumed=await s.open();assert.throws(()=>resumed.enqueueAnchor({statementBytes:canonical(changed),attestationBytes:canonical(f.attestation)}));
+ fault(s,side+':HISTORY_HALT');assert.throws(()=>o.enqueueAnchor({statementBytes:canonical(changed),attestationBytes:canonical(f.attestation)}),crashed);
+ // before: no halt was written, so the retry conflicts and halts now; after: the written halt refuses first.
+ const resumed=await s.open();refuse(()=>resumed.enqueueAnchor({statementBytes:canonical(changed),attestationBytes:canonical(f.attestation)}),side==='after'?'OUTBOX_HALTED':'OUTBOX_CONFLICT');
  assert.equal(readdirSync(join(s.d,'jobs')).length,2);assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
 });
 for(const side of ['before','after'])test('NONCE_RECLAIM fault '+side+' resumes only authorized identical transaction',async()=>{
  const s=setup(),o=await s.open();await uncertainty(s,o);await o.clearHalt({clearanceBytes:canonical(f.clearances[0].record)});
- fault(s,side+':NONCE_RECLAIM');assert.throws(()=>claim(o));const resumed=await s.open();await resumed.advanceAttempt(f.attemptId);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
+ fault(s,side+':NONCE_RECLAIM');assert.throws(()=>claim(o),crashed);const resumed=await s.open();await resumed.advanceAttempt(f.attemptId);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
 });
 test('PUBLISHER_EXPOSED after-create crash remains monotone',async()=>{
  const s=setup(),o=await s.open();enqueue(o);claim(o);s.control.submit={status:'CONSUMED_BY_OTHER',transactionHash:f.transactionHash,reason:'SYNTHETIC_FOREIGN'};await o.advanceAttempt(f.attemptId);
  s.control.observed=f.clearances[1].record.observed;const c=await signedClearance({...f.clearances[1].record,keyExposure:'COMPROMISE_SUSPECTED'});
- fault(s,'after:PUBLISHER_EXPOSED');await assert.rejects(()=>o.clearHalt({clearanceBytes:canonical(c)}));const resumed=await s.open();await resumed.clearHalt({clearanceBytes:canonical(c)});
+ fault(s,'after:PUBLISHER_EXPOSED');await assert.rejects(()=>o.clearHalt({clearanceBytes:canonical(c)}),crashed);const resumed=await s.open();await resumed.clearHalt({clearanceBytes:canonical(c)});
  refuse(()=>resumed.claimAttempt({statementDigest:f.identity.statementDigest,transaction:{...tx,nonce:1}}),'PUBLISHER_EXPOSED');assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
 });
 // ---------------------------------------------------------------- A-195.2 T6 and CR-A195-01
@@ -315,7 +318,7 @@ test('A-195.2 T6: the public openAnchorOutbox refuses the synthetic fixture pair
 });
 test('CR-A195-01: the internal test entry admits only the exact synthetic pair; any other pair outside the table is TRUST_ROOT_INVALID:T6 there too',async()=>{
  const {PRODUCTION_ANCHORING_PROFILE}=await import('@ramex-labs/irontrellis');
- const {SYNTHETIC_TEST_PAIR}=await import('../src/internal.ts');
+ const {SYNTHETIC_TEST_PAIR}=await import('#test-seams');
  assert.deepEqual(SYNTHETIC_TEST_PAIR,{chainId:f.trustRoot.manifest.chain.id,profileId:f.trustRoot.manifest.id});
  for(const [chainId,profileId] of [['eip155:31337','synthetic-other'],['eip155:31337',PRODUCTION_ANCHORING_PROFILE.profileId],['eip155:1','synthetic-local-anchor']]){
   const p=await onPair(chainId,profileId);await refuseAsync(()=>openAnchorOutboxInternalForTests(p.options),'TRUST_ROOT_INVALID:T6');assert.equal(p.counts.immutableRead,0,`${chainId} ${profileId}`);

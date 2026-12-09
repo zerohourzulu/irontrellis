@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { signerClass, attestationHorizon, humanAttestationHash, createLocalDomain, createLocalOwner } = core;
@@ -36,7 +37,7 @@ test("A-107.1 / A-118.4 cls: DECLARED is HUMAN or AGENT; ATTESTED is HUMAN while
 });
 
 async function attestedOwner(t, expiries) {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g63-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g63-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const domain = createLocalDomain();
   let tick = 1000;
@@ -62,7 +63,7 @@ test("A-119.4 / A-172.2 writer pre-check: a single human-class signer past the a
 });
 
 test("A-119.1: once every statement expired, a single LAPSED signer stays within the horizon (the writer refuses before signing)", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g63-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g63-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const domain = createLocalDomain();
   let tick = 1000;
@@ -88,7 +89,7 @@ test("A-109.1 rule T1 (the writer's pre-check reads the same function): a sessio
 });
 
 test("A-109.1 / A-172.2 writer pre-check through the API: a session write that would pass an unexpired statement's expiry is TRANSITION_REJECTED {reason: ATTESTATION_EXPIRY, expiresAt}; nothing is written", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g63-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g63-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const domain = createLocalDomain();
   let tick = 1000;
@@ -138,7 +139,7 @@ test("A-109.1 / A-172.2 writer pre-check through the API: a session write that w
 });
 
 test("A-119.3 with A-172.2: an automatic checkpoint that rule T2 refuses (one tick past the horizon, one LAPSED signer) is CHECKPOINT_SUPPRESSED {reason: NO_SIGNER}, never STORE_FAILED", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g63-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g63-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const domain = createLocalDomain();
   let armed = false, calls = 0;
@@ -156,7 +157,7 @@ test("A-119.3 with A-172.2: an automatic checkpoint that rule T2 refuses (one ti
 });
 
 test("JOB75-05 / A-109.1: the ▲ prepare step refuses rule T1 before signing (TRANSITION_REJECTED {ATTESTATION_EXPIRY}, not masked as a preparation failure); just before the expiry the obligation is written", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g63-t1-admin-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g63-t1-admin-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const domain = createLocalDomain();
   let tick = 1000;

@@ -1,0 +1,42 @@
+/**
+ * irontrellis-mcp-gateway's output step for a start-up failure: the catch of cli.ts (moved in f22 step 1, LAYER-DESIGN-02
+ * §8.2) so a test can run an error through the same code the command runs. cli.ts calls it from its top-level catch, then
+ * closes the gateway, releases the lease and sets exit code 2 as before.
+ *
+ * f22 step 3 (G12, §4; MR-173, MR-175): keys added, none renamed. reason stays GATEWAY_CONFIGURATION_UNAVAILABLE; code is the
+ * refusal's closed code (FILE_UNAVAILABLE for a file error, G6; OPERATION_UNAVAILABLE for an error without one);
+ * configurationReason stays INVALID_CONFIG's reason; errorReason (the innermost subreason, §6) and nextStep are added; the
+ * detail is completeRefusal's (never Core's message or a system text) with the effect sentence. HOST_ALREADY_OWNED keeps its
+ * bounded projection verbatim (Astra-Sec 132044Z).
+ */
+import type { Writable } from "node:stream";
+import { GatewayError, codeOf, fieldsOf } from "./data.ts";
+import { hostOwnedProjection } from "./operations.ts";
+import { completeRefusal, refusalEffect } from "./refusal-complete.ts";
+import { recordGatewayStartRefusal, statedEffect } from "./operator-refusals.ts";
+
+export type GatewayStartRefusalContext = Readonly<{ usage: string; stderr: Writable; command?: "start" | "setup" }>;
+
+/** Write the start-up refusal for `error` as the command does: the usage text for USAGE, then one JSON line. */
+export function writeGatewayStartRefusal(error: unknown, context: GatewayStartRefusalContext): void {
+  const code = codeOf(error);
+  if (code === "USAGE") context.stderr.write(context.usage);
+  const owned = hostOwnedProjection(error);
+  if (owned !== undefined) {
+    // Fixed literals and validated holder members only: no path, nonce, record text or exception text (Astra-Sec 132044Z).
+    context.stderr.write(JSON.stringify({ status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", code: "HOST_ALREADY_OWNED", message: owned.message, nextStep: owned.nextStep, ...(owned.holder === undefined ? {} : { holder: owned.holder }), ...(owned.leftover === undefined ? {} : { leftover: owned.leftover }) }) + "\n");
+    // f25 P2: one operator-record line, after the refusal is written (never instead of it; it never throws).
+    recordGatewayStartRefusal(context.command ?? "start", { code: "HOST_ALREADY_OWNED", effect: "none" });
+    return;
+  }
+  const completeContext = { operation: context.command ?? "start",
+    ...(code === "USAGE" ? { nextStep: "Run irontrellis-mcp-gateway --help and check the command line." } : {}) };
+  const done = completeRefusal(error, completeContext);
+  const configurationReason = error instanceof GatewayError && code === "INVALID_CONFIG" && error.reason !== undefined ? error.reason : undefined;
+  context.stderr.write(JSON.stringify({ status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", code: done.reason,
+    ...(configurationReason !== undefined ? { configurationReason } : {}),
+    ...(done.errorReason === undefined ? {} : { errorReason: done.errorReason }), detail: done.detail, ...fieldsOf(error), nextStep: done.nextStep }) + "\n");
+  // f25 P2: the refusal's own code, its innermost closed subreason (the configuration's reason first, as the refusal leads
+  // with it) and its effect, after the line above is written.
+  recordGatewayStartRefusal(context.command ?? "start", { code: done.reason, errorReason: configurationReason ?? done.errorReason, effect: statedEffect(done.detail, refusalEffect(error, completeContext)) });
+}

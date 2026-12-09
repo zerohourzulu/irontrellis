@@ -51,7 +51,7 @@ node conformance/run.mjs --suite v2-human-attestation --adapter conformance/adap
 
 `all` selects **legacy and v1 only**; run each format-2 suite by name. `--filter <text>` narrows the cases for diagnosis, and `--json` prints the full report.
 
-On 24 October 2026, all seven runner suites matched with this repository's Node adapter: no mismatch, no error, no case left unrun.
+On 26 October 2026, on macOS, all seven runner suites matched with this repository's Node adapter: no mismatch, no error, no case left unrun.
 
 ## Reading a result
 
@@ -71,12 +71,12 @@ Start with exact canonical encoding, hashes and signatures; then closed schemas 
 
 Other implementations, for comparison:
 
-- The **Python package** is not a format-2 implementation.
+- The **Python package** is not a format-2 implementation (see `conformance/python-format2-support`).
 - The **separate checker written from the specification alone** is advisory; select it and report its results on their own.
 - The **frozen reference engine** is a legacy oracle: agreeing with it says nothing about format-2 features it doesn't implement.
 
 ## What conformance shows
 
-**Established:** the finite suite results above and the runner's documented behavior. **Not covered:** any output field a case's expected result leaves out, hostile storage or operating-system behavior, arbitrary external effects, or a formal proof of the whole Core.
+**Established:** the finite suite results above, read under the runner's documented behavior. **Not covered:** any output field a case's expected result leaves out, hostile storage or operating-system behavior, arbitrary external effects, or a formal proof of the whole Core.
 
 *Last reviewed: 24 October 2026. This page is revisited at each release.*

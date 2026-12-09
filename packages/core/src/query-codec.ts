@@ -16,6 +16,18 @@ import type {
 // ------------------------------------------------------------------ constants
 
 export const QUERY_VERSION = "continuity-query-envelope/0.2" as const;
+/** The renamed envelope literal (SPEC §5.1.1): the envelope of a query over a format-2.1 history, and an accepted `operationVersion`. */
+export const QUERY_VERSION_2 = "irontrellis-query-envelope/2" as const;
+/** Every envelope literal a reader accepts, oldest first. */
+export const QUERY_VERSIONS: readonly QueryEnvelopeVersion[] = Object.freeze([QUERY_VERSION, QUERY_VERSION_2]);
+export type QueryEnvelopeVersion = typeof QUERY_VERSION | typeof QUERY_VERSION_2;
+export const isQueryEnvelopeVersion = (value: unknown): value is QueryEnvelopeVersion => value === QUERY_VERSION || value === QUERY_VERSION_2;
+/**
+ * The envelope literal of a query over a history whose genesis declares `versions`: the renamed one for a format-2.1
+ * history, the original for every other history (so legacy, format-1 and format-2.0 answers stay byte-identical).
+ */
+export const queryEnvelopeVersionOf = (versions: unknown): QueryEnvelopeVersion =>
+  versions !== null && typeof versions === "object" && (versions as Record<string, unknown>).queryEnvelopeVersion === QUERY_VERSION_2 ? QUERY_VERSION_2 : QUERY_VERSION;
 export const QUERY_EXTERNAL_ASSUMPTIONS = Object.freeze({
   trust: "LOCAL_REPLAY_UNDER_DECLARED_ROOTS_NOT_INDEPENDENTLY_AUTHENTICATED",
   identity: "PROTOCOL_IDENTIFIERS_NOT_REAL_WORLD_IDENTITY",
@@ -118,22 +130,22 @@ export type PartialQueryScope = Partial<QueryIdentity> & Readonly<{
   externalAssumptions: typeof QUERY_EXTERNAL_ASSUMPTIONS;
 }>;
 export type EstablishedQueryEnvelope<K extends QueryKind, T> = Readonly<{
-  version: typeof QUERY_VERSION; kind: K; epistemicStatus: "ESTABLISHED"; scope: QueryScope; answer: T;
+  version: QueryEnvelopeVersion; kind: K; epistemicStatus: "ESTABLISHED"; scope: QueryScope; answer: T;
 }>;
 export type NonEstablishedQueryEnvelope<K extends QueryKind> = Readonly<{
-  version: typeof QUERY_VERSION; kind: K; epistemicStatus: "INDETERMINATE" | "UNAVAILABLE" | "DISPUTED";
+  version: QueryEnvelopeVersion; kind: K; epistemicStatus: "INDETERMINATE" | "UNAVAILABLE" | "DISPUTED";
   scope: PartialQueryScope | QueryScope; code: QueryFailureCode; evidence: readonly QueryEvidenceReference[];
   externalAssumptions: typeof QUERY_EXTERNAL_ASSUMPTIONS;
 }>;
 
 export type WhyInput = Readonly<{
-  operationVersion: typeof QUERY_VERSION; evaluationEvents: readonly CanonicalEvent[]; observedEvents: readonly CanonicalEvent[];
+  operationVersion: QueryEnvelopeVersion; evaluationEvents: readonly CanonicalEvent[]; observedEvents: readonly CanonicalEvent[];
   authorizationDomain: AuthorizationDomain; request: ActionRequest; evaluationTime: U53;
   consequentialBinding?: ConsequentialBinding; disclosure: Disclosure;
 }>;
 export type ResponsibleInput = WhyInput;
 export type SurvivesInput = Readonly<{
-  operationVersion: typeof QUERY_VERSION; evaluationEvents?: readonly CanonicalEvent[]; observedEvents: readonly CanonicalEvent[];
+  operationVersion: QueryEnvelopeVersion; evaluationEvents?: readonly CanonicalEvent[]; observedEvents: readonly CanonicalEvent[];
   targetAgentId: string; evaluationTime: U53; disclosure: Disclosure;
 }>;
 /** State-level inputs: the histories are already replayed by the caller. */

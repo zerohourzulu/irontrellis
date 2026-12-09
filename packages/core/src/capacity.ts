@@ -1,3 +1,5 @@
+import {forkCapacityLedger} from "./capacity-batch-overlay.ts";
+import {CAPACITY_LIFECYCLE_TYPES} from "./capacity-record-values.ts";
 /**
  * Capacity policy (docs/API.md §8; SPEC §5.2 for format 2). Finite ledger space is a *point-in-time*
  * observation that never grants authority and, unlike Core 0.3's managed
@@ -45,6 +47,8 @@ import type { MutableReplayState, TransitionFailure } from "./state.ts";
 import { upperRecordDelta } from "./state-records.ts";
 import { ALWAYS_ADMITTED_EVENT_TYPES, CONTROL_EVENT_TYPES, EVENT_TYPES, type CanonicalEvent, type EventType, type ReplayState, type U53 } from "./types.ts";
 import { readonlySet } from "./readonly-collections.ts";
+import { TEST_HOOKS } from "#test-seams";
+import { ownSeam } from "./seam-read.ts";
 
 export type CapacityProfile = "irontrellis-capacity/1" | "continuity-managed-capacity/1";
 export type CapacityReport = Readonly<{
@@ -126,7 +130,7 @@ export const capacityLimits = (): CapacityLimits => limits;
  * few events; `setCapacityLimitsForTests()` restores the SPEC constants. Never call it in production code: the limits
  * are part of the format (SPEC §4.5), and a history accepted under lowered limits is not a conforming history.
  */
-export function setCapacityLimitsForTests(override?: Partial<CapacityLimits>): CapacityLimits {
+function setCapacityLimitsForTests(override?: Partial<CapacityLimits>): CapacityLimits {
   limits = override === undefined ? DEFAULT_LIMITS : Object.freeze({ ...DEFAULT_LIMITS, ...override });
   return limits;
 }
@@ -138,11 +142,9 @@ export const formatTwoLineBytes = (position: number, eventBytes: number): number
 
 // ---------------------------------------------------------------- lifecycle and duty reservations
 
-const LIFECYCLE: ReadonlySet<EventType> = new Set<EventType>([
-  "TRANSACTION_INTENT_ADMITTED", "TRANSACTION_INTENT_CONSUMED", "TRANSACTION_OUTCOME_RECORDED", "RECEIPT_RECORDED",
-  "OUTCOME_OBSERVATION_RECORDED", "ATTEMPT_DUTY_CREATED", "ATTEMPT_DUTY_ASSIGNED", "ATTEMPT_DUTY_REVIEW_CLOSED",
-  "OBLIGATION_CREATED", "OBLIGATION_PERFORMANCE_ASSIGNED", "OBLIGATION_STATUS_RECORDED",
-]);
+const LIFECYCLE: ReadonlySet<EventType> = new Set<EventType>(CAPACITY_LIFECYCLE_TYPES);
+/** An owner closure spends the same single slot as a session outcome. */
+const lifecycleSlot = (type: EventType): EventType => type === "ADMISSION_LAPSE_RECORDED" ? "TRANSACTION_OUTCOME_RECORDED" : type;
 /** A declaration plus one slot per lifecycle record type. */
 const JOB_FOOTPRINT = 1 + LIFECYCLE.size;
 
@@ -178,10 +180,11 @@ const jobOf = (r: CapacityLedger, event: CanonicalEvent): string | undefined => 
 export const reservationDelta = (r: CapacityLedger, event: CanonicalEvent): number => {
   const d = event.data as Readonly<Record<string, unknown>>;
   if (event.type === "TRANSACTION_INTENT_DECLARED") return typeof d.intentId === "string" && !r.capacityIntents.has(d.intentId) ? LIFECYCLE.size : 0;
-  if (LIFECYCLE.has(event.type)) {
+  const slot = lifecycleSlot(event.type);
+  if (LIFECYCLE.has(slot)) {
     const intent = jobOf(r, event);
     const seen = intent === undefined ? undefined : r.capacityIntents.get(intent);
-    return seen !== undefined && !seen.has(event.type) ? -1 : 0;
+    return seen !== undefined && !seen.has(slot) ? -1 : 0;
   }
   if (event.type === "ATTEMPT_DUTY_POLICY_ACTIVATED") {
     const dutyId = (d.descriptor as { dutyId?: unknown } | undefined)?.dutyId;
@@ -203,9 +206,10 @@ export const accountCapacity = (r: CapacityLedger, event: CanonicalEvent): void 
   if (event.type === "TRANSACTION_INTENT_DECLARED" && delta > 0) r.capacityIntents.set(d.intentId as string, new Set());
   if (event.type === "ATTEMPT_DUTY_CREATED" && record !== undefined) r.capacityDuties.set(record.dutyId as string, record.sourceIntentId as string);
   if (event.type === "OBLIGATION_CREATED" && record !== undefined) r.capacityObligations.set(record.obligationId as string, record.sourceIntentId as string);
-  if (LIFECYCLE.has(event.type)) {
+  const slot = lifecycleSlot(event.type);
+  if (LIFECYCLE.has(slot)) {
     const intent = jobOf(r, event);
-    if (intent !== undefined) r.capacityIntents.get(intent)?.add(event.type);
+    if (intent !== undefined) r.capacityIntents.get(intent)?.add(slot);
     r.lifecycleReserved += delta;
     return;
   }
@@ -229,11 +233,8 @@ const scannedLedger = (state: ReplayState): CapacityLedger => {
 };
 /** The ledger of a state: the incremental one of format 2, else a scan. */
 const ledgerOf = (state: ReplayState): CapacityLedger => (isFormat2(state.format) ? (state as MutableReplayState) : scannedLedger(state));
-/** A private copy of a ledger (the sets are copied; the quota records are replaced, never mutated). */
-const cloneLedger = (r: CapacityLedger): CapacityLedger => ({
-  capacityIntents: new Map([...r.capacityIntents].map(([k, v]) => [k, new Set(v)])), capacityDuties: new Map(r.capacityDuties), capacityObligations: new Map(r.capacityObligations),
-  capacityDutyQuota: new Map(r.capacityDutyQuota), lifecycleReserved: r.lifecycleReserved, dutyReserved: r.dutyReserved,
-});
+/** Private synchronous touched-key draft; original accounting/verdict algorithm remains unchanged. */
+const cloneLedger = forkCapacityLedger;
 
 const maxEventsOf = (state: ReplayState): number | null =>
   state.format === "continuity-event/0.2" ? LEGACY_CAPACITY_PROFILE.maxEvents : (state.genesis.capacity?.maxEvents ?? null);
@@ -294,6 +295,17 @@ export function capacityOf(state: ReplayState): CapacityReport {
  * `ledger` is the state's unless the caller accounts a batch on a private copy. `undefined` = admitted. The verdict is
  * monotone in `recordsAfter` (a larger `R(p)` fails at the same or an earlier step).
  */
+/**
+ * CAP-REASON-01: the CAPACITY_CONTROL_ONLY reason names what fills the declared budget (A-2: S(p) = events + reserved
+ * slots), which work is still admitted, and the next step. The code and the verdict are unchanged.
+ */
+const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`;
+const controlOnlyReason = (events: number, lifecycleReserved: number, dutyReserved: number, declaredJobs: number, maxEvents: number, admitted: string): string =>
+  `history is full: ${many(events, "event", "events")} plus ${many(lifecycleReserved, "slot", "slots")} reserved for the lifecycle records of ${many(declaredJobs, "declared job", "declared jobs")}` +
+  (dutyReserved > 0 ? ` and ${many(dutyReserved, "slot", "slots")} for duty records` : "") +
+  ` leave no room for this event under the declared maxEvents (${maxEvents}); ${admitted}. ` +
+  "Start a new history for new work, or declare a larger maxEvents (or none) when you create the next one.";
+
 export function capacityVerdict(state: ReplayState, event: CanonicalEvent, lineBytes: number, ledger: CapacityLedger = ledgerOf(state), recordsAfter?: number): TransitionFailure | undefined {
   const before = state.stateRecords.size, after = recordsAfter ?? before + 1, bytesAfter = state.canonicalBytes + lineBytes;
   if (before >= limits.maxStateRecords) return { code: "CAPACITY_EXCEEDED", reason: `the history holds ${before} state records, the hard limit (${limits.maxStateRecords}); the history is terminal` };
@@ -310,7 +322,7 @@ export function capacityVerdict(state: ReplayState, event: CanonicalEvent, lineB
   // A-2: S(p) = eventCount + lifecycleReserved + dutyReserved after the event; growth iff S(p) > S(p−1), i.e. delta ≥ 0.
   const delta = reservationDelta(ledger, event);
   const after2 = state.events.length + 1 + ledger.lifecycleReserved + ledger.dutyReserved + delta;
-  if (delta >= 0 && after2 > maxEvents) return { code: "CAPACITY_CONTROL_ONLY", reason: `history is full (${maxEvents} events): only control events and lifecycle records of declared jobs are admitted` };
+  if (delta >= 0 && after2 > maxEvents) return { code: "CAPACITY_CONTROL_ONLY", reason: controlOnlyReason(state.events.length, ledger.lifecycleReserved, ledger.dutyReserved, ledger.capacityIntents.size, maxEvents, "only control events and lifecycle records of declared jobs are admitted") };
   return undefined;
 }
 
@@ -363,13 +375,18 @@ export function assertCapacityTransition(state: ReplayState, next: readonly Cano
   const r = scannedLedger(state);
   let count = state.events.length, committed = count + r.lifecycleReserved;
   for (const event of next) {
+    const eventsBefore = count, reservedBefore = r.lifecycleReserved, jobsBefore = r.capacityIntents.size;
     accountCapacity(r, event);
     count += 1;
     const after = count + r.lifecycleReserved;
     // A lifecycle record spends its own reservation (committed space unchanged); only growth is subject to the budget.
     if (!ALWAYS_ADMITTED_EVENT_TYPES.has(event.type) && after > committed && after > maxEvents) {
-      throw new EngineError("CAPACITY_CONTROL_ONLY", `history is full (${maxEvents} events): only revocations, terminations and lifecycle records are admitted`);
+      throw new EngineError("CAPACITY_CONTROL_ONLY", controlOnlyReason(eventsBefore, reservedBefore, 0, jobsBefore, maxEvents, "only revocations, terminations and lifecycle records are admitted"));
     }
     committed = after;
   }
 }
+
+// TEST-SEAMS-01 commit 2: test-only setters are module-private; they are handed to the live `#test-seams` (tests run with
+// --conditions=irontrellis-test). Published, the seams are inert: nothing is registered and nothing outside can call them.
+ownSeam(TEST_HOOKS, "register")?.("setCapacityLimitsForTests", setCapacityLimitsForTests);

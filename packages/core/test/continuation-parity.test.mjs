@@ -12,6 +12,7 @@
 // refuses on a profile limit, the IronTrellis answer is recorded here as the format's own rule.
 import test from "node:test";
 import assert from "node:assert/strict";
+const WIN_SKIP_ORACLE03 = process.platform === "win32" && "the frozen Continuity 0.3 reference (packages/reference-0.3), the oracle here, cannot write or read a history on Windows";
 
 const R = new URL("../../reference-0.3/", import.meta.url);
 const refPath = (rel) => new URL(rel, R).href;
@@ -42,7 +43,7 @@ const authBody = (state, args) => ({ expectedHistoryHead: state.head, domain: ar
 let compared = 0;
 const parity = (mine, theirs, message) => { equal(mine, theirs, message); compared += 1; };
 
-test("T1-1 captured history is immutable, exact-head bound and preserves every prefix (C1, C2, C4)", async (t) => {
+test("T1-1 captured history is immutable, exact-head bound and preserves every prefix (C1, C2, C4)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t), events = padded(f.events, 320), view = capture(events);
   const state = handleOf(events, view.head);
   assert.equal(view.eventCount, 320); assert.equal(state.events.length, 320);
@@ -55,8 +56,8 @@ test("T1-1 captured history is immutable, exact-head bound and preserves every p
   // C4: the captured events are frozen copies on both sides; a later mutation of the input never reaches them.
   events.at(-1).data.principalId = "changed";
   assert.equal(h.exportContinuationEvents(view).at(-1).data.principalId, "extra:319"); assert.equal(state.events.at(-1).data.principalId, "extra:319");
-  assert.throws(() => h.exportContinuationEvents(view).push({}));
-  assert.throws(() => core.observeHistory(events).head.hash = "x", "the observation's head is frozen (the state's own event array is engine-internal; the host API hands out copies)");
+  assert.throws(() => h.exportContinuationEvents(view).push({}), TypeError);
+  assert.throws(() => core.observeHistory(events).head.hash = "x", TypeError, "the observation's head is frozen (the state's own event array is engine-internal; the host API hands out copies)");
   // A wrong expected head: HEAD_MISMATCH on the reference, `sameHead` false on the state API.
   assert.throws(() => h.captureContinuationHistory({ operationVersion: h.CONTINUATION_HISTORY_VERSION, events: f.events, expectedHead: { ...f.handle.head, hash: `0x${"0".repeat(64)}` } }), code("HEAD_MISMATCH"));
   assert.equal(sameHead(stateOf(f.events).head, { ...f.handle.head, hash: `0x${"0".repeat(64)}` }), false);
@@ -65,7 +66,7 @@ test("T1-1 captured history is immutable, exact-head bound and preserves every p
   assert.equal(core.observeHistory(events).eventCount, 320);
 });
 
-test("T1-2 copied, forged, foreign-module and serialized handles never acquire state authority (C1, C11)", async (t) => {
+test("T1-2 copied, forged, foreign-module and serialized handles never acquire state authority (C1, C11)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t);
   let reads = 0;
   const hostile = new Proxy({}, { get() { reads++; throw new Error("read"); } });
@@ -79,14 +80,14 @@ test("T1-2 copied, forged, foreign-module and serialized handles never acquire s
     let answer;
     try { answer = authorizeState(fake, authBody(state, authArgs(f.events))); } catch { answer = undefined; }
     assert.ok(answer === undefined || answer.decision === "INDETERMINATE", "a fake state never answers ALLOW or DENY");
-    await assert.rejects(produceAdministrativeEventState(fake, hostile, hostile));
+    await assert.rejects(produceAdministrativeEventState(fake, hostile, hostile), code("INVALID_INPUT"));
   }
   assert.equal(reads, 0);
   // Provenance on the reference is a WeakMap of minted handles; the IronTrellis equivalent is `replay` of the file's own bytes (the store's state) — no copy of a state carries the store's authority either.
   assert.equal(h.exportContinuationEvents(f.handle).length, state.events.length);
 });
 
-test("T1-3 one captured input preserves getter values, rejects omitted undefined and sparse histories (C1 capture)", async (t) => {
+test("T1-3 one captured input preserves getter values, rejects omitted undefined and sparse histories (C1 capture)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t);
   let reads = 0;
   const events = [...f.events], original = events[2];
@@ -107,11 +108,11 @@ test("T1-3 one captured input preserves getter values, rejects omitted undefined
   assert.equal(dropped.status, "REJECTED"); assert.equal(dropped.position, 2);
   // A sparse history is refused by both.
   const sparse = [...f.events]; delete sparse[2];
-  assert.throws(() => h.captureContinuationHistory({ operationVersion: h.CONTINUATION_HISTORY_VERSION, events: sparse, expectedHead: f.handle.head }));
+  assert.throws(() => h.captureContinuationHistory({ operationVersion: h.CONTINUATION_HISTORY_VERSION, events: sparse, expectedHead: f.handle.head }), code("INVALID_INPUT"));
   assert.equal(replay(sparse).status, "REJECTED");
 });
 
-test("T1-4 authorization and all three queries preserve old results on common prefixes (C5, C8)", async (t) => {
+test("T1-4 authorization and all three queries preserve old results on common prefixes (C5, C8)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t), args = authArgs(f.events), state = handleOf(f.events, f.handle.head);
   parity(authorizeState(state, authBody(state, args)), unwrap(h.authorizeContinuation(f.handle, args)), "authorize");
   for (const kind of ["WHY", "RESPONSIBLE", "SURVIVES"]) {
@@ -123,7 +124,7 @@ test("T1-4 authorization and all three queries preserve old results on common pr
   }
 });
 
-test("T1-5 spent authority and revoked authority remain denied after a 1,024-event replay (C5; C10 limits)", async (t) => {
+test("T1-5 spent authority and revoked authority remain denied after a 1,024-event replay (C5; C10 limits)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t), events = padded(f.events, 1024), view = capture(events), state = handleOf(events, view.head);
   for (const action of ["inspect", "export"]) {
     const theirs = unwrap(h.authorizeContinuation(view, authArgs(events, action)));
@@ -138,7 +139,7 @@ test("T1-5 spent authority and revoked authority remain denied after a 1,024-eve
   assert.equal(next.ok, true); assert.equal(next.head.position, 1024); assert.equal(next.head.hash, ref.hashEventHistory([...events, copied]));
 });
 
-test("T1-6 historical queries and recorded receipts remain independently verifiable beyond 256 (C7, C8)", async (t) => {
+test("T1-6 historical queries and recorded receipts remain independently verifiable beyond 256 (C7, C8)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t), laterEvents = padded(f.events, 320), later = capture(laterEvents);
   const artifact = f.receipt.artifact; assert.ok(artifact);
   const input = { artifact, expectedDomain: f.config.domain, verifierTime: 100 };
@@ -154,7 +155,7 @@ test("T1-6 historical queries and recorded receipts remain independently verifia
   parity(whyState(handleOf(f.events, f.handle.head), observed, { ...query, disclosure: publicQueryDisclosure("WHY") }), why, "why");
 });
 
-test("T1-7 the administrative path signs duty observations after 256 (C6, C8; the 128-event producer prefix is C10)", async (t) => {
+test("T1-7 the administrative path signs duty observations after 256 (C6, C8; the 128-event producer prefix is C10)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t, { policy: "E5" }), events = padded(f.events, 320), view = capture(events), state = handleOf(events, view.head);
   const admission = f.events.find((e) => e.type === "TRANSACTION_INTENT_ADMITTED");
   const identity = refStateOf(f.events).intentAdmissions.get("job").adapterIdentity;
@@ -176,7 +177,7 @@ test("T1-7 the administrative path signs duty observations after 256 (C6, C8; th
   parity(survivesState(nextMine.state, { ...q, disclosure: publicQueryDisclosure("SURVIVES") }), answerTheirs, "survives after the observation");
 });
 
-test("T1-8 a fresh runtime admission after 256 binds the original domain, nonce and exact head (C3, C5)", async (t) => {
+test("T1-8 a fresh runtime admission after 256 binds the original domain, nonce and exact head (C3, C5)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t);
   f.owner.grant({ id: "followup", to: "worker", actions: ["followup"], resources: ["incident"], expiresAt: 10000, maxTransactions: 1 });
   const prior = f.owner.exportHistory(), declaration = prior.find((e) => e.type === "TRANSACTION_INTENT_DECLARED");
@@ -209,7 +210,7 @@ test("T1-8 a fresh runtime admission after 256 binds the original domain, nonce 
   assert.notEqual(driftTheirs.status, "PROPOSED"); parity(driftOurs, driftTheirs, "drifted head");
 });
 
-test("T1-9 create and record a new receipt above 256, then verify its original prefix (C7)", async (t) => {
+test("T1-9 create and record a new receipt above 256, then verify its original prefix (C7)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t, { recordReceipt: false }), events = padded(f.events, 320), view = capture(events), state = handleOf(events, view.head);
   let calls = 0;
   const signer = { keyId: "key", signHash: async (hash) => { calls++; return signHash(hash); } };
@@ -233,7 +234,7 @@ test("T1-9 create and record a new receipt above 256, then verify its original p
   parity(verifyReceipt({ operationVersion: RECEIPT_VERIFICATION_VERSION, issuanceEvents: [...events, proposalMine.recordEvent], observedEvents: [...events, proposalMine.recordEvent, laterEvent], ...verification, verifierTime: 101 }), historical, "historical verification");
 });
 
-test("T1-10 an E6 evidence review after 256 keeps the unresolved duty OPEN (C6, C8)", async (t) => {
+test("T1-10 an E6 evidence review after 256 keeps the unresolved duty OPEN (C6, C8)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t, { policy: "E6" }), events = padded(f.events, 320), view = capture(events), state = handleOf(events, view.head);
   const input = { expectedDomain: f.config.domain, expectedHistoryHead: view.head, runtimeSessionId: "session", transition: { id: "review:late", type: "ATTEMPT_DUTY_REVIEW_CLOSED", timestamp: 100, data: { dutyId: "duty", actorId: "worker", observationEventIds: [], summaryDigest: `0x${"a".repeat(64)}` } } };
   const theirs = unwrap(await h.produceContinuationAdministration(view, input, { signHash })), mine = await produceAdministrativeEventState(state, input, { signHash });
@@ -246,7 +247,7 @@ test("T1-10 an E6 evidence review after 256 keeps the unresolved duty OPEN (C6, 
   parity(core.inspectAttemptHistory([...events, mine.event]).attempts, (await import(refPath("packages/core-0.3/src/attempts.ts"))).inspectContinuationAttempts(next).attempts, "inspectAttemptHistory (C9)");
 });
 
-test("T1-11 overfull and oversize signed events refuse before signer invocation (C6; C10 limits)", async (t) => {
+test("T1-11 overfull and oversize signed events refuse before signer invocation (C6; C10 limits)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t, { policy: "E6" }), events = padded(f.events, 1024), view = capture(events), state = handleOf(events, view.head);
   let calls = 0;
   const input = { expectedDomain: f.config.domain, expectedHistoryHead: view.head, runtimeSessionId: "session", transition: { id: "review:late", type: "ATTEMPT_DUTY_REVIEW_CLOSED", timestamp: 100, data: { dutyId: "duty", actorId: "worker", observationEventIds: [], summaryDigest: `0x${"a".repeat(64)}` } } };
@@ -261,7 +262,7 @@ test("T1-11 overfull and oversize signed events refuse before signer invocation 
   assert.equal(rejected.status, "REJECTED"); assert.ok(["EVENT_DATA_INVALID", "INVALID_INPUT"].includes(rejected.code), rejected.code); assert.equal(rejected.position, oversize.length - 1);
 });
 
-test("T1-12 administrative parity on a common prefix and changing input during signing (C6)", async (t) => {
+test("T1-12 administrative parity on a common prefix and changing input during signing (C6)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t, { policy: "E6" }), state = handleOf(f.events, f.handle.head);
   const input = { expectedDomain: f.config.domain, expectedHistoryHead: f.handle.head, runtimeSessionId: "session", transition: { id: "review:common", type: "ATTEMPT_DUTY_REVIEW_CLOSED", timestamp: 100, data: { dutyId: "duty", actorId: "worker", observationEventIds: [], summaryDigest: `0x${"a".repeat(64)}` } } };
   const prepared = unwrap(h.prepareContinuationAdministration(f.handle, input));
@@ -279,7 +280,7 @@ test("T1-12 administrative parity on a common prefix and changing input during s
   input.transition.data.summaryDigest = original;
 });
 
-test("T1-13 signed obligation and attempt duty creation fit at 1,023 events without resetting provenance (C6, C8)", async (t) => {
+test("T1-13 signed obligation and attempt duty creation fit at 1,023 events without resetting provenance (C6, C8)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const normal = await fixture(t);
   await refOpenRuntime(normal.options).obligate({ id: "obligation", operation: "job", description: "Complete investigation", deadline: 10000, succession: "succession", reviewAuthority: "record" });
   const obligation = normal.owner.exportHistory().at(-1);
@@ -302,7 +303,7 @@ test("T1-13 signed obligation and attempt duty creation fit at 1,023 events with
   }
 });
 
-test("T1-14 event shape and total byte budgets refuse before a handle is minted (C10 limits; C1 capture)", async (t) => {
+test("T1-14 event shape and total byte budgets refuse before a handle is minted (C10 limits; C1 capture)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t);
   const base = { id: "shape", type: "PRINCIPAL_CREATED", timestamp: 100, data: { principalId: "shape" } };
   let nested = {}; for (let i = 0; i < 18; i++) nested = { next: nested };
@@ -325,7 +326,7 @@ test("T1-14 event shape and total byte budgets refuse before a handle is minted 
   assert.equal(bad.status, "REJECTED"); assert.equal(bad.code, "UNSUPPORTED_EVENT_TYPE"); assert.equal(bad.position, 2);
 });
 
-test("T1-15 wide denial graphs retain explicit output exhaustion; they never become permission (C5)", async (t) => {
+test("T1-15 wide denial graphs retain explicit output exhaustion; they never become permission (C5)", { skip: WIN_SKIP_ORACLE03 }, async (t) => {
   const f = await fixture(t), events = padded(f.events, 96, { wide: true }), view = capture(events), state = handleOf(events, view.head);
   const theirs = unwrap(h.authorizeContinuation(view, authArgs(events)));
   assert.equal(theirs.decision, "INDETERMINATE"); assert.equal(theirs.code, "OUTPUT_LIMIT_EXCEEDED");

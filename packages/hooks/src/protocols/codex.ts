@@ -44,6 +44,7 @@
  *   execution continues.
  */
 import { json, objOrUndefined, str, type HookEvent, type InstallEntry, type Protocol, type Reply, type ToolDecision } from "./types.ts";
+import { GUARD_EVENTS } from "../../bin/guard-events.mjs";
 
 export const CODEX_EVENTS = Object.freeze(["SessionStart", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"]);
 
@@ -74,7 +75,7 @@ export const codex: Protocol = Object.freeze({
   docs: "https://developers.openai.com/codex/hooks",
   docsCheckedOn: "2026-09-24",
   events: CODEX_EVENTS,
-  toolEvents: Object.freeze(["PreToolUse"]),
+  toolEvents: GUARD_EVENTS.codex, // MR-465: the one list (bin/guard-events.mjs)
   parse,
   replySessionStart: (context: string, warning?: string): Reply => ({ stdout: json({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }), stderr: warning ?? "", exitCode: 0 }),
   replyTool: (_event: Extract<HookEvent, { kind: "tool" }>, decision: ToolDecision): Reply => (decision.verdict === "defer"
@@ -83,7 +84,10 @@ export const codex: Protocol = Object.freeze({
     : { stdout: json({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision.verdict, permissionDecisionReason: decision.reason } }), stderr: "", exitCode: 0 }),
   replySessionEnd: (summary: string): Reply => ({ stdout: "", stderr: summary, exitCode: 0 }),
   replyIgnored: (): Reply => ({ stdout: "", stderr: "", exitCode: 0 }),
-  replyFailOpen: (message: string): Reply => ({ stdout: "", stderr: message, exitCode: 1 }), // as before: a non-blocking error
+  // failOpen: exit 0 with no decision, so Codex's own permissions decide, and the warning on stderr. Not exit 1: the installed
+  // wrapper (protect.ts hostHookWrapper) turns every PreToolUse exit other than 0 and 2 into a refusal, which is what keeps a
+  // crash from letting a call through; a deliberate failOpen is told apart by exiting 0 (Astra's review of the KI 60 port).
+  replyFailOpen: (message: string): Reply => ({ stdout: "", stderr: `IronTrellis could not check this call; Codex's own permissions decide ("failOpen": true): ${message}`, exitCode: 0 }),
   replyError: (message: string, blocking: boolean): Reply => ({ stdout: "", stderr: message, exitCode: blocking ? 2 : 1 }),
   install: (command: string): InstallEntry => {
     const hook = (event: string, timeout: number) => [{ hooks: [{ type: "command", command: `${command} codex ${event}`, timeout }] }];
@@ -97,6 +101,11 @@ export const codex: Protocol = Object.freeze({
   defaultPolicy: () => ({
     sideEffecting: [
       { tool: "Bash", action: "run-shell", resource: "repo:${project}" },
+      // MR-478: every shell-capable name Codex may report (protect.ts SHELL_TOOLS) is a run-shell, never unmapped.
+      { tool: "shell", action: "run-shell", resource: "repo:${project}" },
+      { tool: "local_shell", action: "run-shell", resource: "repo:${project}" },
+      { tool: "exec_command", action: "run-shell", resource: "repo:${project}" },
+      { tool: "container.exec", action: "run-shell", resource: "repo:${project}" },
       { tool: "apply_patch", action: "write-file", resource: "repo:${project}" },
       { tool: "Write", action: "write-file", resource: "repo:${project}" },
       { tool: "Edit", action: "write-file", resource: "repo:${project}" },

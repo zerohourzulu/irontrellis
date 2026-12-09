@@ -40,6 +40,8 @@ const gcloud = option("--gcloud") ?? process.env.GCLOUD;
 if (gcloud === undefined || !isAbsolute(gcloud)) fail("name the gcloud CLI by its absolute path: --gcloud /usr/bin/gcloud (or GCLOUD=/abs/path/gcloud with --pass-env GCLOUD)", 2);
 const common = ["--project", project, "--location", location, "--keyring", keyring, "--key", key];
 const dir = mkdtempSync(join(tmpdir(), "irontrellis-gcp-"));
+// Removed on every exit: a refusal (fail) and the --public-key answer leave through process.exit, which skips `finally`.
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 try {
   if (args.includes("--public-key")) {
     const out = join(dir, "public.pem");

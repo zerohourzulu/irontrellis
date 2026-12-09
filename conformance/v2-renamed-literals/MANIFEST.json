@@ -1,0 +1,275 @@
+{
+ "schemaVersion": "irontrellis-conformance/2",
+ "suite": "v2-renamed-literals",
+ "protocol": "irontrellis",
+ "format": "irontrellis-event/2",
+ "versionSet": "2.1",
+ "challengeProfile": "g3",
+ "engineDerived": true,
+ "generatedFrom": {
+  "reference": "@ramex-labs/irontrellis (packages/core)",
+  "replay": "continuity-replay/0.2",
+  "spec": "SPEC-IRONTRELLIS-CORE-v2 §5.1.1 (normative)"
+ },
+ "note": "ENGINE-DERIVED format-2.1 vectors: the renamed literals irontrellis-query-envelope/2 and irontrellis-remote-service-report-ack/1. Not acceptance. `node conformance/v2-renamed-literals/generate.mjs --check` reproduces these files byte for byte.",
+ "literals": {
+  "queryEnvelopeVersion": {
+   "original": "continuity-query-envelope/0.2",
+   "renamed": "irontrellis-query-envelope/2"
+  },
+  "remoteServiceReportAcknowledgment": {
+   "original": "continuity-remote-service-report-ack/1",
+   "renamed": "irontrellis-remote-service-report-ack/1"
+  }
+ },
+ "editions": {
+  "E7": "0x0495d47d6cf21aea0cd4a051fc388ec11bfdf7bff86a368d0e7a9333bcba0719",
+  "E8": "0x7a165597cc5407639793633575814fc1f5d3b7e8c4e071af8f814258709f517d",
+  "E9": "0xfd6954be0a1b1b28380ec0e305032522640e365b3332d3ffdf3f1d7cb8265512"
+ },
+ "domain": {
+  "protocol": "irontrellis",
+  "version": "2",
+  "deploymentId": "irontrellis-conformance-v2-renamed"
+ },
+ "keys": {
+  "owner:1": {
+   "keyId": "owner:1",
+   "scheme": "ed25519",
+   "seed": "0x0000000000000000000000000000000000000000000000000000000000008001",
+   "credential": "0xb38fa8f64cf9ee6e2daa323ccbc02948bd7cb5cacc4f26e5280c6660908de5d6"
+  },
+  "session:worker": {
+   "keyId": "session:worker",
+   "scheme": "ed25519",
+   "seed": "0x0000000000000000000000000000000000000000000000000000000000008101",
+   "credential": "0xfa397b632aa96441d0281b8b52b81bd1ae7249aba1188a9f34923298119d9a45"
+  }
+ },
+ "topics": [
+  "writer-output",
+  "version-set",
+  "edition-binding",
+  "written-by"
+ ],
+ "histories": {
+  "plain-v2-1": {
+   "eventCount": 6,
+   "head": {
+    "hash": "0x5704643696c4b29334b2f25b5ca143da79e56b3b7d01a7f871e0202f464805d7",
+    "position": 5,
+    "canonicalTime": 101
+   },
+   "stateRoot": "0x09150146b0b07645add1361a827330d9a194e10453875867775d58a1b8fc7774",
+   "recordCount": 13,
+   "projectionHead": "0x8a3fe5d67d8c4f9acdfdc62220fb296c097f06efeaa4ed2e90e7061bc1fbe896",
+   "sha256": "790888ad88e6e6f4db03e51a827972c288c7e0c8cb280215c16b69a8f2755b2d"
+  },
+  "attempt-e8-v2-1": {
+   "eventCount": 11,
+   "head": {
+    "hash": "0x8aa6528f8fbcabb8154b80cf7212f5edaf2b936de1369d3abbae647bd5f64dea",
+    "position": 10,
+    "canonicalTime": 102
+   },
+   "stateRoot": "0x9d3ecb5e952c84dc486794c04477b4534d77dee665519bddd0c2aaf40da57e0f",
+   "recordCount": 23,
+   "projectionHead": "0x5b3ef3fa97501aa3187df9ba99f7254a37ea71159b1fae9879cfd92bdb892796",
+   "sha256": "991d39e3230e9918a91c1bb58505f0f15c691b1bca2a5be8944df0fcd4ed2340"
+  }
+ },
+ "counts": {
+  "replay": 26,
+  "total": 26,
+  "byTopic": {
+   "writer-output": 2,
+   "version-set": 5,
+   "edition-binding": 8,
+   "written-by": 11
+  }
+ },
+ "vectors": [
+  {
+   "id": "replay/v2rl/accepts-2-1-owner-history",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "A 2.1 owner history: the genesis declares irontrellis-query-envelope/2 (every other version literal as in format 2) under E1.",
+   "sha256": "898f703b5242886c3aba14f773245f0142fa27a5f376ddf5434426896c535ae0"
+  },
+  {
+   "id": "replay/v2rl/accepts-e8-attempt-history-with-renamed-ack",
+   "kind": "replay",
+   "topic": "writer-output",
+   "purpose": "A 2.1 attempt history under E8 (E5 with the renamed remote-report descriptor): the admission names the renamed profile tuple and the observation carries irontrellis-remote-service-report-ack/1.",
+   "sha256": "ecd28f6e7f1ccb98ac20c80048640ed1aa0e252a74ac0f834b10b60584404284"
+  },
+  {
+   "id": "replay/v2rl/accepts-2-1-genesis-under-e2",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "E1–E3 carry no remote-report profile, so a 2.1 genesis may select them.",
+   "sha256": "640f78fd405de8a44c5f1b4dfeaf8ad6944f8373a8a0692795d8945d294e4d1d"
+  },
+  {
+   "id": "replay/v2rl/accepts-2-1-genesis-under-e9",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "E9 is E6 with the renamed remote-report descriptor.",
+   "sha256": "0613edf80a3c6f905801a57f64a9896ce278666457717be5c7d53655c6084d6e"
+  },
+  {
+   "id": "replay/v2rl/accepts-2-0-genesis-unchanged",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "The frozen format-2 set (continuity-query-envelope/0.2) is still accepted beside 2.1.",
+   "sha256": "6e3253f332e075da1532b1bb56cd28647d771a98707db112a453bdae6ec772bf"
+  },
+  {
+   "id": "replay/v2rl/rejects-unknown-query-envelope-literal",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "A queryEnvelopeVersion naming neither set is UNSUPPORTED_VERSION, as before; with writtenBy too (a later set may carry it), never a shape error on writtenBy.",
+   "sha256": "5020c7e8118d949c088d648cb36c3b9418726ba9f0724ec252d97d5c40df4a67"
+  },
+  {
+   "id": "replay/v2rl/rejects-2-1-literal-with-format-1-receipt-literal",
+   "kind": "replay",
+   "topic": "version-set",
+   "purpose": "The 2.1 set is exact: only queryEnvelopeVersion differs from format 2.",
+   "sha256": "0baae2dc464c9abecc132427245bac3715c0a7f0947e5b81bccd9079f9087df9"
+  },
+  {
+   "id": "replay/v2rl/rejects-2-1-genesis-under-e4",
+   "kind": "replay",
+   "topic": "edition-binding",
+   "purpose": "A 2.1 genesis may not select E4: its remote-report descriptor names the original ACK literal.",
+   "sha256": "9ab3c65727ca69a84e18c78bc29e7dc98cf91b3e78068144ba1f989477194749"
+  },
+  {
+   "id": "replay/v2rl/rejects-2-1-genesis-under-e5",
+   "kind": "replay",
+   "topic": "edition-binding",
+   "purpose": "A 2.1 genesis may not select E5: its remote-report descriptor names the original ACK literal.",
+   "sha256": "a2913a0aa44c1e5f30bb14a2b7452be9e30884cbf1ec0d97a7d5b10bece46e5f"
+  },
+  {
+   "id": "replay/v2rl/rejects-2-1-genesis-under-e6",
+   "kind": "replay",
+   "topic": "edition-binding",
+   "purpose": "A 2.1 genesis may not select E6: its remote-report descriptor names the original ACK literal.",
+   "sha256": "d6c523a29a07ff96a8cc1da76c61018779e8053197f2e2e5ce99a87d1894a567"
+  },
+  {
+   "id": "replay/v2rl/rejects-2-0-genesis-under-e7",
+   "kind": "replay",
+   "topic": "edition-binding",
+   "purpose": "A 2.0 genesis may not select E7: to every earlier genesis it is an unknown policy hash, as before it existed.",
+   "sha256": "0f13e23dace504c1bc4d24854ed717d8afd0e94adff1c162137ee245e39142f0"
+  },
+  {
+   "id": "replay/v2rl/rejects-2-0-genesis-under-e8",
+   "kind": "replay",
+   "topic": "edition-binding",
+   "purpose": "A 2.0 genesis may not select E8: to every earlier genesis it is an unknown policy hash, as before it existed.",
+   "sha256": "a006e65782bbc7d38c01a2b08767d0cfed18b388ae944c596292a44b015325d9"
+  },
+  {
+   "id": "replay/v2rl/rejects-2-0-genesis-under-e9",
+   "kind": "replay",
+   "topic": "edition-binding",
+   "purpose": "A 2.0 genesis may not select E9: to every earlier genesis it is an unknown policy hash, as before it existed.",
+   "sha256": "0250361307758ddfda187d210675552946a82b01b0a8e2fefc83c3d2d9058204"
+  },
+  {
+   "id": "replay/v2rl/rejects-former-ack-literal-under-e8",
+   "kind": "replay",
+   "topic": "edition-binding",
+   "purpose": "Under E8 an observation ACK carrying continuity-remote-service-report-ack/1 does not match its descriptor (schema stage).",
+   "sha256": "7125cfaaa3e0b4b720f2651d3158a921bc81bf39cd71efa3baf7c620dc1c03ce"
+  },
+  {
+   "id": "replay/v2rl/rejects-original-remote-report-tuple-under-e8",
+   "kind": "replay",
+   "topic": "edition-binding",
+   "purpose": "A shape-consistent original ACK (original tuple, original literal) is not the ACK the E8 admission identity prescribes.",
+   "sha256": "dbd30d57b153304af681af56660cc53104dc68dcaae0cc39d7c1d9919833e0b5"
+  },
+  {
+   "id": "replay/v2rl/accepts-2-1-genesis-without-written-by",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy is optional: a 2.1 genesis without it is accepted.",
+   "sha256": "a2652e6657a2454a4da628dd5a18f6a709da9a52ef00abbd910b42d8c395f38c"
+  },
+  {
+   "id": "replay/v2rl/accepts-2-1-genesis-with-another-written-by",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "Any well-formed writtenBy is accepted; no reader decides on it.",
+   "sha256": "8e8f9ef2f6d9d30b3f246779f1287ea9c6967c52910673b25b31c9eef3125c2c"
+  },
+  {
+   "id": "replay/v2rl/rejects-2-0-genesis-with-written-by",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "A 2.0 genesis with writtenBy is refused as before the field existed (an unknown genesis key).",
+   "sha256": "27efb6d9bf8aa47a4f93e27c5b5c2f590d16e27589a856a0129fe0260b575eec"
+  },
+  {
+   "id": "replay/v2rl/rejects-written-by-extra-key",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy with a third key (it carries no host, user or path information) is EVENT_DATA_INVALID.",
+   "sha256": "8042d0ceb258c2f6b3a805b401a55d71d89efffbcf071d10af559470edc38788"
+  },
+  {
+   "id": "replay/v2rl/rejects-written-by-missing-release",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy with a missing release is EVENT_DATA_INVALID.",
+   "sha256": "d4a8f956e23aed466c874a1574ebb2ffd4925e64d359b2405636ef452fe3a473"
+  },
+  {
+   "id": "replay/v2rl/rejects-written-by-uppercase-implementation",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy with an implementation outside [a-z][a-z0-9-]* is EVENT_DATA_INVALID.",
+   "sha256": "637617623fb3a15881583bb2c7f94bd8fc5ae26fc43da8244aa82e7368981266"
+  },
+  {
+   "id": "replay/v2rl/rejects-written-by-long-implementation",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy with an implementation over 32 bytes is EVENT_DATA_INVALID.",
+   "sha256": "2045a32d961a9c64579d9c77e9f0dea9ad1e6ca6e0065253a9524066fb4c07f8"
+  },
+  {
+   "id": "replay/v2rl/rejects-written-by-empty-release",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy with an empty release is EVENT_DATA_INVALID.",
+   "sha256": "9b281716d43f804363d1f9e8fe06b7afc9b00e2b3172e02b04b08b3b2a13404e"
+  },
+  {
+   "id": "replay/v2rl/rejects-written-by-release-with-space",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy with a release with a space is EVENT_DATA_INVALID.",
+   "sha256": "b13a926f62f948ba7694a4df6bbd893063ce75a807e34a82b272be18464d389f"
+  },
+  {
+   "id": "replay/v2rl/rejects-written-by-long-release",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy with a release over 64 bytes is EVENT_DATA_INVALID.",
+   "sha256": "cdf581c0f9d9928ab6a040320f46c4ceee65bcbce8f86f85b8289e3518b26d70"
+  },
+  {
+   "id": "replay/v2rl/rejects-written-by-not-a-record",
+   "kind": "replay",
+   "topic": "written-by",
+   "purpose": "writtenBy with a string instead of the record is EVENT_DATA_INVALID.",
+   "sha256": "a04a65da3fc5aedf1ecda494f8c8453146f6bc39cfaa53bda20cc519aca6a7df"
+  }
+ ]
+}

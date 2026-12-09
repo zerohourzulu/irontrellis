@@ -3,9 +3,9 @@
  "target": "store",
  "requires": "python",
  "found": "pre-release fuzzing, 2026-09-26 (store target, initial campaign seed 11, iteration 214)",
- "description": "A legacy line whose tagged number 24 is spelled 24E+0 (record hash unchanged) is the JavaScript number 24: both readers accept the history, as the reference reader (JSON.parse) does.",
+ "description": "A legacy line whose tagged number 24 is spelled 24E+0 (record hash unchanged) carries the number 24 but is not the legacy writer's line form: both readers refuse it at the record layer (INVALID_HISTORY, not in canonical form). Before format-1 and legacy lines had to be canonical, both readers accepted it, as the reference reader (JSON.parse) does.",
  "rootCause": "python store.decode_tagged accepted only Python ints for [\"number\", n]; json.loads reads 24E+0 (and 24.0) as a float, so the Python reader rejected (\"invalid stored encoding\") a file the TypeScript store and the Continuity 0.2 reference accept.",
- "fix": "python store.decode_tagged: an integral non-negative float within 2^53-1 is the number (negative zero stays rejected).",
+ "fix": "python store.decode_tagged: an integral non-negative float within 2^53-1 is the number (negative zero stays rejected). Later both readers require the writer's exact line form (TypeScript store.ts legacyLineV1, Python store.legacy_line_v1), which refuses the respelling.",
  "input": {
   "seed": "reference-0.2/handover-history.jsonl",
   "witness": "off",
@@ -17,11 +17,11 @@
  },
  "expect": {
   "reader": {
-   "layer": "replay",
-   "status": "ACCEPTED"
+   "layer": "store"
   },
   "strict": {
-   "ok": true
+   "ok": false,
+   "code": "INVALID_HISTORY"
   }
  }
 }

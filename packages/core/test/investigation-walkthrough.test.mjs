@@ -12,6 +12,7 @@ import { closeSync, constants, fstatSync, mkdtempSync, openSync, readFileSync, r
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tracked } from "./support/tmp.mjs";
 
 const core = await import("../src/index.ts");
 const { canonicalEncode, replay, openLocalOwner, openLocalDutyPolicy, openLocalAttemptRecorder, observeHistory, inspectAttemptHistory } = core;
@@ -126,7 +127,7 @@ test("T7: the eight-step investigation walkthrough on the IronTrellis API — OP
   const f = await fixture(t, { policy: "E5" });
   assert.equal(f.result.status, "EXECUTION_RESULT"); assert.equal(f.result.invocation.status, "OUTCOME_UNKNOWN");
   assert.equal(stateOf(f.events).attemptDuties.get("duty").record.status, "OPEN");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-walkthrough-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-walkthrough-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const sourceFile = join(dir, "incident"); writeFileSync(sourceFile, "incident report: unexpected reader of the restricted document\n");
   const stages = [];

@@ -27,15 +27,19 @@ test("(4) rotation mid-history via the CLI: HEAD r (old key), ROTATED, HEAD r+1 
     assert.equal(rotated.code, 0, rotated.stdout + rotated.stderr);
     const newKeyId = keyIdOf(history);
     assert.notEqual(newKeyId, oldKeyId);
-    const r = diskHead(history).position;
+    // ROTATED-RESUME: the rotation at r is followed by its key-change checkpoint, a STATE_CHECKPOINT at r + 1 (new key).
+    const r = rotated.json.head.position;
     assert.equal(diskState(history).events[r].type, "OWNER_KEYS_ROTATED");
+    assert.equal(diskState(history).events[r + 1]?.type, "STATE_CHECKPOINT", "the key-change checkpoint follows the rotation");
+    assert.equal(diskHead(history).position, r + 1);
     await cli.ok(["agent", "create", "agent:after-rotation"]);
 
-    // The witness log, in order: HEAD r by the old key, ROTATED (previousHead r-1, rotationHead r), HEAD r+1 by the new key.
+    // The witness log, in order: HEAD r by the old key, ROTATED (previousHead r-1, rotationHead r), HEAD r+1 (the
+    // checkpoint) and HEAD r+2 by the new key.
     const log = await historyLog(server, id);
     const at = log.indexOf(`HEAD ${r} ${oldKeyId}`);
     assert.ok(at >= 0, log.join("\n"));
-    assert.deepEqual(log.slice(at), [`HEAD ${r} ${oldKeyId}`, `ROTATED ${r - 1}->${r}`, `HEAD ${r + 1} ${newKeyId}`]);
+    assert.deepEqual(log.slice(at), [`HEAD ${r} ${oldKeyId}`, `ROTATED ${r - 1}->${r}`, `HEAD ${r + 1} ${newKeyId}`, `HEAD ${r + 2} ${newKeyId}`]);
     const info = await witnessHistory(server, id);
     assert.deepEqual(info.epochs.map((epoch) => [epoch.fromPosition, epoch.keys.map((key) => key.keyId)]), [[0, [oldKeyId]], [r + 1, [newKeyId]]]);
     assert.deepEqual(info.latest.head, diskHead(history));
@@ -119,8 +123,11 @@ test("(4) rotation while the witness is down: the old-key statement and the rota
     const newKeyId = rotation.keyId;
     owner.close?.(); // the process ends here
     const pending = pendingOf();
-    assert.deepEqual(pending.map((item) => item.kind), ["statement", "rotation"]);
+    // ROTATED-RESUME: the key-change checkpoint at r + 1 (new key) is queued after the rotation too.
+    assert.deepEqual(pending.map((item) => item.kind), ["statement", "rotation", "statement"]);
     assert.equal(pending[0].head.position, r);
+    assert.equal(diskState(history).events[r + 1]?.type, "STATE_CHECKPOINT", "the key-change checkpoint follows the rotation");
+    assert.equal(pending[2].head.position, r + 1);
     assert.equal(Object.values(pending[0].statements)[0].keyId, oldKeyId, "signed by the old key before the key files were swapped, and persisted");
     assert.deepEqual(await witnessLatest(server, id), before, "nothing reached the witness");
     // Only the queued statement can supply the old key's signature now: the retired key file is taken away.
@@ -131,9 +138,9 @@ test("(4) rotation while the witness is down: the old-key statement and the rota
     assert.equal(synced.code, 0, synced.stdout + synced.stderr);
     assert.equal(synced.json.status.unwitnessedEvents, 0);
     assert.equal(synced.json.status.pending.length, 0);
-    assert.deepEqual((await historyLog(server, id)).slice(-2), [`HEAD ${r} ${oldKeyId}`, `ROTATED ${r - 1}->${r}`]);
+    assert.deepEqual((await historyLog(server, id)).slice(-3), [`HEAD ${r} ${oldKeyId}`, `ROTATED ${r - 1}->${r}`, `HEAD ${r + 1} ${newKeyId}`]);
     await cli.ok(["agent", "create", "agent:after"]);
-    assert.deepEqual((await historyLog(server, id)).at(-1), `HEAD ${r + 1} ${newKeyId}`);
+    assert.deepEqual((await historyLog(server, id)).at(-1), `HEAD ${r + 2} ${newKeyId}`);
     assert.deepEqual(await witnessLatest(server, id), diskHead(history));
 
     // (b) A FRESH process (the CLI) rotates while the witness is down: it never heard the witness, so it cannot sign the
@@ -144,7 +151,14 @@ test("(4) rotation while the witness is down: the old-key statement and the rota
     proxy.down = true;
     const rotatedCli = await cli(["owner", "rotate-key", "--reason", "fresh process, witness down", "--emergency"]);
     assert.equal(rotatedCli.code, 0, `recorded locally and queued: ${rotatedCli.stdout}\n${rotatedCli.stderr}`);
-    const r2 = diskHead(history).position;
+    // 4ge (version set 2.3): the --emergency rotation at r2 carries its disposition record in the same append, at r2 + 1;
+    // ROTATED-RESUME: its key-change checkpoint follows at r2 + 2.
+    const r2 = diskHead(history).position - 2;
+    const afterRotation = diskState(history).events;
+    assert.equal(afterRotation[r2].type, "OWNER_KEYS_ROTATED");
+    assert.equal(afterRotation[r2 + 2]?.type, "STATE_CHECKPOINT", "the key-change checkpoint follows the disposition record");
+    assert.deepEqual([afterRotation[r2 + 1]?.type, afterRotation[r2 + 1]?.data.path, afterRotation[r2 + 1]?.data.coveredEventIds],
+      ["OVERRIDE_DISPOSITION_RECORDED", "owner rotate-key --emergency", [afterRotation[r2].id]]);
     const secondNew = keyIdOf(history);
     await cli.ok(["agent", "create", "agent:queued"]);
     const queued = pendingOf();
@@ -160,7 +174,9 @@ test("(4) rotation while the witness is down: the old-key statement and the rota
     renameSync(`${secondRetired}.away`, secondRetired);
     const recovered = await cli(["witness", "sync"], { json: true });
     assert.equal(recovered.code, 0, recovered.stdout + recovered.stderr);
-    assert.deepEqual((await historyLog(server, id)).slice(-3), [`HEAD ${r2} ${secondOld}`, `ROTATED ${r2 - 1}->${r2}`, `HEAD ${r2 + 1} ${secondNew}`]);
+    // The latest head (agent:queued, after the record and the checkpoint) is stated by the new key.
+    assert.deepEqual((await historyLog(server, id)).slice(-3), [`HEAD ${r2} ${secondOld}`, `ROTATED ${r2 - 1}->${r2}`, `HEAD ${diskHead(history).position} ${secondNew}`]);
+    assert.equal(diskHead(history).position, r2 + 3);
     assert.deepEqual(await witnessLatest(server, id), diskHead(history));
     await cli.ok(["verify"]);
     const audit = checkLog(server.dataDir);

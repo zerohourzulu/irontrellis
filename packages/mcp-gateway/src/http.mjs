@@ -13,6 +13,7 @@ import {parseStrictJson} from './strict-json.js';
 import {check,id,data,hash,privateDirectory} from './data.js';
 import {body,boundary,bodyHeaders,selectedHeaders,resource,metadataUrl,challenge,json,listener,listen,stop,serverOptions,limiter,MAX_BODY} from './http-common.mjs';
 import {createAssertionVerifier} from './http-private.mjs';
+import {strangerCounter,flushStrangerCount,flushEachHour} from './operator-refusals.js';
 
 /** Local evaluation uses HTTP only on IPv4 loopback. Public mode is the explicit mTLS backend below. */
 export const serveGatewayHttp=options=>serve(options,false);
@@ -25,9 +26,11 @@ async function serve(options,privateHop){
  const bindings=new Map(),histories=new Set(),directories=new Set(),domains=new Set(),credentials=new Set(),gateways=[],leases=[],stores=[],handlers=new Map(),tasks=new Map();
  const limits=limiter(now);let ready=false,canonical=privateHop?resource(options.resource):null,verifier,assertionVerifier;
  let publicMetadata=canonical?metadataUrl(canonical.href):'';
- const transport=listener(handle,()=>publicMetadata);
+ // f25 P7: refusals before a caller is authenticated are counted only (one refusal-count line per hour with any, and at exit).
+ const counter=strangerCounter('irontrellis-mcp-gateway'),stopHourly=flushEachHour(counter);
+ const transport=listener(handle,()=>publicMetadata,counter);
  const server=privateHop?createHttpsServer({...serverOptions,...options.tls,minVersion:'TLSv1.3',requestCert:true,rejectUnauthorized:true},transport.request):createServer(serverOptions,transport.request);
- async function cleanup(){transport.close();await stop(server);await Promise.allSettled([...tasks.values()].map(t=>t.close()));await Promise.allSettled([...handlers.values()].map(h=>h.close()));await Promise.allSettled(gateways.map(g=>g.close()));for(const store of stores)store.close();for(const lease of leases)lease.release();}
+ async function cleanup(){try{transport.close();await stop(server);stopHourly();flushStrangerCount(counter);await Promise.allSettled([...tasks.values()].map(t=>t.close()));await Promise.allSettled([...handlers.values()].map(h=>h.close()));await Promise.allSettled(gateways.map(g=>g.close()));}finally{try{for(const store of stores)store.close();}finally{try{for(const lease of leases)lease.release();}finally{assertionVerifier?.close();}}}}
  async function handle(req){
   check(ready,'GATEWAY_UNAVAILABLE');boundary(req,canonical,{privateHop});
   if(privateHop)assertionVerifier.assertPeer(req.socket);
@@ -73,14 +76,14 @@ async function serve(options,privateHop){
    const gateway=await (input.kind==='cooperative'?createCooperativeGateway:createGateway)(guardedConfig);gateways.push(gateway);
    bindings.set(binding.id,{binding,assertCore,scope});
    check(input.tasks===undefined||input.tasks===true);check(!input.tasks||input.kind==='cooperative');
-   if(input.tasks)tasks.set(binding.id,createTaskManager({gateway,config,binding,now,assertOwned:assertCore}));
+   if(input.tasks)tasks.set(binding.id,createTaskManager({gateway,config,binding,now,assertOwned:assertCore,historyPath:history}));
    handlers.set(binding.id,createMcpHandler(ctx=>{
     const assertCurrent=ctx.authInfo?.extra?.assertCurrent;check(typeof assertCurrent==='function','ACCESS_NOT_CURRENT');
-    return httpGatewayServer(gateway,{tasks:input.tasks===true,assertCurrent});
+    return httpGatewayServer(gateway,{tasks:input.tasks===true,assertCurrent,historyPath:history});
    },{legacy:'reject',responseMode:'json',maxSubscriptions:0,onerror:()=>{}}));
   }
   if(privateHop)assertionVerifier=createAssertionVerifier({...options.privateChannel,now,resource:canonical.href});
-  await listen(server,{port:options.port??0,host:privateHop?(options.host??'127.0.0.1'):'127.0.0.1'});
+  await listen(server,{port:options.port??0,host:privateHop?(options.host??'127.0.0.1'):'127.0.0.1',counter});
   if(!privateHop){canonical=resource(`http://127.0.0.1:${server.address().port}/mcp`,{test:true});publicMetadata=metadataUrl(canonical.href);}
   verifier=await createAccessVerifier({issuer,keys:options.keys,resource:canonical.href,bindings:new Map([...bindings].map(([k,v])=>[k,v.binding])),isActive:options.isActive,now});ready=true;
   return Object.freeze({resourceUrl:canonical.href,metadataUrl:publicMetadata,port:server.address().port,close:cleanup});

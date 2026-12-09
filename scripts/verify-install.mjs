@@ -133,6 +133,7 @@ const BASE_ENV = (() => {
   for (const [key, value] of Object.entries(process.env)) {
     if (/^npm_/i.test(key) && !KEEP_NPM_CONFIG.test(key)) continue;
     if (/^(pnpm_|PNPM_|IRONTRELLIS_|INIT_CWD$|COREPACK_)/.test(key)) continue;
+    if (key === "__proto__") continue;
     env[key] = value;
   }
   return Object.assign(env, {
@@ -268,8 +269,13 @@ const OPTIONAL = [
   { entry: "bin", pattern: /^bin\/[^/]+\.(mjs|js)$/ }, { entry: "server.json", pattern: /^server\.json$/ }, { entry: "docs", pattern: /^docs\/[^/]+\.md$/ },
   { entry: "*.mjs", pattern: /^[^/]+\.mjs$/ }, { entry: "*.d.mts", pattern: /^[^/]+\.d\.mts$/ },
   { entry: "LICENSING.md", pattern: /^LICENSING\.md$/ }, { entry: "THIRD-PARTY-NOTICES.md", pattern: /^THIRD-PARTY-NOTICES\.md$/ },
+  { entry: "known-issues.json", pattern: /^known-issues\.json$/ },
 ];
 const rootModules = (manifest) => (manifest.files ?? []).includes("*.mjs") && (manifest.files ?? []).includes("*.d.mts");
+// TEST-SEAMS-01: the condition under which the test-only seams and subpaths resolve, and the subpaths allowed to be test-only.
+const TEST_CONDITION = "irontrellis-test";
+const TEST_ONLY_EXPORTS = new Set(["@ramex-labs/irontrellis/internal-format1", "@ramex-labs/irontrellis/test-seams"]);
+const testOnlyExport = (target) => typeof target === "object" && target !== null && JSON.stringify(Object.keys(target)) === JSON.stringify([TEST_CONDITION]);
 const FORBIDDEN = [
   [/(^|\/)(test|tests|__tests__|fixtures?)\//, "test files"], [/\.test\.|\.spec\./, "test files"], [/(^|\/)src\/|(?<!\.d)\.ts$/, "TypeScript sources"],
   [/\.tsbuildinfo$|(^|\/)tsconfig[^/]*\.json$/, "build config"], [/(^|\/)\.(env|npmrc|git|DS_Store)/, "dotfiles"], [/\.(pem|key|p12|pfx|tgz)$|\.owner-(next-)?key[^/]*\.json$|witness-key\.json$|\.sessions\//, "keys or archives"],
@@ -280,7 +286,25 @@ const SECRETS = [
   [/\bitw_[A-Za-z0-9_-]{43}\b/, "a witness admin token"], [/\bnpm_[A-Za-z0-9]{36}\b/, "an npm token"], [/\bgh[pousr]_[A-Za-z0-9]{36}\b/, "a GitHub token"],
   [/\bAKIA[0-9A-Z]{16}\b/, "an AWS key id"], [/\bpypi-[A-Za-z0-9_-]{50,}/, "a PyPI token"],
 ];
-const SIZE_BUDGET = { "@ramex-labs/irontrellis": 8_000_000 }; // unpacked bytes; everything else 1.5 MB. Core 8 MB: format 2 grew the engine source 24,703 → 34,182 lines (6.67 MB packed contents at 1.0.0-rc.2, no test, bench or stale files; KNOWN-ISSUES)
+// Unpacked bytes; everything else 1.5 MB. Core 9 MB from the release after 1.0.0-rc.2.3 (Coordinator ruling 5 Nov 2026):
+// Rekor anchoring with timestamps, the signed refusal count, the 2.2 upgrade and the reader-race fix grew core from
+// 7.04 MB (1.0.0-rc.2.3) to 8.06 MB; 4.9 MB of it is source maps with inlineSources. Revisit for 1.0. (Before: 8 MB, when
+// format 2 grew the engine source 24,703 → 34,182 lines, 6.67 MB at 1.0.0-rc.2; KNOWN-ISSUES.)
+// Core 10 MB and the CLI (`irontrellis`) 2 MB from 1.0.0-rc.3 (Coordinator ruling 9 Nov 2026, option (iii)): the source maps
+// inline the TypeScript source (inlineSources), so stack traces and adopters' bundlers resolve every file without our
+// shipping src/; measured on 9 Nov at 3.26 MB of core's 9.33 MB and 0.60 MB of the CLI's 1.78 MB. The growth after 1.0.0-rc.2.3 is
+// product code (override dispositions, notices and the CLI's override and dispositions commands, co-signing, RFC 3161 and
+// Rekor anchoring, refusal counts, the continuity directory) and its maps; no fixtures, vectors or docs ship. Not slimmed:
+// maps without their sources would make bundlers warn "missing source" (the map check above).
+// The MCP gateway 2 MB from 1.0.0-rc.3 (Coordinator ruling 11 Nov 2026): store packing grew it to 1.52 MB, and the relay comes next.
+// Raised to 2.1 MB (Coordinator ruling 11 Nov 2026, option (b)): B3 stage 1 and snapshot /2 are product code, with their maps
+// and inlined sources, and took it to 2,009,976 bytes. At integration it becomes the measured merged tarball size plus 10%.
+// Raised to 2.2 MB (Coordinator ruling 12 Nov 2026, option (a)): the PCQ-200-01 close budget (close-budget.js and the
+// checkpoints in five modules, with maps) took it to 2,121,171 bytes at cd7eaff. The integration rule above still applies.
+// MEM integration (16 Nov 2026): audited Core 12,487,189 B and Gateway 3,398,698 B; the 1.0.0-rc.3 gate pre-run (gateH4, 23 Nov
+// 2026): Core 14,455,089 B and the CLI 2,220,898 B. Predominantly runtime/declarations plus inlined source maps, no test or dependency payloads.
+// Rounded measured size plus approximately 10% headroom; retain map/source integrity checks.
+const SIZE_BUDGET = { "@ramex-labs/irontrellis": 15_900_000, "irontrellis": 2_450_000, "@ramex-labs/irontrellis-mcp-gateway": 3_800_000 };
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
 
 const bareName = (specifier) => (specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0]);
@@ -309,7 +333,19 @@ function contentsProblems(name, files) {
   // Stale output: tsc never deletes, so a renamed or removed source leaves its old .js behind in dist/.
   for (const path of files.keys()) {
     const match = /^dist\/(.+)\.js$/.exec(path);
-    if (match && !existsSync(join(pkg.dir, "src", `${match[1]}.ts`))) list.push(`${path} has no source (stale build output; rm -rf dist and rebuild)`);
+    if (match && !existsSync(join(pkg.dir, "src", `${match[1]}.ts`))) {
+      const jsSource = join(pkg.dir, "src", `${match[1]}.js`);
+      // The Core copier retains hand-written helpers and rewrites only relative .ts suffixes.
+      // Require the actual packed bytes to match that documented transformation, never just a name.
+      const copiedCoreHelper = pkg.manifest.name === "@ramex-labs/irontrellis" &&
+        (/^mem-internal\/[^/]+$/.test(match[1]) || ["session-loaded-replay", "native-snapshot-records-96"].includes(match[1]));
+      let expected;
+      if (existsSync(jsSource)) {
+        const source = readFileSync(jsSource);
+        expected = copiedCoreHelper ? Buffer.from(source.toString("utf8").replace(/(['"])(\.[^'"\n]+)\.ts\1/g, '$1$2.js$1')) : source;
+      }
+      if (expected === undefined || !files.get(path).data.equals(expected)) list.push(`${path} has no matching source (stale or unexpected copied build output)`);
+    }
     // A hand-written module copied (or passed through tsc with allowJs) into dist/ keeps its src/ original.
     const copied = /^dist\/(.+)\.(mjs|d\.mts)$/.exec(path);
     if (copied && !existsSync(join(pkg.dir, "src", `${copied[1]}.${copied[2]}`)) && !(copied[2] === "d.mts" && existsSync(join(pkg.dir, "src", `${copied[1]}.mjs`)))) list.push(`${path} has no source in src/ (stale build output; rm -rf dist and rebuild)`);
@@ -361,6 +397,14 @@ function manifestProblems(name, manifest, files) {
     for (const [subpath, target] of Object.entries(exportsMap)) {
       if (typeof target === "string") { if (!files.has(exportTarget(target))) list.push(`exports["${subpath}"] → ${target} is not packed`); continue; }
       const keys = Object.keys(target);
+      // TEST-SEAMS-01: a test-only subpath has the irontrellis-test condition alone (no default, so a normal install cannot
+      // resolve it). It is allowed only for the test seams or the format-1 tooling, whose live code is never packed.
+      if (testOnlyExport(target)) {
+        if (!TEST_ONLY_EXPORTS.has(`${name}${subpath.slice(1)}`)) list.push(`exports["${subpath}"] is test-only but not one of ${[...TEST_ONLY_EXPORTS].join(", ")}`);
+        if (target[TEST_CONDITION].startsWith("./test/") && files.has(exportTarget(target[TEST_CONDITION]))) list.push(`exports["${subpath}"].${TEST_CONDITION} → ${target[TEST_CONDITION]} is packed`);
+        continue;
+      }
+      if (keys.includes(TEST_CONDITION)) list.push(`exports["${subpath}"] mixes the ${TEST_CONDITION} condition with public ones`);
       if (keys[0] !== "types") list.push(`exports["${subpath}"]: "types" must come first (has ${keys.join(", ")})`);
       if (keys.at(-1) !== "default") list.push(`exports["${subpath}"]: "default" must come last`);
       for (const [condition, file] of Object.entries(target)) {
@@ -372,6 +416,16 @@ function manifestProblems(name, manifest, files) {
     if (manifest.main && exportTarget(manifest.main) !== exportTarget(dot?.default ?? "")) list.push(`main ${manifest.main} is not exports["."].default`);
     if (manifest.types && exportTarget(manifest.types) !== exportTarget(dot?.types ?? "")) list.push(`types ${manifest.types} is not exports["."].types`);
   }
+  // TEST-SEAMS-01: "imports" holds #test-seams only: types → src (never packed, and no packed declaration names it), the
+  // irontrellis-test condition → test/support (never packed), default → the packed inert module, in that order.
+  for (const [key, target] of Object.entries(manifest.imports ?? {})) {
+    if (key !== "#test-seams") { list.push(`imports["${key}"]: only #test-seams is allowed`); continue; }
+    if (typeof target !== "object" || target === null || JSON.stringify(Object.keys(target)) !== JSON.stringify(["types", TEST_CONDITION, "default"])) { list.push(`imports["${key}"] must be { types, ${TEST_CONDITION}, default } in that order`); continue; }
+    if (!target[TEST_CONDITION].startsWith("./test/support/")) list.push(`imports["${key}"].${TEST_CONDITION} → ${target[TEST_CONDITION]} is not under ./test/support/`);
+    if (files.has(exportTarget(target[TEST_CONDITION]))) list.push(`imports["${key}"].${TEST_CONDITION} → ${target[TEST_CONDITION]} is packed`);
+    if (!/^\.\/dist\/seams-inert\.js$/.test(target.default) || !files.has(exportTarget(target.default))) list.push(`imports["${key}"].default → ${target.default} is not the packed dist/seams-inert.js`);
+  }
+  // A declaration that imports #test-seams is refused by importProblems (types → src is never packed).
   // bin: packed, a node shebang, executable in the tarball.
   const bins = typeof manifest.bin === "string" ? { [manifest.name]: manifest.bin } : (manifest.bin ?? {});
   for (const [bin, target] of Object.entries(bins)) {
@@ -411,6 +465,7 @@ function importProblems(name, manifest, files) {
         continue;
       }
       if (BUILTINS.has(specifier) || BUILTINS.has(specifier.split("/")[0])) continue;
+      if (specifier.startsWith("#")) { if (isDts || !(manifest.imports ?? {})[specifier]) list.push(`${path} imports ${specifier}, which the package's "imports" does not map${isDts ? " (or a declaration names it)" : ""}`); continue; }
       const dep = bareName(specifier);
       if (dep === name) continue;
       used.add(dep);
@@ -518,7 +573,7 @@ const { PEER_SPECS, PEER_FLOORS } = (() => {
 })();
 
 /** Every public subpath of every packed package, as import specifiers. */
-const subpaths = () => [...packed.values()].flatMap(({ manifest }) => Object.keys(manifest.exports).filter((key) => key !== "./package.json").map((key) => (key === "." ? manifest.name : `${manifest.name}${key.slice(1)}`)));
+const subpaths = () => [...packed.values()].flatMap(({ manifest }) => Object.entries(manifest.exports).filter(([key, target]) => key !== "./package.json" && !testOnlyExport(target)).map(([key]) => (key === "." ? manifest.name : `${manifest.name}${key.slice(1)}`)));
 const allBins = () => [...packed.values()].flatMap(({ manifest }) => Object.keys(manifest.bin ?? {}).map((bin) => ({ bin, pkg: manifest.name, version: manifest.version })));
 
 /**
@@ -603,6 +658,63 @@ async function binsRespond(binDir, env) {
     if (ver.code !== 0 || !ver.stdout.includes(version)) list.push(`${bin} --version exited ${ver.code}: ${tail(ver.stdout || ver.stderr, 2)}`);
   }
   return problems(list, `${allBins().length} bins: --help and --version exit 0 and print ${VERSION}`);
+}
+
+/**
+ * TEST-SEAMS-01 (the Coordinator's check; Astra-Sec 20261109T100202Z condition 2): an installed package started with the
+ * irontrellis-test condition must fail to load, through `node --conditions` and through NODE_OPTIONS alike, because the
+ * live seams it would resolve are not packed; nothing live or partly live loads. Without the condition every package loads,
+ * the test-only subpaths do not resolve, a directly reached inert seams module holds only frozen, empty values, and no
+ * format-1 mark exists (so `{ undefined: true }`, a Symbol.for key or a Proxy cannot open a format-1 writer).
+ */
+async function testSeamsFailClosed(project, env) {
+  const list = [];
+  const withSeams = [...packed.values()].filter(({ manifest }) => manifest.imports?.["#test-seams"] !== undefined).map(({ manifest }) => manifest.name);
+  if (withSeams.length === 0) return problems(["no packed package maps #test-seams"], "");
+  const probe = `const out = {};\nfor (const s of ${JSON.stringify(withSeams)}) { try { await import(s); out[s] = "LOADED"; } catch (e) { out[s] = (e.code ?? "") + " " + e.message; } }\nconsole.log(JSON.stringify(out));\n`;
+  writeFileSync(join(project, "seams-probe.mjs"), probe);
+  const flagged = [
+    ["--conditions", (await run(process.execPath, [`--conditions=${TEST_CONDITION}`, "seams-probe.mjs"], { cwd: project, env })).stdout],
+    ["NODE_OPTIONS", (await run(process.execPath, ["seams-probe.mjs"], { cwd: project, env: { ...env, NODE_OPTIONS: `--conditions=${TEST_CONDITION}` } })).stdout],
+  ];
+  for (const [how, stdout] of flagged) {
+    for (const [spec, value] of Object.entries(parseJson(stdout, `seams probe (${how})`))) {
+      if (!/^ERR_MODULE_NOT_FOUND .*test\/support\/seams-live\.mjs/.test(value)) list.push(`${how}: import("${spec}") with the test condition: ${value.slice(0, 200)} (expected ERR_MODULE_NOT_FOUND naming test/support/seams-live.mjs)`);
+    }
+  }
+  const plain = `const out = {};
+for (const s of ${JSON.stringify(withSeams)}) { try { await import(s); out[s] = "LOADED"; } catch (e) { out[s] = "ERROR " + e.message; } }
+for (const s of ${JSON.stringify([...TEST_ONLY_EXPORTS])}) { try { await import(s); out[s] = "RESOLVED"; } catch (e) { out[s] = e.code; } }
+const { createRequire } = await import("node:module");
+for (const s of ${JSON.stringify(withSeams)}) {
+  const dir = createRequire(import.meta.url).resolve(s + "/package.json").slice(0, -"package.json".length);
+  const m = await import(dir + "dist/seams-inert.js");
+  const bad = Object.entries(m).filter(([k, v]) => !(k === "SEAMS_LIVE" ? v === false : v === undefined || (typeof v === "object" && Object.isFrozen(v) && Object.keys(v).length === 0)));
+  out["inert:" + s] = bad.length === 0 ? "INERT" : "LIVE " + bad.map(([k]) => k).join(",");
+}
+const core = await import("@ramex-labs/irontrellis"), { join } = await import("node:path"), { mkdtempSync, existsSync } = await import("node:fs"), { tmpdir } = await import("node:os");
+const dir = mkdtempSync(join(tmpdir(), "seams-format1-"));
+const base = { domain: core.createLocalDomain({ format: core.TRELLIS_FORMAT }), owner: "o", controller: "c", now: () => 1, format: core.TRELLIS_FORMAT };
+const yes = { value: true, writable: true, enumerable: true, configurable: true };
+const tries = {
+  "undefined key": (historyFile) => ({ ...base, historyFile, undefined: true }),
+  "Symbol.for": (historyFile) => ({ ...base, historyFile, [Symbol.for("irontrellis.internal-format1.test-tooling")]: true }),
+  "Proxy": (historyFile) => new Proxy({ ...base, historyFile }, { getOwnPropertyDescriptor: (t, k) => (typeof k === "symbol" ? yes : Reflect.getOwnPropertyDescriptor(t, k)), has: () => true }),
+};
+for (const [label, options] of Object.entries(tries)) {
+  const historyFile = join(dir, label.split(" ").join("_").split(".").join("_") + ".jsonl");
+  try { await core.createLocalOwner(options(historyFile)); out["format1:" + label] = "OPENED"; }
+  catch (e) { out["format1:" + label] = e.code + (existsSync(historyFile) ? " (file written)" : ""); }
+}
+console.log(JSON.stringify(out));
+`;
+  writeFileSync(join(project, "seams-plain.mjs"), plain);
+  const out = parseJson((await run(process.execPath, ["seams-plain.mjs"], { cwd: project, env })).stdout, "seams plain");
+  for (const s of withSeams) if (out[s] !== "LOADED") list.push(`import("${s}") without the condition: ${out[s]}`);
+  for (const s of TEST_ONLY_EXPORTS) if (out[s] !== "ERR_PACKAGE_PATH_NOT_EXPORTED") list.push(`import("${s}") without the condition: ${out[s]} (expected ERR_PACKAGE_PATH_NOT_EXPORTED)`);
+  for (const s of withSeams) if (out[`inert:${s}`] !== "INERT") list.push(`${s} dist/seams-inert.js: ${out[`inert:${s}`]}`);
+  for (const label of ["undefined key", "Symbol.for", "Proxy"]) if (out[`format1:${label}`] !== "INVALID_INPUT") list.push(`format-1 create with ${label}: ${out[`format1:${label}`]} (expected INVALID_INPUT, nothing written)`);
+  return problems(list, `${withSeams.length} packages fail to load under the test condition (--conditions and NODE_OPTIONS); load inert without it; test-only subpaths unexported; no format-1 mark`);
 }
 
 async function importsWork(project, env) {
@@ -830,6 +942,7 @@ const npmInstalled = await check("npm", "npm install <tarball files> (no registr
 
 await check("npm", "every bin: --help and --version", () => binsRespond(join(npmProject, "node_modules", ".bin"), npmEnv), npmInstalled);
 await check("npm", "ESM import and require() of every public subpath", () => importsWork(npmProject, npmEnv), npmInstalled);
+await check("npm", "test seams fail closed: the test condition cannot load a packed install (TEST-SEAMS-01)", () => testSeamsFailClosed(npmProject, npmEnv), npmInstalled);
 await check("npm", "consumer type-check (tsc --noEmit)", () => typesResolve(npmProject, npmEnv), npmInstalled);
 
 // A ranged peer is tested at both ends: above at the version the workspace tests with, here at the range's floor
@@ -951,7 +1064,7 @@ await check("cli", "custody: init --owner-key-ref (command signer), signer test/
   docLine("docs/CUSTODY.md", "irontrellis --history h.jsonl signer test --key current");
   docLine("docs/CUSTODY.md", "irontrellis owner rotate-key --next-key-ref <file>");
   // A key file only the signing program reads; the history gets a reference to it.
-  const keyGen = await json(["init", "--history", join(home, "keysource.jsonl"), "--no-next-key"]);
+  const keyGen = await json(["init", "--history", join(home, "keysource.jsonl"), "--no-next-key", "--reason", "install check: a key source history needs no next key"]);
   expect(keyGen.ownerKeyHolder === "file", `a plain init reports its key file: ${JSON.stringify(keyGen.ownerKeyHolder)}`);
   const secureKey = join(home, "secure-owner-1.json");
   cpSync(join(home, "keysource.jsonl.owner-key.json"), secureKey);
@@ -959,7 +1072,7 @@ await check("cli", "custody: init --owner-key-ref (command signer), signer test/
   const publicKey = (await run(process.execPath, [signerProgram, "--key", secureKey, "--public-key"])).stdout.trim();
   const ref = join(home, "owner-1.owner-key-ref.json");
   await json(["signer", "ref", "--out", ref, "--signer", "command", "--public-key", publicKey, "--signer-command", JSON.stringify([process.execPath, signerProgram, "--key", secureKey])]);
-  await json(["init", "--history", join(home, "nextsource.jsonl"), "--no-next-key"]);
+  await json(["init", "--history", join(home, "nextsource.jsonl"), "--no-next-key", "--reason", "install check: a key source history needs no next key"]);
   const nextKey = JSON.parse(readFileSync(join(home, "nextsource.jsonl.owner-key.json"), "utf8")).credential;
   const created = await json(["init", "--owner-key-ref", ref, "--next-public-key", nextKey]);
   expect(created.ownerKeyHolder === "reference" && created.nextKeyCommitted === true && created.nextKeyFile === null, `init --owner-key-ref: ${JSON.stringify({ holder: created.ownerKeyHolder, next: created.nextKeyFile })}`);
@@ -991,7 +1104,7 @@ await check("cli", "custody: init --owner-key-ref (command signer), signer test/
   expect(listed.keys?.[0]?.publicKey === nextKey, `signer list: ${JSON.stringify(listed.keys)}`);
   const nextRef = join(home, "owner-2.owner-next-key-ref.json");
   await json(["signer", "ref", "--out", nextRef, "--next", "--key-id", "owner:2", "--signer", "ssh-agent", "--agent-socket", socket, "--public-key", nextKey]);
-  await json(["init", "--history", join(home, "thirdsource.jsonl"), "--no-next-key"]);
+  await json(["init", "--history", join(home, "thirdsource.jsonl"), "--no-next-key", "--reason", "install check: a key source history needs no next key"]);
   const thirdKey = JSON.parse(readFileSync(join(home, "thirdsource.jsonl.owner-key.json"), "utf8")).credential;
   const rotated = await json(["owner", "rotate-key", "--next-key-ref", nextRef, "--new-next-public-key", thirdKey]);
   expect(rotated.preRotated === true && rotated.keyId === "owner:2", `rotate-key --next-key-ref: ${JSON.stringify({ preRotated: rotated.preRotated, keyId: rotated.keyId })}`);
@@ -1035,7 +1148,7 @@ await check("cli", "init --witness (bound from the first write), writes, witness
   const cwd = dirname(historyB);
   docLine("packages/cli/README.md", "`--witness <url> --verifier-key <key>` binds a remote witness from the first write");
   docLine("docs/WITNESS.md", "irontrellis init --witness <url> --verifier-key <key> [--token <token>] [--mode sync|async]");
-  await run(cli, ["init", "--owner", "operations", "--controller", "operator", "--witness", witness.url, "--verifier-key", witness.verifierKey, "--token", witness.token, "--no-next-key"], { cwd, env });
+  await run(cli, ["init", "--owner", "operations", "--controller", "operator", "--witness", witness.url, "--verifier-key", witness.verifierKey, "--token", witness.token, "--no-next-key", "--reason", "install check: witnessed history without a next key"], { cwd, env });
   await run(cli, ["agent", "create", "bea"], { cwd, env });
   await run(cli, ["grant", "collect", "--to", "bea", "--actions", "read", "--resources", "incident:42", "--expires", "+12h"], { cwd, env });
   await run(cli, ["witness", "sync"], { cwd, env });
@@ -1072,7 +1185,7 @@ await check("cli", "witness add on an existing history, status, sync; rotate-key
 
 await check("cli", "demo, and the follow-up commands it prints", async () => {
   const out = await run(cli, ["demo"], { env: npmEnv, timeout: 120_000 });
-  const followUps = [...out.stdout.matchAll(/^\s+irontrellis (--history \S+ .+)$/gm)].map((match) => argvOf(match[1]));
+  const followUps = [...out.stdout.matchAll(/^\s+irontrellis (--history .+)$/gm)].map((match) => argvOf(match[1]));
   expect(followUps.length >= 4, `demo printed ${followUps.length} follow-up commands`);
   for (const argv of followUps) await run(cli, argv, { env: npmEnv, codes: argv.includes("authorize") ? [0, 2, 3] : [0] });
   state.demoHistory = followUps[0][1];
@@ -1346,6 +1459,11 @@ await check("docs", "'npx irontrellis@next demo', npx -p <hooks>, 'npm install @
   docLine("packages/cli/README.md", "npx irontrellis@next demo");
   const npx = await run("npx", argvOf(docLine("packages/cli/README.md", "npx irontrellis@next demo")).slice(1), { cwd: empty, env, timeout: 600_000 });
   expect(/WHY was bea allowed/.test(npx.stdout) && /After the handover/.test(npx.stdout), `npx demo printed ${tail(npx.stdout, 4)}`);
+  // The follow-up commands it prints start the way it was launched (no `irontrellis` is on PATH after npx exits), and run as printed.
+  const npxFollowUps = [...npx.stdout.matchAll(/^\s+(npx \S+ --history .+)$/gm)].map((match) => argvOf(match[1]));
+  expect(npxFollowUps.length >= 4 && npxFollowUps.every((argv) => argv[1] === `irontrellis@${VERSION}`), `npx demo printed follow-ups ${JSON.stringify(npxFollowUps.slice(0, 1))}`);
+  const npxVerify = npxFollowUps.find((argv) => argv.at(-1) === "verify");
+  if (npxVerify !== undefined) await run("npx", [...npxVerify.slice(1), "--json"], { cwd: empty, env, timeout: 600_000 });
   // Without a local install: npx with the scoped package named explicitly.
   const hookVersion = await run("npx", ["--yes", "-p", "@ramex-labs/irontrellis-hooks@next", "irontrellis-hook", "--version"], { cwd: empty, env, timeout: 600_000 });
   expect(hookVersion.stdout.trim() === VERSION, `npx -p @ramex-labs/irontrellis-hooks@next irontrellis-hook --version printed ${hookVersion.stdout.trim()}`);

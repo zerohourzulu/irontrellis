@@ -18,7 +18,7 @@ This package is the oracle. It is `private: true` and is never published.
 | `tests/helpers.mjs`, `tests/generators.mjs` | `tests/` — fixture loaders and the seeded corpus generator |
 | `tests/fixtures/**` | `tests/fixtures/**` — the handover, mandate and original-core case histories |
 | `integrations/core-0.2-reference/cases/demo-08f957452f74/` | `history.jsonl` and `export/history.json` of the recorded demo case (only the two files the store/replay/queries tests read) |
-| `LICENSE`, `NOTICE` | the Continuity licence (Apache-2.0) and notice |
+| `LICENSE`, `NOTICE` | the Continuity license (Apache-2.0) and notice |
 
 The legacy conformance vectors, manifest, adapter contract and Python runner
 live at the repository root under `conformance/legacy/` (byte-identical
@@ -30,9 +30,8 @@ vectors); the legacy node adapter there imports this package.
   the one relative import in `tests/helpers.mjs` (`../packages/core-0.2/...`
   became `../core-0.2/...` because the sources sit one level higher here).
 * Bug fixes belong in `packages/core`, never here. If the reference is wrong,
-  the differential test documents the deliberate divergence (see
-  `docs/ARCHITECTURE.md` §8: RESPONSIBLE on unsorted grants, and the capacity
-  policy).
+  the differential test documents the deliberate divergence (RESPONSIBLE on
+  unsorted grants, and the capacity policy).
 * Tests reach it through `packages/core/test/reference.mjs`; nothing else
   should import from this directory.
 

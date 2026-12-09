@@ -6,10 +6,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tracked } from "./support/tmp.mjs";
+import { isolateHome } from "./support/home-env.mjs";
+// MR-464 (the suite guard): this file's CLIs, hooks and servers run with their own home, never the real profile.
+isolateHome();
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const CLI = resolve(here, "../bin/irontrellis.mjs");
@@ -19,14 +24,14 @@ for (const bin of [CLI, HOOK, GATEWAY]) assert.ok(existsSync(bin), `build first 
 const core = await import("@ramex-labs/irontrellis");
 
 const spawn = (bin, args, options = {}) => {
-  const r = spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", cwd: options.cwd, input: options.input, env: { ...process.env, NO_COLOR: "1", ...options.env } });
+  const r = spawnSyncBounded(process.execPath, [bin, ...args], { encoding: "utf8", cwd: options.cwd, input: options.input, env: { ...process.env, NO_COLOR: "1", ...options.env } }, 60_000);
   let json;
   try { json = JSON.parse(r.stdout); } catch { json = undefined; }
   return { code: r.status, stdout: r.stdout, stderr: r.stderr, json };
 };
 const ok = (r, what) => { assert.equal(r.code, 0, `${what ?? "expected exit 0"}\n${r.stdout}\n${r.stderr}`); return r; };
 const scratch = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-g4-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-g4-")));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   return dir;
 };
@@ -92,7 +97,7 @@ test("G4: init → grant → budget declare → authorize → refusal recorded �
   // Its start (position 2) carries no owner signature, so the view verifies as a transition only, on request.
   const unsigned = it(["export", "verify", file]);
   assert.deepEqual([unsigned.code, unsigned.json.ok, unsigned.json.code], [1, false, "START_NOT_AUTHENTICATED"]);
-  const exported = ok(it(["export", "verify", file, "--allow-unauthenticated-start"]));
+  const exported = ok(it(["export", "verify", file, "--allow-unauthenticated-start", "--reason", "test: the transition of a partial view"], { env: { ...env, IRONTRELLIS_HOME: join(dir, "home") } }));
   assert.equal(exported.json.ok, true);
   assert.equal(exported.json.to.verified, true);
   // Plain export still prints the events.
@@ -104,7 +109,8 @@ test("G4: init → grant → budget declare → authorize → refusal recorded �
 
 test("G4: one hook dry-run on a format-2 history the hook created (no opt-in in its config)", (t) => {
   const dir = scratch(t), project = join(dir, "project"), home = join(dir, "home");
-  spawnSync("mkdir", ["-p", project]);
+  mkdirSync(project, { recursive: true }); // MR-464: not the mkdir program, which Windows does not have
+  assert.ok(existsSync(project), "the premise: the project folder exists");
   const env = { IRONTRELLIS_HOME: home };
   ok(spawn(HOOK, ["init", "--allow", "run-shell", "--expires", "+1d", "--i-understand-same-user-risk"], { cwd: project, env }));
   const config = JSON.parse(readFileSync(join(project, "irontrellis-hook.json"), "utf8"));

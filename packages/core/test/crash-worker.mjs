@@ -2,7 +2,7 @@
 // appends one event, killing itself with SIGKILL at the named write-interruption point (`setStoreCutHookForTests`,
 // store.ts). argv: <history file> <cut name | "none"> <agent id> [<domain json>]. Prints `CUT <name>` right before dying so
 // the parent can tell a cut from a crash elsewhere; with "none" it prints the result as JSON and exits 0.
-import { setStoreCutHookForTests } from "../src/store.ts";
+import { setStoreCutHookForTests } from "#test-seams";
 import { openLocalOwner } from "../src/owner.ts";
 
 const [path, cut, agentId, domainJson, ownerId = "operations", controllerId = "operator"] = process.argv.slice(2);

@@ -1,0 +1,183 @@
+{
+ "note": "SPEC-HEAP-SELF-RAISE-05 Appendix A (normative; copied from the Builder's mail 20261125T175118Z, sha256 92580aedab22c68a99c41064d8d19f034fe6df845980fa3fdcf646d9f165a269). Table A: the 19 frozen CLI writing-override shapes B covers, each with the table 2.1 route entry that plans the raise. Table B: shapes outside the subset. Test T16 compares heap-routes.ts against this file; change it only with an amended spec.",
+ "tableA": [
+  {
+   "n": 1,
+   "shape": "migrate --accept-unpinned-source",
+   "writes": "history",
+   "row": 2,
+   "route": "migrate",
+   "condition": "any invocation but --status; sized from the source"
+  },
+  {
+   "n": 2,
+   "shape": "migrate --reuse-existing-key",
+   "writes": "history",
+   "row": 2,
+   "route": "migrate",
+   "condition": "any invocation but --status; sized from the source"
+  },
+  {
+   "n": 3,
+   "shape": "migrate --no-next-key",
+   "writes": "history",
+   "row": 2,
+   "route": "migrate",
+   "condition": "any invocation but --status; sized from the source"
+  },
+  {
+   "n": 4,
+   "shape": "witness add --allow-insecure-http",
+   "writes": "history",
+   "row": 1,
+   "route": "witness add"
+  },
+  {
+   "n": 5,
+   "shape": "witness add --allow-offline",
+   "writes": "history",
+   "row": 1,
+   "route": "witness add"
+  },
+  {
+   "n": 6,
+   "shape": "witness remove --accept-loss",
+   "writes": "history",
+   "row": 2,
+   "route": "witness remove"
+  },
+  {
+   "n": 7,
+   "shape": "owner rotate-key --emergency",
+   "writes": "history",
+   "row": 1,
+   "route": "owner rotate-key"
+  },
+  {
+   "n": 8,
+   "shape": "owner rotate-key --reset-policy",
+   "writes": "history",
+   "row": 1,
+   "route": "owner rotate-key"
+  },
+  {
+   "n": 9,
+   "shape": "owner commit-next-key --emergency",
+   "writes": "history",
+   "row": 1,
+   "route": "owner commit-next-key"
+  },
+  {
+   "n": 10,
+   "shape": "owner commit-next-key --reset-policy",
+   "writes": "history",
+   "row": 1,
+   "route": "owner commit-next-key"
+  },
+  {
+   "n": 11,
+   "shape": "owner recover",
+   "writes": "history",
+   "row": 2,
+   "route": "owner recover",
+   "condition": "no --dry-run"
+  },
+  {
+   "n": 12,
+   "shape": "owner recover --emergency",
+   "writes": "history",
+   "row": 2,
+   "route": "owner recover",
+   "condition": "no --dry-run"
+  },
+  {
+   "n": 13,
+   "shape": "owner recover --reset-policy",
+   "writes": "history",
+   "row": 2,
+   "route": "owner recover",
+   "condition": "no --dry-run"
+  },
+  {
+   "n": 14,
+   "shape": "counterparty register --allow-key-rebind",
+   "writes": "history",
+   "row": 1,
+   "route": "counterparty register"
+  },
+  {
+   "n": 15,
+   "shape": "counterparty rotate --allow-key-rebind",
+   "writes": "history",
+   "row": 1,
+   "route": "counterparty rotate"
+  },
+  {
+   "n": 16,
+   "shape": "anchor --allow-remote",
+   "writes": "history",
+   "row": 2,
+   "route": "anchor"
+  },
+  {
+   "n": 17,
+   "shape": "anchor --allow-public-log",
+   "writes": "history",
+   "row": 2,
+   "route": "anchor"
+  },
+  {
+   "n": 18,
+   "shape": "verify --accept-rollback",
+   "writes": "pin",
+   "row": 2,
+   "route": "verify",
+   "condition": "--accept-rollback"
+  },
+  {
+   "n": 19,
+   "shape": "repin --accept-rollback",
+   "writes": "pin",
+   "row": 2,
+   "route": "repin"
+  }
+ ],
+ "tableB": {
+  "newHistory": [
+   "init --reuse-existing-key",
+   "init --no-next-key",
+   "init --no-require-on-open",
+   "init --allow-insecure-http"
+  ],
+  "hookInit": [
+   "irontrellis-hook init --allow run-shell"
+  ],
+  "recoverDryRun": [
+   "owner recover --dry-run",
+   "owner recover --dry-run --emergency",
+   "owner recover --dry-run --reset-policy"
+  ],
+  "readOnly": [
+   "verify --allow-unpinned",
+   "verify --no-remote",
+   "verify --allow-unreachable-witness",
+   "verify --accept-missing-anchor-entries",
+   "status --allow-unpinned",
+   "status --no-witness",
+   "authorize --allow-unpinned",
+   "authorize --no-witness",
+   "why --allow-unpinned",
+   "why --no-witness",
+   "survives --allow-unpinned",
+   "survives --no-witness",
+   "handover --allow-unpinned",
+   "handover --no-witness",
+   "export --allow-unpinned",
+   "export --no-witness",
+   "export verify --allow-unauthenticated-start"
+  ],
+  "mixed": [
+   "verify --allow-unpinned --accept-rollback"
+  ]
+ }
+}

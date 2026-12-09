@@ -12,7 +12,8 @@ import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const core = await import("../src/index.ts");
-const { openHistoryStore, storeCounters, resetStoreCountersForTests, PINNED_HEAD_VERSION } = await import("../src/store.ts");
+const { openHistoryStore, PINNED_HEAD_VERSION, EXECUTION_PREFIX_DIGEST } = await import("../src/store.ts");
+const { storeCounters, resetStoreCountersForTests } = await import("#test-seams");
 const { readSnapshotBase, readJournal, snapshotPathFor, journalPathFor, SNAPSHOT_JOURNAL_LIMIT } = await import("../src/snapshot.ts");
 const signer = await import("../src/signer.ts");
 const anchor = await import("../src/anchor.ts");
@@ -33,7 +34,7 @@ test("a valid snapshot resumes without a full replay, with the root recomputed; 
   resetStoreCountersForTests();
   const store = openHistoryStore(path, { trust: "CHECKPOINT_RESUME", witness: false });
   assert.equal(store.loadedBy(), "CHECKPOINT_RESUME");
-  assert.deepEqual({ ...storeCounters }, { fullReplays: 0, resumes: 1, snapshotRebuilds: 0, rootRecomputations: 1 });
+  assert.deepEqual({ ...storeCounters }, { fullReplays: 0, resumes: 1, snapshotRebuilds: 0, rootRecomputations: 1, poolPrefixBytes: 0, poolPrefixHashes: 0, poolReloads: 0, packedItemIndexBuilds: 0, packedItemIndexEvents: 0 });
   assert.equal(core.stateRootOf(store.state()).root, fullRoot(events));
   assert.equal(store.state().events.length, events.length);
   // Every query answers as a full replay does (the lazily verified events are read on demand).
@@ -47,6 +48,19 @@ test("a valid snapshot resumes without a full replay, with the root recomputed; 
   assert.equal(report.stateRoot, fullRoot(events));
   assert.equal(storeCounters.fullReplays, 1);
   store.close();
+  // A protected execution resume keeps a prefix digest without making verify trust it.
+  resetStoreCountersForTests();
+  const protectedStore = openHistoryStore(path, { trust: "CHECKPOINT_RESUME", witness: false, [EXECUTION_PREFIX_DIGEST]: true });
+  // H2 x TEST-SEAMS: the store's fence takes exactly this one symbol key (a boolean) without the format-1 mark; any other
+  // symbol key, or this one with a non-boolean value, is still refused before anything is read.
+  for (const bad of [{ [Symbol("execution prefix digest")]: true }, { [EXECUTION_PREFIX_DIGEST]: "yes" }]) {
+    assert.throws(() => openHistoryStore(path, { trust: "CHECKPOINT_RESUME", witness: false, ...bad }), (e) => e.code === "INVALID_INPUT", "only the store's own symbol, as a boolean");
+  }
+  assert.equal(protectedStore.loadedBy(), "CHECKPOINT_RESUME");
+  assert.equal(storeCounters.fullReplays, 0);
+  assert.equal(protectedStore.verify().ok, true);
+  assert.equal(storeCounters.fullReplays, 1);
+  protectedStore.close();
   // The local owner API resumes by default; `verifyHistory` replays in full; `trust: "FULL_REPLAY"` is honoured.
   resetStoreCountersForTests();
   const owner = openLocalOwner({ ...config, witness: false });

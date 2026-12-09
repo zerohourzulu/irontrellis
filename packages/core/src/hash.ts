@@ -6,9 +6,15 @@
  * re-hashes the whole history on append.
  */
 import { createHash, type Hash } from "node:crypto";
-import { CanonicalError, LIMITS, canonicalEncode, checkDenseArray } from "./canonical.ts";
+import { CanonicalError, LIMITS, canonicalEncode, visitCanonical, checkDenseArray } from "./canonical.ts";
 import { cloneKeccakState, createKeccakState, finalizeKeccakState, keccak256, updateKeccakState, type KeccakState } from "./crypto/keccak.ts";
 import type { ContentHash, HashAlgorithm, HistoryFormat } from "./types.ts";
+import { formatLabelMessage } from "./format-releases.ts";
+
+import {emitInteger, emitRecordString} from "./canonical-utf8.ts";
+import {currentNativeOwner} from './native-buffer-owner.ts';
+import {dedicatedBuffer, dedicatedDigest} from "./staging-buffer.ts";
+import type {OwnerMemoryLedger} from "./owner-memory-ledger.ts";
 
 const UTF8 = new TextEncoder();
 const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
@@ -33,7 +39,8 @@ export function hashBytes(bytes: Uint8Array, algorithm: HashAlgorithm): ContentH
 
 /** canonicalEncode → UTF-8 → hash. Throws CanonicalError for values the canonical form rejects. */
 export function hashCanonical(value: unknown, algorithm: HashAlgorithm): ContentHash {
-  return hashBytes(UTF8.encode(canonicalEncode(value)), algorithm);
+  const text=canonicalEncode(value);
+  return algorithm==='sha256'?`0x${createHash('sha256').update(text).digest('hex')}`:hashBytes(UTF8.encode(text),algorithm);
 }
 
 // ---------------------------------------------------------------- history prefix hashing
@@ -50,7 +57,10 @@ export function historyHashAlgorithm(format: HistoryFormat): HashAlgorithm {
 
 function formatOf(format: HistoryFormat): Readonly<{ algorithm: HashAlgorithm; wrapper: string }> {
   const entry = FORMATS[format];
-  if (entry === undefined) throw new CanonicalError(`Unsupported history format ${String(format)}.`);
+  if (entry === undefined) {
+    const sentence = formatLabelMessage(format, Object.keys(FORMATS));
+    throw new CanonicalError(`Unsupported history format ${String(format)}.${sentence === undefined ? "" : ` ${sentence[0]!.toUpperCase()}${sentence.slice(1)}.`}`);
+  }
   return entry;
 }
 
@@ -78,8 +88,57 @@ export function hexToBytes(hash: ContentHash): Uint8Array {
 export function eventHashBytes(event: unknown): Uint8Array {
   return sha256Bytes(UTF8.encode(canonicalEncode(event)));
 }
+/** Re-authenticate the source event without a second line-sized text or byte array.
+ * Source reads use the input buffers line. Event publication uses staging. */
+function withEventDigest<T>(event: unknown, ledger: OwnerMemoryLedger, line: "buffers" | "staging",
+    use: (digest: Uint8Array, bytes: number) => T): T {
+  const hash = createHash("sha256");
+  const slot = dedicatedBuffer(64);
+  const bytes = ledger.withScratch("", [slot], () => {
+    let used = 0;
+    const emit = (byte: number) => {
+      slot[used++] = byte;
+      if (used === slot.length) { hash.update(slot); used = 0; }
+    };
+    const writeAscii = (part: string) => {
+      let start = 0;
+      while (start < part.length) {
+        const length = Math.min(part.length - start, slot.length - used);
+        for (let i = 0; i < length; i++) slot[used + i] = part.charCodeAt(start + i);
+        start += length;
+        used += length;
+        if (used === slot.length) { hash.update(slot); used = 0; }
+      }
+    };
+    const count = visitCanonical(event, {
+      literal(part) {
+        if (part.length === 1) emit(part.charCodeAt(0));
+        else writeAscii(part);
+      },
+      quoted(part, escaped, bytes) {
+        if (escaped || bytes !== part.length) {
+          emitRecordString(part, true, emit);
+          return;
+        }
+        emit(34);
+        writeAscii(part);
+        emit(34);
+      },
+      integer(n) { emitInteger(n, emit); },
+    });
+    if (used) hash.update(slot.subarray(0, used));
+    return count;
+  }, line);
+  const digest = dedicatedDigest(hash);
+  return ledger.withScratch("", [digest], () => use(digest, bytes), line);
+}
 export function eventHash(event: unknown): ContentHash {
   return toContentHash(eventHashBytes(event));
+}
+/** Internal held-record port. Keep optional ownership off the public hash API. */
+export function heldEventHash(event: unknown, ledger?: OwnerMemoryLedger): ContentHash {
+  return ledger === undefined ? eventHash(event)
+    : withEventDigest(event, ledger, "staging", toContentHash);
 }
 /** SPEC §4.3: `recordHash(p) = sha256("irontrellis-record/2" ‖ 0x00 ‖ prev ‖ eventHash ‖ be64(p))`, `prev = 0^32` at p = 0 (93-byte preimage). */
 export function recordHashBytes(previous: Uint8Array | null, eventHash: Uint8Array, position: number): Uint8Array {
@@ -87,6 +146,23 @@ export function recordHashBytes(previous: Uint8Array | null, eventHash: Uint8Arr
 }
 export function recordHash(previous: ContentHash | null, event: unknown, position: number): ContentHash {
   return toContentHash(recordHashBytes(previous === null ? null : hexToBytes(previous), eventHashBytes(event), position));
+}
+export function heldRecordHash(previous: ContentHash | null, event: unknown, position: number,
+    ledger?: OwnerMemoryLedger, line: "staging" | "buffers" = "staging"): ContentHash {
+  if (ledger === undefined) return recordHash(previous, event, position);
+  return withEventDigest(event, ledger, line, digest => heldDigestHead(previous, digest, position, ledger, line));
+}
+function heldDigestHead(previous: ContentHash | null, digest: Uint8Array, position: number,
+    ledger: OwnerMemoryLedger, line: "staging" | "buffers"): ContentHash {
+  const parts = dedicatedBuffer(40);
+  return ledger.withScratch("", [parts], () => {
+    if (previous !== null) parts.write(previous.slice(2), 0, 32, "hex");
+    parts.writeBigUInt64BE(BigInt(position), 32);
+    const hash = createHash("sha256").update(RECORD_CHAIN_VERSION).update("\0")
+      .update(parts.subarray(0, 32)).update(digest).update(parts.subarray(32));
+    const result = dedicatedDigest(hash);
+    return ledger.withScratch("", [result], () => toContentHash(result), line);
+  }, line);
 }
 
 /** What replay needs from a prefix hasher: the head hash after each pushed event, and a clone for a trial push. */
@@ -96,6 +172,13 @@ export interface PrefixHasher {
   readonly count: number;
   push(event: unknown): ContentHash;
   clone(): PrefixHasher;
+}
+
+const heldChains = new WeakMap<RecordChain, OwnerMemoryLedger>();
+export function createHeldRecordChain(ledger: OwnerMemoryLedger): RecordChain {
+  const chain = new RecordChain();
+  heldChains.set(chain, ledger);
+  return chain;
 }
 
 /**
@@ -110,30 +193,45 @@ export class RecordChain implements PrefixHasher {
   #count = 0;
   #lastEventHash: Uint8Array | undefined = undefined;
   #lastEventBytes = 0;
+  // Held chains keep the public hash values between pushes. No scratch digest
+  // or decoded previous-hash buffer escapes its ledger scope into a clone.
+  #heldHead: ContentHash | null = null;
+  #heldEvent: ContentHash | undefined;
 
   get count(): number {
     return this.#count;
   }
   get lastEventHash(): ContentHash | undefined {
-    return this.#lastEventHash === undefined ? undefined : toContentHash(this.#lastEventHash);
+    return this.#heldEvent ?? (this.#lastEventHash === undefined ? undefined : toContentHash(this.#lastEventHash));
   }
   /** The UTF-8 length of the last pushed event's canonical text (the bytes its store line carries, SPEC §4.1). */
   get lastEventBytes(): number {
     return this.#lastEventBytes;
   }
   push(event: unknown): ContentHash {
+    const ledger = heldChains.get(this);
+    if (ledger) return withEventDigest(event, ledger, "staging", (digest, bytes) => {
+      const head = heldDigestHead(this.#heldHead, digest, this.#count, ledger, "staging");
+      this.#heldHead = head; this.#heldEvent = toContentHash(digest);
+      this.#lastEventBytes = bytes; this.#count++;
+      return head;
+    });
     const text = UTF8.encode(canonicalEncode(event));
-    const eh = sha256Bytes(text);
+    return this.#pushDigest(sha256Bytes(text), text.length);
+  }
+  #pushDigest(eh: Uint8Array, bytes: number): ContentHash {
     const rh = recordHashBytes(this.#previous, eh, this.#count);
     this.#previous = rh;
     this.#lastEventHash = eh;
-    this.#lastEventBytes = text.length;
+    this.#lastEventBytes = bytes;
     this.#count += 1;
     return toContentHash(rh);
   }
   clone(): RecordChain {
-    const copy = new RecordChain();
+    const ledger = heldChains.get(this);
+    const copy = ledger ? createHeldRecordChain(ledger) : new RecordChain();
     copy.#previous = this.#previous;
+    copy.#heldHead = this.#heldHead; copy.#heldEvent = this.#heldEvent;
     copy.#count = this.#count;
     copy.#lastEventHash = this.#lastEventHash;
     copy.#lastEventBytes = this.#lastEventBytes;
@@ -163,7 +261,10 @@ export function createHistoryHasher(format: HistoryFormat): PrefixHasher {
  */
 export function historyIdOfGenesis(genesis: unknown): ContentHash {
   const versions = (genesis as { data?: { versions?: { eventSchemaVersion?: unknown } } } | null)?.data?.versions;
-  return createHistoryHasher(versions?.eventSchemaVersion === FORMAT2 ? FORMAT2 : "irontrellis-event/1").push(genesis);
+  const format = versions?.eventSchemaVersion === FORMAT2 ? FORMAT2 : "irontrellis-event/1";
+  const owner = currentNativeOwner();
+  if (owner && format === FORMAT2) return heldRecordHash(null, genesis, 0, owner, "buffers");
+  return createHistoryHasher(format).push(genesis);
 }
 
 const SEPARATOR = UTF8.encode(",");

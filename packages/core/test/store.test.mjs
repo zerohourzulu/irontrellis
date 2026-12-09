@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,9 +15,11 @@ import { performance } from "node:perf_hooks";
 
 import { referenceCore as core, referenceCore02, fixturePath, DEMO_CASE } from "./reference.mjs";
 import { bestOf, loadFactor } from "./helpers/timing.mjs";
+import { tracked } from "./support/tmp.mjs";
+const WIN_SKIP_PERF = process.platform === "win32" && "a Linux-calibrated append-time bound; Windows file appends on this VM are several times slower";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 const { PortableFileEventStore, PortableStoreConflictError } = await referenceCore02("indexer/portable-file-event-store.ts");
-const { openHistoryStore: openHistoryStoreStrict, createHistoryStore: createHistoryStoreStrict, PINNED_HEAD_VERSION } = await import("../src/store.ts");
+const { openHistoryStore: openHistoryStoreStrict, createHistoryStore: createHistoryStoreStrict, PINNED_HEAD_VERSION, LOCK_PID_NAMESPACE } = await import("../src/store.ts");
 // Fixture writes to legacy and format-1 files (SPEC §16.1: those formats open read only by default; format 2 is the wire). These tests cover the earlier store writer, so the fence is off here.
 const openHistoryStore = (path, options = {}) => openHistoryStoreStrict(path, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true, ...options });
 const createHistoryStore = (path, events, options = {}) => createHistoryStoreStrict(path, events, { readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true, ...options });
@@ -42,7 +45,7 @@ const plain = (value) => {
   return value;
 };
 const workspace = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-store-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-store-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
@@ -236,7 +239,7 @@ test("format 1: bigint markers round-trip through the line format", async (t) =>
   assert.deepEqual(reopened.head(), store.head());
 });
 
-test("format 1: lines carry the event's keys in canonical order whatever the caller's order; any order still reads", async (t) => {
+test("format 1: lines carry the event's keys in canonical order whatever the caller's order; a line in any other order is refused (F1C)", async (t) => {
   const dir = workspace(t);
   const reverse = (value) => {
     if (Array.isArray(value)) return value.map(reverse);
@@ -261,13 +264,14 @@ test("format 1: lines carry the event's keys in canonical order whatever the cal
   };
   for (const text of lines(sortedStore.path)) assert.ok(isSorted(JSON.parse(text).event), text);
   assert.deepEqual(Object.keys(JSON.parse(line).event.data), ["agentId", "controlAuthorization", "controllerId", "initialControlEpoch", "principalId"]);
-  // A line whose event keys are in another order (another writer, an older file) reads to the same head.
+  // F1C: a line whose event keys are in another order carries the same value and record hash, but it is not the writer's
+  // line form, so it is refused (until F1C it read to the same head).
   const record = JSON.parse(line);
   const unsorted = `{"version":${JSON.stringify(record.version)},"previousHash":${JSON.stringify(record.previousHash)},"event":${JSON.stringify(reverse(record.event))},"recordHash":${JSON.stringify(record.recordHash)}}`;
   assert.notEqual(unsorted, line);
+  const position = lines(reversedStore.path).length - 1;
   writeFileSync(reversedStore.path, `${[...lines(reversedStore.path).slice(0, -1), unsorted].join("\n")}\n`);
-  assert.deepEqual(openHistoryStore(reversedStore.path).head(), sortedStore.head());
-  assert.equal(openHistoryStore(reversedStore.path).verify().chain, "OK");
+  assert.throws(() => openHistoryStore(reversedStore.path).head(), (error) => error.code === "INVALID_HISTORY" && error.message.startsWith(`record ${position}: not in canonical form. `) && error.detail?.position === position);
 });
 
 test("verify(): a cached store reuses its replay and reports exactly what a full replay reports", async (t) => {
@@ -348,29 +352,36 @@ test("locking: busy, non-reentrant, released on error, async callbacks hold the 
   assert.equal(statSync(lock, { throwIfNoEntry: false }), undefined);
 });
 
-test("locking: stale locks (dead pid on this host, older than 60 s) are reclaimed; live or foreign locks are not", async (t) => {
+test("locking: a crashed writer's lock (dead pid on this host, this PID namespace) is reclaimed; live, foreign or older-version locks are not", async (t) => {
   const dir = workspace(t);
   const store = await trellisStore(join(dir, "stale.jsonl"), 0);
   const lock = `${store.path}.writer-lock`;
   const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
   const old = (Date.now() - 120_000) / 1000;
   const plant = (content, ageSeconds = old) => { writeFileSync(lock, content); utimesSync(lock, ageSeconds, ageSeconds); };
-  // Dead pid, same host, old: reclaimed.
-  plant(JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: Date.now() - 120_000 }));
+  const ns = LOCK_PID_NAMESPACE;
+  // Dead pid, same host, this namespace, old: reclaimed.
+  plant(JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: Date.now() - 120_000, pidNamespace: ns }));
   store.append(await signedFor(store, agentEvent(0)));
   assert.equal(store.head().position, 2);
   assert.equal(statSync(lock, { throwIfNoEntry: false }), undefined);
-  // Dead pid but fresh: busy (the owner may still be starting up).
-  plant(JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: Date.now() }), Date.now() / 1000);
-  code(() => store.append(agentEvent(0)), "STORE_BUSY");
+  // Dead pid, fresh, this namespace: reclaimed at once too (the dead process can no longer be starting up).
+  plant(JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: Date.now(), pidNamespace: ns }), Date.now() / 1000);
+  store.append(await signedFor(store, agentEvent(1)));
+  assert.equal(store.head().position, 3);
+  // Dead pid, old, but no pidNamespace (written by 1.0.0-rc.2.3 or earlier): never reclaimed; the error says what to check.
+  plant(JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: Date.now() - 120_000 }));
+  const legacy = code(() => store.append(agentEvent(0)), "STORE_BUSY");
+  assert.equal(legacy.detail.unjudgeable, "NO_PID_NAMESPACE");
+  assert.match(legacy.message, /1\.0\.0-rc\.2\.3 or earlier.*remove .* by hand/);
   // Live pid, old: busy. The error names the lock file and its holder.
-  plant(JSON.stringify({ pid: process.pid, hostname: hostname(), createdAt: Date.now() - 120_000 }));
+  plant(JSON.stringify({ pid: process.pid, hostname: hostname(), createdAt: Date.now() - 120_000, pidNamespace: ns }));
   const busy = code(() => store.append(agentEvent(0)), "STORE_BUSY");
   assert.equal(busy.detail.lockPath, lock);
   assert.equal(busy.detail.holder.pid, process.pid);
   assert.ok(busy.message.includes(lock), busy.message);
   // Another host: never reclaimed.
-  plant(JSON.stringify({ pid: deadPid, hostname: `${hostname()}-elsewhere`, createdAt: Date.now() - 120_000 }));
+  plant(JSON.stringify({ pid: deadPid, hostname: `${hostname()}-elsewhere`, createdAt: Date.now() - 120_000, pidNamespace: ns }));
   code(() => store.append(agentEvent(0)), "STORE_BUSY");
   // The reference SDK's empty lock file: busy while fresh, reclaimed once old. Garbage is named as such.
   plant("", Date.now() / 1000);
@@ -380,9 +391,76 @@ test("locking: stale locks (dead pid on this host, older than 60 s) are reclaime
   assert.match(garbage.message, /unreadable lock content/);
   assert.equal(garbage.detail.lockPath, lock);
   plant("");
+  store.append(await signedFor(store, agentEvent(2)));
+  assert.equal(store.head().position, 4);
+  assert.deepEqual(readdirSync(dir).filter((name) => name.includes(".stale-")), [], "a reclaim leaves no renamed lock behind");
+});
+
+test("locking: a lock that records this PID namespace is judged by its PID at once; one from another namespace, or with none, is never reclaimed", async (t) => {
+  const dir = workspace(t);
+  const store = await trellisStore(join(dir, "reclaim.jsonl"), 0);
+  const lock = `${store.path}.writer-lock`;
+  const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+  const ours = LOCK_PID_NAMESPACE; // the /proc/self/ns/pid link on Linux, none:<platform> elsewhere: always recorded
+  assert.match(ours, process.platform === "linux" ? /^(pid:\[\d+\]|unknown:linux)$/ : ["darwin", "win32"].includes(process.platform) ? new RegExp(`^none:${process.platform}$`) : /^unknown:/);
+  const plantAt = (fields, ageMs) => { const at = Date.now() - ageMs; writeFileSync(lock, JSON.stringify({ hostname: hostname(), createdAt: at, ...fields })); utimesSync(lock, at / 1000, at / 1000); };
+  // The store's own lock records the namespace.
+  store.withExclusiveWriter(() => assert.equal(JSON.parse(readFileSync(lock, "utf8")).pidNamespace, ours));
+  // Dead PID, this host, this namespace, fresh: reclaimed at once (a crashed writer no longer blocks the next for 60 s).
+  plantAt({ pid: deadPid, pidNamespace: ours }, 0);
+  store.append(await signedFor(store, agentEvent(0)));
+  assert.equal(store.head().position, 2);
+  assert.equal(statSync(lock, { throwIfNoEntry: false }), undefined);
+  // Live PID, this namespace: held.
+  plantAt({ pid: process.pid, pidNamespace: ours }, 0);
+  assert.equal(code(() => store.append(agentEvent(1)), "STORE_BUSY").detail.holder.pid, process.pid);
+  // Another PID namespace, or none recorded (1.0.0-rc.2.3 or earlier): held fresh AND old; the error names why and what to do.
+  for (const [fields, why] of [[{ pid: deadPid, pidNamespace: "pid:[1]" }, "OTHER_PID_NAMESPACE"], [{ pid: deadPid }, "NO_PID_NAMESPACE"]]) {
+    for (const age of [0, 120_000, 3_600_000]) {
+      plantAt(fields, age);
+      const refused = code(() => store.append(agentEvent(1)), "STORE_BUSY");
+      assert.equal(refused.detail.unjudgeable, why, `${why} at ${age} ms`);
+      assert.match(refused.message, /never removed automatically: if no IronTrellis process is writing this history there .* remove .* by hand/);
+    }
+  }
+  // Dead PID, this namespace, another host: never judged by its PID, fresh or old.
+  for (const age of [0, 120_000]) { plantAt({ pid: deadPid, pidNamespace: ours, hostname: `${hostname()}-elsewhere` }, age); code(() => store.append(agentEvent(1)), "STORE_BUSY"); }
+  // Not a PID (0, negative, fractional): never signalled; read as an unreadable lock (held fresh, reclaimed after 60 s).
+  for (const pid of [0, -1, 1.5]) { plantAt({ pid, pidNamespace: ours }, 0); code(() => store.append(agentEvent(1)), "STORE_BUSY"); }
+  plantAt({ pid: -1, pidNamespace: ours }, 120_000);
   store.append(await signedFor(store, agentEvent(1)));
   assert.equal(store.head().position, 3);
   assert.deepEqual(readdirSync(dir).filter((name) => name.includes(".stale-")), [], "a reclaim leaves no renamed lock behind");
+});
+
+// f21 round 4 (U1, MR-198(2)): Windows renames by handle, so a reclaim's rename of the stale lock can succeed and still leave
+// nothing at its aside name (a competing reclaimer opened the file first and moved it on). The worker forces that
+// interleaving. On Windows the reclaimer then holds nothing and competes for the lock: with the path free it gets in (no
+// writer is falsely reported), and with the competitor holding it, it is refused naming that live holder, whose lock stays in
+// place: one holder at a time. On Linux and macOS a successful rename always leaves the file at the aside, so the forced case
+// cannot arise there, and the store answers as before (STORE_BUSY on the stale view).
+test("locking: a reclaim whose rename another reclaimer overtook competes for the lock; the live holder keeps it", async (t) => {
+  const dir = workspace(t);
+  const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+  const run = async (mode) => {
+    const history = join(dir, `overtaken-${mode}.jsonl`);
+    (await trellisStore(history, 1)).close();
+    const r = spawnSyncBounded(process.execPath, [fileURLToPath(new URL("./lock-overtake-worker.mjs", import.meta.url)), history, mode, String(deadPid), String(process.pid)], { encoding: "utf8", timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const free = await run("free"), held = await run("held");
+  assert.equal(free.overtaken, 1, "the forced interleaving ran");
+  assert.equal(held.overtaken, 1, "the forced interleaving ran");
+  if (process.platform === "win32") {
+    assert.equal(free.entered, true, "free: the reclaimer gets in; no writer is reported where there is none: " + JSON.stringify(free));
+    assert.equal(free.lockAfter, null, "free: and its lock is gone once it has left");
+    assert.deepEqual([held.entered, held.code, held.stale, held.holder], [false, "STORE_BUSY", false, process.pid], "held: refused, naming the live holder");
+    assert.equal(held.lockAfter, process.pid, "held: the live holder's lock is still in place");
+  } else {
+    assert.deepEqual([free.entered, free.code, free.stale], [false, "STORE_BUSY", true], "POSIX: unchanged");
+    assert.deepEqual([held.entered, held.code, held.stale], [false, "STORE_BUSY", true], "POSIX: unchanged");
+  }
 });
 
 test("locking: two processes reclaiming the same stale lock never both hold it", async (t) => {
@@ -398,7 +476,7 @@ test("locking: two processes reclaiming the same stale lock never both hold it",
   const barrier = join(dir, "barrier");
   mkdirSync(barrier);
   const old = Date.now() - 120_000;
-  writeFileSync(`${store.path}.writer-lock`, JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: old }));
+  writeFileSync(`${store.path}.writer-lock`, JSON.stringify({ pid: deadPid, hostname: hostname(), createdAt: old, pidNamespace: LOCK_PID_NAMESPACE }));
   utimesSync(`${store.path}.writer-lock`, old / 1000, old / 1000);
   const run = (id) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [fileURLToPath(new URL("./lock-race-worker.mjs", import.meta.url)), store.path, String(rounds), barrier, String(id), String(deadPid)], { stdio: ["ignore", "pipe", "inherit"] });
@@ -409,7 +487,7 @@ test("locking: two processes reclaiming the same stale lock never both hold it",
   });
   const [a, b] = await Promise.all([run(0), run(1)]);
   const wins = [a, b].map((r) => [...r.outcomes].filter((o) => o === "W").length);
-  t.diagnostic(`lock race: wins ${wins.join("/")}, live locks displaced ${a.displaced + b.displaced}, put back ${a.relinked + b.relinked}`);
+  t.diagnostic(`lock race: wins ${wins.join("/")}, live locks displaced ${a.displaced + b.displaced}, put back ${a.relinked + b.relinked}, renames overtaken ${(a.overtaken ?? 0) + (b.overtaken ?? 0)}`);
   assert.equal(a.violations + b.violations, 0, "both workers were inside the writer lock at once");
   assert.equal(a.retryEntered + b.retryEntered, 0, "the loser's retry got in while the winner was inside");
   assert.equal(a.lockLost + b.lockLost, 0, "a winner's lock was moved, deleted or replaced while it was inside");
@@ -909,7 +987,7 @@ test("write failures: an unopenable file is READ_UNAVAILABLE (nothing written); 
 
 // The bound is loose on purpose (typical: 0.4–0.7 ms): CI and shared hosts are noisy, so it is scaled by the machine's
 // current speed (helpers/timing.mjs) and the no-fsync round is retried once; an order-of-magnitude regression still fails.
-test("performance: 2,000 format-1 appends average ≤ 3 ms each without fsync", async (t) => {
+test("performance: 2,000 format-1 appends average ≤ 3 ms each without fsync", { skip: WIN_SKIP_PERF }, async (t) => {
   const dir = workspace(t);
   let round = 0;
   const measure = async (fsync) => {

@@ -1,3 +1,4 @@
+import { h2Await } from "./h2-trace.ts";
 /**
  * Upstream MCP servers: configuration capture, the pinned tool approval, and a
  * bounded client (one tool-list page, text/JSON results only, 16 KiB retained).
@@ -22,6 +23,13 @@ export interface UpstreamConnection {
   close(): Promise<void>;
   /** Calls `listener` once the connection has closed (at once if it already has): the pool evicts it (GATEWAY-RATE-01). */
   onClose(listener: () => void): void;
+  /**
+   * GATEWAY-RATE-01: takes the reply slot for the next call now, so a call over the upstream frame rate is refused before
+   * the gateway records anything (UPSTREAM_RATE_LIMIT, BEFORE_DISPATCH; nothing is written to the upstream).
+   */
+  reserveCall(): void;
+  /** The code that closed this connection on a refused upstream frame (UPSTREAM_RATE_LIMIT or UPSTREAM_INVALID_FRAME), if any. */
+  failure(): string | undefined;
   /** Refuse unless the listed tool still matches the approval (TOOL_CHANGED) and the catalog stays bounded. */
   verify(expected: ToolApproval): Promise<void>;
   call(expected: ToolApproval, args: Json): Promise<UpstreamResult>;
@@ -64,14 +72,21 @@ export async function connectUpstream(config: UpstreamConfig, timeout: number, r
     capabilities: {}, versionNegotiation: { mode: config.protocol === "2026-07-28" ? { pin: "2026-07-28" } : "legacy" }, inputRequired: { autoFulfill: false },
   });
   // Upstream stderr is never forwarded: a tool may print private payloads or credentials.
-  try { await client.connect(transport, { timeout }); } catch (error) { await transport.close(); throw error; }
+  // A request refused on the frame rate before it was written surfaces as that refusal, not as the SDK's wrapper.
+  const refusalOr = (error: unknown): unknown => transport.takeRefusal() ?? error;
+  // Before the governed call is written (connect, discovery), a close on the frame rate refuses that call before dispatch.
+  const beforeCall = (error: unknown): unknown => transport.takeRefusal() ?? (transport.failure === "UPSTREAM_RATE_LIMIT" ? transport.limitRefusal() : error);
+  try { await h2Await("upstream/await-001", () => (client.connect(transport, { timeout }))); } catch (error) { await h2Await("upstream/await-002", () => (transport.close())); throw beforeCall(error); }
   return {
     client,
     close: () => client.close(),
     onClose(listener) { if (closed) listener(); else closeListeners.push(listener); },
+    reserveCall: () => transport.reserveRequest(),
+    failure: () => transport.failure,
     async verify(expected) {
       // One bounded page (an explicit cursor): the cursor-less call walks every page, which would allow unbounded discovery.
-      const listed = await client.listTools({ cursor: "" }, { timeout, cacheMode: "refresh" });
+      let listed: Awaited<ReturnType<typeof client.listTools>>;
+      try { listed = await h2Await("upstream/await-003", () => (client.listTools({ cursor: "" }, { timeout, cacheMode: "refresh" }))); } catch (error) { throw beforeCall(error); }
       check(listed.nextCursor === undefined && listed.tools.length <= 64, "CATALOG_LIMIT");
       const names = new Set<string>();
       for (const t of listed.tools) { check(!names.has(t.name), "CATALOG_CONFLICT"); names.add(t.name); }
@@ -80,7 +95,9 @@ export async function connectUpstream(config: UpstreamConfig, timeout: number, r
     },
     async call(expected, args) {
       // The approved definition (not a cached listing) drives output validation and disables the SDK's header-mismatch redelivery.
-      const raw = await client.callTool({ name: expected.name, arguments: { ...args } }, { timeout, toolDefinition: expected as never }) as Record<string, unknown>;
+      let raw: Record<string, unknown>;
+      try { raw = await h2Await("upstream/await-004", () => (client.callTool({ name: expected.name, arguments: { ...args } }, { timeout, toolDefinition: expected as never }))) as Record<string, unknown>; }
+      catch (error) { throw refusalOr(error); }
       check(raw.resultType === undefined || raw.resultType === "complete", "UNSUPPORTED_RESULT");
       check(raw.inputRequests === undefined && raw.task === undefined, "UNSUPPORTED_RESULT");
       check(Array.isArray(raw.content) && raw.content.length <= 16, "UNSUPPORTED_RESULT");

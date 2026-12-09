@@ -11,14 +11,22 @@
 //    is not pre-rotated, or an unknown last good head, fails closed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync, renameSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { startFakeWitness } from "./helpers/fake-witness.mjs";
+import { tracked } from "./support/tmp.mjs";
+import { windowsTestApproval, windowsApprovalEnv } from "./support/windows-test-approval.mjs";
+
+// MR-301 (2): on Windows these rotations need the publication helper approved (test-seams build only).
+windowsTestApproval();
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const { TRELLIS_FORMAT } = await import("../src/events.ts");
-const { createLocalOwner: createLocalOwnerDefault, openLocalOwner: openLocalOwnerDefault, createLocalDomain: createLocalDomainDefault, verifyHistoryWithWitnesses, setRotationFaultForTests, RotationFault } = await import("../src/owner.ts");
+const { createLocalOwner: createLocalOwnerDefault, openLocalOwner: openLocalOwnerDefault, createLocalDomain: createLocalDomainDefault, verifyHistoryWithWitnesses, RotationFault } = await import("../src/owner.ts"); const { setRotationFaultForTests } = await import("#test-seams");
 // These tests cover the format-1 (and legacy) owner API; the API writes format 2 by default (SPEC §19), so format 1 is named for every handle and domain made here.
 const createLocalOwner = (options) => createLocalOwnerDefault({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true, ...options });
 const openLocalOwner = (options) => openLocalOwnerDefault({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true, ...options });
@@ -29,7 +37,7 @@ const openHistoryStore = (path, options = {}) => openHistoryStoreStrict(path, { 
 const { loadOwnerKeyFile, ownerKeyPathFor, pendingOwnerKeyPathFor, pendingNextOwnerKeyPathFor, nextOwnerKeyPathFor, signControlEvent, createOwnerKeyFile } = await import("../src/signer.ts");
 const { readWitnessState, witnessStatePathFor } = await import("../src/witness-state.ts");
 const { resetWitnessViews } = await import("../src/witness-session.ts");
-const { pendingRotationPathFor, readPendingRotation } = await import("../src/rotation-pending.ts");
+const { pendingRotationPathFor, readPendingRotation, pendingRotationBatch, pendingRotationSealHash, writePendingRotation, judgePendingRotation: judgeRotation } = await import("../src/rotation-pending.ts");
 const tp = await import("../src/transparency/index.ts");
 
 let clock = 5_000_000;
@@ -52,7 +60,7 @@ const isKeyEvents = (url, init) => init.method === "POST" && url.pathname.endsWi
 const isHistoryGet = (url, init) => init.method === "GET" && /^\/v1\/histories\/0x[0-9a-f]{64}$/.test(url.pathname);
 
 async function setup(witnesses, extra = {}, events = 2, options = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "two-phase-"));
+  const directory = tracked(mkdtempSync(join(tmpdir(), "two-phase-")));
   const historyFile = join(directory, "history.jsonl");
   const domain = createLocalDomain();
   const net = network();
@@ -70,6 +78,11 @@ const pendingFiles = (h) => [pendingRotationPathFor(h.historyFile), pendingOwner
 const pinOf = (h) => JSON.parse(readFileSync(`${h.historyFile}.head`, "utf8"));
 
 // ---------------------------------------------------------------- the normal path
+
+// MR-302 (3): a fault or cut armed by a test is cleared after it, even when the test fails or is refused before the fault fires,
+// so it cannot fire in a later test.
+import * as nodeTestHooks from "node:test";
+nodeTestHooks.afterEach(async () => { const seams = await import("#test-seams"); seams.setRotationFaultForTests(undefined); seams.setStoreCutHookForTests(undefined); });
 
 test("two-phase (§11.2): every bound witness records head r (old key) and the rotation before the local append; the record exists only in between", async (t) => {
   const a = await startFakeWitness({ name: "tp-a", seed: 201 }), b = await startFakeWitness({ name: "tp-b", seed: 202 });
@@ -242,6 +255,45 @@ test("two-phase: an unknown outcome where the witness DID record it: the next ow
   assert.equal(pendingFiles(h).length, 0);
   assert.equal(log(w, id).at(-1).split(" ")[1], String(before.position + 2));
   assert.equal((await verifyHistoryWithWitnesses(h.historyFile, { witness: h.policy })).ok, true);
+});
+
+// MR-212 (M2): "every bound witness answered since the start" is judged on both clocks. On the wall clock alone, a backward
+// step made witness B's earlier answer (without head r) look newer than the start of this round, though B did not answer
+// in it, and the prepared rotation B may hold was discarded; the next append would then fork B.
+test("MR-212 (M2): a backward wall-clock step never discards a prepared rotation that a silent bound witness may hold", async (t) => {
+  const a = await startFakeWitness({ name: "tp-m2-a", seed: 231 }), b = await startFakeWitness({ name: "tp-m2-b", seed: 232 });
+  const realNow = Date.now;
+  t.after(() => { Date.now = realNow; return Promise.all([a.close(), b.close()]); });
+  // Quorum 2 of 2: one answer is enough for the check before a write, so the write reaches the settle with B silent.
+  const h = await setup([a, b], { mode: "sync", quorum: 2 });
+  const id = h.historyId(), before = h.head(), bOrigin = new URL(b.url).origin;
+  let delivering = false;
+  h.net.hook = (url, init) => {
+    if (isKeyEvents(url, init)) { delivering = true; return url.origin === bOrigin ? "lose" : "drop"; }
+    return delivering ? "drop" : undefined;
+  };
+  await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.reason === "ROTATION_OUTCOME_UNKNOWN");
+  assert.equal(b.latest(id).position, before.position + 1, "witness B holds the rotation's head r");
+  assert.equal(a.latest(id).position, before.position, "witness A does not");
+  assert.ok(existsSync(pendingRotationPathFor(h.historyFile)), "the record is kept while the outcome is unknown");
+  // B answered (at r - 1) moments ago. The wall clock steps back 60 s; A answers again, B stays silent.
+  h.net.hook = (url) => (url.origin === bOrigin ? "drop" : undefined);
+  Date.now = () => realNow() - 60_000;
+  let error;
+  try { await h.owner.createAgent({ id: "agent:after-step" }); } catch (caught) { error = caught; }
+  Date.now = realNow;
+  assert.equal(existsSync(pendingRotationPathFor(h.historyFile)), true, "the prepared rotation must not be discarded: witness B did not answer in this round and may hold its head");
+  assert.equal(h.head().position, before.position, "nothing was appended on top of r - 1");
+  assert.equal(error?.code, "WITNESS_UNAVAILABLE", String(error?.stack));
+  assert.equal(error.detail?.reason, "ROTATION_PENDING");
+  // B answers again: it holds r, so the next owner command completes the rotation (no fork).
+  h.net.hook = undefined;
+  resetWitnessViews();
+  const next = h.open();
+  await next.createAgent({ id: "agent:after" });
+  assert.equal(h.disk().events[before.position + 1].type, "OWNER_KEYS_ROTATED");
+  assert.equal(pendingFiles(h).length, 0);
+  next.close();
 });
 
 // ---------------------------------------------------------------- crash windows
@@ -554,4 +606,513 @@ test("readWitnessState keeps the last good head's receipt (held) of each witness
   assert.equal(held.entry.kind, "HEAD");
   assert.equal(held.entry.signedStatement.statement.head.position, h.head().position);
   assert.equal(tp.verifyWitnessReceipt(held, [w.verifierKey]).ok, true);
+});
+
+for (const operation of ["rotate-key", "commit-next-key", "recover"]) {
+  test(`a witnessed ${operation} resumes the exact sealed batch, including its signed dispositions`, async t => {
+    const witness = await startFakeWitness({ name: "sealed-rotation", seed: 601 });
+    t.after(() => witness.close());
+    const dir = tracked(mkdtempSync(join(tmpdir(), "sealed-rotation-")));
+    const historyFile = join(dir, "history.jsonl");
+    const options = { historyFile, domain: createLocalDomainDefault(), owner: "ops", controller: "ops", now,
+      witness: policyOf([witness], { mode: "sync", fetch: network().fetch }) };
+    const recovery = operation === "recover";
+    const owner = await createLocalOwnerDefault({ ...options, nextKey: operation !== "commit-next-key",
+      ...(recovery ? { ownerPolicy: { threshold: 1, recovery: "COMMITTED_NEXT_KEYS" } } : {}) });
+    t.after(() => owner.close());
+    await owner.flush();
+    const base = readFileSync(historyFile);
+    const originalSigner = loadOwnerKeyFile(ownerKeyPathFor(historyFile));
+    const disposition = { intentId: "a".repeat(32), path: recovery ? "owner recover" : `owner ${operation} --reset-policy`, reason: "scheduled key change",
+      noticeId: "fixture/1", noticeSha256: "0x" + "a".repeat(64),
+      intentAt: now(), operator: { osUser: "ops", uid: 501, host: "fixture" } };
+    const ds = [disposition];
+    let apply = () => owner.rotateOwnerKey({ resetPolicy: true });
+    if (operation === "commit-next-key") apply = () => owner.commitNextKey({ resetPolicy: true });
+    if (recovery) {
+      const { generateKeyPair, loadNextOwnerKeyFile } = await import("../src/index.ts");
+      const revealed = loadNextOwnerKeyFile(nextOwnerKeyPathFor(historyFile));
+      const next = generateKeyPair("ed25519", "next:fresh");
+      ds.push({ ...disposition, path: "owner recover --reset-policy", intentId: "b".repeat(32) });
+      apply = () => owner.recoverOwnerKeys({ revealed: [revealed], nextPublicKeys: [next.credential], resetPolicy: true });
+    }
+    setRotationFaultForTests("after-delivery");
+    await assert.rejects(owner.withDisposition(ds, apply), e => e instanceof RotationFault);
+    assert.deepEqual(readFileSync(historyFile), base);
+    const record = readPendingRotation(pendingRotationPathFor(historyFile));
+    assert.equal(record.version, "irontrellis-pending-rotation/3");
+    const physical = statSync(historyFile, { bigint: true });
+    assert.deepEqual(record.source, { device: physical.dev.toString(), inode: physical.ino.toString(), birthtimeNs: physical.birthtimeNs.toString(),
+      bytes: base.length, sha256: "0x" + createHash("sha256").update(base).digest("hex") });
+    assert.deepEqual(record.dispositions.map(e => e.type), ds.map(() => "OVERRIDE_DISPOSITION_RECORDED"));
+    assert.deepEqual(record.dispositions[0].data.coveredEventIds, [record.event.id]);
+    assert.equal(record.finalHead.position, record.head.position + ds.length);
+    assert.equal(record.statement.statement.head.hash, record.head.hash);
+    resetWitnessViews();
+    const originalFile = openSync(historyFile, "r");
+    try {
+      const resumed = openLocalOwnerDefault(options);
+      t.after(() => resumed.close());
+      await resumed.flush();
+      assert.ok(readFileSync(originalFile).equals(base), "a reader holding the original file still sees the sealed base");
+    } finally {
+      closeSync(originalFile);
+    }
+    const reader = openHistoryStoreStrict(historyFile, { inspect: true, witness: false });
+    try {
+      const state = reader.state();
+      assert.equal(state.eventHistoryHashes[record.finalHead.position], record.finalHead.hash);
+      assert.deepEqual(state.events.slice(record.head.position, record.finalHead.position + 1), [record.event, ...record.dispositions]);
+      for (const d of ds) assert.equal(state.overrideDispositions.get(d.intentId).path, d.path);
+      assert.equal(judgeRotation(state, record).status, "RECORDED");
+      for (const [index, head] of record.dispositionHeads.entries()) {
+        assert.equal(head.position, record.head.position + index + 1);
+        assert.equal(head.hash, state.eventHistoryHashes[head.position]);
+      }
+      if (operation === "rotate-key") {
+        // Read an actual v2 shape with the epoch's genuine fixture signature.
+        const { source, publication, dispositionHeads, seal, ...oldFields } = record;
+        const oldRecord = { ...oldFields, version: "irontrellis-pending-rotation/2" };
+        const oldFile = join(dir, "older-record.json");
+        writePendingRotation(oldFile, { ...oldRecord, seal: { keyId: originalSigner.keyId, scheme: originalSigner.scheme,
+          signature: await originalSigner.signHash(pendingRotationSealHash(oldRecord)) } });
+        const fromDisk = readPendingRotation(oldFile);
+        assert.equal(fromDisk.source, undefined);
+        assert.equal(judgeRotation(state, fromDisk).status, "RECORDED");
+      }
+      const otherFile = { ...record, source: { ...record.source, inode: "0" } };
+      assert.equal(judgeRotation(state, otherFile).status, "OBSOLETE");
+      const missingSignature = { ...record, seal: { ...record.seal, signature: "" } };
+      const invalid = judgeRotation(state, missingSignature);
+      assert.equal(invalid.status, "OBSOLETE");
+      assert.match(invalid.reason, /seal does not verify/);
+    } finally { reader.close(); }
+  });
+}
+
+test("a genuine older pending record on a disposition-capable history stays available for reconciliation", async t => {
+  const witness = await startFakeWitness({ name: "legacy-pending", seed: 602 });
+  t.after(() => witness.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "legacy-pending-")));
+  const historyFile = join(dir, "history.jsonl"), path = pendingRotationPathFor(historyFile);
+  const options = { historyFile, domain: createLocalDomainDefault(), owner: "ops", controller: "ops", now,
+    witness: policyOf([witness], { mode: "sync", fetch: network().fetch }) };
+  const owner = await createLocalOwnerDefault(options);
+  t.after(() => owner.close());
+  await owner.flush();
+  const before = readFileSync(historyFile);
+  const signer = loadOwnerKeyFile(ownerKeyPathFor(historyFile));
+  setRotationFaultForTests("after-record");
+  await assert.rejects(owner.rotateOwnerKey(), e => e instanceof RotationFault);
+  // Write the original signed v1 shape using this fixture's owner signer, as the older writer did.
+  const { version, seal, finalHead, dispositions, ...fields } = readPendingRotation(path);
+  assert.equal(version, "irontrellis-pending-rotation/2");
+  const original = { ...fields, version: "irontrellis-pending-rotation/1" };
+  writePendingRotation(path, { ...original, seal: { keyId: signer.keyId, scheme: signer.scheme,
+    signature: await signer.signHash(pendingRotationSealHash(original)) } });
+  const saved = readFileSync(path);
+  const reader = openHistoryStoreStrict(historyFile, { inspect: true, witness: false });
+  try {
+    const record = readPendingRotation(path), state = reader.state();
+    assert.equal(judgeRotation(state, record).status, "OUTSTANDING");
+    assert.throws(() => pendingRotationBatch(state, record), error => error.detail?.reason === "ROTATION_BATCH_UNKNOWN");
+  } finally { reader.close(); }
+  resetWitnessViews();
+  const resumed = openLocalOwnerDefault(options);
+  t.after(() => resumed.close());
+  await assert.rejects(resumed.createAgent({ id: "queued" }), e => e.detail?.reason === "ROTATION_PENDING");
+  assert.deepEqual(readFileSync(path), saved);
+  assert.deepEqual(readFileSync(historyFile), before);
+});
+
+test("a witnessed rotation exposes only the original or complete batch when its writer dies", async t => {
+  const witness = await startFakeWitness({ name: "atomic-publication", seed: 808 });
+  t.after(() => witness.close());
+  const worker = fileURLToPath(new URL("./rotation-publication-worker.mjs", import.meta.url));
+  const cuts = [["rotation-private-line", 1, false], ["rotation-private-line", 2, false],
+    ["rotation-publication-verified", 1, false], ["rotation-publication-armed", 1, false], ["rotation-publication-complete", 1, false],
+    ["rotation-publication-replaced", 1, true], ["rotation-publication-synced", 1, true], ["rotation-publication-replayed", 1, true]];
+  for (const [cut, occurrence, published] of cuts) {
+    await t.test(cut + " " + occurrence, async () => {
+      const dir = tracked(mkdtempSync(join(tmpdir(), "atomic-rotation-")));
+      const historyFile = join(dir, "history.jsonl");
+      const options = { historyFile, domain: createLocalDomainDefault(), owner: "ops", controller: "ops",
+        witness: { mode: "sync", witnesses: [{ url: witness.url, verifierKey: witness.verifierKey }] } };
+      const owner = await createLocalOwnerDefault({ ...options, nextKey: false, now: Date.now });
+      try { await owner.flush(); } finally { owner.close(); }
+      const base = readFileSync(historyFile), original = openSync(historyFile, "r");
+      const reader = openHistoryStoreStrict(historyFile, { witness: false });
+      try {
+        const prior = reader.head();
+        const child = spawn(process.execPath, [worker, JSON.stringify(options), cut, String(occurrence)], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...windowsApprovalEnv(dir) } });
+        let output = "";
+        child.stdout.on("data", chunk => { output += chunk; });
+        child.stderr.on("data", chunk => { output += chunk; });
+        const terminal = await new Promise((resolve, reject) => {
+          child.on("error", reject);
+          child.on("close", (status, signal) => resolve({ status, signal }));
+        });
+        assert.match(output, new RegExp("CUT " + cut), output);
+        assert.ok(terminal.signal === "SIGKILL" || terminal.status === 1, JSON.stringify(terminal));
+        assert.deepEqual(readFileSync(original), base, "reader holding the original descriptor always retains all original bytes");
+        const onDisk = readFileSync(historyFile);
+        const reopened = openHistoryStoreStrict(historyFile, { witness: false });
+        try {
+          if (published) {
+            const record = readPendingRotation(pendingRotationPathFor(historyFile));
+            assert.deepEqual(onDisk.subarray(0, base.length), base);
+            assert.deepEqual(reader.head(), record.finalHead);
+            assert.deepEqual(reopened.head(), record.finalHead);
+            assert.deepEqual(reopened.state().events.slice(prior.position + 1), [record.event, ...record.dispositions]);
+          } else {
+            assert.deepEqual(onDisk, base);
+            assert.deepEqual(reader.head(), prior);
+            assert.deepEqual(reopened.head(), prior);
+            const stage = readdirSync(dir).find(file => file.includes(".rotation.pending.json.publish-"));
+            assert.ok(stage);
+            assert.throws(() => openHistoryStoreStrict(join(dir, stage), { inspect: true }), error => error.detail?.reason === "ROTATION_PRIVATE_FILE");
+            if (cut !== "rotation-publication-complete") assert.equal(readFileSync(join(dir, stage))[0], 0);
+          }
+        } finally { reopened.close(); }
+        if (cut.startsWith("rotation-publication-")) {
+          const sealed = readPendingRotation(pendingRotationPathFor(historyFile));
+          const submissions = () => witness.state.requests.filter(route => route.startsWith("POST ") && route.endsWith("/key-events")).length;
+          const before = submissions();
+          const resumed = openLocalOwnerDefault({ ...options, now: Date.now });
+          try { await resumed.flush(); } finally { resumed.close(); }
+          assert.deepEqual(reader.head(), sealed.finalHead);
+          assert.equal(submissions(), before);
+          assert.equal(readdirSync(dir).some(file => file.includes(".rotation.pending.json.publish-")), false);
+        }
+      } finally { closeSync(original); reader.close(); }
+    });
+  }
+});
+
+test("repair resumes the withheld private rotation after interruption and leaves public authority fenced", async t => {
+  const { quarantineRotationBatch, repairRotationBatch, withRotationRepairCustody } = await import("../src/store.ts");
+  const { rotationPublicationPath } = await import("../src/rotation-pending.ts");
+  const witness = await startFakeWitness({ name: "private-repair", seed: 812 });
+  t.after(() => witness.close());
+  // The real path: the store names the withheld private copy from its canonical pending path (rotationPublicationPath hashes
+  // it with the event id; the sealed record carries no path, by design), and macOS /tmp is a link to /private/tmp.
+  const dir = tracked(mkdtempSync(join(realpathSync(tmpdir()), "private-rotation-repair-")));
+  const historyFile = join(dir, "history.jsonl");
+  const options = { historyFile, domain: createLocalDomainDefault(), owner: "ops", controller: "ops", nextKey: false,
+    witness: { mode: "sync", witnesses: [{ url: witness.url, verifierKey: witness.verifierKey }] } };
+  const owner = await createLocalOwnerDefault({ ...options, now: Date.now });
+  let staleReopen;
+  await withRotationRepairCustody(historyFile, async reopen => {
+    staleReopen = reopen;
+    const disposition = { intentId: "9".repeat(32), path: "owner commit-next-key --reset-policy", reason: "scheduled renewal",
+      noticeId: "fixture/1", noticeSha256: "0x" + "b".repeat(64), intentAt: Date.now(),
+      operator: { osUser: "ops", uid: 501, host: "fixture" } };
+    try {
+      await owner.addWitness({ url: witness.url, verifierKey: witness.verifierKey }, { mode: "sync" });
+      await owner.flush();
+      setRotationFaultForTests("after-delivery");
+      await assert.rejects(owner.withDisposition(disposition, () => owner.commitNextKey({ resetPolicy: true })), e => e instanceof RotationFault);
+    } finally { owner.close(); }
+    const base = readFileSync(historyFile);
+    const pending = pendingRotationPathFor(historyFile);
+    const sealed = readFileSync(pending);
+    const record = readPendingRotation(pending);
+    const stage = rotationPublicationPath(pending, record.event.id);
+    const complete = readFileSync(stage);
+    assert.equal(complete[0], 0);
+    const held = openHistoryStoreStrict(historyFile, { witness: false });
+    t.after(() => held.close());
+    const prefix = complete.subarray(0, base.length + 7);
+    truncateSync(stage, prefix.length);
+    assert.throws(() => repairRotationBatch(historyFile), e => e.detail?.reason === "ROTATION_NOT_QUARANTINED");
+    const marker = quarantineRotationBatch(historyFile);
+    const fence = readFileSync(marker);
+    const requests = witness.state.requests.length;
+    renameSync(stage, stage + ".armed");
+    try {
+      assert.throws(() => repairRotationBatch(historyFile), e => e.detail?.reason === "ROTATION_PRIOR_USE_UNKNOWN");
+    } finally { renameSync(stage + ".armed", stage); }
+    const divergent = Buffer.from(prefix);
+    divergent[divergent.length - 1] ^= 1;
+    writeFileSync(stage, divergent);
+    assert.throws(() => repairRotationBatch(historyFile), e => e.detail?.reason === "ROTATION_BATCH_BYTES_CHANGED");
+    assert.deepEqual(readFileSync(stage), divergent);
+    const usable = Buffer.from(prefix);
+    usable[0] = base[0];
+    writeFileSync(stage, usable);
+    assert.throws(() => repairRotationBatch(historyFile), e => e.detail?.reason === "ROTATION_PRIOR_USE_UNKNOWN");
+    assert.deepEqual(readFileSync(stage), usable);
+    writeFileSync(stage, prefix);
+    const worker = fileURLToPath(new URL("./rotation-publication-worker.mjs", import.meta.url));
+    const child = spawn(process.execPath, [worker, JSON.stringify({ historyFile }), "rotation-repair-record", "1"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...windowsApprovalEnv(dirname(historyFile)) } });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { output += chunk; });
+    const exit = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code, signal) => resolve({ code, signal }));
+    });
+    assert.match(output, /CUT rotation-repair-record/, output);
+    // f24 (Windows, H10 as f21 settled it): a killed process reports no signal there, only a non-zero exit.
+    if (process.platform === "win32") assert.ok(exit.signal === "SIGKILL" || (exit.signal === null && exit.code !== 0), JSON.stringify(exit));
+    else assert.equal(exit.signal, "SIGKILL");
+    const interrupted = readFileSync(stage);
+    assert.ok(interrupted.length > prefix.length && interrupted.length < complete.length);
+    assert.deepEqual(interrupted, complete.subarray(0, interrupted.length));
+    const result = repairRotationBatch(historyFile);
+    assert.deepEqual(result, { status: "PRIVATE_COPY_VERIFIED", appendedBytes: complete.length - interrupted.length,
+      finalHead: record.finalHead, quarantined: true });
+    assert.deepEqual(readFileSync(stage), complete);
+    assert.equal(repairRotationBatch(historyFile).appendedBytes, 0);
+    assert.deepEqual(readFileSync(historyFile), base);
+    assert.deepEqual(readFileSync(pending), sealed);
+    assert.deepEqual(readFileSync(marker), fence);
+    assert.throws(() => openHistoryStoreStrict(historyFile), e => e.detail?.reason === "ROTATION_BATCH_INCOMPLETE");
+    assert.equal(witness.state.requests.length, requests);
+    await t.test("a new process cannot adopt a repaired private copy and its intact seal", async () => {
+      const source = new URL("../src/store.ts", import.meta.url).href;
+      const child = spawn(process.execPath, ["--input-type=module", "-e",
+        `import { withRotationRepairCustody } from ${JSON.stringify(source)};
+         try { await withRotationRepairCustody(process.argv[1], reopen => reopen()); }
+         catch (error) { console.log(error.detail?.reason); process.exitCode = 1; }`, historyFile],
+        { stdio: ["ignore", "pipe", "pipe"] });
+      let output = "";
+      child.stdout.on("data", chunk => { output += chunk; });
+      child.stderr.on("data", chunk => { output += chunk; });
+      const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
+      assert.equal(code, 1, output);
+      assert.match(output, /ROTATION_PRIOR_USE_UNKNOWN/);
+      assert.deepEqual(readFileSync(historyFile), base);
+      assert.deepEqual(readFileSync(marker), fence);
+      assert.deepEqual(readFileSync(pending), sealed);
+    });
+    await t.test("a missing fresh witness confirmation leaves the repaired copy quarantined", async () => {
+      witness.state.latestNote = "strip";
+      try {
+        await assert.rejects(reopen(), e => e.detail?.reason === "ROTATION_WITNESS_UNCONFIRMED");
+      } finally { witness.state.latestNote = undefined; }
+      assert.deepEqual(readFileSync(historyFile), base);
+      assert.deepEqual(readFileSync(stage), complete);
+      assert.deepEqual(readFileSync(marker), fence);
+      assert.deepEqual(readFileSync(pending), sealed);
+      assert.throws(() => held.head(), e => e.detail?.reason === "ROTATION_BATCH_INCOMPLETE");
+    });
+    await t.test("explicit reopening publishes the repaired rotation and its verified final pin", async () => {
+      const originalFd = openSync(historyFile, "r");
+      const writes = () => witness.state.requests.filter(r => r.startsWith("POST ")).length;
+      const before = writes();
+      try {
+        assert.throws(() => held.head(), e => e.detail?.reason === "ROTATION_BATCH_INCOMPLETE");
+        const { setStoreCutHookForTests } = await import("#test-seams");
+        const observed = [];
+        setStoreCutHookForTests(point => {
+          if (point === "rotation-publication-replayed" || point === "pin-directory-synced") {
+            assert.throws(() => held.head(), e => e.detail?.reason === "ROTATION_BATCH_INCOMPLETE");
+            assert.throws(() => openHistoryStoreStrict(historyFile), e => e.detail?.reason === "ROTATION_BATCH_INCOMPLETE");
+            observed.push(point);
+          }
+        });
+        let released;
+        try { released = await reopen(); }
+        finally { setStoreCutHookForTests(undefined); }
+        assert.deepEqual(observed, ["rotation-publication-replayed", "pin-directory-synced"]);
+        assert.equal(released.status, "REOPENED");
+        assert.deepEqual(released.finalHead, record.finalHead);
+        assert.deepEqual(readFileSync(originalFd), base);
+        const published = Buffer.from(complete);
+        published[0] = base[0];
+        assert.deepEqual(readFileSync(historyFile), published);
+        assert.equal(existsSync(marker), false);
+        assert.deepEqual(readFileSync(pending), sealed);
+        assert.deepEqual(held.head(), record.finalHead);
+        const fresh = openHistoryStoreStrict(historyFile, { witness: false });
+        try {
+          assert.deepEqual(fresh.head(), record.finalHead);
+          assert.ok(fresh.verify().ok);
+          assert.equal(fresh.verify().pinnedHeadStatus, "MATCHES");
+        } finally { fresh.close(); }
+        assert.equal(writes(), before);
+        t.diagnostic(JSON.stringify({
+          case: "supervised-private-rotation", originalHead: record.previousHead, witnessedHead: record.head,
+          dispositionHeads: record.dispositionHeads, finalHead: released.finalHead, pinned: "MATCHES",
+          restoredSuffixBytes: result.appendedBytes, pendingSha256: createHash("sha256").update(sealed).digest("hex"),
+          publicationSha256: createHash("sha256").update(published).digest("hex"), fencedAt: observed, witnessPosts: writes() - before,
+        }));
+        const resumed = openLocalOwnerDefault({ ...options, now: Date.now });
+        try { await resumed.flush(); } finally { resumed.close(); }
+        assert.equal(existsSync(pending), false);
+        assert.deepEqual(held.head(), record.finalHead);
+      } finally { closeSync(originalFd); }
+    });
+  });
+  await assert.rejects(staleReopen(), e => e.detail?.reason === "ROTATION_PRIOR_USE_UNKNOWN");
+  await withRotationRepairCustody(historyFile, async lateReopen => {
+    await assert.rejects(lateReopen(), e => e.detail?.reason === "ROTATION_PRIOR_USE_UNKNOWN");
+  });
+});
+
+test("a post-replacement I/O failure retains the sealed evidence and fences fresh and held readers", async t => {
+  const { setStoreCutHookForTests } = await import("#test-seams");
+  const witness = await startFakeWitness({ name: "rotation-publish-io", seed: 811 });
+  t.after(() => witness.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "rotation-readback-")));
+  const historyFile = join(dir, "history.jsonl");
+  const owner = await createLocalOwnerDefault({ historyFile, domain: createLocalDomainDefault(), owner: "ops", controller: "ops",
+    nextKey: false, now: Date.now, witness: { mode: "sync", witnesses: [{ url: witness.url, verifierKey: witness.verifierKey }] } });
+  t.after(() => owner.close());
+  await owner.flush();
+  const reader = openHistoryStoreStrict(historyFile, { witness: false });
+  t.after(() => reader.close());
+  const disposition = { intentId: "9".repeat(32), path: "owner commit-next-key --reset-policy", reason: "scheduled renewal",
+    noticeId: "fixture/1", noticeSha256: "0x" + "b".repeat(64), intentAt: Date.now(),
+    operator: { osUser: "ops", uid: 501, host: "fixture" } };
+  const pending = pendingRotationPathFor(historyFile);
+  let sealed;
+  setStoreCutHookForTests(point => {
+    if (point === "rotation-publication-replaced") {
+      sealed = readFileSync(pending);
+      throw Object.assign(new Error("simulated post-replacement I/O failure"), { code: "EIO" });
+    }
+  });
+  try {
+    await assert.rejects(owner.withDisposition(disposition, () => owner.commitNextKey({ resetPolicy: true })), e => e.code === "READ_UNAVAILABLE" && e.detail?.reason === "ROTATION_BATCH_INCOMPLETE");
+  } finally { setStoreCutHookForTests(undefined); }
+  assert.ok(sealed);
+  assert.ok(existsSync(historyFile + ".rotation.incomplete"), "the uncertain publication must be quarantined before returning");
+  const fenced = error => error.detail?.reason === "ROTATION_BATCH_INCOMPLETE";
+  assert.throws(() => reader.head(), fenced);
+  assert.throws(() => openHistoryStoreStrict(historyFile), fenced);
+  const { inspectRotationBatch } = await import("../src/store.ts");
+  assert.equal(inspectRotationBatch(historyFile).status, "COMPLETE_BATCH");
+  assert.deepEqual(readFileSync(pending), sealed);
+});
+
+for (const replacement of [false, true]) {
+  const kind = replacement ? "owner rotation" : "commitment";
+  test(`directory ${kind} reconciles the sealed approvals after witness acceptance and deadline expiry`, async t => {
+    const { authorizeControlEvent, noticeForPath, noticeSha256, loadNextOwnerKeyFile, ownerKeyDigest } = await import("../src/index.ts");
+    const witness = await startFakeWitness({ name: "directory-commitment", seed: 817 });
+    t.after(() => witness.close());
+    const dir = tracked(mkdtempSync(join(tmpdir(), "directory-commitment-")));
+    const historyFile = join(dir, "history.jsonl"), second = createOwnerKeyFile(join(dir, "second.json"), "owner:2");
+    const options = { historyFile, domain: createLocalDomainDefault(), owner: "ops", controller: "ops", now,
+      witness: policyOf([witness], { mode: "sync" }) };
+    const setupOwner = await createLocalOwnerDefault({ ...options, nextKey: replacement,
+      coOwnerKeys: [{ keyId: second.keyId, scheme: second.scheme, credential: second.credential }] });
+    await setupOwner.rotateOwnerPolicy({ ownerPolicy: { threshold: 2 } });
+    await setupOwner.flush();
+    setupOwner.close();
+    const promoted = replacement ? loadNextOwnerKeyFile(nextOwnerKeyPathFor(historyFile)) : undefined;
+    // On Windows the real publication helper's approval reads and checks (each a PowerShell start) come before the fault point,
+    // so 2.2 s can pass before it is reached (Windows re-run: 'The co-signing deadline passed'); the deadline is longer there.
+    const deadline = Date.now() + (process.platform === "win32" ? 12000 : 2200), requests = [];
+    const authorize = Object.assign(async prepared => {
+      requests.push(prepared.operation);
+      return [await authorizeControlEvent(second, prepared)];
+    }, { operationDeadline: deadline });
+    const handle = openLocalOwnerDefault({ ...options, authorize });
+    t.after(() => handle.close());
+    const base = readFileSync(historyFile), path = replacement ? "owner rotate-key --reset-policy" : "owner commit-next-key --reset-policy", notice = noticeForPath(path);
+    const disposition = { path, intentId: "c".repeat(32), reason: "Approve the first next key", noticeId: notice.noticeId,
+      noticeSha256: noticeSha256(notice.text), intentAt: now(), operator: { osUser: "fixture", uid: null, host: null } };
+    setRotationFaultForTests("after-delivery");
+    try {
+      await assert.rejects(handle.withDisposition(disposition, () => {
+        const rotation = { resetPolicy: true, reason: disposition.reason };
+        return replacement ? handle.rotateOwnerKey(rotation) : handle.commitNextKey(rotation);
+      }), e => e instanceof RotationFault);
+    } finally { setRotationFaultForTests(undefined); }
+    assert.deepEqual(readFileSync(historyFile), base);
+    assert.equal(requests.length, 1);
+    const record = readPendingRotation(pendingRotationPathFor(historyFile));
+    assert.deepEqual(record.directory, { operationId: requests[0].operationId, deadline, witnesses: [{ url: witness.url, verifierKey: witness.verifierKey }] });
+    assert.equal(record.head.hash, witness.latest(record.historyId).hash);
+    assert.deepEqual(record.dispositions.map(d => d.data.path), [path]);
+    const deliveries = () => witness.state.keyEventsReceived.filter(body => body.event.id === record.event.id).length;
+    assert.equal(deliveries(), 1);
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, deadline - Date.now()) + 5));
+    resetWitnessViews();
+    const resumed = openLocalOwnerDefault(options);
+    try { await resumed.flush(); } finally { resumed.close(); }
+    const reader = openHistoryStoreStrict(historyFile, { inspect: true, witness: false });
+    try {
+      assert.deepEqual(reader.state().events.slice(record.head.position), [record.event, ...record.dispositions]);
+      assert.deepEqual(reader.head(), record.finalHead);
+      assert.equal(judgeRotation(reader.state(), record).status, "RECORDED");
+    } finally { reader.close(); }
+    if (promoted) {
+      const { loadOwnerKeyFile, ownerKeyPathFor } = await import("../src/index.ts");
+      const incoming = loadOwnerKeyFile(ownerKeyPathFor(historyFile));
+      assert.equal(incoming.credential, promoted.credential);
+      assert.equal(record.event.data.nextKeyAuthorizations[0].keyId, incoming.keyId);
+      assert.equal(record.dispositions[0].data.controlAuthorization.keyId, incoming.keyId);
+    }
+    assert.equal(deliveries(), 1);
+    assert.equal(existsSync(pendingRotationPathFor(historyFile)), false);
+    assert.deepEqual(record.nextKeyDigests, [ownerKeyDigest(loadNextOwnerKeyFile(nextOwnerKeyPathFor(historyFile)))]);
+  });
+}
+
+for (const mode of ["local", "additional", "remote proof"]) test(mode === "remote proof" ? "remote possession proof survives witness restart after expiry" : mode === "additional" ? "remote recovery rotation approval survives witness restart after expiry" :
+  "recovered disposition approvals survive witness acceptance and local restart after expiry", async t => {
+  const { authorizeControlEvent, noticeForPath, noticeSha256, loadNextOwnerKeyFile, generateKeyPair } = await import("../src/index.ts");
+  const witness = await startFakeWitness({ name: "recovered-dispositions", seed: 823 });
+  t.after(() => witness.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "recovered-dispositions-"))), historyFile = join(dir, "history.jsonl");
+  const second = createOwnerKeyFile(join(dir, "second.json"), "owner:2");
+  const options = { historyFile, domain: createLocalDomainDefault(), owner: "ops", controller: "ops", now,
+    witness: policyOf([witness], { mode: "sync" }) };
+  const remoteRotation = mode !== "local";
+  const coOwners = [second];
+  if (remoteRotation) coOwners.push(createOwnerKeyFile(join(dir, "third.json"), "owner:3"));
+  const setup = await createLocalOwnerDefault({ ...options, nextKey: true,
+    coOwnerKeys: coOwners.map(({ keyId, scheme, credential }) => ({ keyId, scheme, credential })) });
+  await setup.rotateOwnerPolicy({ ownerPolicy: { threshold: remoteRotation ? 3 : 2, recovery: "COMMITTED_NEXT_KEYS" } });
+  await setup.flush();
+  setup.close();
+  const base = readFileSync(historyFile);
+  const revealed = { ...loadNextOwnerKeyFile(nextOwnerKeyPathFor(historyFile)), keyId: "recovered:4" };
+  const path = "owner recover", notice = noticeForPath(path);
+  const disposition = { path, intentId: "d".repeat(32), reason: "Restore ownership", noticeId: notice.noticeId,
+    noticeSha256: noticeSha256(notice.text), intentAt: now(), operator: { osUser: "fixture", uid: null, host: null } };
+  // MR-444 (as MR-301 for the tests above): on Windows the publication helper's approval reads and checks (each a PowerShell
+  // start) run before checkBeforePublication, so 2.5 s can pass first (gate69 R4, itagent: 'The co-signing deadline passed');
+  // the deadline is longer there.
+  const deadline = Date.now() + (process.platform === "win32" ? 12000 : 2500), requests = [];
+  const authorize = Object.assign(async prepared => {
+    requests.push(prepared.operation);
+    const keys = mode === "remote proof" ? [revealed, second] : [second];
+    return Promise.all(keys.map(key => authorizeControlEvent(key, prepared)));
+  }, { operationDeadline: deadline });
+  const handle = openLocalOwnerDefault({ ...options, authorize });
+  setRotationFaultForTests("after-delivery");
+  try {
+    await assert.rejects(handle.withDisposition(disposition, () => handle.recoverOwnerKeys({ ...(mode === "remote proof" ? { revealedElsewhere: [{ keyId: revealed.keyId, scheme: revealed.scheme, credential: revealed.credential }] } : { revealed: [revealed] }),
+      ...(remoteRotation ? { ownerPolicy: { threshold: 2 } } : {}), keepOwnerKeys: [second.keyId], nextPublicKeys: [generateKeyPair("ed25519", "future:1").credential], reason: disposition.reason })),
+      error => error instanceof RotationFault);
+  } finally { setRotationFaultForTests(undefined); handle.close(); }
+  assert.deepEqual(readFileSync(historyFile), base);
+  const pending = pendingRotationPathFor(historyFile), record = readPendingRotation(pending);
+  assert.deepEqual(requests.map(req => req.ordinal), remoteRotation ? [1, 2] : [2]);
+  assert.deepEqual(requests.at(-1).signedPrefix, [record.event]);
+  if (remoteRotation) {
+    assert.deepEqual(requests[0].effects, requests[1].effects);
+    assert.deepEqual(requests[0].initialRecovery, requests[1].initialRecovery);
+    assert.equal(requests[0].operationId, requests[1].operationId);
+  }
+  assert.equal(record.directory.operationId, requests[0].operationId);
+  assert.equal(record.directory.deadline, deadline);
+  assert.equal(witness.latest(record.historyId).hash, record.head.hash);
+  await new Promise(done => setTimeout(done, Math.max(0, deadline - Date.now()) + 10));
+  resetWitnessViews();
+  const reopened = openLocalOwnerDefault({ ...options, signer: second });
+  try { await reopened.flush(); } finally { reopened.close(); }
+  const reader = openHistoryStoreStrict(historyFile, { inspect: true, witness: false });
+  try {
+    assert.deepEqual(reader.state().events.slice(record.head.position), [record.event, ...record.dispositions]);
+    assert.deepEqual(reader.head(), record.finalHead);
+    assert.deepEqual(record.dispositions[0].data.additionalControlAuthorizations.map(entry => entry.keyId), [second.keyId]);
+  } finally { reader.close(); }
+  assert.equal(existsSync(pending), false);
+  assert.equal(witness.state.keyEventsReceived.filter(body => body.event.id === record.event.id).length, 1);
 });

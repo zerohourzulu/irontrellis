@@ -29,10 +29,13 @@
 import { verify as nodeVerify, type KeyObject } from "node:crypto";
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
+import { TEST_HOOKS } from "#test-seams";
+import { ownSeam } from "../seam-read.ts";
 
 /** hash (32) ‖ signature (64) ‖ raw public key (32). */
 const ITEM_BYTES = 128;
 const BATCH_ITEMS = 256;
+const MAX_PENDING_BATCHES = 8;
 /** status[i]: 0 queued, 1 claimed, 2 valid, 3 invalid; status[BATCH_ITEMS] counts finished items. */
 const QUEUED = 0, CLAIMED = 1, VALID = 2, INVALID = 3, DONE = BATCH_ITEMS;
 /** Give up waiting on a claimed item after this long without progress and verify it here (a crashed worker). */
@@ -163,6 +166,8 @@ class Speculation {
   #current: Batch | undefined;
   #failed = false;
   #queued = 0;
+  #poolRetired = false;
+  #peakBatches = 0;
 
   constructor(pool: readonly Worker[]) {
     this.#workers = pool;
@@ -182,10 +187,17 @@ class Speculation {
     if (batch === undefined || batch.count === BATCH_ITEMS) {
       if (batch !== undefined) this.#post(batch);
       if (this.#sweep()) return false;
+      if(this.#batches.length>=MAX_PENDING_BATCHES){
+        const oldest=this.#batches[0]!;
+        const valid=this.#settleBatches([oldest]);
+        this.#batches.shift();
+        if(!valid){this.#failed=true;return false;}
+      }
       const input = new SharedArrayBuffer(BATCH_ITEMS * ITEM_BYTES);
       batch = { input, bytes: new Uint8Array(input), status: new Int32Array(new SharedArrayBuffer((BATCH_ITEMS + 1) * 4)), keys: [], count: 0 };
       this.#current = batch;
       this.#batches.push(batch);
+      this.#peakBatches=Math.max(this.#peakBatches,this.#batches.length);
     }
     const at = batch.count * ITEM_BYTES;
     batch.bytes.set(hash, at);
@@ -197,7 +209,12 @@ class Speculation {
     return true;
   }
 
+  /** Internal diagnostic counts actual shared backing, including completion counters. */
+  memory(){return Object.freeze({batches:this.#batches.length,peakBatches:this.#peakBatches,
+    bytes:this.#batches.reduce((n,b)=>n+b.input.byteLength+b.status.buffer.byteLength,0),
+    peakBytes:this.#peakBatches*(BATCH_ITEMS*ITEM_BYTES+(BATCH_ITEMS+1)*4)});}
   #post(batch: Batch): void {
+    if(this.#poolRetired)return;
     for (const worker of this.#workers) {
       try { worker.postMessage({ input: batch.input, status: batch.status.buffer, count: batch.count }); } catch { /* the calling thread verifies it */ }
     }
@@ -220,8 +237,8 @@ class Speculation {
   }
 
   /** Verifies whatever no worker claimed, waits for the rest; true iff every queued verification succeeded. */
-  settle(): boolean {
-    for (const batch of this.#batches) {
+  #settleBatches(batches:readonly Batch[]):boolean {
+    for (const batch of batches) {
       const { bytes, status, keys } = batch;
       for (let i = 0; i < batch.count; i += 1) {
         if (Atomics.compareExchange(status, i, QUEUED, CLAIMED) !== QUEUED) continue;
@@ -231,7 +248,7 @@ class Speculation {
     }
     let ok = !this.#failed;
     let dead = false;
-    for (const batch of this.#batches) {
+    for (const batch of batches) {
       const { bytes, status, keys } = batch;
       let seen = Atomics.load(status, DONE), since = Date.now();
       while (seen < batch.count && !dead) {
@@ -244,11 +261,15 @@ class Speculation {
       if (dead) for (let i = 0; i < batch.count; i += 1) if (Atomics.load(status, i) === CLAIMED) Atomics.store(status, i, verifyHere(bytes, i * ITEM_BYTES, keys[i]!) ? VALID : INVALID);
       for (let i = 0; i < batch.count; i += 1) if (Atomics.load(status, i) !== VALID) ok = false;
     }
-    this.#batches.length = 0;
-    this.#current = undefined;
-    if (dead) retirePool();
+    if (dead) {this.#poolRetired=true;retirePool();}
     return ok;
   }
+  settle(): boolean {
+    const ok=this.#settleBatches(this.#batches);
+    this.#batches.length=0;this.#current=undefined;
+    return ok;
+  }
+
 }
 
 let active: Speculation | undefined;
@@ -267,7 +288,7 @@ export function speculationStats(): Readonly<{ runs: number; discarded: number; 
  * Tests only: replace the pool with `threads` workers (`undefined`: back to the environment's setting), optionally
  * with workers that never answer (`stalled`), and reset the counters. Terminates the current workers.
  */
-export async function setVerifyThreadsForTests(threads: number | undefined, options: Readonly<{ stalled?: boolean; stallMs?: number }> = {}): Promise<void> {
+async function setVerifyThreadsForTests(threads: number | undefined, options: Readonly<{ stalled?: boolean; stallMs?: number }> = {}): Promise<void> {
   const old = pool ?? [];
   pool = undefined;
   threadsOverride = threads;
@@ -317,3 +338,7 @@ export function speculate<T>(run: () => T): SpeculativeOutcome<T> {
   if (!verified) stats.discarded += 1;
   return threw ? { speculated: true, verified, queued: speculation.queued, error, threw } : { speculated: true, verified, queued: speculation.queued, value: value as T, threw };
 }
+
+// TEST-SEAMS-01 commit 2: test-only setters are module-private; they are handed to the live `#test-seams` (tests run with
+// --conditions=irontrellis-test). Published, the seams are inert: nothing is registered and nothing outside can call them.
+ownSeam(TEST_HOOKS, "register")?.("setVerifyThreadsForTests", setVerifyThreadsForTests);

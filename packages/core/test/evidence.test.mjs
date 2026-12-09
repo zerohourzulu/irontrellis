@@ -1,21 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
 const { createLocalDomain, createLocalOwner } = await import("../src/owner.ts");
 const { openLocalEvidenceTool, selectEvidence } = await import("../src/evidence.ts");
 const { openLocalExecution, commitTerms } = await import("../src/execution.ts");
-const { createPacketExecutor } = await import("../src/adapters/packet-executor.ts");
+const { createPacketExecutor, selectInput } = await import("../src/adapters/packet-executor.ts");
+const { noteWindowsIdVerdict } = await import("../src/platform.ts");
 const { generateKeyPair, signHashWith } = await import("../src/crypto/suites.ts");
 const { LEGACY_FORMAT, TRELLIS_FORMAT, TRELLIS2_FORMAT } = await import("../src/events.ts");
 
 const code = (value) => (e) => e.code === value;
 async function setup(t, format) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-evidence-")));
+  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-evidence-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const inputDirectory = join(dir, "source"), outputDirectory = join(dir, "packets");
   mkdirSync(inputDirectory, { mode: 0o700 });
@@ -105,3 +108,50 @@ for (const format of [LEGACY_FORMAT, TRELLIS_FORMAT, TRELLIS2_FORMAT]) {
     assert.equal(owner.exportHistory().filter((e) => e.type === "CONTROL_EPOCH_ADVANCED").length, 1);
   });
 }
+
+// MR-351 row 42 (adapters/packet-executor.ts): the two Windows branches of the local packet executor. The win32 arm runs
+// with process.platform reporting "win32" (natively on a Windows host). Opens are observed by replacing node:fs openSync for
+// the call (ESM named imports follow: syncBuiltinESMExports).
+async function asPlatform(value, fn) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...descriptor, value });
+  try { return await fn(); } finally { Object.defineProperty(process, "platform", descriptor); }
+}
+const fsMutable = createRequire(import.meta.url)("node:fs");
+/** Runs `fn` and returns its value with every folder under `root` that was opened meanwhile (by any open flags). */
+async function folderOpens(root, fn) {
+  const real = fsMutable.openSync, seen = [];
+  fsMutable.openSync = function (p, ...rest) {
+    try { if (String(p).startsWith(root) && lstatSync(p).isDirectory()) seen.push(String(p)); } catch { /* not there yet */ }
+    return real.call(this, p, ...rest);
+  };
+  syncBuiltinESMExports();
+  try { return { value: await fn(), seen }; } finally { fsMutable.openSync = real; syncBuiltinESMExports(); }
+}
+
+test("MR-351 row 42: on Windows the packet executor never opens a folder to flush it, and an input whose id is not exact is refused", async (t) => {
+  const win = await setup(t, TRELLIS2_FORMAT);
+  // (a) Windows cannot open a folder to fsync it (NTFS journals folder changes): the packet is written and verified with
+  // no folder of the output tree opened.
+  const collected = await folderOpens(win.options.outputDirectory, () => asPlatform("win32", () => win.tool.collect(win.request)));
+  assert.equal(collected.value.result.invocation.status, "SUBMITTED");
+  assert.equal(collected.value.packet.status, "PACKET_VERIFIED");
+  assert.deepEqual(collected.seen, [], "win32: no folder of the output tree was opened");
+  if (process.platform !== "win32") {
+    // Contrast (POSIX hosts): the same collection flushes the attempt, packet and files folders after their entries.
+    const posix = await setup(t, TRELLIS2_FORMAT);
+    const flushed = await folderOpens(posix.options.outputDirectory, () => posix.tool.collect(posix.request));
+    assert.equal(flushed.value.packet.status, "PACKET_VERIFIED");
+    assert.ok(flushed.seen.length >= 3, `POSIX: the folders are opened and flushed: ${JSON.stringify(flushed.seen)}`);
+  }
+  // (b) An input is read only when its name and the open file are exactly the same file: an id the Windows helper
+  // reported as not exact (MR-308 M5) refuses the selection, where an exact one is selected.
+  const input = win.options.inputDirectory, file = join(input, "incident.txt");
+  const exact = await asPlatform("win32", () => selectInput(input));
+  assert.deepEqual(exact.map((item) => [item.name, item.bytes]), [["incident.txt", readFileSync(file).length]]);
+  const s = statSync(file, { bigint: true });
+  noteWindowsIdVerdict(String(s.dev), String(s.ino), { vol64: "", tagged: false, check: 3 });
+  const refused = await asPlatform("win32", () => { try { return selectInput(input); } catch (error) { return error; } });
+  assert.equal(Array.isArray(refused), false, "an id that is not exact: no selection is returned");
+  assert.match(String(refused?.message), /File identity changed/);
+});

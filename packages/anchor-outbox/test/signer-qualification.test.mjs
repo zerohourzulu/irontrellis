@@ -11,7 +11,8 @@ import {attestHeadSync,canonicalEncode,createLocalDomain,createLocalOwner,eventH
 import {deriveNamespace} from '@ramex-labs/irontrellis-mcp-gateway';
 import {publicOperator,publicPublisher} from '../../../conformance/anchor-attempt/synthetic-signing-generator.mjs';
 import {validateAttestationSigner} from '../src/validation.ts';
-import {openAnchorOutboxInternalForTests,SYNTHETIC_TEST_PAIR} from '../src/internal.ts';
+import { tracked } from "./support/tmp.mjs";
+import '../src/index.ts'; import {openAnchorOutboxInternalForTests,SYNTHETIC_TEST_PAIR} from '#test-seams'; // TEST-SEAMS-01: test-only
 const pair=(keyId,n)=>keyPairFromPrivateKey('ed25519',keyId,`0x${n.toString(16).padStart(64,'0')}`);
 const pub=p=>({keyId:p.keyId,scheme:'ed25519',credential:p.credential});
 // Core's ed25519 signature over the 32 hash bytes (crypto/suites.ts), synchronous so attestHeadSync can use it.
@@ -24,7 +25,7 @@ const human=(domain,subject,attester,expiresAt)=>{
   return {...body,signature:signSync(attester)(humanAttestationHash({...body,signature:''}))};
 };
 test('A-185.2: an attestation signed by a LAPSED key under ATTESTED is ATTESTATION_SIGNER_UNQUALIFIED; the same key while HUMAN passes',async t=>{
-  const dir=mkdtempSync(join(tmpdir(),'irontrellis-outbox-signer-'));
+  const dir=tracked(mkdtempSync(join(tmpdir(),'irontrellis-outbox-signer-')));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const domain=createLocalDomain();let tick=1000;
   const ownerPolicy={threshold:1,byType:{STATE_CHECKPOINT:1},humanFloor:'ATTESTED',attesters:[pub(AT1),pub(AT2)],attestations:[human(domain,O1,AT1,1500),human(domain,O2,AT2,5000)]};
@@ -47,7 +48,7 @@ test('A-185.2: an attestation signed by a LAPSED key under ATTESTED is ATTESTATI
 const canonical=v=>Buffer.from(canonicalEncode(v));
 const listing=dir=>readdirSync(dir,{recursive:true}).map(String).sort();
 async function enqueueAt(t,history,state,position){
-  const dir=mkdtempSync(join(realpathSync(tmpdir()),'irontrellis-outbox-enqueue-'));chmodSync(dir,0o700);
+  const dir=tracked(mkdtempSync(join(realpathSync(tmpdir()),'irontrellis-outbox-enqueue-')));chmodSync(dir,0o700);
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const operator=publicOperator(),genesis=state.events[0];
   const manifest={version:'irontrellis-profile-manifest/1',id:SYNTHETIC_TEST_PAIR.profileId,domain:state.genesis.domain,historyId:historyIdOfGenesis(genesis),genesisEventHash:eventHash(genesis),
@@ -77,7 +78,7 @@ async function refusedThenQualified(t,history,unqualified,qualified){
   assert.notDeepEqual(listing(f.dir),before,'the qualified enqueue wrote its job');
 }
 test('J77-07 / J78-11 (DECLARED): enqueueAnchor refuses an attestation signed by an AGENT-class owner key with ATTESTATION_SIGNER_UNQUALIFIED and persists nothing; a HUMAN key at the same head enqueues',async t=>{
-  const dir=mkdtempSync(join(tmpdir(),'irontrellis-outbox-declared-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const dir=tracked(mkdtempSync(join(tmpdir(),'irontrellis-outbox-declared-')));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const domain=createLocalDomain();
   const owner=await createLocalOwner({historyFile:join(dir,'history.jsonl'),domain,owner:'operations',controller:'operator',now:()=>1000,signer:signer(O1),witness:false,coOwnerKeys:[pub(O2)],
     ownerPolicy:{threshold:1,byType:{STATE_CHECKPOINT:1},keyClasses:{'owner:2':'AGENT'}}});
@@ -85,7 +86,7 @@ test('J77-07 / J78-11 (DECLARED): enqueueAnchor refuses an attestation signed by
   await refusedThenQualified(t,owner.exportHistory(),O2,O1);
 });
 test('J77-07 / J78-11 (ATTESTED): enqueueAnchor refuses an attestation signed by a LAPSED owner key with ATTESTATION_SIGNER_UNQUALIFIED and persists nothing; a HUMAN key at the same head enqueues',async t=>{
-  const dir=mkdtempSync(join(tmpdir(),'irontrellis-outbox-attested-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const dir=tracked(mkdtempSync(join(tmpdir(),'irontrellis-outbox-attested-')));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const domain=createLocalDomain();let tick=1000;
   const ownerPolicy={threshold:1,byType:{STATE_CHECKPOINT:1},humanFloor:'ATTESTED',attesters:[pub(AT1),pub(AT2)],attestations:[human(domain,O1,AT1,1500),human(domain,O2,AT2,5000)]};
   const owner=await createLocalOwner({historyFile:join(dir,'history.jsonl'),domain,owner:'operations',controller:'operator',now:()=>tick,signer:signer(O1),witness:false,coOwnerKeys:[pub(O2)],ownerPolicy});

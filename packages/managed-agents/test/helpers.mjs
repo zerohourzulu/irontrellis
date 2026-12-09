@@ -18,11 +18,12 @@ import {
   hashCanonical,
 } from "@ramex-labs/irontrellis/adapter";
 import { governed, createManagedReconciler } from "../dist/index.js";
+import { tracked } from "./support/tmp.mjs";
 export { hashCanonical };
 let sequence = 0;
 export async function setup(t, overrides = {}) {
   const dir = realpathSync(
-    mkdtempSync(join(tmpdir(), "irontrellis-adapters-")),
+    tracked(mkdtempSync(join(tmpdir(), "irontrellis-adapters-"))),
   );
   let clock = 100,
     effects = 0,
@@ -40,8 +41,9 @@ export async function setup(t, overrides = {}) {
     signHash: signHashWith(key),
     witness: false,
     nextKey: false,
+    ...overrides.local,
   };
-  const owner = await createLocalAttemptOwner(local);
+  const owner = await (overrides.createOwner ?? createLocalAttemptOwner)(local);
   for (const id of ["a", "rec"]) await owner.createAgent({ id });
   await owner.createRole({ id: "payer" });
   await owner.appoint({

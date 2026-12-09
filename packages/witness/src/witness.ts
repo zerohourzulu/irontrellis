@@ -16,6 +16,8 @@ import {
 import {
   applyEntry, decideHead, decideKeyEvent, decideRegister, emptyState, headOf, type Decision, type HistoryState, type KeyEventRoute, type WitnessErrorCode, type WitnessState,
 } from "./state.ts";
+import { nextStepFor } from "./refusal-steps.ts";
+import { causeToken } from "./cause-token.ts";
 
 export const WITNESS_PROTOCOL_VERSION = "irontrellis-witness/1";
 
@@ -39,14 +41,15 @@ export type WitnessOptions = Readonly<{
   forceUnlock?: boolean;
 }>;
 
-type Published = Readonly<{ size: number; note: string; root: Uint8Array; time: number }>;
+type Published = Readonly<{ size: number; note: string; root: Uint8Array; time: number | undefined }>;
 
 const silent: Logger = Object.freeze({ info: () => {}, warn: () => {}, error: () => {} });
 const MAX_ENTRIES_PAGE = 1000;
 const CACHE_ENTRIES = 2048;
 
 const errorReply = (status: number, code: WitnessErrorCode, message: string, extra: Readonly<Record<string, unknown>> = {}, hint?: string): Reply =>
-  Object.freeze({ status, body: Object.freeze({ error: Object.freeze({ code, message, ...(hint === undefined ? {} : { hint }) }), ...extra }) });
+  // f22 step 5 (G10): every refusal body names its next step (error.nextStep; keys added only).
+  Object.freeze({ status, body: Object.freeze({ error: Object.freeze({ code, message, ...(hint === undefined ? {} : { hint }), nextStep: nextStepFor(code) }), ...extra }) });
 
 /** Serializes async sections (all appends go through one). */
 class Mutex {
@@ -138,15 +141,39 @@ export class Witness {
   }
 
   async #load(): Promise<void> {
-    this.#log = await LogFile.open(join(this.dataDir, LOG_FILE), (record, line, log) => {
-      const problem = applyEntry(this.#state, record.entry, record.index, { lookup: (index) => log.read(index).entry });
-      if (problem !== null) throw new DataError(problem, LOG_FILE, line.lineNumber);
-      this.#tree.append(leafHash(entryBytesOfLine(line, record)));
-    }, this.#logger.warn);
-
+    // K1 #16. The boundary: the last COMPLETE checkpoint record (a torn tail is cut), its note verified with this
+    // witness's key and origin and its recorded size against the note, BEFORE it is used. Absent or invalid: no boundary
+    // (an invalid one is refused below, as before). Entries before the boundary are replayed with the structural rules;
+    // the root at the boundary is compared the moment the tree reaches it, before any later entry; every entry from the
+    // boundary on is replayed with every acceptance rule (owner signatures, signer standing, rotations), so start-up never
+    // signs a checkpoint over entries those rules have not checked. A checkpointed prefix is committed to, not proven
+    // valid: check-log stays the full verifier.
     const checkpointsPath = join(this.dataDir, CHECKPOINTS_FILE);
     const records = readCheckpoints(checkpointsPath, this.#logger.warn, true);
     const last = records.at(-1);
+    const boundary = ((): Readonly<{ size: number; root: Uint8Array }> | undefined => {
+      if (last === undefined) return undefined;
+      try {
+        const checkpoint = parseCheckpoint(openNote(last.note, [this.verifierKey]).body);
+        return checkpoint.origin === this.origin && checkpoint.size === last.size ? { size: checkpoint.size, root: checkpoint.root } : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+    const covered = boundary?.size ?? 0;
+    const rootAtBoundary = (): void => {
+      if (boundary !== undefined && this.#tree.size === boundary.size && encodeBase64(this.#tree.root(boundary.size)) !== encodeBase64(boundary.root)) {
+        throw new DataError(`the checkpoint of size ${boundary.size} does not match the root recomputed from log.jsonl: the log was altered`, CHECKPOINTS_FILE, records.length);
+      }
+    };
+    rootAtBoundary();
+    this.#log = await LogFile.open(join(this.dataDir, LOG_FILE), (record, line, log) => {
+      const problem = applyEntry(this.#state, record.entry, record.index, { ...(record.index >= covered ? { verify: true } : {}), lookup: (index) => log.read(index).entry });
+      if (problem !== null) throw new DataError(problem, LOG_FILE, line.lineNumber);
+      this.#tree.append(leafHash(entryBytesOfLine(line, record)));
+      rootAtBoundary();
+    }, this.#logger.warn);
+
     if (last !== undefined) {
       let size: number;
       let root: Uint8Array;
@@ -157,7 +184,7 @@ export class Witness {
         size = checkpoint.size;
         root = checkpoint.root;
       } catch (error) {
-        throw new DataError(`the last checkpoint does not verify with this witness's key and origin (${error instanceof Error ? error.message : String(error)}); a new key or origin needs a new data directory`, CHECKPOINTS_FILE, records.length);
+        throw new DataError(`the last checkpoint does not verify with this witness's key and origin (${causeToken(error)}); a new key or origin needs a new data directory`, CHECKPOINTS_FILE, records.length);
       }
       if (size !== last.size) throw new DataError("the recorded size differs from the note", CHECKPOINTS_FILE, records.length);
       if (size > this.#tree.size) {
@@ -166,11 +193,18 @@ export class Witness {
       if (encodeBase64(this.#tree.root(size)) !== encodeBase64(root)) {
         throw new DataError(`the checkpoint of size ${size} does not match the root recomputed from log.jsonl: the log was altered`, CHECKPOINTS_FILE, records.length);
       }
-      this.#published = Object.freeze({ size, note: last.note, root, time: last.time });
+      // 1.0.0-rc.3 (Astra-Sec task 4, finding 3): the outer `time` is not signed, so it is never used as the age of the
+      // checkpoint: after a restart the age is unknown until this process issues a checkpoint with its own clock.
+      this.#published = Object.freeze({ size, note: last.note, root, time: undefined });
     }
     this.#checkpoints = await CheckpointFile.open(checkpointsPath);
     if (last === undefined || last.size < this.#tree.size) await this.#issue();
     this.#logger.info("witness log replayed", { entries: this.#tree.size, histories: this.#state.histories.size, checkpointSize: this.#published.size });
+    // K1 A-1: a valid log may end with a supersede recorded but not completed; it is reported, never shown as complete.
+    for (const history of this.#state.histories.values()) {
+      const pending = history.pendingSupersede;
+      if (pending !== undefined) this.#logger.warn("incomplete rotation: a supersede is recorded but not completed; the history accepts only its completion until the owner's client re-sends the rotation", { historyId: history.historyId, supersededAt: pending.index, stage: pending.stage });
+    }
   }
 
   // ---------------------------------------------------------------- introspection
@@ -179,7 +213,7 @@ export class Witness {
     return this.#tree.size;
   }
 
-  get checkpoint(): Readonly<{ size: number; note: string; time: number }> {
+  get checkpoint(): Readonly<{ size: number; note: string; time: number | undefined }> {
     return this.#published;
   }
 
@@ -188,13 +222,14 @@ export class Witness {
   }
 
   stats(): Readonly<{
-    entries: number; histories: number; equivocatingHistories: number; kinds: Readonly<Record<string, number>>; checkpointSize: number; checkpointTime: number;
-    appendCount: number; appendSeconds: number; logBytes: number; cappedEquivocations: number;
+    entries: number; histories: number; equivocatingHistories: number; kinds: Readonly<Record<string, number>>; checkpointSize: number; checkpointTime: number | undefined;
+    appendCount: number; appendSeconds: number; logBytes: number; cappedEquivocations: number; supersedesPending: number;
   }> {
     return {
       entries: this.#tree.size, histories: this.#state.histories.size, equivocatingHistories: this.#state.equivocatingHistories, kinds: { ...this.#state.kinds },
       checkpointSize: this.#published.size, checkpointTime: this.#published.time, appendCount: this.#appendCount, appendSeconds: this.#appendMs / 1000,
       logBytes: this.#log.bytes, cappedEquivocations: this.#cappedEquivocations,
+      supersedesPending: [...this.#state.histories.values()].filter((history) => history.pendingSupersede !== undefined).length,
     };
   }
 
@@ -208,7 +243,9 @@ export class Witness {
   }
 
   info(software: string): Reply {
-    return { status: 200, body: { version: WITNESS_PROTOCOL_VERSION, origin: this.origin, verifierKey: this.verifierKey, software } };
+    // `recoverySigner`: this witness accepts a recovery rotation whose head statement a key it reveals signs (a version-2
+    // HEAD leaf, SCOPING-02/-03). A client sends such a statement only to witnesses that say so.
+    return { status: 200, body: { version: WITNESS_PROTOCOL_VERSION, origin: this.origin, verifierKey: this.verifierKey, software, recoverySigner: true } };
   }
 
   // ---------------------------------------------------------------- entries, receipts, checkpoints
@@ -243,7 +280,8 @@ export class Witness {
   /** Signs and records a checkpoint of the current tree (waiting out the batching interval first). */
   async #issue(): Promise<Published> {
     if (this.#interval > 0 && this.#published !== undefined) {
-      const wait = this.#published.time + this.#interval - this.#now();
+      // an unknown time (a checkpoint loaded at start-up) is not waited on beyond the interval
+      const wait = this.#published.time === undefined ? this.#interval : Math.min(this.#interval, this.#published.time + this.#interval - this.#now());
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     }
     const size = this.#tree.size;
@@ -312,11 +350,11 @@ export class Witness {
   #fail(error: unknown): void {
     if (this.#failure !== undefined) return;
     this.#failure = error instanceof Error ? error : new Error(String(error));
-    this.#logger.error("the witness stopped accepting writes after a storage failure; restart it once the cause is fixed", { error: this.#failure.message });
+    this.#logger.error("the witness stopped accepting writes after a storage failure or a stored entry that does not validate; restart it once the cause is fixed (check-log names the entry)", { error: this.#failure.message });
   }
 
   #unavailable(): Reply | undefined {
-    if (this.#failure !== undefined) return errorReply(503, "INTERNAL", "the witness is not accepting writes (storage failure; see the server log)");
+    if (this.#failure !== undefined) return errorReply(503, "INTERNAL", "the witness is not accepting writes (a storage failure or a stored entry that does not validate; see the server log)");
     return undefined;
   }
 
@@ -325,9 +363,11 @@ export class Witness {
     if (unavailable !== undefined) return unavailable;
     const outcome = await this.#mutex.run(async (): Promise<Readonly<{ decision: Decision; index?: number; first?: number }> | Reply> => {
       if (this.#closed) return errorReply(503, "INTERNAL", "the witness is shutting down");
-      if (this.#failure !== undefined) return errorReply(503, "INTERNAL", "the witness is not accepting writes (storage failure; see the server log)");
+      if (this.#failure !== undefined) return errorReply(503, "INTERNAL", "the witness is not accepting writes (a storage failure or a stored entry that does not validate; see the server log)");
       const decision = decide(this.#now());
       if (decision.capped === true) this.#cappedEquivocations += 1;
+      // K1 A-1: the stored state itself does not validate: latch the failed state (no further write to any history).
+      if (decision.failState !== undefined) this.#fail(new Error(decision.failState));
       if (decision.append === undefined) return { decision };
       if (this.#lock !== undefined && !this.#lock.stillHeld()) {
         this.#fail(new Error(`${this.#lock.path} was taken over by another process`));
@@ -379,7 +419,7 @@ export class Witness {
     if (decision.error !== undefined && !needsLog) return errorReply(decision.status, decision.error.code, decision.error.message, {}, decision.error.hint);
     const body = await this.#withCheckpoint(refs, (checkpoint) => {
       const out: Record<string, unknown> = {};
-      if (decision.error !== undefined) out.error = { code: decision.error.code, message: decision.error.message, ...(decision.error.hint === undefined ? {} : { hint: decision.error.hint }) };
+      if (decision.error !== undefined) out.error = { code: decision.error.code, message: decision.error.message, ...(decision.error.hint === undefined ? {} : { hint: decision.error.hint }), nextStep: nextStepFor(decision.error.code) };
       if (kind === "register" && decision.historyId !== undefined) out.historyId = decision.historyId;
       if (kind === "head" && decision.result !== undefined) out.status = decision.result;
       if (receiptIndex !== undefined) out.receipt = this.#receipt(receiptIndex, checkpoint);
@@ -455,6 +495,7 @@ export class Witness {
         historyId, domain: history.domain, equivocations: history.equivocations, supersedes: history.supersedes, epochs: epochsWire(history.epochs, history.epochFacts), latest: this.#latestWire(history, checkpoint),
         ...(history.lastEquivocationIndex === undefined ? {} : { lastEquivocation: this.#receipt(history.lastEquivocationIndex, checkpoint) }),
         ...(history.lastSupersedeIndex === undefined ? {} : { lastSupersede: this.#receipt(history.lastSupersedeIndex, checkpoint) }),
+        ...(history.pendingSupersede === undefined ? {} : { supersedePending: { index: history.pendingSupersede.index, stage: history.pendingSupersede.stage } }),
         ...(nonce === undefined ? {} : { latestNote: this.#latestNote(history, checkpoint, nonce) }),
       }),
     );

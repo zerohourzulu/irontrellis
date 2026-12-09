@@ -34,6 +34,8 @@ function checkedDirectory(value) {
   return path;
 }
 function syncDirectory(path) {
+  // Windows cannot open a directory for fsync (EPERM); NTFS journals directory changes itself. As Core and the Gateway do.
+  if (process.platform==='win32') return;
   const fd=openSync(path,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
   try {fsyncSync(fd)} finally {closeSync(fd)}
 }

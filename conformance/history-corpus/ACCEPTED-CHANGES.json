@@ -1,0 +1,63 @@
+{
+ "about": "Deliberate verdict changes on old histories, each with its reason; see README.md. An entry here is the only way a check may stop matching the verdict its first release recorded. Never remove one.",
+ "changes": [
+  {
+   "entry": "rc.2/native/view-mid-unsigned-start",
+   "check": "export-verify",
+   "since": "1.0.0-rc.2.2",
+   "reason": "Security fix 4961428 (CHANGELOG 1.0.0-rc.2.2, Fixed): `irontrellis export verify` refuses a view whose start after the genesis carries no owner signature (START_NOT_AUTHENTICATED, exit 1). The view is still readable: `--allow-unauthenticated-start` checks the transition alone (exit 0), and the library's verifyExportView still returns ok with from.authenticated null.",
+   "accepted": { "exit": 1, "error": null, "ok": false, "code": "START_NOT_AUTHENTICATED", "failures": ["START_NOT_AUTHENTICATED"] }
+  },
+  {
+   "entry": "rc.2/rotated/view-mid-unsigned-start",
+   "check": "export-verify",
+   "since": "1.0.0-rc.2.2",
+   "reason": "As for rc.2/native/view-mid-unsigned-start: security fix 4961428, START_NOT_AUTHENTICATED unless --allow-unauthenticated-start.",
+   "accepted": { "exit": 1, "error": null, "ok": false, "code": "START_NOT_AUTHENTICATED", "failures": ["START_NOT_AUTHENTICATED"] }
+  },
+  {
+   "entry": "continuity-0.3/simulated/directory-store",
+   "check": "status",
+   "since": "1.0.0-rc.2.3",
+   "reason": "Founder ruling 2b (4 Nov 2026), old histories: `irontrellis status` opens a Continuity 0.3 directory store, or its migration marker, read only at its manifest head (Core's readContinuityDirectoryHistory, which makes the frozen 0.3 reference reader's checks), and says so in a note; 1.0.0-rc.2 refused it with INVALID_HISTORY. The store is never written. `since` names the version of the tree that prepares the change (the version bump writes the release's number).",
+   "accepted": {"anchorLogStatus": "NOT_APPLICABLE", "counts": {"agents": 2, "agents terminated": 0, "duties open": 0, "grants live": 2, "grants revoked": 1, "intents declared": 1, "prohibitions": 0, "roles": 1, "sessions": 1}, "error": null, "eventCount": 16, "exit": 0, "failures": [], "format": "continuity-event/0.2", "head": {"canonicalTime": 100, "hash": "0x48bee7ba39b4d97f4365dc37973626baee89ad92547a81cd9f05ca1a6a3b4a63", "position": 15}, "notes": ["PIN_UNPINNED"], "ok": true, "pinnedHeadStatus": "UNPINNED", "projectionHead": null, "readOnly": "LEGACY", "recordCount": null, "stateRoot": null}
+  },
+  {
+   "entry": "continuity-0.3/e6/directory-store",
+   "check": "status",
+   "since": "1.0.0-rc.2.3",
+   "reason": "Founder ruling 2b (4 Nov 2026), old histories: `irontrellis status` opens a Continuity 0.3 directory store, or its migration marker, read only at its manifest head (Core's readContinuityDirectoryHistory, which makes the frozen 0.3 reference reader's checks), and says so in a note; 1.0.0-rc.2 refused it with INVALID_HISTORY. The store is never written. `since` names the version of the tree that prepares the change (the version bump writes the release's number).",
+   "accepted": {"anchorLogStatus": "NOT_APPLICABLE", "counts": {"agents": 2, "agents terminated": 0, "duties open": 1, "grants live": 2, "grants revoked": 1, "intents declared": 1, "prohibitions": 0, "roles": 1, "sessions": 1}, "error": null, "eventCount": 15, "exit": 0, "failures": [], "format": "continuity-event/0.2", "head": {"canonicalTime": 100, "hash": "0x3e1fedfa46bc1665000f060f6a0762c5f82df12998228aa699899e8fd4d1def8", "position": 14}, "notes": ["PIN_UNPINNED"], "ok": true, "pinnedHeadStatus": "UNPINNED", "projectionHead": null, "readOnly": "LEGACY", "recordCount": null, "stateRoot": null}
+  },
+  {
+   "entry": "continuity-0.3/simulated/directory-store",
+   "check": "verify",
+   "since": "1.0.0-rc.3",
+   "reason": "The installed verify command now reads the Continuity 0.3 store through its manifest and checks replay to the declared head. The original rc.2 release returned INVALID_HISTORY.",
+   "accepted": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   }
+  },
+  {
+   "entry": "continuity-0.3/e6/directory-store",
+   "check": "verify",
+   "since": "1.0.0-rc.3",
+   "reason": "The installed verify command now reads the Continuity 0.3 store through its manifest and checks replay to the declared head. The original rc.2 release returned INVALID_HISTORY.",
+   "accepted": {
+    "exit": 0,
+    "error": null,
+    "ok": true,
+    "failures": [],
+    "notes": [
+     "PIN_UNPINNED"
+    ]
+   }
+  }
+ ]
+}

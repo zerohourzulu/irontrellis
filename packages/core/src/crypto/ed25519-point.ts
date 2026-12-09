@@ -11,6 +11,8 @@
  * signature that only a cofactored verifier accepts is refused). `verifyExact` is the same equation in this module, for
  * those tests and as a fallback reference; it is slow (bigint) and never on the replay path.
  */
+import {bytesToHex} from '../hash.ts';
+
 const P = (1n << 255n) - 19n;
 /** The prime order of the base point. */
 export const ED25519_L = (1n << 252n) + 27742317777372353535851937790883648493n;
@@ -89,7 +91,7 @@ const KEY_CHECK_CACHE_LIMIT = 8192;
  * prime-order subgroup (`[L]A = identity`, one scalar multiplication per declared key, cached by encoding).
  */
 export function ed25519KeyCheck(raw: Uint8Array): KeyCheck {
-  const id = Buffer.from(raw).toString("hex");
+  const id = bytesToHex(raw);
   const known = keyChecks.get(id);
   if (known !== undefined) return known;
   let result: KeyCheck;
@@ -105,7 +107,7 @@ export function ed25519KeyCheck(raw: Uint8Array): KeyCheck {
 /** A-32.1 pre-check of a verification key: canonical and not of small order (the subgroup test is the declaration's). */
 const verifyKeyChecks = new Map<string, boolean>();
 export function verificationKeyAcceptable(raw: Uint8Array): boolean {
-  const id = Buffer.from(raw).toString("hex");
+  const id = bytesToHex(raw);
   const known = verifyKeyChecks.get(id);
   if (known !== undefined) return known;
   let ok = isCanonicalEncoding(raw);

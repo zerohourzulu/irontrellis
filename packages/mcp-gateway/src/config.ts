@@ -4,10 +4,13 @@
  * either exactly-once `operations` or per-call `tools`. The signing scheme is
  * taken from the admitted session; the key must be the session's credential.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { keyPairFromPrivateKey, openHistoryStore, signHashWith, type AuthorizationDomain, type ContentHash, type LocalExecutionOptions } from "@ramex-labs/irontrellis";
-import { check, exact, explained, id, isPrivateMode, readPrivate, type Json, pathField } from "./data.ts";
+import { replaceFileSync } from "@ramex-labs/irontrellis/platform";
+import { captureData, check, durableCreate, exact, explained, id, isPrivateMode, readPrivate, syncDirectory, type Json, pathField } from "./data.ts";
+import { DEFAULT_STORAGE_SLOT, type StorageBinding } from "./storage-generation.ts";
 import type { GatewayOptions, Job, PerCallTool } from "./gateway.ts";
 import type { UpstreamConfig } from "./upstream.ts";
 
@@ -21,6 +24,14 @@ export type GatewayConfigFile = Readonly<{
   /** A-19.4: the history this gateway serves, `recordHash(0)` (irontrellis init and setup print it); another file is HISTORY_IDENTITY_MISMATCH. */
   historyId?: string;
   mode?: "exactly-once" | "per-call"; storage?: string; operations?: readonly Job[]; tools?: readonly PerCallTool[]; recordCalls?: boolean; role?: string; tenure?: string;
+  /**
+   * Version set 2.4 (design 02 §2.1): the storage id (0x + 64 lowercase hex) and slot of `storage`. The trusted source of
+   * both; the attempt directory's own files never name them. `recover-storage` writes them (durably, before it signs the
+   * first recovery event) when absent. The slot defaults to "attempts".
+   */
+  storageId?: string; storageSlot?: string;
+  /** Relay controls are signed by the separate operator CLI, never by this process. */
+  relay?: Readonly<{ expiresAfterMs?: number }>;
 }>;
 export type LoadedConfig = Readonly<{ config: GatewayConfigFile; options: GatewayOptions; storage: string | undefined }>;
 
@@ -45,8 +56,32 @@ export function readKeyFile(path: string): string {
 
 /** Parse the configuration file without touching the history or the key (for diagnostics). */
 export function readGatewayConfig(path: string): GatewayConfigFile {
-  const raw = exact(readPrivate<Json>(path), ["historyFile", "domain", "owner", "controller", "session", "keyFile", "upstreams"],
-    ["timeoutMs", "mode", "storage", "operations", "tools", "recordCalls", "role", "tenure", "enforceFromReadOnlyHistory", "connector", "historyId"]);
+  return parseGatewayConfig(readPrivate<Json>(path, 131072, 8192));
+}
+
+const RELAY_METADATA_CONFIG_LIMITS = Object.freeze({ maxBytes: 2 * 1024 * 1024, maxNodes: 65536 });
+/** Internal relay CLI metadata only; not a live Gateway loader or a package-root export. */
+export function readRelayMetadataConfig(path: string): GatewayConfigFile {
+  return parseConfigValue(readPrivate<Json>(path, RELAY_METADATA_CONFIG_LIMITS.maxBytes, RELAY_METADATA_CONFIG_LIMITS.maxNodes),
+    RELAY_METADATA_CONFIG_LIMITS.maxBytes, RELAY_METADATA_CONFIG_LIMITS.maxNodes);
+}
+
+/** The ordinary config checks over an already-read value; snapshot verification owns the input descriptor. */
+export function parseGatewayConfig(value: unknown): GatewayConfigFile {
+  return parseConfigValue(value, 131072, 8192);
+}
+
+function parseConfigValue(value: unknown, maxBytes: number, maxNodes: number): GatewayConfigFile {
+  const raw = exact(value, ["historyFile", "domain", "owner", "controller", "session", "keyFile", "upstreams"],
+    ["timeoutMs", "mode", "storage", "operations", "tools", "recordCalls", "role", "tenure", "enforceFromReadOnlyHistory", "connector", "historyId", "storageId", "storageSlot", "relay"]);
+  if (raw.relay !== undefined) {
+    const relay = explained('field "relay"', () => exact(raw.relay, [], ["expiresAfterMs"]));
+    check(relay.expiresAfterMs === undefined || (Number.isSafeInteger(relay.expiresAfterMs) && typeof relay.expiresAfterMs === "number" &&
+      relay.expiresAfterMs >= 1_000 && relay.expiresAfterMs <= 2_592_000_000), "INVALID_INPUT", 'field "relay.expiresAfterMs" must be an integer from 1000 to 2592000000');
+  }
+  check(raw.storageId === undefined || (typeof raw.storageId === "string" && /^0x[0-9a-f]{64}$/.test(raw.storageId)), "INVALID_INPUT", 'field "storageId" must be 0x + 64 lowercase hex');
+  if (raw.storageSlot !== undefined) explained('field "storageSlot"', () => id(raw.storageSlot));
+  check((raw.storageId === undefined && raw.storageSlot === undefined) || typeof raw.storage === "string", "INVALID_INPUT", '"storageId" and "storageSlot" need "storage"');
   check(raw.historyId === undefined || (typeof raw.historyId === "string" && /^0x[0-9a-f]{64}$/.test(raw.historyId)), "INVALID_INPUT", 'field "historyId" must be 0x + 64 lowercase hex');
   if (raw.connector !== undefined) {
     const connector = explained('field "connector"', () => exact(raw.connector, ["session", "keyFile"]));
@@ -86,7 +121,38 @@ export function readGatewayConfig(path: string): GatewayConfigFile {
       if (typeof value === "string") check(!inside(value), "INVALID_INPUT", `field "${field}" lies inside "storage": snapshots copy storage, so keep keys and the history outside it`);
     }
   }
-  return raw as unknown as GatewayConfigFile;
+  return captureData(raw, maxBytes, maxNodes) as GatewayConfigFile;
+}
+
+const storageFields = (config: GatewayConfigFile) => ({ ...(config.storageId === undefined ? {} : { storageId: config.storageId }), ...(config.storageSlot === undefined ? {} : { storageSlot: config.storageSlot }) });
+/** The configuration's storage binding (design 02 §2.1). */
+export function storageBindingOf(config: Readonly<{ storageId?: string; storageSlot?: string }>): StorageBinding {
+  return Object.freeze({ id: config.storageId, slot: config.storageSlot ?? DEFAULT_STORAGE_SLOT });
+}
+
+/**
+ * Acceptance condition 1 (Astra-Sec 20261110T034043Z): before the first recovery event is prepared or signed, the storage id
+ * and slot are written into the trusted configuration durably (a private temp file, fsync, rename over gateway.json,
+ * directory fsync). Every other field is kept exactly as read. Returns the binding now on disk; an id already present is
+ * kept (never replaced here).
+ */
+export function ensureStorageBinding(path: string): StorageBinding {
+  const config = readGatewayConfig(path);
+  check(typeof config.storage === "string", "PROFILE_MISMATCH", "the configuration has no \"storage\"");
+  if (config.storageId !== undefined && config.storageSlot !== undefined) return storageBindingOf(config);
+  const raw = readPrivate<Record<string, unknown>>(path);
+  const next = { ...raw, storageId: config.storageId ?? `0x${randomBytes(32).toString("hex")}`, storageSlot: config.storageSlot ?? DEFAULT_STORAGE_SLOT };
+  const temp = `${resolve(path)}.${randomUUID()}.tmp`;
+  try {
+    durableCreate(temp, next, 2); // gateway.json is edited by hand: kept readable
+    replaceFileSync(temp, resolve(path));
+    syncDirectory(dirname(resolve(path)));
+  } finally {
+    try { unlinkSync(temp); } catch { /* Renamed or never created. */ }
+  }
+  const written = readGatewayConfig(path);
+  check(written.storageId === next.storageId && written.storageSlot === next.storageSlot, "STORAGE_UNAVAILABLE", "the configuration did not keep the storage binding");
+  return storageBindingOf(written);
 }
 
 /** Load the configuration and bind the runtime signer; refuses a key that is not the admitted session's credential. */
@@ -109,10 +175,11 @@ export function loadGatewayConfig(path: string): LoadedConfig {
     historyFile: config.historyFile, domain: config.domain, owner: config.owner, controller: config.controller, session: config.session, now: Date.now, signHash: signHashWith(pair),
     ...(config.enforceFromReadOnlyHistory === true ? { enforceFromReadOnlyHistory: true } : {}), ...(config.historyId === undefined ? {} : { historyId: config.historyId as ContentHash }),
   };
-  const common = { local, upstreams: config.upstreams, ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }), ...(connector === undefined ? {} : { connectorSigner: connector }) };
+  const common = { local, upstreams: config.upstreams, ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }), ...(connector === undefined ? {} : { connectorSigner: connector }),
+    ...(config.relay === undefined ? {} : { relay: config.relay }) };
   const options: GatewayOptions = config.mode === "per-call"
     ? { ...common, mode: "per-call", tools: config.tools!, ...(config.recordCalls === undefined ? {} : { recordCalls: config.recordCalls }),
-        ...(config.storage === undefined ? {} : { storage: config.storage }), ...(config.role === undefined ? {} : { role: config.role }), ...(config.tenure === undefined ? {} : { tenure: config.tenure }) }
-    : { ...common, mode: "exactly-once", storage: config.storage!, operations: config.operations! };
+        ...(config.storage === undefined ? {} : { storage: config.storage, ...storageFields(config) }), ...(config.role === undefined ? {} : { role: config.role }), ...(config.tenure === undefined ? {} : { tenure: config.tenure }) }
+    : { ...common, mode: "exactly-once", storage: config.storage!, operations: config.operations!, ...storageFields(config) };
   return { config, options, storage: config.storage };
 }

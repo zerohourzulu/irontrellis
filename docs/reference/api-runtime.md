@@ -1,14 +1,14 @@
 # Runtime API contracts and worked inputs
 
-Reference, selected from master `00ca4c0` `API.md`. See the [API guide](../API.md) for workflow and scope. Original section numbers in retained contracts refer to the baseline page; exact source ranges appear below. Current-format facts were checked against the engine when these pages were merged.
+This page is for developers who give an agent's session its own handle to run operations and record receipts, duties and observations. It gives the contracts of the runtime handles: simulation and execution, the runtime handle, the evidence tool and the attempt recorder. This page is part of the reference for the programming interface. Read the [API guide](../API.md) first: it explains the workflow and what the interface covers, and this page gives the detailed contracts behind it. The text was taken from an earlier edition of the API guide, and the facts about the current format were checked against the engine when these pages were merged. Section numbers such as §7a refer to the numbered sections of the API guide.
 
-**Edition boundary:** Current writers target format 2. Legacy and format-1 files are read-only: writes refuse with `FORMAT_READ_ONLY`. Legacy/format-1 write clauses and the legacy→format-1 migration signature below are historical. The current creation and migration calls (`createLocalOwner`, `migrateHistory`, `migrationStatus`) are in [API](../API.md) §1 and §3. Read-only behavior and explicitly format-2 additions keep their stated scope.
+**Which format this page describes.** The current writers write format 2. Legacy and format-1 files can only be read: a write to one is refused with `FORMAT_READ_ONLY`. So the clauses below about writing legacy or format-1 files, and the legacy→format-1 migration signature, are historical. The current calls that create and migrate histories (`createLocalOwner`, `migrateHistory`, `migrationStatus`) are in [API](../API.md) §1 and §3. What this page says about reading, and what it marks as format 2, still applies as stated.
 
-**Historical worked example:** this requires the old format-1 `owner` and `base` setup from the exported API, which is not a current creation recipe. It is retained for input/output shapes, not to recommend format-1 writes; it was not rerun.
-
-<!-- Source API.md:193-247; retained API contract -->
+## 2. Runtime handles
 
 All runtime handles take `LocalOwnerOptions & { session: Id, signHash: SignHash }` where `SignHash = (hash: Hash) => Promise<HexSignature>` is the application's signing callback for the session's key (the private key never enters the history) and `session` is a `RUNTIME_SESSION_ADMITTED` session under this handle's controller (`RUNTIME_NOT_CURRENT` otherwise). The signature must have the session's suite's shape (128 hex for ed25519, 130 for eip191); a callback that throws or returns anything else is `SIGNER_FAILED`.
+
+**Historical worked example:** this requires the old format-1 `owner` and `base` setup from the exported API, which is not a current creation recipe. It is retained for input/output shapes, not to recommend format-1 writes; it was not rerun.
 
 ```js
 import { openLocalSimulation, openLocalRuntime, commitTerms } from "@ramex-labs/irontrellis/local";
@@ -19,7 +19,7 @@ await owner.appoint({ agent: "bea", role: "role:responder", tenure: "tenure:bea:
 await owner.createAgent({ id: "alex" });
 await owner.declareSuccession({ id: "rule:bea-to-alex", from: "bea", to: "alex", role: "role:responder" });
 // OBLIGATE is the administrative action a session needs to record a duty from its own operation.
-// A new authority id: "collect" was revoked above, and an authority id is never reused.
+// A new authority id: "collect" was revoked in the setup this example assumes, and an authority id is never reused.
 await owner.grant({ id: "operate", to: "bea", actions: ["read", "collect", "OBLIGATE"], resources: ["incident:42"], expiresAt: Date.now() + 3_600_000 });
 
 const key = generateKeyPair("ed25519", "key:bea:1");     // dev helper; production keys live with the application
@@ -64,4 +64,6 @@ A repeated call with the same id and the same effect observes the earlier event 
 
 ### `openLocalAttemptRecorder(options)` (`/attempts`)
 
-For E5/E6 histories (`createLocalAttemptOwner` / `createLocalReviewOwner`; `PROFILE_MISMATCH` otherwise) and intents declared against the remote-service-report adapter: `observe({ id, intent, acknowledgment })` → `OUTCOME_OBSERVATION_RECORDED`; `createDuty({ id, intent, description, deadline })` → `ATTEMPT_DUTY_CREATED`; `assignDuty({ id, duty })` → `ATTEMPT_DUTY_ASSIGNED`; `reviewDuty({ id, duty, summaryDigest })` → `ATTEMPT_DUTY_REVIEW_CLOSED` (E6 only). Administrative actions: `OBSERVE_OUTCOME`, `CREATE_ATTEMPT_DUTY`, `ASSIGN_ATTEMPT_DUTY`, `CLOSE_ATTEMPT_DUTY` on the intent id. `inspectAttemptHistory(events)` is the replay-only report (`{ scope, executionCapability: false, head, attempts: [...] }`).
+For histories with adapter edition E5 or E6 (`createLocalAttemptOwner` / `createLocalReviewOwner`; `PROFILE_MISMATCH` otherwise) and intents declared against the remote-service-report adapter: `observe({ id, intent, acknowledgment })` → `OUTCOME_OBSERVATION_RECORDED`; `createDuty({ id, intent, description, deadline })` → `ATTEMPT_DUTY_CREATED`; `assignDuty({ id, duty })` → `ATTEMPT_DUTY_ASSIGNED`; `reviewDuty({ id, duty, summaryDigest })` → `ATTEMPT_DUTY_REVIEW_CLOSED` (E6 only). Administrative actions: `OBSERVE_OUTCOME`, `CREATE_ATTEMPT_DUTY`, `ASSIGN_ATTEMPT_DUTY`, `CLOSE_ATTEMPT_DUTY` on the intent id. `inspectAttemptHistory(events)` is the replay-only report (`{ scope, executionCapability: false, head, attempts: [...] }`).
+
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

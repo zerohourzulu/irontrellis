@@ -8,7 +8,7 @@ import {
   type HistoryHead,
 } from "@ramex-labs/irontrellis";
 import {
-  ADAPTER_POLICY_E5_HASH,
+  policyIsAttemptDutyEdition,
   REMOTE_SERVICE_REPORT_ADAPTER_ID,
   adapterAcknowledgmentEvidence,
   approvedAdapterProfileForPolicy,
@@ -235,14 +235,16 @@ export function governed(raw: GovernedOptions) {
     store.close();
     throw Error("FORMAT_2_REQUIRED");
   }
-  const profile = approvedAdapterProfileForPolicy(
-    ADAPTER_POLICY_E5_HASH,
-    REMOTE_SERVICE_REPORT_ADAPTER_ID,
-  );
-  if (store.state().genesis.adapterPolicyHash !== ADAPTER_POLICY_E5_HASH) {
+  // E5, or E8 under format 2.1 (renamed acknowledgment literal, SPEC §5.1.1): the profile follows the genesis.
+  const policyHash = store.state().genesis.adapterPolicyHash;
+  if (!policyIsAttemptDutyEdition(policyHash)) {
     store.close();
     throw Error("REMOTE_REPORT_PROFILE_REQUIRED");
   }
+  const profile = approvedAdapterProfileForPolicy(
+    policyHash,
+    REMOTE_SERVICE_REPORT_ADAPTER_ID,
+  );
   const pinnedHistoryId = store.state().eventHistoryHashes[0];
   const binding = hashCanonical(
     {

@@ -8,12 +8,13 @@ import {createIronTrellisTool,createIronTrellisTools} from '../langchain.mjs';
 import {createProtectedEvidenceDestination,readProtectedEvidence,createToolRegistry} from '../index.mjs';
 import {protectedEvidenceProfile} from '../protected-evidence.mjs';
 import {setup} from './helpers.mjs';
+import { tracked } from "./support/tmp.mjs";
 
 test('LangChain tool invokes actual format-2 executor with fixed host-assigned identity',async t=>{
   const s=await setup(t),tool=createIronTrellisTool({registry:s.registry,executor:s.executor,tool:'ticket.create',operationId:s.request.operationId,businessKey:s.request.businessKey});
   const result=JSON.parse(await tool.invoke(s.request.arguments));assert.equal(result.lastReportedServiceState,'APPLIED');assert.equal(s.destination.inspect().effects.length,1);
-  await assert.rejects(tool.invoke({...s.request.arguments,operationId:'forged'}));
-  assert.throws(()=>createIronTrellisTools({registry:s.registry,executor:s.executor,operations:[{tool:'ticket.create',operationId:'1',businessKey:'1'},{tool:'ticket.create',operationId:'2',businessKey:'2'}]}));
+  await assert.rejects(tool.invoke({...s.request.arguments,operationId:'forged'}),{message:/^Received tool input did not match expected schema/});
+  assert.throws(()=>createIronTrellisTools({registry:s.registry,executor:s.executor,operations:[{tool:'ticket.create',operationId:'1',businessKey:'1'},{tool:'ticket.create',operationId:'2',businessKey:'2'}]}),{name:'IronTrellisError',code:'DUPLICATE_TOOL_NAME'});
 });
 
 test('LangChain amount schema converts exact decimal text, rejects ambiguous quantities',async()=>{
@@ -21,11 +22,11 @@ test('LangChain amount schema converts exact decimal text, rejects ambiguous qua
   let input;const executor={async run(value){input=value;return {execution:{status:'TEST_CAPTURE'},serviceReport:null,externalOutcome:'NOT_PROVEN',revocationBoundary:'DESTINATION_ACKNOWLEDGED_CHECKPOINT'}}};
   const tool=createIronTrellisTool({registry,executor,tool:'pay',operationId:'fixed',businessKey:'fixed'});
   await tool.invoke({amount:'12345678901234567890',counterparty:'vendor:1'});assert.equal(input.arguments.amount,12345678901234567890n);
-  for(const amount of ['-0','01','1.2','1e3',((1n<<256n)).toString()])await assert.rejects(tool.invoke({amount,counterparty:'vendor:1'}));
+  for(const amount of ['-0','01','1.2','1e3',((1n<<256n)).toString()])await assert.rejects(tool.invoke({amount,counterparty:'vendor:1'}),{message:/^Received tool input did not match expected schema/});
 });
 
 test('protected evidence closes and restores actual reviewer access under Core authorization',async t=>{
-  const parent=realpathSync(mkdtempSync(join(tmpdir(),'it-evidence-')));t.after(()=>rmSync(parent,{recursive:true,force:true}));
+  const parent=realpathSync(tracked(mkdtempSync(join(tmpdir(),'it-evidence-'))));t.after(()=>rmSync(parent,{recursive:true,force:true}));
   const bundleDirectory=join(parent,'bundle');mkdirSync(bundleDirectory,{mode:0o700});
   const body=Buffer.from('Synthetic case evidence only.\n'),token='7'.repeat(64),file={name:'case.txt',bytes:body.length,sha256:createHash('sha256').update(body).digest('hex')};
   writeFileSync(join(bundleDirectory,file.name),body,{mode:0o400});

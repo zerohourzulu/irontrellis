@@ -1,12 +1,12 @@
 # IronTrellis agent shims
 
-IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. This package, `@ramex-labs/irontrellis-agent-shims` 1.0.0-rc.2.3, connects the OpenAI Agents SDK (0.20.0) and LangGraph (1.4.21) to the [managed-agents adapter](../managed-agents/README.md). The framework's own approval or interrupt pauses a tool call; when it resumes, IronTrellis checks the agent's authority again before anything runs. An approval, or a resumed checkpoint, is never permission to run.
+IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. This package, `@ramex-labs/irontrellis-agent-shims` 1.0.0-rc.3, connects the OpenAI Agents SDK (0.20.0) and LangGraph (1.4.21) to the [managed-agents adapter](../managed-agents/README.md). The framework's own approval or interrupt pauses a tool call; when it resumes, IronTrellis checks the agent's authority again before anything runs. An approval, or a resumed checkpoint, is never permission to run.
 
 ```sh
 npm install @ramex-labs/irontrellis-agent-shims@next
 ```
 
-The frameworks need `@langchain/core` and `zod` as peers; this release accepts `@langchain/core` 1.2.18 or a later 1.x (tested with 1.3.2) and is tested with `zod` 4.6.5.
+The frameworks need `@langchain/core` and `zod` as peers; this release accepts `@langchain/core` 1.3.2 or a later 1.x (tested with 1.3.2) and is tested with `zod` 4.6.6.
 
 ## A stale approval, caught
 
@@ -19,7 +19,7 @@ A model asks to call the tool `write`, and the OpenAI Agents SDK pauses the run 
 | `openAIToolShim(options)` | Real OpenAI Agents SDK tool options to spread into `tool({ name, parameters, ...shim })`: required approval, a tool-input guardrail (`irontrellis_authority`) and an execution callback |
 | `langGraphInterrupt(call, options)` | Inside a LangGraph node: invokes the actual `interrupt`; when the graph resumes with an approval, authorizes and records the call |
 | `releaseResult(call, result, options)` | Releases an already produced result, or withholds it |
-| `approvalHash(call)` | Keeps the `irontrellis-shim-approval/1` SHA-256 digest; the new call type includes the workflow explicitly |
+| `approvalHash(call)` | Computes the call's approval digest (`irontrellis-shim-approval/1`, SHA-256, unchanged); the call now names its workflow explicitly |
 | `GovernanceBlocked`, `ResultWithheld` | Thrown when authority is refused or undetermined (or a LangGraph approval is rejected), and when a result is withheld |
 | `ExecutionBackend`, `Observer`, `Call` | Types. The managed-agents `governed(options)` backend is an `ExecutionBackend` |
 
@@ -70,4 +70,4 @@ The test commands above are the package's own checks; this page does not report 
 
 Apache-2.0. The package carries the repository NOTICE, with any required attribution appended.
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed: 09 December 2026. This page is revisited at each release.*

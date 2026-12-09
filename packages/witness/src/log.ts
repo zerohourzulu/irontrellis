@@ -10,13 +10,14 @@
  * does not parse, is not in canonical form, or skips an index is corruption:
  * the witness refuses to start and names the file and line.
  */
-import { closeSync, fstatSync, fsyncSync, ftruncateSync, linkSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeSync, type BigIntStats } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
+import { closeSync, fstatSync, fsyncSync, ftruncateSync, linkSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, type BigIntStats } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { canonicalEncode } from "@ramex-labs/irontrellis";
-import { isWindowsTransientError } from "@ramex-labs/irontrellis/platform";
+import { isNotRegularFileError, isWindowsTransientError, openRegularFileForAppend, openRegularFileForAppendSync, openRegularFileSync, readRegularFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
 import type { WitnessEntry } from "@ramex-labs/irontrellis/transparency";
+import { causeToken } from "./cause-token.ts";
 
 export const LOG_FILE = "log.jsonl";
 export const CHECKPOINTS_FILE = "checkpoints.jsonl";
@@ -74,7 +75,7 @@ export type LineScan = Readonly<{ validBytes: number; tornBytes: number; lines: 
 export function scanLines(path: string, onLine: (line: RawLine) => void): LineScan {
   let fd: number;
   try {
-    fd = openSync(path, "r");
+    fd = openRegularFileSync(path); // a FIFO or device at the log path is refused, never blocked on
   } catch (error) {
     if (errnoCode(error) === "ENOENT") return { validBytes: 0, tornBytes: 0, lines: 0 };
     throw error;
@@ -120,7 +121,7 @@ export function scanLines(path: string, onLine: (line: RawLine) => void): LineSc
 
 /** Cuts a torn tail off `path` (the bytes after `validBytes`) and fsyncs. */
 export function truncateTail(path: string, validBytes: number): void {
-  const fd = openSync(path, "r+");
+  const fd = openRegularFileForAppendSync(path, 0o600, { readWrite: true, create: false });
   try {
     ftruncateSync(fd, validBytes);
     fsyncSync(fd);
@@ -156,7 +157,7 @@ export function parseLogLine(line: RawLine, file = LOG_FILE): LogRecord {
   try {
     canonical = canonicalEncode(value);
   } catch (error) {
-    throw new DataError(`not canonically encodable: ${error instanceof Error ? error.message : String(error)}`, file, line.lineNumber);
+    throw new DataError(`not canonically encodable: ${causeToken(error)}`, file, line.lineNumber);
   }
   if (canonical !== line.text) {
     // A CR before the newline is what a Windows editor or git's core.autocrlf leaves: name it, the fix is mechanical.
@@ -212,7 +213,7 @@ export class LogFile {
       created = true;
     }
     const log = new LogFile(path, created);
-    if (!created) log.#readFd = openSync(path, "r");
+    if (!created) log.#readFd = openRegularFileSync(path);
     let scan: LineScan;
     try {
       scan = scanLines(path, (line) => {
@@ -230,9 +231,15 @@ export class LogFile {
       truncateTail(path, scan.validBytes);
     }
     log.#size = scan.validBytes;
-    log.#append = await open(path, "a", 0o600);
-    if (created) fsyncDir(dirname(path));
-    log.#readFd ??= openSync(path, "r");
+    try {
+      // Non-blocking, checked with fstat on this handle: a FIFO swapped in since the scan is refused, not waited on.
+      log.#append = await openRegularFileForAppend(path, 0o600);
+      if (created) fsyncDir(dirname(path));
+      log.#readFd ??= openRegularFileSync(path);
+    } catch (error) {
+      await log.close();
+      throw error;
+    }
     return log;
   }
 
@@ -262,7 +269,7 @@ export class LogFile {
         texts.push(encodeLogLine(record));
       } catch (error) {
         // Not a storage failure: the entry itself cannot be stored exactly (nothing was written).
-        throw error instanceof DataError ? error : new DataError(`entry is not canonically encodable: ${error instanceof Error ? error.message : String(error)}`);
+        throw error instanceof DataError ? error : new DataError(`entry is not canonically encodable: ${causeToken(error)}`);
       }
     }
     const lines = texts.map((text) => UTF8.encode(text));
@@ -371,7 +378,7 @@ export class CheckpointFile {
       if (errnoCode(error) !== "ENOENT") throw error;
       created = true;
     }
-    return new CheckpointFile(path, await open(path, "a", 0o600), created);
+    return new CheckpointFile(path, await openRegularFileForAppend(path, 0o600), created);
   }
 
   async append(record: CheckpointRecord): Promise<void> {
@@ -406,14 +413,15 @@ const heldLocks = new Set<string>();
 const sameFile = (a: BigIntStats | undefined, b: BigIntStats | undefined): boolean => a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
 const BIG = { bigint: true } as const;
 
-type LockView = Readonly<{ vanished: boolean; stale: boolean; info?: BigIntStats; text?: string; holder?: LockHolder }>;
+type LockView = Readonly<{ vanished: boolean; stale: boolean; notRegular?: boolean; info?: BigIntStats; text?: string; holder?: LockHolder }>;
 
 function inspectLock(path: string): LockView {
   const ours = heldLocks.has(path);
   let fd: number;
   try {
-    fd = openSync(path, "r");
+    fd = openRegularFileSync(path);
   } catch (error) {
+    if (isNotRegularFileError(error)) return { vanished: false, stale: false, notRegular: true };
     return { vanished: errnoCode(error) === "ENOENT", stale: false };
   }
   let info: BigIntStats, text: string;
@@ -458,7 +466,7 @@ function reclaimLock(path: string, view: LockView): boolean {
   let same = false;
   try {
     const info = statSync(aside, BIG);
-    same = sameFile(info, view.info) && info.mtimeNs === view.info!.mtimeNs && readFileSync(aside, "utf8") === view.text; // mtimeNs: the exact field (mtimeMs of a BigIntStats is whole milliseconds)
+    same = sameFile(info, view.info) && info.mtimeNs === view.info!.mtimeNs && readRegularFileSync(aside, "utf8") === view.text; // mtimeNs: the exact field (mtimeMs of a BigIntStats is whole milliseconds)
   } catch {
     same = false;
   }
@@ -485,9 +493,11 @@ export function acquireServerLock(dataDir: string, options: Readonly<{ force?: b
     } catch (error) {
       // Windows: a lock just released can be delete-pending (EPERM), or held open by a scanner: retried briefly.
       if (isWindowsTransientError(error) && transient < 100) { transient += 1; attempt -= 1; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); continue; }
-      if (errnoCode(error) !== "EEXIST") throw new DataError(`cannot create the lock: ${error instanceof Error ? error.message : String(error)}`, LOCK_FILE);
+      if (errnoCode(error) !== "EEXIST") throw new DataError(`cannot create the lock: ${causeToken(error)}`, LOCK_FILE);
       const view = inspectLock(path);
       if (view.vanished) continue;
+      // Not a regular file (a FIFO, a device, a directory): not a lock a witness server wrote; never removed here, not even with --force-unlock.
+      if (view.notRegular === true) throw new DataError(`the lock ${path} is not a regular file (a FIFO, a device or a directory), so no witness server wrote it; remove it by hand`, LOCK_FILE);
       if (view.stale || options.force === true) {
         options.warn(view.stale ? "reclaiming a stale server lock" : "overriding the server lock (--force-unlock)", { file: path, holder: view.holder ?? null });
         if (reclaimLock(path, view)) continue;
@@ -496,12 +506,12 @@ export function acquireServerLock(dataDir: string, options: Readonly<{ force?: b
       throw new DataError(`another witness server holds the lock${holder}; if it is not running, restart with --force-unlock or remove ${path}`, LOCK_FILE);
     }
     try {
-      writeSync(fd, JSON.stringify({ pid: process.pid, hostname: hostname(), createdAt: Date.now() }));
+      writeAllSync(fd, JSON.stringify({ pid: process.pid, hostname: hostname(), createdAt: Date.now() }));
       fsyncSync(fd);
     } catch (error) {
       closeSync(fd);
       try { unlinkSync(path); } catch { /* best effort */ }
-      throw new DataError(`cannot write the lock: ${error instanceof Error ? error.message : String(error)}`, LOCK_FILE);
+      throw new DataError(`cannot write the lock: ${causeToken(error)}`, LOCK_FILE);
     }
     const mine = fstatSync(fd, BIG);
     heldLocks.add(path);

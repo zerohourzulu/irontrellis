@@ -110,12 +110,19 @@ test("format 2 schema refusals (SPEC §3, §5.1): markers, negative and leading-
   // sourceControlAuthorization is only allowed inside a migrated prefix (none here).
   const sourced = clone(EVENTS.slice(0, 2)); sourced[1].data.sourceControlAuthorization = { keyId: "owner:0", signature: `0x${"ab".repeat(64)}` };
   assert.deepEqual(code(sourced), ["EVENT_DATA_INVALID", 1]);
-  // Every one of the 42 types (codes 0–40 and 42, A-71.0) is known to format 2; types 29–40 and 42 are unknown to format 1 and legacy.
-  assert.equal(core.EVENT_TYPES.length, 42);
+  // Relay r4 section3 appends exact types49-52 to the existing48; code41 remains reserved.
+  assert.equal(core.EVENT_TYPES.length, 52);
+  assert.deepEqual(["RELAY_POLICY_SET", "RELAY_INTENT_RECORDED", "RELAY_RESULT_RECORDED", "RELAY_COMPENSATION_RECORDED"].map(type => [type, core.EVENT_TYPE_CODES.get(type)]), [["RELAY_POLICY_SET", 49], ["RELAY_INTENT_RECORDED", 50], ["RELAY_RESULT_RECORDED", 51], ["RELAY_COMPENSATION_RECORDED", 52]]);
   assert.equal(core.EVENT_TYPES.indexOf("COUNTERPARTY_RECEIPT_RECORDED"), 40);
   assert.equal(core.EVENT_TYPE_CODES.get("COUNTERPARTY_RECEIPT_RECORDED"), 40);
   assert.equal(core.EVENT_TYPE_CODES.get("RECONCILIATION_OBSERVED"), 42);
-  assert.equal(core.FORMAT2_ONLY_EVENT_TYPES.size, 13);
+  assert.equal(core.EVENT_TYPE_CODES.get("REFUSALS_RATE_LIMITED"), 43);
+  assert.equal(core.EVENT_TYPE_CODES.get("HISTORY_VERSION_UPGRADED"), 44);
+  assert.equal(core.EVENT_TYPE_CODES.get("OVERRIDE_DISPOSITION_RECORDED"), 45);
+  assert.equal(core.EVENT_TYPE_CODES.get("ADMISSION_LAPSE_RECORDED"), 46);
+  assert.equal(core.EVENT_TYPE_CODES.get("STORAGE_GENERATION_ADVANCED"), 47);
+  assert.equal(core.EVENT_TYPE_CODES.get("RECORD_RETENTION_POLICY_SET"), 48);
+  assert.equal(core.FORMAT2_ONLY_EVENT_TYPES.size, 23);
   for (const type of core.FORMAT2_ONLY_EVENT_TYPES) assert.ok(!core.validateEvent({ id: "x", type, timestamp: 1, data: {} }, core.TRELLIS_FORMAT, 5).ok);
 });
 

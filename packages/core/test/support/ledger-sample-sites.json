@@ -1,0 +1,21 @@
+{
+ "packages/core/src/canonical-record-backing.ts": 1,
+ "packages/core/src/entity-runtime.ts": 1,
+ "packages/core/src/facts-output-accounting.ts": 1,
+ "packages/core/src/held-event-backing.ts": 2,
+ "packages/core/src/historical-root-query.ts": 2,
+ "packages/core/src/history-facts-anchor-stream.ts": 2,
+ "packages/core/src/history-facts-held-owner.ts": 2,
+ "packages/core/src/indexed-event-backing.ts": 2,
+ "packages/core/src/inspect-metadata-work.ts": 1,
+ "packages/core/src/owner-memory-ledger.ts": 5,
+ "packages/core/src/pending-logical-map.ts": 1,
+ "packages/core/src/replay-held-combined-owner.ts": 2,
+ "packages/core/src/selector-index.ts": 1,
+ "packages/core/src/source-intent-index.ts": 1,
+ "packages/core/src/s1/compact-record-store.ts": 1,
+ "packages/core/src/s1/foundation.ts": 2,
+ "packages/mcp-gateway/src/command-buffer-accounting.ts": 1,
+ "packages/mcp-gateway/src/inspect-index-stream.ts": 1,
+ "packages/mcp-gateway/src/inspect-witness-snapshot.ts": 3
+}

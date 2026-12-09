@@ -23,6 +23,7 @@ export function createToolRegistry(input) {
     requireCondition(fields!==null&&typeof fields==='object'&&!Array.isArray(fields)&&Object.keys(fields).length<=16);
     for(const [name,type] of Object.entries(fields)) {
       identifier(name);
+      requireCondition(name!=='__proto__'); // a field key in the schemas built from this registry (cooperative.mjs, langchain.mjs)
       requireCondition(['text','integer','boolean','amount','identifier'].includes(type)||(Array.isArray(type)&&type.length>0&&type.length<=16&&type.every(x=>typeof x==='string'&&x.length<=128)));
     }
     let projection,compensates;

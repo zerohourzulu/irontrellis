@@ -7,12 +7,19 @@
  * Used by packages/core/test/candidate-index.test.mjs (with the TypeScript sources) and, run as a script, by
  * python/tests/test_candidate_index.py (with the built dist):
  *
- *   node packages/core/test/helpers/candidate-history.mjs <seed> <operations>   → the events, JSON with bigint markers
+ *   node --conditions=irontrellis-test packages/core/test/helpers/candidate-history.mjs <seed> <operations>
+ *                                                                               → the events, JSON with bigint markers
+ * The test condition is required: the format-1 mark (FORMAT1_TEST_TOOLING) is live only under it (TEST-SEAMS-01).
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// Run as a script (python/tests/test_candidate_index.py), this file must print only the events: support/tmp.mjs imports
+// node:test, whose harness then prints a test report to stdout after the JSON. The script removes its own folder.
+const runAsScript = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1];
+const { tracked } = runAsScript ? { tracked: (dir) => dir } : await import("../support/tmp.mjs");
 
 export const ACTIONS = ["read", "write", "pay"];
 export const RESOURCES = ["r0", "r1", "r2", "r3"];
@@ -34,7 +41,7 @@ export async function generateCandidateHistory(api, seed, operations) {
   const rnd = prng(seed);
   const pick = (list) => list[Math.floor(rnd() * list.length)];
   const some = (list) => { const chosen = list.filter(() => rnd() < 0.5); return chosen.length > 0 ? chosen : [pick(list)]; };
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-candidate-index-"));
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-candidate-index-")));
   try {
     let tick = 100, counter = 0;
     const config = {
@@ -79,12 +86,16 @@ export async function generateCandidateHistory(api, seed, operations) {
   }
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (runAsScript) {
   const dist = new URL("../../dist/", import.meta.url);
   const core = await import(new URL("index.js", dist).href);
   const { signerFromKeyPair } = await import(new URL("signer.js", dist).href);
   // A-206.1: the format-1 mark from the same dist copy as the API (the public index does not export it).
   const { FORMAT1_TEST_TOOLING } = await import(new URL("internal-format1.js", dist).href);
+  if (typeof FORMAT1_TEST_TOOLING !== "symbol") {
+    process.stderr.write("candidate-history: the format-1 mark is not live; run node with --conditions=irontrellis-test\n");
+    process.exit(2);
+  }
   const events = await generateCandidateHistory({ ...core, signerFromKeyPair, FORMAT1_TEST_TOOLING },Number(process.argv[2] ?? 1), Number(process.argv[3] ?? 90));
   process.stdout.write(core.jsonStringifyWithBigints(events));
 }
