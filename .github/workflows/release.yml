@@ -128,8 +128,16 @@ jobs:
     name: test (node ${{ matrix.node }})
     needs: verify
     runs-on: ubuntu-latest
-    # The same pnpm -r test as ci.yml, which took 41 minutes on a 2-core runner.
-    timeout-minutes: 90
+    # The same pnpm -r test as ci.yml (one suite, then the packages after core). It runs after the tag, where a cancel stalls the
+    # release with the tag already public: 180 as a precaution (Coordinator, 10 Dec 2026); the measured basis follows.
+    timeout-minutes: 180
+    # A bound for every test (Coordinator, 10 Dec 2026), applied by scripts/with-tmp-guard.mjs: on Node 24 each test without its own
+    # timeout is cut at 30 min (the slowest measured: 14.6 min, Windows); on Node 22, where the flag bounds whole files, each test
+    # file is cut at 90 min (the slowest measured: f24-windows-rotation, ~48 min on Windows). A hang then fails by name instead
+    # of holding the job until it is cancelled.
+    env:
+      IRONTRELLIS_TEST_TIMEOUT_MS: "1800000"
+      IRONTRELLIS_TEST_FILE_TIMEOUT_MS: "5400000"
     strategy:
       fail-fast: true
       matrix:

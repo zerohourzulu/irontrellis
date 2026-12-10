@@ -107,7 +107,18 @@ test('f21 test 25: the held walk on Windows refuses links and accepts ordinary f
   if (volume && root.toUpperCase().startsWith('C:\\')) {
     const hidden = path.join(mkroot('t25v'), 'hidden');
     const mk = spawnSync('cmd.exe', ['/d', '/c', 'mklink', '/J', hidden, volume], {encoding: 'utf8'});
-    try {
+    // P10 (Windows, itrunner): a standard user cannot even lstat a junction it made (Redirection Guard, MR-453 item 5): then the
+    // hidden-link cases cannot be exercised by this account (Windows does not follow the junction for it either), and the junction
+    // is removed by name with rmdir (the link, never its target), since existsSync answers false for it.
+    const listed = () => fs.readdirSync(path.dirname(hidden)).includes(path.basename(hidden));
+    let blocked;
+    if (mk.status === 0) { try { fs.lstatSync(hidden); } catch (error) { blocked = error?.code ?? String(error); } }
+    if (blocked !== undefined) {
+      assert.ok(['UNKNOWN', 'EPERM', 'EACCES'].includes(blocked), 'premise: only the account\'s junction rule stops it (' + blocked + ')');
+      t.diagnostic('WINDOWS-ACCOUNT (MR-453 item 5): the hidden-link cases are shown where the junction can be followed (administrator run); this account cannot (' + blocked + ')');
+      const rd = spawnSync('cmd.exe', ['/d', '/c', 'rmdir', hidden], {encoding: 'utf8'});
+      assert.equal(rd.status, 0, 'rmdir removed the hidden junction: ' + rd.stdout + rd.stderr); assert.equal(listed(), false, 'the hidden junction is gone');
+    } else try {
       assert.equal(mk.status, 0, mk.stdout + mk.stderr); assert.equal(fs.lstatSync(hidden).isSymbolicLink(), false, 'fixture: Node does not see this link');
       const above = snapshot(c, path.join(root, 'snap-h'), {}, path.join(hidden, c.history.slice(3)), path.join(hidden, c.storage.slice(3)));
       assert.equal(above.refusal?.reason, 'PRIVATE_FILE_INVALID', 'hidden link above: ' + JSON.stringify(above.refusal));
@@ -118,7 +129,7 @@ test('f21 test 25: the held walk on Windows refuses links and accepts ordinary f
       const iv = snapshot(inside, path.join(path.dirname(inside.dir), 'snap'));
       assert.equal(iv.refusal?.reason, 'PRIVATE_FILE_INVALID', 'hidden link inside: ' + JSON.stringify(iv.refusal));
       fs.rmdirSync(path.join(inside.storage, 'hidden-inner'));
-    } finally { if (fs.existsSync(hidden)) fs.rmdirSync(hidden); }
+    } finally { if (listed()) { const rd = spawnSync('cmd.exe', ['/d', '/c', 'rmdir', hidden], {encoding: 'utf8'}); assert.equal(rd.status, 0, 'rmdir removed the hidden junction: ' + rd.stdout + rd.stderr); } }
   } else t.diagnostic('hidden-link fixture not made: no volume name for C:');
   // Staged mutants (P1 could only reach the first blocker): (i) only the root-path fix; (ii) only the ancestor-rule fix;
   // (iii) both, the visible-link test dropped (with the ancestor identity and final-path checks that would stop it first).

@@ -109,7 +109,7 @@ On Linux and macOS each host gets `/bin/sh -c '<wrapper>' <node> <launcher> <age
 
 On Windows, Claude Code starts node.exe with the launcher, no shell (the [exec form](https://code.claude.com/docs/en/hooks.md)); a failure refuses tool calls. The launcher must be in your profile folder, and neither on a network share or linked. IronTrellis does not check who can change node.exe's folder (in `C:\Program Files`, administrators). Under a Node.js other than install's, doctor and the hook read the entry as unverified: run doctor with install's Node.js, or install again with yours.
 
-Codex and Cursor on Windows get `irontrellis-hook <agent> <event>` through PATH; `--command` writes another program (say, `npx --no-install irontrellis-hook`).
+Codex and Cursor on Windows get `irontrellis-hook <agent> <event>` through PATH. Use `--command "npx --no-install irontrellis-hook"` for another program.
 
 Codex runs hooks in your login shell (`$SHELL -lc`, POSIX only), which an agent editing its startup files can take over (use the separate-user setup, Security §2); there a hook failing to start does not block.
 

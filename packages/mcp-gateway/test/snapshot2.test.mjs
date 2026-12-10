@@ -502,7 +502,10 @@ test('Astra-Sec 170951Z: a listed packed metadata file rewritten between verify\
     const e = privateCopy(d, join(c.root, `hw-${route.replace(' ', '')}`));
     let ran = false;
     WALK.between = (stage, path) => { if (stage !== 'semantic') return; delete WALK.between; writeFileSync(join(path, 'records', 'packed', 'high-water.json'), '{"planted":false}\n'); ran = true; };
-    assert.throws(() => verifySnapshot(e), (err) => err.code === 'SNAPSHOT_MISMATCH' && /high-water\.json does not match its manifest line/.test(err.detail), `${route}: exact top-level code`);
+    // MR-185: the file is no longer named in the detail (anchored-walk.ts readHeldFile gives it as a field, which this top-level
+    // error does not carry: next-release finding). Runs only where TMPDIR's ancestors are private (macOS's per-user folder; skipped
+    // under Linux's sticky /tmp), so this expectation had not run since MR-185.
+    assert.throws(() => verifySnapshot(e), (err) => err.code === 'SNAPSHOT_MISMATCH' && err.detail === 'a listed file does not match its manifest line', `${route}: exact top-level code`);
     assert.ok(ran);
   }
 });

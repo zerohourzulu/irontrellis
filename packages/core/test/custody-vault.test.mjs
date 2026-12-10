@@ -173,7 +173,9 @@ test("real Vault: pre-rotation where the next key is a second Transit key behind
     assert.equal(rotated.keyId, "owner:2");
     const now2 = signerLib.loadOwnerKeyFile(`${h.historyFile}.owner-key.json`);
     assert.equal(now2.credential, pk2);
-    assert.match(now2.custody.description, /pre-2 v1/);
+    assert.equal(now2.custody.description, "Vault Transit key the key reference names"); // MR-491: no value from the reference
+    const ref2 = JSON.parse(readFileSync(`${h.historyFile}.owner-key.json`, "utf8")); // which key and version: the file says it
+    assert.deepEqual([ref2.signer.key, ref2.signer.keyVersion], ["pre-2", 1]);
     await grant(h.owner);
     assert.equal(h.pin().attestation.keyId, "owner:2");
     const report = verifyHistory(h.historyFile);
@@ -207,7 +209,7 @@ test("real Vault: a rotated Transit key keeps signing with the pinned version; a
     const proxy = await startVaultProxy(vault.address, { rewrite: ({ path, body }) => (path.includes("/sign/") ? { body: { ...body, key_version: 2 } } : undefined) });
     t.after(() => proxy.close());
     const viaProxy = custody.referenceSigner(custody.keyReference({ keyId: "owner:1", publicKey: pk1, signer: { ...spec("rot", 1), address: proxy.address } }));
-    await assert.rejects(viaProxy.signHash(HASH), (e) => code("KEY_UNAVAILABLE", "VERSION_MISMATCH")(e) && /v2, not the pinned v1/.test(e.message));
+    await assert.rejects(viaProxy.signHash(HASH), (e) => code("KEY_UNAVAILABLE", "VERSION_MISMATCH")(e) && /Vault signed with key version v2, not the version the reference pins/.test(e.message));
     // min_encryption_version above the pinned version: Vault no longer signs with it; nothing is appended.
     await vault.configKey("rot", { min_encryption_version: 2 });
     const before = h.owner.exportHistory().length;

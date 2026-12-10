@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ const errno = (code, path) => Object.assign(new Error(code + ": canary system te
 const POSSIBLE = /Some files may have been written; check /;
 
 test("M3: recover-dead-host removes the dead lease, then the folder sync fails EIO: FILE_UNAVAILABLE {EIO} with the possible sentence, never 'Nothing was changed.'", (t) => {
-  const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-m3-deadhost-")));
+  const root = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-m3-deadhost-")))); // the gateway refuses a storage path through a link by design (macOS: /var)
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   const storage = join(root, "records");
   mkdirSync(storage, { mode: 0o700 });

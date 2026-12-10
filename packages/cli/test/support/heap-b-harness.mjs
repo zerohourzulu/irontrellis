@@ -96,6 +96,15 @@ export function runAsync(entry, nodeArgs, args, env, opts = {}) {
     .then(({ code, signal, stdout, stderr, pid }) => ({ status: code, signal, stdout, stderr, pid }));
 }
 export const lines = (file) => existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+/** P15: for a poll while the writer may still be appending (T11): every COMPLETE line, parsed. A line is complete at its newline;
+ * an unterminated last line is not yet a line (one append of more than 4 KiB can be seen half-written: "Unterminated string in
+ * JSON at position 4096"). A complete line that is not JSON still throws, and a final read after the writer has ended uses
+ * lines(), which parses every line, so a truly broken line still fails. */
+export const completeLines = (file) => {
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, "utf8"), end = text.lastIndexOf("\n");
+  return end < 0 ? [] : text.slice(0, end).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+};
 /** "Restarted once" (5.1): exactly one restart line; the restarted image's decision is "raised" by its own marker; same pid. */
 export function restartedOnce(trace) {
   const restarts = trace.filter((r) => r.kind === "restart"), raised = trace.filter((r) => r.kind === "decision" && r.outcome === "raised");

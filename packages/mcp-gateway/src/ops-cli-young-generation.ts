@@ -8,7 +8,7 @@
  * nothing extra. Arguments the command would refuse give no plan: no file is read and nothing restarts. */
 import {statSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {HEAP_RAISE_MARKER,raiseHeapAtStart,type HeapRaisePlan} from '@ramex-labs/irontrellis/internal-memory/heap-start';
+import {HEAP_RAISE_MARKER,LITE_MODE_REFUSAL,liteModeUnsupported,raiseHeapAtStart,type HeapRaisePlan} from '@ramex-labs/irontrellis/internal-memory/heap-start';
 import {parseOpsValued,splitOpsSwitches,type OpsOptions} from './ops-argv.ts';
 import {reexecWithYoungGenerationBound} from './young-generation.ts';
 /** The three ops writes and the route names their heap need is read for (revoke is measured; the other two are not). */
@@ -36,6 +36,14 @@ async function opsHeapPlan(argv:readonly string[]):Promise<HeapRaisePlan|undefin
  * marker and never asks for a plan, so the plan (which, for a --config, loads the gateway's config reader) is made only when no
  * marker is set: no module beyond this start set evaluates while the marker is in the environment (Astra-Sec finding 2). */
 export async function startOps(argv:readonly string[]):Promise<void>{
+ // MR-513: refused before any input is read or anything is written (and before the young-generation re-exec).
+ if(liteModeUnsupported()){
+  // Through the command's own refusal output (exit 2), loaded only on this path so the start set stays as it is otherwise.
+  // writeOpsStartRefusal: the command's refusal output with no operator record (nothing ran; Astra 20261210T093011Z finding 2).
+  const [{GatewayError},{writeOpsStartRefusal}]=await Promise.all([import('./data.ts'),import('./ops-refusal-output.ts')]);
+  writeOpsStartRefusal(new GatewayError('NODE_LITE_MODE_UNSUPPORTED',false,LITE_MODE_REFUSAL),{command:argv[2],stdout:process.stdout,stderr:process.stderr,setExitCode:(code)=>{process.exitCode=code;}});
+  process.exit(process.exitCode??2);
+ }
  reexecWithYoungGenerationBound(argv);
  let heapPlan:HeapRaisePlan|undefined;
  if(process.env[HEAP_RAISE_MARKER]===undefined){try{heapPlan=await opsHeapPlan(argv);}catch{heapPlan=undefined;/* the command reports the problem itself */}}

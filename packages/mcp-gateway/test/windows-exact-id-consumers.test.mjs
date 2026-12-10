@@ -9,7 +9,11 @@
 // file): a refusal then comes from the consumer itself.
 // Off Windows the cases run with process.platform reporting "win32" around the consumer (the file system stays POSIX); on
 // Windows they run natively. Verdicts are process state: they stay in this file's process.
-import test from "node:test";
+// Test isolation (P9, 10 Dec 2026): Core keeps the verdicts by "dev:ino" for the life of the process, and the file system hands a
+// removed file's inode number to a new file (seen under load: a later test's lease or guard inherited an earlier test's inexact
+// verdict and the test failed, about 1-2 runs in 80). So every id a test judges inexact is judged exact again when that test
+// ends (afterEach): no inexact verdict outlives its test.
+import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs, { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -39,9 +43,12 @@ function fakeWin32() {
 }
 async function onWindows(fn) { const restore = fakeWin32(); try { return await fn(); } finally { restore(); } }
 /** Record Core's verdict for the object at path, and check that Core now judges it so (the setup took effect). */
+const judgedInexact = new Map();
+afterEach(() => { for (const [dev, ino] of judgedInexact.values()) noteWindowsIdVerdict(dev, ino, EXACT); judgedInexact.clear(); });
 function judge(path, verdict) {
   const s = lstatSync(path, { bigint: true });
   noteWindowsIdVerdict(s.dev.toString(), s.ino.toString(), verdict);
+  if (verdict.check !== 0) judgedInexact.set(s.dev + ":" + s.ino, [s.dev.toString(), s.ino.toString()]);
   assert.equal(windowsInoExact(s.dev, s.ino, "win32"), verdict.check === 0, "setup: Core judges " + basename(path) + (verdict.check === 0 ? " exact" : " inexact"));
 }
 /** When node:fs opens a file that matches, the file's id is judged exact again (the record read after a consumer's comparison). */

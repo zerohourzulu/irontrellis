@@ -98,6 +98,8 @@ const INSPECT = "irontrellis-mcp-ops inspect --config <gateway.json>";
 const gw = (nextStep: string, extra: Omit<GatewayRefusalRow, "nextStep" | "effect"> & { effect?: RefusalEffect } = {}): GatewayRefusalRow => Object.freeze({ effect: "none", ...extra, nextStep });
 export const GATEWAY_REFUSAL_ROWS: Readonly<Record<string, GatewayRefusalRow>> = Object.freeze({
   USAGE: gw("Run irontrellis-mcp-ops --help and check the command's options."),
+  // MR-513: refused at start on Node < 24 with --lite-mode (heap-start.ts liteModeUnsupported), before anything is read or written.
+  NODE_LITE_MODE_UNSUPPORTED: gw("Remove --lite-mode or use Node 24.", { sentence: "Node 22 with --lite-mode can't run IronTrellis safely: its network client needs WebAssembly, which that mode turns off." }),
   INVALID_INPUT: gw("Correct the argument or file the detail names, then run the command again.", { sentence: "An argument or a file this command reads is not valid." }),
   INVALID_ARGUMENTS: gw("Correct the call's arguments to match the tool's input schema.", { sentence: "The call's arguments do not match the tool's input schema." }),
   INVALID_CONFIG: gw("Correct gateway.json as the detail says, then run the command again.", { sentence: "gateway.json is not valid." }),

@@ -153,23 +153,30 @@ test('EXTERNAL: a live row changed by a second write to the work file refuses WO
   c.close();
 });
 
-test('EXTERNAL, SAME TICK (MR-236, MR-238): a same-size external write in the clock tick of the store\'s last write leaves its fstat stamp unchanged, and the next root refuses it WORK_FILE_MISMATCH by the unsettled check; written after that tick it is refused by the signal; contrast: without the unsettled check the in-tick write is returned',async()=>{
-  const run=(Store,wait)=>{
-    const t=open(Store);for(let i=0;i<12;i++)t.s.put('agent',S(i),body(i,40));t.s.verifiedRoot();
-    tickStart();t.s.put('agent',S(12),body(12,40));t.s.verifiedRoot();
-    const [fd]=t.locate(S(2)),before=stamp(fd);if(wait)afterTick(before);t.flip(S(2));const after=stamp(fd);
-    const same=after.size===before.size&&after.ctimeNs===before.ctimeNs&&after.mtimeNs===before.mtimeNs;
-    const next=reason(()=>t.s.verifiedRoot()),m=t.metrics();
-    let final='n/a';if(next==='OK'){t.s.requireFullSweep();final=reason(()=>t.s.verifiedRoot());}
-    t.close();return {same,next,bySignal:m.fullSweepsBySignal,unsettled:m.unsettledChecks,final};
-  };
+// One store, a same-size external write to S(2)'s last copy right after the decisive put and root (wait: after the clock tick
+// of that root's stamp instead), then the next root: whether the stamp changed, the refusal, and which check made it.
+const tickRun=(Store,wait)=>{
+  const t=open(Store);for(let i=0;i<12;i++)t.s.put('agent',S(i),body(i,40));t.s.verifiedRoot();const [fd,offset,n]=t.locate(S(2)),b=Buffer.alloc(1);fs.readSync(fd,b,0,1,offset+n+1);b[0]^=1; // S(2) located and its flipped byte made before the tick window (the put of S(12) appends; checked below)
+  tickStart();t.s.put('agent',S(12),body(12,40));t.s.verifiedRoot(); // the window: the decisive put and root, the stamp and the flip only
+  const before=stamp(fd);if(wait)afterTick(before);fs.writeSync(fd,b,0,1,offset+n+1);const after=stamp(fd);assert.deepEqual(t.locate(S(2)),[fd,offset,n],'the flipped copy is still S(2)\'s last copy on disk');
+  const same=after.size===before.size&&after.ctimeNs===before.ctimeNs&&after.mtimeNs===before.mtimeNs;
+  const next=reason(()=>t.s.verifiedRoot()),m=t.metrics();
+  let final='n/a';if(next==='OK'){t.s.requireFullSweep();final=reason(()=>t.s.verifiedRoot());}
+  t.close();return {same,next,bySignal:m.fullSweepsBySignal,unsettled:m.unsettledChecks,final};
+};
+
+test('EXTERNAL, SAME TICK (MR-236, MR-238): a same-size external write in the clock tick of the store\'s last write leaves its fstat stamp unchanged, and the next root refuses it WORK_FILE_MISMATCH by the unsettled check; contrast: without the unsettled check the in-tick write is returned',async ctx=>{
+  let shared=0;for(let i=0;i<100;i++)if(probeStamp().ctimeNs===probeStamp().ctimeNs)shared++;ctx.diagnostic('same-tick probe: two writes in a row to one file shared a ctime in '+shared+' of 100 pairs');if(shared===0){ctx.skip('0 of 100 probe pairs shared a stamp in this run (fine-grained file timestamps here, e.g. APFS): a same-tick external write could not be produced; the coarse-stamp protection is tested on Linux');return;}
   // the writes at the start of a tick, until the flip lands in that tick (the order EXTERNAL had before MR-236).
-  const sameTick=Store=>{let r,attempts=0;while(r===undefined&&attempts<50){attempts++;const x=run(Store,false);if(x.same)r=x;}assert.ok(r,'a same-tick external write was produced in '+attempts+' attempts');return r;};
+  const used=[],sameTick=Store=>{let r,attempts=0;while(r===undefined&&attempts<500){attempts++;const x=tickRun(Store,false);if(x.same)r=x;}used.push(attempts);assert.ok(r,'a same-tick external write was produced in '+attempts+' attempts');return r;};
   // MR-238 (a flip, a finding: at e749b6eb the next root returned and only the final full sweep refused).
   for(let i=0;i<10;i++)assert.deepEqual(sameTick(CompactRecordStore),{same:true,next:WF,bySignal:0,unsettled:1,final:'n/a'},'same tick, run '+i+': refused at the next root by the unsettled check');
   const NoSettle=await faulted({store:[['this.#incrementalRoot(this.#stamp !== undefined && !settled(this.#stamp))','this.#incrementalRoot(false)']]});
-  assert.deepEqual(sameTick(NoSettle),{same:true,next:'OK',bySignal:0,unsettled:0,final:WF},'contrast: without the unsettled check the next root returns, the final full sweep refuses');
-  for(let i=0;i<10;i++)assert.deepEqual(run(CompactRecordStore,true),{same:false,next:WF,bySignal:1,unsettled:0,final:'n/a'},'after the tick, run '+i+': the signal refuses at the next root');
+  assert.deepEqual(sameTick(NoSettle),{same:true,next:'OK',bySignal:0,unsettled:0,final:WF},'contrast: without the unsettled check the next root returns, the final full sweep refuses');ctx.diagnostic('same-tick attempts: max '+Math.max(...used)+' over '+used.length+' landings');
+});
+
+test('EXTERNAL, AFTER THE TICK (MR-236): a same-size external write after the clock tick of the store\'s last write changes its fstat stamp, and the next root refuses it WORK_FILE_MISMATCH by that signal (every file system: split from SAME TICK, whose probe skips on nanosecond stamps; Astra 20261210T031537Z)',()=>{
+  for(let i=0;i<10;i++)assert.deepEqual(tickRun(CompactRecordStore,true),{same:false,next:WF,bySignal:1,unsettled:0,final:'n/a'},'after the tick, run '+i+': the signal refuses at the next root');
 });
 
 test('CLOCK (MR-239): a stamp is settled only when taken at least 2 s after the change it shows, on a clock that did not step; a stamp in the future or a wall clock stepped back makes the next root check the whole file against the digest',()=>{

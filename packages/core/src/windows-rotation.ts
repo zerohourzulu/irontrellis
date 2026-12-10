@@ -132,7 +132,7 @@ export const ROTATION_BLOCKED_TEXT: Readonly<Record<RotationBlockedToken, TextRo
   ID_NOT_EXACT: {
     preparation: "This key rotation was not started: Windows did not give an exact file id for the history file <path>. On this volume the 64-bit id does not match the 128-bit id, or uses a form IronTrellis does not accept, so IronTrellis cannot be sure it acts on the same file.",
     publication: "The history file <path> could not be replaced: Windows did not give an exact file id for it. On this volume the 64-bit id does not match the 128-bit id, or uses a form IronTrellis does not accept.",
-    nextPreparation: "Keep the history on an NTFS volume and run the command again. On ReFS and Dev Drive, IronTrellis accepts the file ids Windows packs exactly (known issue 128 says which).",
+    nextPreparation: "Keep the history on an NTFS volume and run the command again. ReFS and Dev Drive are not supported (known issue 128).",
   },
   HELPER_APPROVAL_UNAVAILABLE: {
     preparation: "This key rotation was not started: the approval that the Windows publication helper needs could not be asked for or was not answered, or the stored approval could not be read as written by an administrator.",
@@ -159,6 +159,9 @@ const ARCH_SENTENCE = "This key rotation was not started: on Windows this releas
 const ARCH_NEXT = "Run the command with the 64-bit x64 build of Node.";
 /** The effect sentence of each stage. */
 export const ROTATION_BLOCKED_EFFECT: Readonly<Record<RotationStage, string>> = Object.freeze({ preparation: PREP_EFFECT, publication: PUB_EFFECT });
+/** Known issue 128: an id refusal at preparation can come after the prompt, when an approval may already be recorded and the
+ * witnesses may already have been read; what holds is that the history is unchanged and no rotation was sent (Astra, C2 review). */
+export const ID_NOT_EXACT_PREP_EFFECT = "The history was not changed, and no key rotation was sent to any witness. An approval given at the prompt may already be recorded.";
 
 const fill = (text: string, detail: RotationBlockedDetail): string => text.replaceAll("<path>", detail.path).replaceAll("<arch>", detail.architecture ?? "")
   .replaceAll("<operator>", detail.refusedBy?.operator ?? "").replaceAll("<account>", detail.refusedBy?.account ?? detail.promptDeclined?.account ?? "").replaceAll("<time>", detail.refusedBy?.at ?? detail.promptDeclined?.at ?? "");
@@ -218,7 +221,7 @@ export function rotationBlockedText(detail: RotationBlockedDetail): Readonly<{ s
   const next = detail.token === "ENOSYS" && detail.architecture !== undefined ? ARCH_NEXT
     : detail.token === "EPERM" && detail.languageMode !== undefined ? LANGUAGE_NEXT
     : fill(stage === "publication" && row.nextPublication !== undefined ? row.nextPublication : row.nextPreparation, detail);
-  return Object.freeze({ sentence: [...before, sentence].join(" "), nextStep: next, effect: ROTATION_BLOCKED_EFFECT[stage] });
+  return Object.freeze({ sentence: [...before, sentence].join(" "), nextStep: next, effect: detail.token === "ID_NOT_EXACT" && stage === "preparation" ? ID_NOT_EXACT_PREP_EFFECT : ROTATION_BLOCKED_EFFECT[stage] });
 }
 
 /** The refusal. */
@@ -683,6 +686,19 @@ export type GateOptions = Readonly<{ noPrompt?: boolean; identity?: string }>;
  * session is interactive; otherwise the refusal HELPER_NOT_APPROVED, with A10's sentence when a refusal is on record,
  * and a refused-no-session line.
  */
+/**
+ * Known issue 128, a PARTIAL narrowing (Astra 20261210T124333Z finding 3; 20261210T131620Z): every approval read of a NEW rotation's
+ * preparation (the first read, the read after a prompt, the fresh read after the grant is recorded, and the read that begins the
+ * preparation) refuses a history whose id the helper did not read as exact, or read in the ReFS form (tagged: the high half of its
+ * 128-bit id is not 0), before the read is trusted, recorded or acted on, and so before any key rotation is sent to a witness or any
+ * file is replaced (the witnesses may already have been read, and an approval given at the prompt may already be recorded).
+ * This reads the id's form, not the file system: a ReFS file whose id has the plain form is not caught. Publication and recovery
+ * reads are not refused here (a rotation already pending is left to finish or stay fenced, known issue 128).
+ */
+function refuseUnsupportedHistoryId(read: ApprovalRead, path: string): void {
+  if (read.idCheck === undefined) return;
+  if (read.idCheck.check !== 0 || read.idCheck.tagged) throw rotationBlocked("ID_NOT_EXACT", "preparation", path, { idCheck: read.idCheck.check });
+}
 export async function windowsRotationGate(historyPath: string, options: GateOptions = {}): Promise<void> {
   floorAndArch("preparation", historyPath);
   const scope = scopeOf(historyPath);
@@ -690,7 +706,7 @@ export async function windowsRotationGate(historyPath: string, options: GateOpti
   await withPrivateTempAsync(async (temp) => {
     let read = readApproval(scope, temp, "preparation", historyPath);
     if (read.store === "untrusted") throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", "preparation", historyPath, { storeKey: read.storeKey });
-    if (read.idCheck !== undefined && read.idCheck.check !== 0) throw rotationBlocked("ID_NOT_EXACT", "preparation", historyPath, { idCheck: read.idCheck.check });
+    refuseUnsupportedHistoryId(read, historyPath);
     if (validOf(read, scope, identity) !== undefined) return;
     const refusedBy = refusalOnRecord(read, scope);
     const folder = folderCreatedBy(read);
@@ -838,6 +854,7 @@ async function promptAndRequest(read: ApprovalRead, scope: string, path: string,
     throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", stage, path, { ...extra, ...notWritten(w) });
   }
   const after = readApproval(scope, temp, stage, path);
+  if (stage === "preparation") refuseUnsupportedHistoryId(after, path);
   // MR-388 (Astra H3): only the approval THIS request's step wrote (its request id) is this prompt's success; a concurrent approval
   // from another request or approve-helper is not attributed to it (a later preparation finds it on its own).
   // MR-396: only from a trusted store (the success line never comes before the trust decision), and only this request's own grant.
@@ -847,7 +864,9 @@ async function promptAndRequest(read: ApprovalRead, scope: string, path: string,
     // UNFINISHED(U-0016): a success line whose newline failed is reported false here yet can still be read back as accepted.
     appendOperatorRecord(after, kind === "once" ? "approved-once" : "approved-always", { path: scope }, { approvalId: approved.id, method: approved.method, approver: approved.approver, approverSid: approved.approverSid, audit: approved.audit, prompt: WINDOWS_PROMPT, requestId }, options.identity);
     // A fresh read: the record file (and its identity facts) may have been made by the line just written (Astra, 7ac4c6b7 regression).
-    return readApproval(scope, temp, stage, path);
+    const fresh = readApproval(scope, temp, stage, path);
+    if (stage === "preparation") refuseUnsupportedHistoryId(fresh, path);
+    return fresh;
   }
   if (end.klass === 29 && end.error === 1459) {
     const w = appendOperatorRecord(read, "refused-no-session", { path: scope }, reqBody, options.identity);
@@ -1017,6 +1036,7 @@ export function beginWindowsPreparation(path: string, original: BigIntStats, eve
   try {
     const read = readApproval(scope, temp, "preparation", path);
     if (read.store === "untrusted") throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", "preparation", path, { storeKey: read.storeKey });
+    refuseUnsupportedHistoryId(read, path);
     const valid = validOf(read, scope, original);
     if (valid === undefined) throw rotationBlocked("HELPER_NOT_APPROVED", "preparation", path);
     const covering: Covering = Object.freeze({ id: valid.id!, preparedAt: now(), eventId });

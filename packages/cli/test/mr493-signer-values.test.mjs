@@ -76,3 +76,20 @@ test("MR-493 item 3, the CLI: the owner-run signer test --ref shows the signer's
   assert.notEqual(r.code, 0, r.out);
   assert.ok(r.out.includes(MARK + " failed for"), "signer test shows what the signer wrote: " + r.out.slice(0, 600));
 });
+
+// MR-510 (founder, 10 Dec 2026): init's and migrate's SUCCESS line names the owner's Vault Transit key in full (mount/key, version,
+// address), as doctor does; every refusal keeps the fixed sentence (MR-491), and a command signer's success line stays the fixed
+// sentence too, since its arguments can carry anything (MR-493). No Vault needed: the function reads only the reference.
+test("MR-510: the success line names a Vault Transit key in full; a command signer, a missing reference and every refusal keep the fixed sentence", async () => {
+  const { successCustodyLine, custodyLine } = await import("../dist/custody.js");
+  const fixed = { custody: { description: "Vault Transit key the key reference names" } };
+  const vault = { keyId: "owner:1", publicKey: "0x" + "11".repeat(32), signer: { kind: "vault-transit", address: "https://vault.example:8200", mount: "transit", key: "owner-" + MARK, keyVersion: 3 } };
+  const line = successCustodyLine(vault, fixed);
+  assert.match(line, new RegExp("^Vault Transit key transit/owner-" + MARK + " v3 at https://vault\\.example:8200$"), "the success line names the key");
+  assert.notEqual(line, custodyLine(fixed), "and is not the refusals' fixed sentence");
+  const command = { keyId: "owner:1", publicKey: vault.publicKey, signer: { kind: "command", argv: ["/opt/" + MARK + "/sign", "--token", MARK] } };
+  const commandSigner = { custody: { description: "command signer the key reference names" } };
+  assert.equal(successCustodyLine(command, commandSigner), "command signer the key reference names", "a command signer keeps the fixed sentence");
+  noMarker(successCustodyLine(command, commandSigner), "a command signer's success line");
+  assert.equal(successCustodyLine(undefined, fixed), custodyLine(fixed), "no reference: the fixed sentence");
+});

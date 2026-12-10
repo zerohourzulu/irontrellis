@@ -1606,6 +1606,34 @@ test("H2: names and codes from a line reach no terminal with control bytes or ne
   const b13 = run(w, ["brief"]).stdout;
   assert.ok(!b13.includes("\x1b"), "B13 prints no escape byte"); assert.match(b13, /refused for /);
 });
+// MR-512 (b): the unreadable-history briefing finds that history's refusals when the history is named through a LINKED parent
+// folder (refusal lines record the canonical path; macOS's /var is such a link). Every platform: the link is made here (a junction
+// on Windows). Negative control: a refusal for ANOTHER history in the same folder is not listed.
+test("MR-512 (b): brief on an unreadable history named through a linked folder lists its refusals, and not another history's", (t) => {
+  const w = world(), real = join(w.dir, "real"), linked = join(w.dir, "linked");
+  fs.mkdirSync(real); fs.symlinkSync(real, linked, process.platform === "win32" ? "junction" : "dir");
+  // MR-464 (Windows Redirection Guard): a standard user cannot go through a junction it made itself. The premise is asserted; the
+  // case then runs where the account can follow its junction (an administrator: GitHub's runner, itagent).
+  if (process.platform === "win32") { try { fs.readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT (MR-464): this account cannot go through its own junction"); return; } }
+  w.history = join(linked, "h.jsonl");
+  setup(w);
+  fs.appendFileSync(w.history, "{not a record\n");
+  const other = join(real, "other.jsonl"); fs.writeFileSync(other, "");
+  plant(w, [{ kind: "refusal", body: { operation: "status", code: "MINE_REFUSED", effect: "none" } },
+    { kind: "refusal", scope: { history: fs.realpathSync(other) }, body: { operation: "status", code: "OTHER_REFUSED", effect: "none" } }]);
+  assert.equal(JSON.parse(fs.readFileSync(storeFile(w), "utf8").split("\n")[0]).scope.history, join(fs.realpathSync(real), "h.jsonl"), "the line holds the canonical path");
+  const out = run(w, ["brief"]).stdout;
+  assert.match(out, /The history could not be read/);
+  assert.match(out, /MINE_REFUSED, refused for /, out);
+  assert.doesNotMatch(out, /OTHER_REFUSED/, out);
+  // Astra 20261210T093011Z finding 3: the history MISSING (moved away), still named through the link: the parent resolves, the
+  // name is kept, so its earlier refusal is still listed; the other history's is not.
+  fs.renameSync(join(real, "h.jsonl"), join(real, "h.jsonl.moved"));
+  const gone = run(w, ["brief"]).stdout;
+  assert.match(gone, /HISTORY_NOT_FOUND/, gone);
+  assert.match(gone, /MINE_REFUSED, refused for /, gone);
+  assert.doesNotMatch(gone, /OTHER_REFUSED/, gone);
+});
 test("H3: this account's own file and owner-named files are read first; the 256-file bound is said", posixOnly(winStore(["brief"]), () => {
   const w = setup(world());
   ackAt(w);

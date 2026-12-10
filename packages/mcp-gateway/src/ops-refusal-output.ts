@@ -37,6 +37,23 @@ export type OpsRefusalContext = Readonly<{
   inputs?: RefusalInputs;
 }>;
 
+/**
+ * MR-513 (Astra 20261210T093011Z finding 2): a refusal at start, before the command has read or written anything. The same
+ * output as writeOpsRefusal (a relay command's stdout form, otherwise completeRefusal's on stderr) and exit code 2, but NO
+ * operator record: nothing of the command ran, and the recorder itself writes. Used only by the start module.
+ */
+export function writeOpsStartRefusal(error: GatewayError, context: Pick<OpsRefusalContext, "command" | "stdout" | "stderr" | "setExitCode">): void {
+  const operation = context.command ?? "", ctx = { operation };
+  const done = completeRefusal(error, ctx);
+  if (operation.startsWith("relay-")) {
+    context.stdout.write(JSON.stringify({ status: "REFUSED", reason: done.reason, ...(done.errorReason === undefined ? {} : { errorReason: done.errorReason }),
+      written: false, relay: null, message: done.detail, nextStep: done.nextStep }) + "\n");
+  } else {
+    context.stderr.write(JSON.stringify({ status: "REFUSED", ...done }) + "\n");
+  }
+  context.setExitCode(2);
+}
+
 /** Write the public refusal for `error` as the command does, and set its exit code (2). */
 export async function writeOpsRefusal(thrown: unknown, context: OpsRefusalContext): Promise<void> {
   let error = thrown;

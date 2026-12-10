@@ -27,7 +27,7 @@ const loadBriefing = async (): Promise<BriefingModule> => briefingModule ??= awa
 const B = (): BriefingModule => { if (briefingModule === undefined) throw "the briefing module is not loaded"; return briefingModule; };
 import { UsageError, flag, str, type OptionSpec, type Parsed } from "./args.ts";
 import { dispositionsSummary, statAtName } from "./overrides.ts";
-import { TRELLIS2_FORMAT } from "@ramex-labs/irontrellis";
+import { TRELLIS2_FORMAT, canonicalPath } from "@ramex-labs/irontrellis";
 import { CliError, openReader, openedHistory, readRelaxationOf, READ_RELAXATION_OPTIONS, type Global } from "./history.ts";
 import type { Command, Outcome } from "./commands.ts";
 import type { Lines, Style } from "./output.ts";
@@ -318,7 +318,10 @@ export async function runBrief(p: Parsed, g: Global): Promise<Outcome> {
     if (ack) throw new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "HISTORY_UNREADABLE", openCode: (error as { code?: unknown }).code ?? "UNKNOWN" });
     const code = typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "HISTORY_UNREADABLE";
     persistCliRefusal({ command: "brief", code, effect: "none", json: g.json });
-    const lines = readOperatorStore(ctx.home).lines.filter((l) => l.line.kind === "refusal" && openedHistory.requestedPath !== undefined && l.line.scope.history === openedHistory.requestedPath);
+    // MR-512 (b): a refusal line's scope.history is canonical (core scopeFor); compare canonical forms on both sides by Core's rule
+    // (the real path, or for a missing file its existing parent's real path and its name: Astra 20261210T093011Z finding 3).
+    const wanted = openedHistory.requestedPath === undefined ? undefined : canonicalPath(openedHistory.requestedPath);
+    const lines = readOperatorStore(ctx.home).lines.filter((l) => l.line.kind === "refusal" && wanted !== undefined && l.line.scope.history !== undefined && canonicalPath(l.line.scope.history) === wanted);
     const ki = knownIssues();
     return {
       // MR-436 U1: --no-names here too: the history by its file name only, and no account.

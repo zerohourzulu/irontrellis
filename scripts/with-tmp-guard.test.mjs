@@ -65,3 +65,79 @@ test("MR-464: a test that writes only into its own home passes; an absent real I
   const created = absent.run("require('fs').mkdirSync(" + js(join(absent.home, ".irontrellis")) + ")");
   assert.equal(created.status, 1); assert.match(created.stderr, /added \./);
 });
+
+// IRONTRELLIS_TEST_TIMEOUT_MS (Coordinator, 10 Dec 2026): the guard gives the runner --test-timeout=<ms> (Node refuses it in
+// NODE_OPTIONS), so a hung test is cut and named; a test's own timeout still wins; without the variable nothing changes. Node 24
+// or later only: on Node 22 the flag bounds whole files and overrides the tests' own timeouts, so there the guard uses
+// IRONTRELLIS_TEST_FILE_TIMEOUT_MS instead (a per-file bound) and ignores IRONTRELLIS_TEST_TIMEOUT_MS. No --test-force-exit (P11).
+{
+  const ON = Number(process.versions.node.split(".")[0]) >= 24;
+  const node24 = ON ? false : "Node 22: IRONTRELLIS_TEST_TIMEOUT_MS is not used there (the flag bounds whole files); see the Node 22 tests";
+  const node22 = ON ? "Node 24 or later: IRONTRELLIS_TEST_FILE_TIMEOUT_MS is not used there; see the per-test bound's tests" : false;
+  const { NODE_TEST_CONTEXT: _outer, IRONTRELLIS_TEST_TIMEOUT_MS: _o1, IRONTRELLIS_TEST_FILE_TIMEOUT_MS: _o2, ...outerEnv } = process.env;
+  const runFile = (body, env) => {
+    const dir = mkdtempSync(join(tmpdir(), "itg-timeout-"));
+    try {
+      writeFileSync(join(dir, "t.test.mjs"), 'import test from "node:test";\n' + body + "\n");
+      return spawnSync(process.execPath, [GUARD, "--test", join(dir, "t.test.mjs")], { encoding: "utf8", env: { ...outerEnv, ...env }, timeout: 60_000 });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const SLEEP = 'test("sleeps 3 s", async () => { await new Promise((r) => setTimeout(r, 3000)); });';
+  const TWO = SLEEP + '\ntest("sleeps 3 s more", async () => { await new Promise((r) => setTimeout(r, 3000)); });';
+  test("Node 22: IRONTRELLIS_TEST_TIMEOUT_MS is not used (a 3 s test passes at 500)", { skip: node22 }, () => {
+    const r = runFile(SLEEP, { IRONTRELLIS_TEST_TIMEOUT_MS: "500" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+  test("Node 22: IRONTRELLIS_TEST_FILE_TIMEOUT_MS cuts a file whose tests together run past it (two 3 s tests at 4500), named", { skip: node22 }, () => {
+    const r = runFile(TWO, { IRONTRELLIS_TEST_FILE_TIMEOUT_MS: "4500" });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /not ok 1 - .*t\.test\.mjs/);
+    assert.match(r.stdout, /test timed out after 4500ms/);
+  });
+  test("Node 22: a file under IRONTRELLIS_TEST_FILE_TIMEOUT_MS passes (two 3 s tests at 20000)", { skip: node22 }, () => {
+    const r = runFile(TWO, { IRONTRELLIS_TEST_FILE_TIMEOUT_MS: "20000" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+
+  test("Node 24 or later: IRONTRELLIS_TEST_FILE_TIMEOUT_MS is not used (a 3 s test passes at 500)", { skip: node24 }, () => {
+    const r = runFile(SLEEP, { IRONTRELLIS_TEST_FILE_TIMEOUT_MS: "500" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+  test("IRONTRELLIS_TEST_TIMEOUT_MS cuts a test that runs past it, and names it as timed out", { skip: node24 }, () => {
+    const r = runFile(SLEEP, { IRONTRELLIS_TEST_TIMEOUT_MS: "500" });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /test timed out after 500ms/);
+  });
+  test("control: without either variable (or with values that are not positive integers) the same test passes", () => {
+    for (const v of [undefined, "", "0", "5m"]) {
+      const env = v === undefined ? {} : { IRONTRELLIS_TEST_TIMEOUT_MS: v, IRONTRELLIS_TEST_FILE_TIMEOUT_MS: v };
+      const { IRONTRELLIS_TEST_TIMEOUT_MS: _x, IRONTRELLIS_TEST_FILE_TIMEOUT_MS: _y, ...base } = outerEnv;
+      const r = spawnSync(process.execPath, [GUARD, "-e", "0"], { encoding: "utf8", env: { ...base, ...env } });
+      assert.equal(r.status, 0, JSON.stringify(env) + r.stderr);
+      const t = runFile(SLEEP, env);
+      assert.equal(t.status, 0, JSON.stringify(env) + t.stdout + t.stderr);
+    }
+  });
+  // P11: the guard does NOT add --test-force-exit. With it, Node ends the file's process once the tests registered so far have
+  // finished, so tests registered after a later top-level await are lost (cancelled on Node 24, not run and not reported on Node 22).
+  const LATE = 'test("first, before the await", () => {});\nawait new Promise((r) => setTimeout(r, 50));\nfor (const n of [1, 2, 3]) test("registered after the await " + n, () => {});';
+  test("a file that registers tests after a later top-level await keeps them all with the bound set (the guard adds no --test-force-exit)", () => {
+    const r = runFile(LATE, { IRONTRELLIS_TEST_TIMEOUT_MS: "60000", IRONTRELLIS_TEST_FILE_TIMEOUT_MS: "60000" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /(ℹ|#) pass 4\b/, "all four tests ran and passed: " + r.stdout.slice(-400));
+    assert.match(r.stdout, /(ℹ|#) cancelled 0\b/);
+  });
+  test("contrast: the same file with --test-force-exit loses the tests registered after the await", () => {
+    const dir = mkdtempSync(join(tmpdir(), "itg-late-"));
+    try {
+      writeFileSync(join(dir, "t.test.mjs"), 'import test from "node:test";\n' + LATE + "\n");
+      const r = spawnSync(process.execPath, ["--test-force-exit", "--test", join(dir, "t.test.mjs")], { encoding: "utf8", env: outerEnv, timeout: 60_000 });
+      assert.doesNotMatch(r.stdout, /(ℹ|#) pass 4\b/, "with force-exit not all four ran: " + r.stdout.slice(-400));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("a test's own timeout still wins over IRONTRELLIS_TEST_TIMEOUT_MS", { skip: node24 }, () => {
+    const r = runFile('test("sleeps 3 s with its own 20 s", { timeout: 20_000 }, async () => { await new Promise((r) => setTimeout(r, 3000)); });', { IRONTRELLIS_TEST_TIMEOUT_MS: "500" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+}

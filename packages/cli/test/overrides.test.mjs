@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { runBounded } from "./support/bounded-child.mjs";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -79,7 +79,9 @@ const noticeFields = (path) => { const n = core.noticeForPath(path); return { no
 const historyIdOf = (history) => core.openHistoryStore(history, { inspect: true, witness: false }).state().eventHistoryHashes[0];
 
 async function retiredCounterparty(t, versionSet) {
-  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-override-")));
+// The CLI names a history by its canonical path (cli/src/history.ts:159, by design), so every temp folder here is taken canonical too:
+// on macOS tmpdir() is /var/folders/..., a link to /private/var/folders/... (GitHub's macOS runners included).
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-override-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const history = join(dir, "history.jsonl");
   const owner = await core.createLocalOwner({ historyFile: history, domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: () => Date.now(), witness: false, ...(versionSet === undefined ? {} : { versionSet }) });
@@ -219,7 +221,7 @@ test("owner rotate-key --emergency --reason: the comment is also the event's rea
 });
 
 test("owner commit-next-key --emergency: historyHead is the disposition record's head; head stays the rotation's own (Astra G3 R2 item 4)", async (t) => {
-  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-commit-")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-commit-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const history = join(dir, "history.jsonl");
   assert.equal(run(["init", "--history", history, "--no-next-key", "--reason", "test: a history without a next key, committed later", "--json"]).code, 0);
@@ -239,7 +241,7 @@ test("migrate killed (SIGKILL) at plan-written, then re-run with a NEW override:
     assertWindowsPremise();
     assert.ok(existsSync(fixture), `the vendored legacy fixture ${fixture} is required`);
   } else if (!existsSync(fixture)) { t.skip(`the vendored legacy fixture ${fixture} is absent`); return; }
-  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-migrate-kill-")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-migrate-kill-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, "legacy.jsonl"), target = join(dir, "target.jsonl"), plan = `${target}.migration-plan.json`, log = `${target}.dispositions.jsonl`;
   copyFileSync(fixture, source);
@@ -282,7 +284,7 @@ test("migrate fails after its target was written (the fence beside the source ca
     assertWindowsPremise();
     assert.ok(existsSync(fixture), `the vendored legacy fixture ${fixture} is required`);
   } else if (!existsSync(fixture)) { t.skip(`the vendored legacy fixture ${fixture} is absent`); return; }
-  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-migrate-partial-")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-migrate-partial-"))));
   if (!windowsFileRules()) t.after(() => rmSync(dir, { recursive: true, force: true }));
   // The source sits in a folder this user cannot write to: the fence beside it, the last step, fails after the target.
   const archive = join(dir, "archive"); mkdirSync(archive);
@@ -436,7 +438,7 @@ test("R7: a command that returns a nonzero exit closes its intent as failed, nev
 
 test("R7 (sticky log): after the history's folder turns read-only, a write is refused, not moved to the per-user log; status still counts the first log", async (t) => {
   const h = await retiredCounterparty(t);
-  const home = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
+  const home = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-home-"))));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const env = { IRONTRELLIS_HOME: home };
   const first = run(["verify", "--no-remote", "--reason", COMMENT, "--history", h.history, "--json"], env);
@@ -469,7 +471,7 @@ test("R7 (sticky log): after the history's folder turns read-only, a write is re
 
 test("R7 (sticky log): two logs holding lines with none chosen: a write refuses until --disposition-log chooses; status lists both", async (t) => {
   const h = await retiredCounterparty(t);
-  const home = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
+  const home = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-home-"))));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const env = { IRONTRELLIS_HOME: home };
   const hid = historyIdOf(h.history);
@@ -587,7 +589,7 @@ test("R8 (Astra-Sec finding 3): verify and the signed part of dispositions show 
 });
 
 test("R8 (Astra-Sec finding 4(i)): init with a custom --disposition-log records it as the new history's log; later commands and status find it", async (t) => {
-  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-r8-bind-")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-r8-bind-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const home = join(dir, "home"); const env = { IRONTRELLIS_HOME: home };
   const history = join(dir, "h.jsonl"), custom = join(dir, "custom-log.jsonl");
@@ -606,7 +608,7 @@ test("R8 (Astra-Sec finding 4(i)): init with a custom --disposition-log records 
 
 test("R8 (Astra point 4, Astra-Sec 4(iii)): an unreadable binding is reported by status, verify and doctor; --disposition-log recovers it, keeping the bad record aside", async (t) => {
   const h = await retiredCounterparty(t);
-  const home = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
+  const home = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-home-"))));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const env = { IRONTRELLIS_HOME: home };
   assert.equal(run(["verify", "--no-remote", "--reason", COMMENT, "--history", h.history, "--json"], env).code, 0);
@@ -651,7 +653,7 @@ function runRaw(args, env) {
   return spawnSyncBounded(process.execPath, [...worker, ...args], { encoding: "utf8", input: "", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOOK_CONFIG: "", ...env } }, 60_000);
 }
 async function newHistoryCase(t) {
-  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-r9-")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-r9-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return { dir, home: join(dir, "home"), history: join(dir, "h.jsonl"), custom: join(dir, "custom-log.jsonl"), binding: join(dir, "h.jsonl.dispositions-binding.json") };
 }
@@ -672,6 +674,27 @@ test("R9 (S2): the binding cannot be finalized after init's effect: a nonzero re
   const after = JSON.parse(readFileSync(c.binding, "utf8"));
   assert.deepEqual([after.pending, after.historyId, after.log], [undefined, historyIdOf(c.history), c.custom], "finalized by the next override");
   assert.equal(logLines(c.custom).filter((l) => l.kind === "intent").length, 2, "both intents in the custom log");
+});
+
+// MR-512 sweep (cli/src/overrides.ts readLogBinding): the PENDING record holds the history path as init was given it; the next
+// override names the history canonically. Named through a LINKED parent folder (macOS's /var is one), the next override must still
+// find and finalize it. Every platform: the link is made here (a junction on Windows).
+test("MR-512 sweep: a PENDING binding written for a history named through a linked folder is found and finalized by the next override", async (t) => {
+  const c = await newHistoryCase(t), real = join(c.dir, "real"), linked = join(c.dir, "linked");
+  mkdirSync(real); symlinkSync(real, linked, process.platform === "win32" ? "junction" : "dir");
+  // MR-464 (Windows Redirection Guard): a standard user cannot go through a junction it made itself. The premise is asserted; the
+  // case then runs where the account can follow its junction (an administrator: GitHub's runner, itagent).
+  if (process.platform === "win32") { try { readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT (MR-464): this account cannot go through its own junction"); return; } }
+  const l = { ...c, history: join(linked, "h.jsonl"), custom: join(linked, "custom-log.jsonl"), binding: join(real, "h.jsonl.dispositions-binding.json") };
+  const r = run(initArgs(l), { IRONTRELLIS_HOME: l.home, IRONTRELLIS_TEST_BINDING_FAULT: "finalize" });
+  assert.notEqual(r.code, 0); assert.match(r.stdout + r.stderr, /DISPOSITION_LOG_BINDING_INCOMPLETE/);
+  const b = JSON.parse(readFileSync(l.binding, "utf8"));
+  assert.deepEqual([b.pending, b.historyId], [true, null]);
+  assert.equal(b.historyPath, l.history, "the PENDING record names the history as init was given it (through the link)");
+  const v = run(["verify", "--no-remote", "--reason", COMMENT, "--history", l.history, "--json"], { IRONTRELLIS_HOME: l.home });
+  assert.equal(v.code, 0, JSON.stringify(v.value));
+  const after = JSON.parse(readFileSync(l.binding, "utf8"));
+  assert.deepEqual([after.pending, after.historyId], [undefined, historyIdOf(l.history)], "finalized by the next override");
 });
 
 test("R9 (S2): kill points: before the PENDING record nothing happened; after the effect the PENDING record is there and found", async (t) => {
@@ -703,7 +726,7 @@ test("R9 (S2): kill points: before the PENDING record nothing happened; after th
 test("R9 (S2): a failed write at the preferred place is an error, never a silent move to the per-user record", async (t) => {
   for (const step of ["binding-write", "binding-fsync", "binding-rename", "binding-dirfsync"]) {
     const h = await retiredCounterparty(t);
-    const home = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
+    const home = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-home-"))));
     t.after(() => rmSync(home, { recursive: true, force: true }));
     const r = run(["verify", "--no-remote", "--reason", COMMENT, "--history", h.history, "--json"], { IRONTRELLIS_HOME: home, IRONTRELLIS_TEST_BINDING_FAULT: step });
     assert.notEqual(r.code, 0, step);
@@ -718,7 +741,7 @@ test("R9 (S2): a failed write at the preferred place is an error, never a silent
 test("R9 (S2): recovery keeps an active record at every moment: killed mid-recovery, the unreadable record is still there; the copy aside is made first", async (t) => {
   if (windowsFileRules()) assertWindowsPremise();
   const h = await retiredCounterparty(t);
-  const home = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
+  const home = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-home-"))));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const env = { IRONTRELLIS_HOME: home };
   assert.equal(run(["verify", "--no-remote", "--reason", COMMENT, "--history", h.history, "--json"], env).code, 0);
@@ -736,7 +759,7 @@ test("R9 (S2): recovery keeps an active record at every moment: killed mid-recov
 // ---- 4ge R9 (E1): the dry run's token binds the history, the log head and the list; its printed command names both paths.
 test("R9 (E1): the printed command names the history and the log (nondefault paths); the token refuses another history with the same log head", async (t) => {
   if (windowsFileRules()) assertWindowsPremise();
-  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis cli r9 'e1' ")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis cli r9 'e1' "))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const mk = async (name) => { const history = join(dir, name); const owner = await core.createLocalOwner({ historyFile: history, domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: () => Date.now(), witness: false }); owner.close(); return history; };
   const a = await mk("a.jsonl"), b = await mk("b.jsonl");
@@ -802,7 +825,7 @@ test("R10 (Astra 1): an existing history that cannot be read keeps its record by
 test("R10 (Astra 1): a retry of a creation with another log keeps the first in the chain; the final record keeps it too", async (t) => {
   const { withOverrides } = await import("../dist/overrides.js");
   const src = await retiredCounterparty(t);
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-r10-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-r10-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const history = join(dir, "new.jsonl"), A = join(dir, "log-a.jsonl"), B = join(dir, "log-b.jsonl"), bindingFile = `${history}.dispositions-binding.json`;
   await assert.rejects(withOverrides(creatingCtx(history, { explicitLog: A }), fail), /the command failed/);
@@ -816,7 +839,7 @@ test("R10 (Astra 1): a retry of a creation with another log keeps the first in t
 
 test("R10 (Astra 1): a record that cannot be read as the new history's is copied aside durably before a PENDING record replaces it", async (t) => {
   const { withOverrides } = await import("../dist/overrides.js");
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-r10-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-r10-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const history = join(dir, "new.jsonl"), bindingFile = `${history}.dispositions-binding.json`;
   for (const [what, body] of [["garbage", "{ not json"], ["a final record of a history no longer there", JSON.stringify({ version: "irontrellis-disposition-binding/1", historyId: `0x${"ab".repeat(32)}`, log: join(dir, "old.jsonl"), chosenAt: "2026-11-06T00:00:00Z", previous: [] }) + "\n"]]) {
@@ -833,7 +856,7 @@ test("R10 (Astra 1): a record that cannot be read as the new history's is copied
 test("R10 (Astra 2): finalize with a history whose id cannot be read (garbage, or empty) is DISPOSITION_LOG_BINDING_INCOMPLETE; the PENDING record stays", async (t) => {
   const { withOverrides } = await import("../dist/overrides.js");
   for (const [what, content] of [["garbage", "not a history\n"], ["empty", ""]]) {
-    const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-r10-"));
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-r10-")));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const history = join(dir, "new.jsonl"), bindingFile = `${history}.dispositions-binding.json`;
     await assert.rejects(withOverrides(creatingCtx(history), async () => { writeFileSync(history, content); return { exit: 0 }; }),
@@ -857,7 +880,7 @@ test("R10 (Astra-Sec F4): a binding written in one-byte writes is whole; a write
   assert.equal(readdirSync(c2.dir).some((f) => f.endsWith(".tmp")), false, "no temporary file left");
   // The copy aside (recovery of an unreadable record) is whole under one-byte writes too.
   const h = await retiredCounterparty(t);
-  const home = mkdtempSync(join(tmpdir(), "irontrellis-home-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   assert.equal(run(["verify", "--no-remote", "--reason", COMMENT, "--history", h.history, "--json"], { IRONTRELLIS_HOME: home }).code, 0);
   const bindingFile = `${h.history}.dispositions-binding.json`, bad = "{ not json, a little longer than one byte";
@@ -892,7 +915,7 @@ test("R11 (Astra 1): a folder sync failure while finalizing is DISPOSITION_LOG_B
 test("R11 (Astra 2): a migration whose first attempt left a PENDING record: the planned re-run finalizes it", async (t) => {
   const fixture = resolve(here, "../../reference-0.2/tests/fixtures/handover-history.jsonl");
   if (!existsSync(fixture)) { t.skip(`the vendored legacy fixture ${fixture} is absent`); return; }
-  const dir = mkdtempSync(join(tmpdir(), "irontrellis-cli-r11-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-r11-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const home = join(dir, "home"), source = join(dir, "legacy.jsonl"), target = join(dir, "migrated.jsonl"), bindingFile = `${target}.dispositions-binding.json`;
   copyFileSync(fixture, source);
@@ -973,7 +996,7 @@ function assertHelperRefusal(code, detail) {
 test("an accepted witness rotation with a missing staged key leaves its real CLI intent open", async t => {
   const { startFakeWitness } = await import("../../core/test/helpers/fake-witness.mjs");
   const { main } = await import("../dist/cli.js");
-  const dir = tracked(mkdtempSync(join(tmpdir(), "accepted-rotation-")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "accepted-rotation-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const history = join(dir, "history.jsonl");
   let held = false;
@@ -1025,7 +1048,7 @@ test("forensic inspection reports an incomplete sealed batch and ordinary operat
   const { setRotationFaultForTests } = await import("@ramex-labs/irontrellis/test-seams");
   const witness = await startFakeWitness({ name: "partial-batch", seed: 644 });
   t.after(() => witness.close());
-  const dir = tracked(mkdtempSync(join(tmpdir(), "partial-sealed-rotation-")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "partial-sealed-rotation-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const historyFile = join(dir, "history.jsonl");
   const opts = { historyFile, domain: core.createLocalDomain(), owner: "ops", controller: "ops", now: Date.now,
@@ -1200,7 +1223,7 @@ for (const threshold of [1, 2]) test("witness loss selection must include a boun
   t.after(() => bound.close());
   const local = await startFakeWitness({ name: "configured-removal", seed: 696 });
   t.after(() => local.close());
-  const dir = tracked(mkdtempSync(join(tmpdir(), "witness-selection-")));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "witness-selection-"))));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const history = join(dir, "history.jsonl");
   const config = w => ({ url: w.url, verifierKey: w.verifierKey, timeoutMs: 100 });

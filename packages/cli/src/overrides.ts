@@ -21,7 +21,7 @@ import {
 } from "@ramex-labs/irontrellis";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { readRegularFileSync, syncDirectorySync, writeAllSync, type WriteCall } from "@ramex-labs/irontrellis/platform";
-import { EngineError, acceptsOverrideDispositions, isContinuityDirectoryHistory, loadOwnerKeyFile, openHistoryStore, ownerKeyPathFor, verifyHeadAttestationAt, type ReplayState } from "@ramex-labs/irontrellis";
+import { EngineError, acceptsOverrideDispositions, canonicalPath, isContinuityDirectoryHistory, loadOwnerKeyFile, openHistoryStore, ownerKeyPathFor, verifyHeadAttestationAt, type ReplayState } from "@ramex-labs/irontrellis";
 import { UsageError, flag, str, type OptionSpec, type Parsed } from "./args.ts";
 import { causeToken, withFields } from "./refusal-text.ts";
 import type { Command, Outcome } from "./commands.ts";
@@ -248,7 +248,9 @@ export function readLogBinding(historyPath: string, home: string, historyId: str
     }
     if (path === undefined) return undefined;
     const b = JSON.parse(readRegularFileSync(path, "utf8")) as Binding;    // never a FIFO or device (side-file rule)
-    const pendingHere = b.pending === true && b.historyId === null && b.historyPath === resolve(historyPath);
+    // MR-512 sweep: init and migrate write the PENDING record with the path as given (resolve), later runs name the history
+    // canonically (history.ts:159): compare the canonical forms (Core's rule: realpath, or the parent's realpath + the name).
+    const pendingHere = b.pending === true && b.historyId === null && typeof b.historyPath === "string" && canonicalPath(b.historyPath) === canonicalPath(historyPath);
     if (b.version !== BINDING_VERSION || !(pendingHere || (historyId !== undefined && b.historyId === historyId)) || typeof b.log !== "string" || !Array.isArray(b.previous)) throw new Error("not a binding record");
     return b;
   } catch (error) {

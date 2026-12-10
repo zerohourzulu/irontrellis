@@ -3,7 +3,7 @@
  "release": "1.0.0-rc.3",
  "source": {
   "path": "docs/records/KNOWN-ISSUES-r3.md",
-  "sha256": "7522f9be4b2babfb1fba8324494b97706b24faceb344ee6a4088620d0a56f8d1"
+  "sha256": "24cd3afae96ca616fded4388633daa508a258d52de92ca001fe7de619a95b3d8"
  },
  "entries": [
   {
@@ -808,8 +808,8 @@
   },
   {
    "id": 128,
-   "title": "On ReFS and Dev Drive, IronTrellis accepts only the file ids it has measured to be exact.",
-   "status": "partly-resolved",
+   "title": "On Windows, ReFS and Dev Drive volumes are not supported for histories, keys or gateway storage.",
+   "status": "open",
    "readFirst": false,
    "audience": []
   },
@@ -831,6 +831,13 @@
    "id": 131,
    "title": "On FAT32 and exFAT disks a history cannot be made, its key rotated or an override recorded; a history copied there can only be read.",
    "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 132,
+   "title": "On the plugin route, a coding-agent session admitted through a linked project folder can be refused with a config-change message.",
+   "status": "open",
    "readFirst": false,
    "audience": []
   }

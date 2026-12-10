@@ -127,7 +127,10 @@ export function standIn(spec = {}, log = [], opts = {}) {
       if (a !== null && typeof a === 'object' && a.exitStatus !== undefined) return status(a.exitStatus);
       // The id lines first: the facts' own, else the real helper's read (Windows), else an exact default (MR-308 M4/M6: an
       // approval is bound to the full volume serial these lines report).
-      const raw = typeof a === 'function' ? a(values) : a === 'none' ? {} : a === 'untrusted' ? {store: 'untrusted', storeKey: 'SOFTWARE\\IronTrellis'} : a === 'valid' ? {records: [{}]} : a;
+      const raw0 = typeof a === 'function' ? a(values) : a === 'none' ? {} : a === 'untrusted' ? {store: 'untrusted', storeKey: 'SOFTWARE\\IronTrellis'} : a === 'valid' ? {records: [{}]} : a;
+      // Known issue 128 (partial narrowing): spec.ids, the helper's id facts for each approval read in turn (the last repeats), over
+      // whatever the read's facts say: a later read of the same history can report another id form.
+      const raw = spec.ids === undefined ? raw0 : {...raw0, id: next(spec, 'ids', undefined)};
       const idText = raw.id !== undefined && raw.id !== 'real' ? '' : process.platform === 'win32' ? realIdLines(values)
         // Only the id lines of the default note (its me and store lines would override the facts' own: a session, a time, an untrusted store).
         : note({id: {check: '0', vol64: '1', tagged: '0', vol: '0', ino: '0'}}).split('\n').filter((l) => l.startsWith('id ')).map((l) => l + '\n').join('');

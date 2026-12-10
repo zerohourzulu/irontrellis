@@ -111,7 +111,8 @@ function deepFile(t, levels) {
   // Removed by the same relative steps, in the test itself (before root's own removal, which runs first among the after hooks).
   const remove = () => {
     const back = process.cwd();
-    try { process.chdir(dir); for (let i = 0; i < levels; i += 1) process.chdir(seg); fs.rmSync("f", { force: true }); for (let i = 0; i < levels; i += 1) { process.chdir(".."); fs.rmdirSync(seg); } } finally { process.chdir(back); }
+    // unlinkSync, not rmSync: rmSync resolves the relative name against process.cwd(), which Node 22 cannot report this deep (uv_cwd ERANGE).
+    try { process.chdir(dir); for (let i = 0; i < levels; i += 1) process.chdir(seg); try { fs.unlinkSync("f"); } catch (e) { if (e.code !== "ENOENT") throw e; } for (let i = 0; i < levels; i += 1) { process.chdir(".."); fs.rmdirSync(seg); } } finally { process.chdir(back); }
   };
   return { path: join(dir, ...Array(levels).fill(seg), "f"), remove };
 }

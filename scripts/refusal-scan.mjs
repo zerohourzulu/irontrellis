@@ -586,6 +586,14 @@ export const F25_SEND_POINTS = Object.freeze({ cli: ["writeCliError"], "mcp-gate
 export const F25_NOT_A_SURFACE = Object.freeze({
   "packages/mcp-gateway/src/demo-upstream.ts": "the demo case's synthetic upstream MCP server (no IronTrellis imports): it is the tool the gateway calls, not a surface that refuses an operator or an agent",
 });
+/** Refusal outputs that write no operator record on purpose, each named by its file AND function, with the ruling: the rule does not
+ * require a writer in that function (its own output-function and REFUSED-output checks). Any other function, in that file or
+ * elsewhere, is checked as before. A named file or function that no longer exists is a finding, so a rename cannot drop it. */
+export const F25_NO_RECORD = Object.freeze({
+  "packages/mcp-gateway/src/ops-refusal-output.ts": Object.freeze({
+    writeOpsStartRefusal: "MR-513, Astra's P5 review finding 2 (20261210T093011Z): a refusal at start, before the command has read or written anything; the operator-record writer itself writes, so a start refused for --lite-mode on Node 22 writes no record (the home stays byte-identical)",
+  }),
+});
 const F25_OUTPUT_NAME = /^write\w*(Refusal|Error)$/;
 const F25_SINK = new Set(["write", "end", "err", "out", "stderr", "stdout", "send", "sendJson"]);
 export function scanF25Writers({ root = fileURLToPath(new URL("..", import.meta.url)), packages = PACKAGES, ts = undefined } = {}) {
@@ -661,10 +669,22 @@ export function scanF25Writers({ root = fileURLToPath(new URL("..", import.meta.
     for (const name of lazy) if (!files.some((f) => f.exportedWriters.has(name))) findings.push("packages/" + pkg + "/src: the lazily loaded writer " + name + " (F25_LAZY_WRITERS) is not an exported writer of the package");
     const listed = new Set(F25_SEND_POINTS[pkg] ?? []);
     for (const name of listed) if (!files.some((f) => f.fns.some((fn) => fn.name === name))) findings.push("packages/" + pkg + "/src: the refusal send point " + name + " (F25_SEND_POINTS) is not in the package: name its new place in scripts/refusal-scan.mjs");
+    // F25_NO_RECORD: the named functions of this package's files, each checked to exist.
+    const noRecord = new Set();
+    for (const [rel, names] of Object.entries(F25_NO_RECORD)) {
+      if (!rel.startsWith("packages/" + pkg + "/src/")) continue;
+      const f = files.find((x) => posix(relative(root, x.file)) === rel);
+      if (f === undefined) { findings.push(rel + ": the file F25_NO_RECORD names is not in the package: name its new place in scripts/refusal-scan.mjs"); continue; }
+      for (const name of Object.keys(names)) {
+        const fn = f.fns.find((x) => x.name === name);
+        if (fn === undefined) findings.push(rel + ": the function " + name + " F25_NO_RECORD names is not in the file: name its new place in scripts/refusal-scan.mjs");
+        else noRecord.add(fn.node);
+      }
+    }
     for (const f of files) {
-      for (const fn of f.fns) if ((F25_OUTPUT_NAME.test(fn.name) || listed.has(fn.name)) && !calls(fn.node, f.writers)) findings.push(fn.where + ": refusal output " + fn.name + " reaches no operator-record writer (f25 P2): call recordRefusal (or a wrapper of it) after the refusal is written");
+      for (const fn of f.fns) if (!noRecord.has(fn.node) && (F25_OUTPUT_NAME.test(fn.name) || listed.has(fn.name)) && !calls(fn.node, f.writers)) findings.push(fn.where + ": refusal output " + fn.name + " reaches no operator-record writer (f25 P2): call recordRefusal (or a wrapper of it) after the refusal is written");
       for (const h of f.handlers) if (!calls(h.node, f.writers)) findings.push(h.where + ": MCP tools/call handler reaches no operator-record writer (f25 P2): record a refused result where it is handed to the client");
-      for (const s of f.sinks) if (!calls(s.node, f.writers)) findings.push(s.where + ": a status \"REFUSED\" object is written to an output on a path that reaches no operator-record writer (f25 P2)");
+      for (const s of f.sinks) if (!noRecord.has(s.node) && !calls(s.node, f.writers)) findings.push(s.where + ": a status \"REFUSED\" object is written to an output on a path that reaches no operator-record writer (f25 P2)");
     }
   }
   return findings;

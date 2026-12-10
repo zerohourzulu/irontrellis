@@ -11,7 +11,7 @@ import { loadGatewayConfig } from "./config.ts";
 import { createGateway, type Gateway } from "./gateway.ts";
 import { acquireHostLease, hostOwnedProjection, packAtCloseWithLease, packCaseWithLease, provePackedAtOpen, type HostLease } from "./operations.ts";
 import { readGatewayConfig } from "./config.ts";
-import { gatewayStartHeapWarning } from "@ramex-labs/irontrellis/internal-memory/heap-start";
+import { gatewayStartHeapWarning, liteModeUnsupported } from "@ramex-labs/irontrellis/internal-memory/heap-start";
 import { SERVER_INFO, discoveryReply, serveGateway } from "./server.ts";
 import { PassThrough, type Readable } from "node:stream";
 import { parseStrictJson } from "./strict-json.ts";
@@ -106,6 +106,9 @@ function beforeFirstSessionFrame(): Promise<Readable | undefined> {
 let gateway: Gateway | undefined, lease: HostLease | undefined;
 try {
   const args = process.argv.slice(2);
+  // MR-513: refused before gateway.json, the history or a setup directory is touched. A literal start-up refusal line: the
+  // gateway's refusal writers load Node's network client, which --lite-mode on Node < 24 has already broken.
+  if (liteModeUnsupported()) { process.stderr.write(JSON.stringify({ status: "REFUSED", reason: "NODE_LITE_MODE_UNSUPPORTED", detail: "Node 22 with --lite-mode can't run IronTrellis safely: its network client needs WebAssembly, which that mode turns off. Nothing was started: the gateway is not running.", nextStep: "Remove --lite-mode or use Node 24." }) + "\n"); process.exit(2); }
   if (args.some(isHelp)) {
     process.stdout.write(USAGE);
     process.exit(0);

@@ -6,11 +6,13 @@
  * module. So the step removes the restart marker before any command module evaluates, and no command module evaluates in an
  * image the step replaces. test/heap-b-hook.test.mjs (AS-2) records the marker as each module evaluates.
  */
-import { raiseHeapAtStart } from "@ramex-labs/irontrellis/internal-memory/heap-start";
+import { LITE_MODE_REFUSAL, LITE_MODE_REFUSAL_CODE, liteModeUnsupported, raiseHeapAtStart } from "@ramex-labs/irontrellis/internal-memory/heap-start";
 import { hookHeapRaisePlan } from "./start-plan.ts";
 
 /** init (and choose 2) on an existing history too large for this heap restarts this process in place once, with a larger
  * --max-old-space-size, when the machine has the memory; every other command has no plan, and this returns. */
 export function startStep(argv: readonly string[] = process.argv): void {
+  // MR-513: refused before the history is read or anything is written; exit 2, so a host that asks before a tool call blocks it.
+  if (liteModeUnsupported()) { process.stderr.write(`IronTrellis: ${LITE_MODE_REFUSAL_CODE} — ${LITE_MODE_REFUSAL}\n`); process.exit(2); }
   raiseHeapAtStart(argv, () => hookHeapRaisePlan(argv.slice(2), process.env, process.cwd()));
 }

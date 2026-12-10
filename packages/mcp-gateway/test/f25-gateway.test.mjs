@@ -158,6 +158,20 @@ test('15: a refusal output path that bypasses the writer fails the scan with its
     'packages/mcp-gateway/src/f25-bypass.ts:3: a status "REFUSED" object is written to an output on a path that reaches no operator-record writer (f25 P2)',
     'packages/mcp-gateway/src/server.ts:' + handlerLine + ': MCP tools/call handler reaches no operator-record writer (f25 P2): record a refused result where it is handed to the client',
   ].sort());
+  // F25_NO_RECORD (MR-513): the exemption is by file AND function. A no-record refusal under any other name in the same file
+  // still fails; the named function renamed away is a finding too.
+  const outText = readFileSync(join(src, 'ops-refusal-output.ts'), 'utf8');
+  writeFileSync(join(src, 'ops-refusal-output.ts'), outText + '\nexport function writeOtherStartRefusal(stderr: { write(text: string): void }): void {\n  stderr.write(JSON.stringify({ status: "REFUSED", reason: "OTHER" }) + "\\n");\n}\n');
+  const otherLine = outText.split('\n').length + 1;
+  const withOther = scanF25Writers({root: scratch, packages: ['mcp-gateway']});
+  assert.ok(withOther.includes('packages/mcp-gateway/src/ops-refusal-output.ts:' + otherLine + ': refusal output writeOtherStartRefusal reaches no operator-record writer (f25 P2): call recordRefusal (or a wrapper of it) after the refusal is written'), withOther.join('\n'));
+  assert.ok(withOther.includes('packages/mcp-gateway/src/ops-refusal-output.ts:' + (otherLine + 1) + ': a status "REFUSED" object is written to an output on a path that reaches no operator-record writer (f25 P2)'), withOther.join('\n'));
+  assert.ok(!withOther.some((l) => l.includes('writeOpsStartRefusal')), 'the named start refusal stays exempt');
+  writeFileSync(join(src, 'ops-refusal-output.ts'), outText.replaceAll('writeOpsStartRefusal', 'writeOpsEarlyRefusal'));
+  const renamed = scanF25Writers({root: scratch, packages: ['mcp-gateway']});
+  assert.ok(renamed.includes('packages/mcp-gateway/src/ops-refusal-output.ts: the function writeOpsStartRefusal F25_NO_RECORD names is not in the file: name its new place in scripts/refusal-scan.mjs'), renamed.join('\n'));
+  assert.ok(renamed.some((l) => l.includes('writeOpsEarlyRefusal reaches no operator-record writer')), 'renamed, it is checked like any other output function');
+  writeFileSync(join(src, 'ops-refusal-output.ts'), outText);
   // Contrast: the scan without its f25 rule lets the planted tree pass.
   const r = child([support('f25-scan-child.mjs'), scratch, 'mcp-gateway'], {mutants: ['no-f25-scan-rule']});
   assert.equal(r.status, 0, r.stderr);

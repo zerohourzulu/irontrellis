@@ -47,7 +47,7 @@ import { join as f25join } from "node:path";
 import { candidateLogs, irontrellisHome, completePendingBinding, examine, presentOrRefuse, dispositionsLine, dispositionsSummary, historyOverrideContext, newHistoryOverrideContext, overrideContextState, overrideLogPath, recoveryVersionRefusal, upgradeLines, usesOf, withLogOverrides, withOverrides } from "./overrides.ts";
 import { formatTime, plural, shellWord, type Lines, type Style } from "./output.ts";
 import { handoverReport } from "./report.ts";
-import { SIGNER_COMMANDS, SIGNER_OPTIONS, custodyLine, inlineReference, publicKeyFlag, readReferenceFile } from "./custody.ts";
+import { SIGNER_COMMANDS, SIGNER_OPTIONS, custodyLine, successCustodyLine, inlineReference, publicKeyFlag, readReferenceFile } from "./custody.ts";
 import { DOCTOR_OPTIONS, runDoctor } from "./doctor.ts";
 import { IDENTITY_OPTIONS, afterIdentityForVerify, changedSince, expectedIdentity, identityOfFile, identityView, mismatchesOf, type Identity } from "./identity.ts";
 import { FORMAT2_COMMANDS, REFUSAL_OPTIONS, format2Status, recordRefusal } from "./format2.ts";
@@ -249,7 +249,7 @@ const init = command("init", "init --history <file> [--owner <id>] [--controller
     created: historyFile, format, owner: ownerId, controller: controllerId, domain, head, historyId, publish,
     ownerKeyFile: ownerKeyPathFor(historyFile), ownerKeys: (genesis.ownerKeys ?? []).map((k) => k.keyId),
     ownerKeyHolder: ownerKeyReference === undefined ? "file" : "reference",
-    ownerKeySigner: ownerKeyReference === undefined ? null : custodyLine(loadOwnerKeyFile(ownerKeyPathFor(historyFile))),
+    ownerKeySigner: ownerKeyReference === undefined ? null : successCustodyLine(ownerKeyReference, loadOwnerKeyFile(ownerKeyPathFor(historyFile))),
     nextPublicKey: nextPublicKey ?? null,
     custody: keyStatus.custody,
     doctor: `irontrellis doctor ${historyFile}`,
@@ -878,7 +878,7 @@ const migrate = command("migrate", "migrate <source> <target> [--plan <file>] [-
   // What holds the key is read from the file on disk, never inferred from the flags.
   const onDisk = loadOwnerKeyFile(keyFile);
   const holder = onDisk.custody?.holder === "reference" ? "reference" : "file";
-  const signerLine = holder === "reference" ? custodyLine(onDisk) : null;
+  const signerLine = holder === "reference" ? successCustodyLine(ownerKeyReference, onDisk) : null;
   return {
     json: {
       migrated: resolve(source!), ...result, ownerKeyFile: keyFile, ownerKeyHolder: holder, ownerKeySigner: signerLine,

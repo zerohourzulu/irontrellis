@@ -311,4 +311,4 @@ async function exercise(t, counts, name, budgetMs) {
 
 test('AT024(b,c) construction control:48 real mixed chains', { timeout: 120_000 }, t => exercise(t, CONTROL, 'control48', 90_000));
 test('AT024(b,c) cursor construction control:518 real chains cross every cursor boundary', { timeout: 240_000 }, t => exercise(t, CURSOR_CONTROL, 'cursor518', 210_000));
-test('AT024(b,c) full scale:16000 real signed chains', { timeout: 14_400_000 }, t => exercise(t, FULL, 'full16000', 14_300_000));
+test('AT024(b,c) full scale:16000 real signed chains', { timeout: 14_400_000, skip: process.env.IRONTRELLIS_TEST_FULL_SCALE === '1' ? false : 'runs in the CI job "core full scale (node 24 on ubuntu-latest)" (IRONTRELLIS_TEST_FULL_SCALE=1)' }, t => exercise(t, FULL, 'full16000', 14_300_000));

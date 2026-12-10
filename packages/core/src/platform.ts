@@ -545,9 +545,15 @@ export function windowsIdVerdict(dev: bigint | string, ino: bigint | string): Wi
 /** The tags of the 64-bit id that decode exactly (measured): its top 4 bits. */
 export const WINDOWS_EXACT_ID_TAGS: readonly number[] = Object.freeze([3, 4, 5, 6, 7]);
 /**
- * MR-281 1: may an in-process check treat this 64-bit id as exact? Not Windows, or an NTFS volume: yes. A tagged volume: only a
- * measured tag. A volume this process has no fact for: any tag below 8 (no unmeasured tag is accepted anywhere; on NTFS this
- * refuses only an MFT sequence number of 0x8000 or more). Callers count a non-exact id as a different file (fail closed).
+ * MR-281 1, a PARTIAL narrowing for ReFS and Dev Drive (Astra's P9 review and her patch review, 10 Dec 2026): may an in-process
+ * check treat this 64-bit id as exact? Not Windows: yes. A 32-bit device on which the helper has read only plain-form ids
+ * ("ntfs"): yes. A device on which the helper has read a ReFS-form (tagged) id: no, for every id on it, the helper-checked one
+ * included (Windows does not promise that the 64-bit id identifies a file there). A device this process has no reading for: any
+ * id whose top 4 bits are below 8, as before (on NTFS those bits are the top of the MFT sequence number, so this refuses only a
+ * sequence number of 0x8000 or more; P14: "only 0" refused about 6% of new files on a long-used NTFS volume). This classifies id
+ * FORMS, not file systems: the helper does not read the file system's name, and the classification is keyed by the 32-bit device
+ * number, so on a device with no helper reading a ReFS or Dev Drive id whose top 4 bits are 0 to 7 is still accepted (known issue
+ * 128). Callers count a non-exact id as a different file.
  */
 export function windowsInoExact(dev: bigint, ino: bigint, platform: string = process.platform): boolean {
   if (platform !== "win32") return true;
@@ -556,7 +562,7 @@ export function windowsInoExact(dev: bigint, ino: bigint, platform: string = pro
   if (own !== undefined && own.check !== 0) return false;
   const tag = Number(ino >> 60n), form = windowsDevForms.get(dev.toString());
   if (form === "ntfs") return true;
-  if (form === "tagged") return WINDOWS_EXACT_ID_TAGS.includes(tag);
+  if (form === "tagged") return false;
   return tag < 8;
 }
 /** The helper's Info() check, mirrored for tests: 0 exact, 2 a tag outside the measured set, 3 not the 128-bit id's packing. */

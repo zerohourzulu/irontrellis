@@ -28,7 +28,9 @@ test("refusal registry: today's ratchet, rethrow list and message-flow list (ass
   const computed = Object.values(registry.computed);
   assert.equal(computed.length, 22, "named computed-code entries");
   // MR-221 L2: + the ops output step's HOST_ALREADY_OWNED refusal object (ops-refusal-output.ts, refused-literal 3 -> 4).
-  assert.equal(computed.reduce((n, e) => n + e.count, 0), 29, "computed-code sites");
+  // MR-513 (Astra 20261210T093011Z finding 2): + the ops start-up refusal without an operator record (ops-refusal-output.ts
+  // writeOpsStartRefusal: its relay-form object and its completeRefusal reason, refused-literal 4 -> 5 and done.reason 1 -> 2).
+  assert.equal(computed.reduce((n, e) => n + e.count, 0), 31, "computed-code sites");
   const flows = Object.values(registry.messageFlow);
   // M5 (FABLE-REVIEW-01): + the three own-data message reads (refusal-complete.ts x3, snapshot-public-error.ts, cli upgradeFailure).
   assert.equal(flows.length, 8, "listed message-flow entries (MR-193, M5)");

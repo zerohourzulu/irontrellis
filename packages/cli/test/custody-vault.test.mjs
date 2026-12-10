@@ -73,7 +73,7 @@ test("CLI with the owner key in Vault Transit: init reads and pins the key, gran
   assert.equal(written.value.reference.signer.keyVersion, 1);
   const init = ok(await json(["init", ...vflags("cli-owner", ownerTokenFile), "--next-key-ref", nextRef], env));
   assert.equal(init.value.ownerKeyHolder, "reference");
-  assert.match(init.value.ownerKeySigner, new RegExp(`Vault Transit key ${vault.mount}/cli-owner v2 at`));
+  assert.match(init.value.ownerKeySigner, new RegExp(`^Vault Transit key ${vault.mount}/cli-owner v2 at `)); // a success line names the owner's own key (MR-510); refusals do not (below)
   assert.match(init.value.doctor, /irontrellis doctor/);
   const reference = JSON.parse(readFileSync(`${history}.owner-key.json`, "utf8"));
   assert.equal(reference.publicKey, ownerPk);
@@ -121,7 +121,10 @@ test("CLI with the owner key in Vault Transit: init reads and pins the key, gran
   assert.equal(denied.value.error.context.reason, "PERMISSION_DENIED");
   assert.equal(denied.value.error.context.status, 403);
   assert.match(denied.value.error.nextStep, /VAULT_TOKEN/);
-  assert.match(denied.value.error.nextStep, /\/sign\/cli-next/);
+  // MR-491: a refusal names the operation Vault refused and the policy path by its shape, never the mount or the key (MR-510: only a success line names them).
+  assert.equal(denied.value.error.context.operation, "read-key");
+  assert.match(denied.value.error.nextStep, /"read" on <mount>\/keys\/<key>/);
+  assert.doesNotMatch(JSON.stringify(denied.value.error), new RegExp(`cli-next|${vault.mount}`));
   has(await json(["doctor", history], env), "WARN", "SIGNER_UNREACHABLE");
   // As the agent's user: a token Vault refuses a key read with is not proven unusable (it may still sign): a WARN since the review (H2).
   has(await json(["doctor", history, "--as-agent"], env), "WARN", "SIGNER_NOT_PROVEN_UNUSABLE");

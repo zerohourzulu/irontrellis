@@ -13,7 +13,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { startFakeWitness } from "../../core/test/helpers/fake-witness.mjs";
 import { homeEnv, isolateHome } from "./support/home-env.mjs";
-import { BIN, childEnv, freshHistory, heap, json, lines, listing, MiB, noRestart, raiseSeams, restartedOnce, run, runAsync, sparseHistory, workDir, wrapper } from "./support/heap-b-harness.mjs";
+import { BIN, childEnv, completeLines, freshHistory, heap, json, lines, listing, MiB, noRestart, raiseSeams, restartedOnce, run, runAsync, sparseHistory, workDir, wrapper } from "./support/heap-b-harness.mjs";
 import { assertRefusedCannotRestart, RESTART } from "./support/heap-restart.mjs";
 // MR-464 (the suite guard): this file's CLIs, hooks and servers run with their own home, never the real profile.
 isolateHome();
@@ -222,6 +222,27 @@ test("T10: standard input survives the restart: owner rotate-key --owner-policy 
   assert.ok(readFileSync(s.historyFile, "utf8").includes("COMMITTED_NEXT_KEYS"), "the policy read from stdin is recorded");
 });
 
+test("P15: a poll reads complete lines only (a half-written line of over 4 KiB is not yet a line); the final read still parses every line", () => {
+  const dir = workDir("p15-lines"), file = join(dir, "log.jsonl");
+  const first = JSON.stringify({ pid: 1, step: "first" }) + "\n", long = JSON.stringify({ pid: 2, holding: true, env: "x".repeat(6000) }) + "\n";
+  assert.ok(Buffer.byteLength(long) > 4096, "premise: the second line is longer than 4 KiB");
+  // A forced split write: the first line, then only the first 4096 bytes of the second, as a reader can see one append mid-way.
+  writeFileSync(file, first + long.slice(0, 4096));
+  assert.throws(() => lines(file), SyntaxError, "contrast: the strict reader (the poll before P15) throws on the half line");
+  assert.deepEqual(completeLines(file), [{ pid: 1, step: "first" }], "the poll sees only the complete first line");
+  writeFileSync(file, first + long);
+  assert.deepEqual(completeLines(file).map((l) => l.pid), [1, 2], "once the line ends, the poll sees it");
+  assert.deepEqual(lines(file).map((l) => l.pid), [1, 2], "and so does the final read");
+  // A complete line that is not JSON still fails, in the poll and in the final read; an unterminated broken tail fails the final read.
+  writeFileSync(file, first + "{not json\n");
+  assert.throws(() => completeLines(file), SyntaxError, "a complete broken line fails the poll");
+  assert.throws(() => lines(file), SyntaxError, "and the final read");
+  writeFileSync(file, first + "{not json");
+  assert.deepEqual(completeLines(file).length, 1, "an unterminated tail is not yet a line for the poll");
+  assert.throws(() => lines(file), SyntaxError, "but the final read still fails on it");
+  assert.deepEqual(completeLines(join(dir, "absent.jsonl")), [], "no file yet: no lines");
+});
+
 test("T11: a signal sent to the launched process reaches the command: the held restarted image has the launched process id and ends by SIGTERM", async () => {
   const s = await setup("t11", "owner rotate-key", { HEAPB_HOLD: "1" });
   if (!RESTART.can) {
@@ -236,7 +257,8 @@ test("T11: a signal sent to the launched process reaches the command: the held r
   const child = spawnBounded(process.execPath, [wrapper(s.dir), ...ROTATE, "--history", s.historyFile, "--json"], { env: s.env, stdio: ["ignore", "pipe", "pipe"] }, { limitMs: 120_000 });
   let held;
   try {
-    for (let i = 0; i < 600 && held === undefined; i += 1) { held = lines(s.log).find((l) => l.holding === true); if (held === undefined) await new Promise((ok) => setTimeout(ok, 50)); }
+    // P15: the poll reads complete lines only (the preload appends one line over 4 KiB, the whole env, while this polls).
+    for (let i = 0; i < 600 && held === undefined; i += 1) { held = completeLines(s.log).find((l) => l.holding === true); if (held === undefined) await new Promise((ok) => setTimeout(ok, 50)); }
     assert.ok(held !== undefined, "the restarted image is holding");
     assert.equal(held.pid, child.pid, "the holding image's process id is the launched one");
     const closed = child.ended.then(({ code, signal }) => [code, signal]);

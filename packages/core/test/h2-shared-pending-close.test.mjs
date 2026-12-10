@@ -9,7 +9,7 @@ import * as core from '../src/index.ts';
 import { openGatewaySharedCore } from '../src/store.ts';
 import { generateKeyPair, signHashWith } from '../src/crypto/suites.ts';
 
-for (const failSigner of [false, true]) test(`close drains budgeted spool and own refusal writes, signer ${failSigner ? 'fails' : 'succeeds'}`, async t => {
+for (const failSigner of [false, true]) test(`close drains budgeted spool and own refusal writes, signer ${failSigner ? 'fails' : 'succeeds'}`, { timeout: 30_000 }, async t => {
   const directory = tracked(mkdtempSync(join(tmpdir(), 'h2-shared-pending-close-')));
   const config = { historyFile: join(directory, 'history.jsonl'), domain: core.createLocalDomain(), owner: 'operations', controller: 'operator', now: () => 100, witness: false };
   const owner = await core.createLocalAttemptOwner(config); t.after(() => owner.close());

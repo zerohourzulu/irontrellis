@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { hostname } from "node:os";
 
 const [path, mode, deadPidText, livePidText] = process.argv.slice(2);
-const lock = `${path}.writer-lock`, deadPid = Number(deadPidText), livePid = Number(livePidText);
+const lock = `${fs.realpathSync(path)}.writer-lock`, deadPid = Number(deadPidText), livePid = Number(livePidText);
 const holderPid = (file) => { try { return JSON.parse(readFileSync(file, "utf8")).pid; } catch { return undefined; } };
 const realRename = fs.renameSync, realUnlink = fs.unlinkSync;
 let overtaken = 0;

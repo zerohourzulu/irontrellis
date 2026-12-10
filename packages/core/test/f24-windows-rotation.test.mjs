@@ -8,7 +8,7 @@
 // The real-Windows publication tests run with an approval given through the test seam (seams "approved"): before the
 // elevated CI job exists nothing can write the HKLM approval store, so the helper's own gate is replaced for them and the
 // parent is given the approval it would read (SPEC-F24-06 A6; the gate itself is tests 40, 48, 52 and 63).
-import test from 'node:test';
+import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import { spawnSyncBounded } from './support/bounded-child.mjs'; // MR-475 addendum: bounded, the hang named
@@ -18,6 +18,14 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {syncBuiltinESMExports} from 'node:module';
+
+// Every test here is bounded (Coordinator, 10 Dec 2026): node:test's own default is no limit, and some waits in this file and its
+// scenarios have none of their own (a holder's or observer's exit, a fake witness's reply), so one stall could hold the Windows
+// job past its 240 minutes, and a cancelled job stops the release runner. 16 minutes: above the 15-minute bound of one worker
+// (work()), far below the job's. A test's own timeout, where it gives one, stands.
+const BOUND_MS = 16 * 60_000;
+const test = (name, a, b) => typeof a === 'function' ? nodeTest(name, {timeout: BOUND_MS}, a) : nodeTest(name, {timeout: BOUND_MS, ...a}, b);
+test.after = nodeTest.after;
 
 const sc = await import('./support/f24-scenarios.mjs');
 test.after(() => sc.cleanup());
@@ -416,8 +424,45 @@ test('B2 (SPEC-F26B-03): class 36 from the helper is ID_NOT_EXACT at either stag
   assert.equal(g.children.request, undefined, 'no request');
   // MR-301 (3): on Windows the id lines come from the REAL helper's approval read of this history (the same B2 check the product
   // makes), so the publication's IRX_VOL64 is the file's own; elsewhere the stand-in's literal lines.
-  const ok = await rotate({...INJ, standIn: {approval: {records: [{}], id: process.platform === 'win32' ? 'real' : {check: '0', vol64: '1', tagged: '1', vol: '1', ino: '1'}}}});
-  assert.equal(ok.error, undefined, 'an exact id check lets the rotation run: ' + JSON.stringify(ok.error));
+  const ok = await rotate({...INJ, standIn: {approval: {records: [{}], id: process.platform === 'win32' ? 'real' : {check: '0', vol64: '1', tagged: '0', vol: '1', ino: '1'}}}});
+  assert.equal(ok.error, undefined, 'an exact id check in the NTFS form lets the rotation run: ' + JSON.stringify(ok.error));
+  // Partial narrowing (known issue 128): an exact id in the ReFS form (tagged) is refused at preparation, before any prompt,
+  // request, witness or publication.
+  const refs = await rotate({...prompting, standIn: {approval: {records: [{}], id: {check: '0', vol64: '1', tagged: '1', vol: '1', ino: '1'}}}, answers: ['1']});
+  blocked(refs.error, 'ID_NOT_EXACT', 'preparation');
+  assert.equal((refs.prompts ?? []).length, 0, 'no prompt is shown');
+  assert.equal(refs.children.request, undefined, 'no request');
+  assert.equal(refs.children.publish, undefined, 'nothing is published');
+});
+
+test('Known issue 128 (partial narrowing): a LATER approval read in the prompt path that reports a ReFS-form id refuses before any witness work, the history unchanged', async () => {
+  const plain = {check: '0', vol64: '1', tagged: '0', vol: '1', ino: '1'}, tagged = {...plain, tagged: '1'};
+  // The read after the prompt (before this request's grant is recorded) reports the tagged form.
+  const a = await rotate({...prompting, standIn: {approval: 'none', grantOnRequest: true, ids: [plain, tagged]}, answers: ['1']});
+  blocked(a.error, 'ID_NOT_EXACT', 'preparation');
+  assert.equal(a.prompts.length, 1, 'the prompt was shown (the first read was plain)');
+  assert.equal(a.statements, 0, 'no rotation statement was sent to the witness');
+  assert.equal(a.records.find((r) => r.kind === 'approved-once'), undefined, 'the grant is not recorded as accepted');
+  unchanged(a);
+  // Only the fresh read after the grant is recorded (the third) reports the tagged form; the read that begins the preparation is
+  // plain again, so this case fails without that read's own check.
+  const b = await rotate({...prompting, standIn: {approval: 'none', grantOnRequest: true, ids: [plain, plain, tagged, plain]}, answers: ['1']});
+  blocked(b.error, 'ID_NOT_EXACT', 'preparation');
+  assert.equal(b.statements, 0, 'no rotation statement was sent to the witness');
+  unchanged(b);
+  // What the words allow (known issue 128): here the approval given at the prompt was already recorded, and the refusal says so.
+  assert.ok(b.records.some((r) => r.kind === 'approved-once'), 'the approval given at the prompt is recorded');
+  assert.ok(b.error.message.includes('An approval given at the prompt may already be recorded.'), b.error.message);
+  assert.ok(!/Nothing was changed/.test(b.error.message), 'the refusal does not claim that nothing was changed');
+  // Only the read that begins the preparation (the fourth) reports the tagged form.
+  const d = await rotate({...prompting, standIn: {approval: 'none', grantOnRequest: true, ids: [plain, plain, plain, tagged, plain]}, answers: ['1']});
+  blocked(d.error, 'ID_NOT_EXACT', 'preparation');
+  assert.equal(d.statements, 0, 'no rotation statement was sent to the witness');
+  unchanged(d);
+  // Contrast: every read plain, the same prompt path rotates. P14: on Windows the id lines are the REAL helper's read of this
+  // history (as the NTFS-form contrast above, MR-301 (3)), so the publication's volume serial is the file's own; elsewhere 'plain'.
+  const c = await rotate({...prompting, standIn: {approval: 'none', grantOnRequest: true, ids: [process.platform === 'win32' ? 'real' : plain]}, answers: ['1']});
+  assert.equal(c.error, undefined, JSON.stringify(c.error));
 });
 
 test('f24 test 15: exit 0, nothing renamed: OTHER, unchanged, no fence', async () => {
@@ -472,7 +517,7 @@ test('f24 test 20: the status table, the retry schedule and the deadline', async
     blocked(o.error, 'EBUSY', 'publication');
     assert.deepEqual(o.pauses, pauses);
     assert.equal(o.error.systemError, 32);
-    assert.ok(!o.error.message.includes('32'), 'no message contains the number');
+    assert.ok(!o.error.message.replaceAll(o.error.path, '<path>').includes('32'), 'no message contains the number (the history path taken out: a temp path may contain 32)');
   });
   await t.test('slow children of 3 s that exit 22 stop at the 10 s deadline (at most 4 children)', async () => {
     const o = await rotate({...INJ, virtualClock: true, childMs: 3000, standIn: {publish: [2200032]}});
@@ -587,7 +632,8 @@ test('f24 test 27: the refusal on the command surfaces, at both stages', async (
       assert.equal(json.error.context.token, token);
       assert.equal(json.error.context.stage, stage);
       assert.equal(json.error.nextStep, expect.nextStep);
-      assert.equal(json.error.outcome, wr.ROTATION_BLOCKED_EFFECT[stage]);
+      assert.equal(json.error.outcome, expect.effect);
+      assert.equal(expect.effect, token === 'ID_NOT_EXACT' && stage === 'preparation' ? wr.ID_NOT_EXACT_PREP_EFFECT : wr.ROTATION_BLOCKED_EFFECT[stage], token + ' ' + stage + ': the stage\'s effect (known issue 128: the id refusal at preparation has its own)');
     }
   }
   // The same through a real rotation (injected child), at publication.

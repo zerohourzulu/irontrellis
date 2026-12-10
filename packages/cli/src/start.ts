@@ -6,11 +6,13 @@
  * module. So the step removes the restart marker before any command module evaluates, and no command module evaluates in an
  * image the step replaces. test/heap-b-start-leaf.test.mjs records the marker as each module evaluates.
  */
-import { raiseHeapAtStart } from "@ramex-labs/irontrellis/internal-memory/heap-start";
+import { LITE_MODE_REFUSAL, LITE_MODE_REFUSAL_CODE, liteModeUnsupported, raiseHeapAtStart } from "@ramex-labs/irontrellis/internal-memory/heap-start";
 import { heapRaisePlan } from "./start-plan.ts";
 
 /** A write on a history too large for this heap restarts this process in place once, with a larger --max-old-space-size, when
  * the machine has the memory; otherwise this returns. */
 export function startStep(argv: readonly string[] = process.argv): void {
+  // MR-513: refused before the history is read or anything is written.
+  if (liteModeUnsupported()) { process.stderr.write(`error: ${LITE_MODE_REFUSAL_CODE} — ${LITE_MODE_REFUSAL}\n`); process.exit(1); }
   raiseHeapAtStart(argv, () => heapRaisePlan(argv.slice(2)));
 }

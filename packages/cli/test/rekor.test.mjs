@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runBounded } from "./support/bounded-child.mjs";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -227,6 +227,38 @@ for (const foreign of [false, true]) test(`owner records a lost dispatch journal
   assert.deepEqual(readFileSync(evidence), original);
 });
 
+// MR-512: the pending pointer names the journal by its canonical path; a lost journal named through a LINKED parent folder (as macOS's
+// /var -> /private/var, or any linked folder) must still match it. Runs on every platform: the link is made here (a junction on
+// Windows, which needs no privilege). Negative control: a DIFFERENT journal under the same linked folder is still refused.
+test("journal-loss recovery with the journal named through a linked parent folder matches the canonical pending reference; another journal there is refused (MR-512)", async t => {
+  const dir = realpathSync(tempDir(t)), real = join(dir, "real"), linked = join(dir, "linked");
+  mkdirSync(real);
+  symlinkSync(real, linked, process.platform === "win32" ? "junction" : "dir");
+  // MR-464 (Windows Redirection Guard): a standard user cannot go through a junction it made itself. The premise is asserted; the
+  // case then runs where the account can follow its junction (an administrator: GitHub's runner, itagent).
+  if (process.platform === "win32") { try { readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT (MR-464): this account cannot go through its own junction"); return; } }
+  const history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  ok(await json(["init", "--no-next-key", "--reason", "test journal loss via a linked folder"], env));
+  const log = fakeRekorV2(), key = join(dir, "log.pem"), journal = join(linked, "dispatch");
+  writeFileSync(key, pemOf(log));
+  let calls = 0;
+  const url = await serve(t, { fetch: async (...args) => { const reply = await log.fetch(...args); return ++calls === 1 ? new Response("lost reply", { status: 503 }) : reply; } });
+  const args = ["anchor", "--kind", "rekor", "--url", url, "--log-key", key, "--log-origin", log.log.origin, "--disposition-log", journal, "--allow-remote", "--reason", "test loss"];
+  const attempt = (await json(args, env)).value.error.context.attempt;
+  assert.equal(JSON.parse(readFileSync(history + ".anchor-pending.json", "utf8")).journal, join(real, "dispatch"), "the pointer holds the canonical path");
+  renameSync(join(real, "dispatch"), join(real, "dispatch.backup"));
+  // negative control first: another journal under the linked folder is refused, and nothing is recorded
+  const other = await json(["anchor", "--abandon", attempt, "--lost-journal", "--reason", "wrong journal", "--disposition-log", join(linked, "other")], env);
+  assert.notEqual(other.code, 0, "a different journal is refused");
+  assert.equal(other.value.error.code, "CONTROL_AUTHORIZATION_INVALID");
+  assert.equal(existsSync(history + ".anchor-abandoned." + attempt + ".json"), false);
+  // the original journal, named through the link: accepted, recorded with the canonical path
+  const closed = await json(["anchor", "--abandon", attempt, "--lost-journal", "--reason", "operator confirmed loss", "--disposition-log", journal], env);
+  ok(closed, "the journal named through the linked folder is the original one");
+  assert.match(closed.value.warning, /may already be public/);
+  assert.equal(JSON.parse(readFileSync(history + ".anchor-abandoned." + attempt + ".json", "utf8")).journal, join(real, "dispatch"));
+});
+
 test("an accepted Rekor POST with a lost response keeps its original override open", async t => {
   const dir = tempDir(t), history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
   ok(await json(["init", "--no-next-key", "--reason", "test local receipt loss"], env));
@@ -340,7 +372,7 @@ test("an in-flight public attempt excludes a second journal; explicit abandonmen
     attempt = concurrent.value.error.context.attempt;
     const active = await json(["anchor", "--abandon", attempt, "--reason", "still active", "--disposition-log", journal], env);
     assert.equal(active.value?.error?.code, "ANCHOR_WRITER_ACTIVE", active.stdout);
-    assert.equal(concurrent.value.error.context.journal, journal);
+    assert.equal(concurrent.value.error.context.journal, realpathSync(journal)); // the pending reference names it canonically (macOS: /var -> /private/var)
     assert.equal(log.requests.length, count);
   } finally { release(); }
   const lost = await first;

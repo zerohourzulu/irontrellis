@@ -77,7 +77,7 @@ export function render(t) {
     const row = t.windowsRotation.text[token], text = stage === "publication" ? row.publication : row.preparation;
     if (text === undefined) return [];
     const next = stage === "publication" && row.nextPublication !== undefined ? row.nextPublication : row.nextPreparation;
-    return [[`\`${token}\``, stage, text, next, t.windowsRotation.effect[stage]]];
+    return [[`\`${token}\``, stage, text, next, token === "ID_NOT_EXACT" && stage === "preparation" && t.windowsRotation.idPrepEffect !== undefined ? t.windowsRotation.idPrepEffect : t.windowsRotation.effect[stage]]];
   }))), "");
   // MR-260 A: the EPERM variant that names PowerShell's language mode (the helper's first check; class 20, error 1 to 3).
   if (t.windowsRotation.language !== undefined) {
@@ -254,7 +254,7 @@ export async function tables() {
     errno: [...shape.refusalShape.FILE_ERRNO], pairs: registry.pairs,
     witnessReadOnly: [...witness.WITNESS_READ_ONLY].sort(), witnessWriteErrno: [...witness.WITNESS_WRITE_ERRNO],
     cliReadOnly: [...cliErrors.READ_ONLY].sort(), opsReadOnly: [...complete.READ_ONLY_OPS].sort(), writeErrno: [...complete.WRITE_ERRNO],
-    windowsRotation: { text: windowsRotation.ROTATION_BLOCKED_TEXT, effect: windowsRotation.ROTATION_BLOCKED_EFFECT, language: windowsRotation.ROTATION_LANGUAGE_TEXT },
+    windowsRotation: { text: windowsRotation.ROTATION_BLOCKED_TEXT, effect: windowsRotation.ROTATION_BLOCKED_EFFECT, idPrepEffect: windowsRotation.ID_NOT_EXACT_PREP_EFFECT, language: windowsRotation.ROTATION_LANGUAGE_TEXT },
     historyReasons, workSpace };
 }
 

@@ -4,8 +4,8 @@
 // child process, asynchronously, so the fake in this process can answer it. Build first (`pnpm build`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runBounded } from "./support/bounded-child.mjs";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { killTree, runBounded, spawnBounded } from "./support/bounded-child.mjs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -327,4 +327,87 @@ test("verify --accept-rollback and repin --accept-rollback both refuse a copy wh
   assert.equal(verified.value.error.code, repinned.value.error.code, "the same refusal from both commands");
   assert.deepEqual(readFileSync(`${history}.head`), pinBefore, "nothing was re-pinned");
   assert.equal(w.state.statements.length, statements, "no statement for the rolled-back copy");
+});
+
+// ---------------------------------------------------------------- witness add on a pre-rotated history, token-gated witness
+// Imports for the tests below (hoisted; kept here so the line numbers above stay as cited elsewhere).
+
+const WITNESS_BIN = resolve(here, "../../witness/bin/irontrellis-witness.mjs");
+/** The real witness server (packages/witness), started as scripts/verify-install.mjs starts it: init, token create, serve. */
+async function startTokenWitness(t, dir) {
+  assert.ok(existsSync(resolve(here, "../../witness/dist/cli.js")), "build packages/witness first: pnpm -r build");
+  const data = join(dir, "witness-data");
+  const witnessCli = async (args) => {
+    const r = await runBounded(process.execPath, [WITNESS_BIN, ...args, "--json"], { env: { ...process.env, NO_COLOR: "1" } });
+    assert.equal(r.code, 0, `irontrellis-witness ${args.join(" ")}\n${r.stdout}\n${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+  const { verifierKey } = await witnessCli(["init", "--data", data, "--name", "cli-prerotated.witness"]);
+  const { token } = await witnessCli(["token", "create", "--data", data]);
+  assert.match(token, /^itw_/);
+  const child = spawnBounded(process.execPath, [WITNESS_BIN, "serve", "--data", data, "--listen", "127.0.0.1:0"],
+    { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } }, { limitMs: 600_000, signal: t.signal });
+  t.after(() => killTree(child));
+  const url = await new Promise((resolveUrl, reject) => {
+    let buffer = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      buffer += chunk;
+      for (let newline; (newline = buffer.indexOf("\n")) >= 0;) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        try { const entry = JSON.parse(line); if (entry.msg === "listening") resolveUrl(entry.url); } catch { /* not a log line */ }
+      }
+    });
+    child.once("exit", (code) => reject(new Error(`irontrellis-witness serve exited (${code}) before it listened`)));
+  });
+  return { url, verifierKey, token };
+}
+
+// The verify-install row "witness add on an existing history, status, sync; rotate-key again": on test129 (10 Dec 2026) witness add,
+// on a history whose owner key was rotated once with a pre-committed next key, to a token-gated witness that already holds another
+// history, exited 1 with WITNESS_UNAVAILABLE after about 10 s; GitHub's packed-install runs passed it and 7 retries passed, so its
+// cause is not determined. The same flow here, through the CLI against the real witness server: the binding receipt, sync, a
+// second rotation recorded by the witness and verify, bounded by the test's timeout; witness add's latency is logged, not judged
+// (it includes the CLI's start-up and scheduling).
+test("witness add on a history rotated once (next key kept offline), to a token-gated witness that already holds another history: bound with its receipt; then sync, a second rotation recorded by the witness, verify ok", { timeout: 180_000 }, async (t) => {
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-prerotated-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const w = await startTokenWitness(t, dir);
+
+  // The witness already holds another history: one bound from its first write (verify-install's "init --witness" row).
+  mkdirSync(join(dir, "other"), { mode: 0o700 });
+  const otherEnv = { IRONTRELLIS_HISTORY: join(dir, "other", "history.jsonl") };
+  ok(await run(["init", "--owner", "ops", "--witness", w.url, "--verifier-key", w.verifierKey, "--token", w.token, "--mode", "sync"], otherEnv));
+  ok(await run(["agent", "create", "agent:other"], otherEnv));
+
+  // The history: events made through the CLI, then one owner key rotation onto the next key kept in another folder.
+  mkdirSync(join(dir, "main"), { mode: 0o700 });
+  const history = join(dir, "main", "history.jsonl");
+  const env = { IRONTRELLIS_HISTORY: history };
+  ok(await run(["init", "--owner", "ops"], env));
+  ok(await run(["agent", "create", "bea"], env));
+  ok(await run(["grant", "collect", "--to", "bea", "--actions", "read", "--resources", "incident:42", "--expires", "+12h"], env));
+  mkdirSync(join(dir, "offline"), { mode: 0o700 });
+  const nextKey = join(dir, "offline", "history.jsonl.owner-next-key.json");
+  renameSync(`${history}.owner-next-key.json`, nextKey);
+  ok(await run(["owner", "rotate-key", "--next-key", nextKey, "--reason", "test: scheduled rotation, next key kept offline"], env));
+
+  const started = performance.now();
+  const added = await json(["witness", "add", w.url, "--verifier-key", w.verifierKey, "--token", w.token, "--quorum", "1", "--mode", "async"], env);
+  const elapsedMs = performance.now() - started;
+  ok(added);
+  assert.equal(added.value.bound, true, JSON.stringify(added.value));
+  assert.equal(added.value.registered, true, "the binding carries the registration receipt");
+  t.diagnostic(`witness add took ${Math.round(elapsedMs)} ms (CLI start-up included; logged, not judged)`);
+
+  ok(await run(["witness", "sync"], env));
+  // The first rotation left a fresh next key beside the history; the second rotation uses it and must reach the witness first.
+  ok(await run(["owner", "rotate-key", "--reason", "test: second rotation with a bound witness"], env));
+  const status = await json(["witness", "status"], env);
+  ok(status);
+  assert.equal(status.value.keyRotations, 2);
+  assert.equal(status.value.witnesses[0].pendingRotations, 0, JSON.stringify(status.value.witnesses[0]));
+  const verified = await json(["verify"], env);
+  ok(verified);
+  assert.equal(verified.value.ok, true, JSON.stringify(verified.value.failures));
 });

@@ -10,7 +10,7 @@ The short version: Linux and macOS are the documented development and CI targets
 |---|---|---|
 | Linux | A documented development and CI target | `ubuntu-latest` with Node 24 and 22; the install check also on Node 22.18.0 |
 | macOS | A documented development and CI target | `macos-latest` with Node 24 and 22; the install check also on Node 22.18.0 |
-| Windows | A CI job and platform-specific tests exist. Count it as CI-tested only after that job's first green run. Supported on 64-bit x64 Windows only; arm64 and 32-bit Windows are untested and not supported in this release, with any Node version. `snapshot`, `verify` and `inspect` need Windows 10 version 1709 or later, or Windows Server 2019 or later, and `TEMP` on an NTFS disk. | `windows-latest` with Node 24 and 22 |
+| Windows | A CI job and platform-specific tests exist. Count it as CI-tested only after that job's first green run. Supported on 64-bit x64 Windows only; arm64 and 32-bit Windows are untested and not supported in this release, with any Node version. `snapshot`, `verify` and `inspect` need Windows 10 version 1709 or later, or Windows Server 2019 or later, and `TEMP` on an NTFS disk. Keep histories, keys and the gateway's storage on an NTFS volume. ReFS and Dev Drive are not supported: IronTrellis does not read a volume's file system, so an operation there may still run, including with most ReFS and Dev Drive file ids on a volume it has learned nothing about ([KNOWN-ISSUES 128](records/KNOWN-ISSUES-r3.md)). | `windows-latest` with Node 24 and 22 |
 
 The last column lists jobs, not passes: check a release's CI results before calling a platform qualified for it.
 

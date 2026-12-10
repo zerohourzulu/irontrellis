@@ -370,8 +370,17 @@ test('f21 test 36: the pass removes a leftover ACL note, and is not led away by 
       } else if (seen !== undefined && !seen.stat.isSymbolicLink()) { keep['a hidden junction named like a dead run'] = hidden; keep['the hidden junction target\'s body'] = path.join(target, 'body'); }
       else { t.diagnostic('hidden-link fixture not made: ' + mk.stdout + mk.stderr + ' lstat link=' + (seen?.stat?.isSymbolicLink() ?? false)); hidden = undefined; }
     }
-    return {root, keep, keepNames, gone, children, hiddenBlocked};
+    return {root, keep, keepNames, gone, children, hiddenBlocked, hidden};
     } catch (error) { killAll(children); throw error; }
+  };
+  // P10 (Windows Node 22, itrunner): the shared temp cleanup could not remove the hidden junction (EPERM), a junction this account
+  // cannot even lstat. The test removes its own junction with rmdir, which removes the link and never its target, and checks it is
+  // gone. (Hypothesis, not established: Node 22's rmSync cannot unlink such a junction where Node 24's can.)
+  const dropHidden = (p) => {
+    if (p?.hidden === undefined || !fs.readdirSync(path.dirname(p.hidden)).includes(path.basename(p.hidden))) return;
+    const r = cp.spawnSync('cmd.exe', ['/d', '/c', 'rmdir', p.hidden], {encoding: 'utf8'});
+    assert.equal(r.status, 0, 'rmdir removed the hidden junction: ' + r.stdout + r.stderr);
+    assert.equal(fs.readdirSync(path.dirname(p.hidden)).includes(path.basename(p.hidden)), false, 'the hidden junction is gone (its target is not touched)');
   };
   const f = plant();
   try {
@@ -381,11 +390,11 @@ test('f21 test 36: the pass removes a leftover ACL note, and is not led away by 
     for (const [k, p] of Object.entries(f.gone)) assert.equal(fs.existsSync(p), false, k + ' is removed with its folder');
     for (const [k, p] of Object.entries(f.keep)) assert.equal(exists(p) ? id(p) : 'GONE', before[k], k + ' is left');
     for (const [k, p] of Object.entries(f.keepNames)) assert.ok(fs.readdirSync(path.dirname(p)).includes(path.basename(p)), k + ' is left (by name: this account cannot lstat it)');
-  } finally { killAll(f.children); }
+  } finally { killAll(f.children); dropHidden(f); }
   // Contrasts: the size rule for acl dropped; the final-path test dropped.
   const m1 = plant();
   try { runWorker('pass', {parent: m1.root}, {mutant: 'pass-no-size'}); assert.equal(fs.existsSync(m1.keep['an acl of 4,097 bytes']), false, 'mutant: the 4,097-byte note is gone'); }
-  finally { killAll(m1.children); }
+  finally { killAll(m1.children); dropHidden(m1); }
   const m2 = plant();
   try {
     if (m2.keep['the hidden junction target\'s body'] && m2.hiddenBlocked === undefined) {
@@ -399,5 +408,5 @@ test('f21 test 36: the pass removes a leftover ACL note, and is not led away by 
       assert.equal(fs.existsSync(m2.keep['the hidden junction target\'s body']), true, 'mutant as this account: the target\'s body stays, because Windows did not follow the junction');
       t.diagnostic('pass-no-final-path contrast shown where the junction can be followed (administrator run); this account cannot (' + m2.hiddenBlocked + ')');
     }
-  } finally { killAll(m2.children); }
+  } finally { killAll(m2.children); dropHidden(m2); }
 });

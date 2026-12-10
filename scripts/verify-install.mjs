@@ -266,7 +266,7 @@ const packed = new Map(); // name -> { file, integrity, shasum, manifest, files:
 const ALWAYS = /^(package\.json|README\.md|LICENSE|NOTICE|dist\/.+\.(js|mjs|d\.ts|d\.mts|js\.map))$/;
 // Root ES modules: packages shipped without a build step list `*.mjs` and `*.d.mts` in `files` (and then need no dist/).
 const OPTIONAL = [
-  { entry: "bin", pattern: /^bin\/[^/]+\.(mjs|js)$/ }, { entry: "server.json", pattern: /^server\.json$/ }, { entry: "docs", pattern: /^docs\/[^/]+\.md$/ },
+  { entry: "bin", pattern: /^bin\/[^/]+\.(mjs|js)$/ }, { entry: "bin", only: "@ramex-labs/irontrellis-hooks", pattern: /^bin\/guard-events\.d\.mts$/ }, { entry: "server.json", pattern: /^server\.json$/ }, { entry: "docs", pattern: /^docs\/[^/]+\.md$/ },
   { entry: "*.mjs", pattern: /^[^/]+\.mjs$/ }, { entry: "*.d.mts", pattern: /^[^/]+\.d\.mts$/ },
   { entry: "LICENSING.md", pattern: /^LICENSING\.md$/ }, { entry: "THIRD-PARTY-NOTICES.md", pattern: /^THIRD-PARTY-NOTICES\.md$/ },
   { entry: "known-issues.json", pattern: /^known-issues\.json$/ },
@@ -303,8 +303,8 @@ const SECRETS = [
 // checkpoints in five modules, with maps) took it to 2,121,171 bytes at cd7eaff. The integration rule above still applies.
 // MEM integration (16 Nov 2026): audited Core 12,487,189 B and Gateway 3,398,698 B; the 1.0.0-rc.3 gate pre-run (gateH4, 23 Nov
 // 2026): Core 14,455,089 B and the CLI 2,220,898 B. Predominantly runtime/declarations plus inlined source maps, no test or dependency payloads.
-// Rounded measured size plus approximately 10% headroom; retain map/source integrity checks.
-const SIZE_BUDGET = { "@ramex-labs/irontrellis": 15_900_000, "irontrellis": 2_450_000, "@ramex-labs/irontrellis-mcp-gateway": 3_800_000 };
+// Rounded measured size plus approximately 10% headroom; retain map/source integrity checks. Release check of 1.0.0-rc.3 (Coordinator ruling 10 Dec 2026): Core 17,114,504 B, the CLI 2,928,631 B, the gateway 3,961,284 B, hooks 1,551,854 B (its own entry now); product code grown in step with the sources since 23 Nov.
+const SIZE_BUDGET = { "@ramex-labs/irontrellis": 18_800_000, "irontrellis": 3_220_000, "@ramex-labs/irontrellis-mcp-gateway": 4_360_000, "@ramex-labs/irontrellis-hooks": 1_710_000 };
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
 
 const bareName = (specifier) => (specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0]);
@@ -318,7 +318,7 @@ const specifiers = (text) => {
 
 function contentsProblems(name, files) {
   const pkg = byName.get(name), listed = new Set((pkg.manifest.files ?? []).map((entry) => entry.replace(/^\.\//, "").replace(/(\/\*\*)?(\/\*[^/]*)?\/?$/, "")));
-  const allowed = [ALWAYS, ...OPTIONAL.filter(({ entry }) => listed.has(entry)).map(({ pattern }) => pattern)];
+  const allowed = [ALWAYS, ...OPTIONAL.filter(({ entry, only }) => listed.has(entry) && (only === undefined || only === name)).map(({ pattern }) => pattern)];
   const list = [];
   for (const path of files.keys()) {
     if (!allowed.some((pattern) => pattern.test(path))) list.push(`unexpected file ${path}`);

@@ -175,6 +175,20 @@ const operatorHeapOption = (tokens: readonly string[]): string | undefined => {
   for (const name of YOUNG_GENERATION_BOOLEAN_OPTIONS) if (on.get(name) === true) return "--" + name;
   return undefined;
 };
+/**
+ * MR-513: on Node before 24, --lite-mode turns WebAssembly off, and Node's network client (undici) needs it, so a command could
+ * finish its write and then exit 1, telling a caller it failed (a retry could repeat a grant or a revoke). Every entry point the
+ * heap step serves, and the gateway server, refuses it at start, before the history is read or anything is written: the cli, the
+ * hook, the gateway's ops command and the gateway server. True when this process runs with --lite-mode in effect (the command line or NODE_OPTIONS) on Node < 24.
+ */
+export const LITE_MODE_REFUSAL_CODE = "NODE_LITE_MODE_UNSUPPORTED";
+export const LITE_MODE_SENTENCE = "Node 22 with --lite-mode can't run IronTrellis safely: its network client needs WebAssembly, which that mode turns off.";
+export const LITE_MODE_NEXT_STEP = "Remove --lite-mode or use Node 24.";
+export const LITE_MODE_REFUSAL = LITE_MODE_SENTENCE + " " + LITE_MODE_NEXT_STEP;
+export function liteModeUnsupported(): boolean {
+  if (!(Number(process.versions.node.split(".")[0]) < 24)) return false;
+  return v8BoolStates([...nodeOptionsTokens(process.env.NODE_OPTIONS ?? ""), ...process.execArgv], ["lite-mode"]).get("lite-mode") === true;
+}
 /** Whether a heap option is in effect without reading any file: execArgv and NODE_OPTIONS as this process sees it. */
 const heapOptionInEffect = (): boolean =>
   operatorHeapOption([...process.execArgv, ...nodeOptionsTokens(process.env.NODE_OPTIONS ?? "")]) !== undefined;

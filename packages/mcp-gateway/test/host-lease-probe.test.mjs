@@ -21,6 +21,9 @@ import * as operations from "../dist/operations.js";
 // lacks a newer export and fails there on behaviour. The texts are the product's fixed literals (operations.ts).
 const HOST_OWNED_MESSAGE = "Another gateway or pack-at-close operation holds this storage directory.";
 const HOST_OWNED_NEXT_STEP_RUNNING = "Wait for the recorded holder to finish: its process is running on this machine. Stop that gateway or command first if another one must use this storage directory.";
+// Only Linux proves a process's identity (boot id + /proc/<pid>/stat start time, src/operations.ts); elsewhere a live pid in the same
+// place is UNPROVEN_PRESENT by design (never taken over), with its own next step.
+const HOST_OWNED_NEXT_STEP_UNPROVEN = "Wait for the recorded holder to finish. A process on this machine has its process id, and this start cannot prove it is another process (an older lease format, another account's process, or another container, boot or PID namespace), so irontrellis-mcp-ops recover-dead-host refuses it too. Once you have confirmed that the recorded holder has stopped, stop every gateway and operator command for this storage directory, delete gateway-host.lock.json from it, then start again.";
 const HOST_OWNED_MESSAGE_LEFTOVER = "A temporary lease file from an earlier start or stop is in this storage directory, and the process recorded in it may still be running.";
 const HOST_OWNED_NEXT_STEP_LEFTOVER = "Wait for that process to finish, then start again. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again.";
 
@@ -179,7 +182,7 @@ test("MR-217(1)(a) contrast: a live holder is never taken over; the refusal name
   assert.equal(refused.exit.code, 2, JSON.stringify(refused));
   const line = JSON.parse(refused.exit.stderr.trim().split("\n").pop());
   // MR-221 L1: a holder proven running on this machine gets its own next step (no recover-dead-host, which would refuse).
-  assert.deepEqual([line.status, line.code, line.message, line.nextStep], ["REFUSED", "HOST_ALREADY_OWNED", HOST_OWNED_MESSAGE, HOST_OWNED_NEXT_STEP_RUNNING]);
+  assert.deepEqual([line.status, line.code, line.message, line.nextStep], ["REFUSED", "HOST_ALREADY_OWNED", HOST_OWNED_MESSAGE, process.platform === "darwin" ? HOST_OWNED_NEXT_STEP_UNPROVEN : HOST_OWNED_NEXT_STEP_RUNNING]);
   const holderFields = { host: hostname(), pid: holder.child.pid, started: record.started, ...(/^[A-Za-z0-9._@$-][A-Za-z0-9._@$ -]{0,63}$/.test(record.account) ? { account: record.account } : {}) };
   assert.deepEqual(line.holder, holderFields, "the holder's identity");
   assert.match(record.started, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);

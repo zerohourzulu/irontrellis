@@ -22,8 +22,17 @@ jobs:
   test:
     name: node ${{ matrix.node }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # "Test" (pnpm -r test) alone took 41 minutes on a 2-core runner (node 24, ubuntu); the steps after it need room too.
-    timeout-minutes: 90
+    # The job runs every package's suite twice (with ordinary and with asynchronous-only signers), then the conformance runs and the
+    # packing checks; core alone took 40 minutes on 4 busy CPUs (Linux, 10 Dec 2026) and macOS runners are slower: 240, as the
+    # Windows job (MR-511 c). The full-scale case has its own job (core-full-scale).
+    timeout-minutes: 240
+    # A bound for every test (Coordinator, 10 Dec 2026), applied by scripts/with-tmp-guard.mjs: on Node 24 each test without its own
+    # timeout is cut at 30 min (the slowest measured: 14.6 min, Windows); on Node 22, where the flag bounds whole files, each test
+    # file is cut at 90 min (the slowest measured: f24-windows-rotation, ~48 min on Windows). A hang then fails by name instead
+    # of holding the job until it is cancelled.
+    env:
+      IRONTRELLIS_TEST_TIMEOUT_MS: "1800000"
+      IRONTRELLIS_TEST_FILE_TIMEOUT_MS: "5400000"
     strategy:
       fail-fast: false
       matrix:
@@ -186,7 +195,17 @@ jobs:
     # through the Node runner with the frozen reference adapter instead.
     name: windows (node ${{ matrix.node }})
     runs-on: windows-latest
-    timeout-minutes: 90
+    # Core alone (without the full-scale case) took 78.5 minutes on a 4-core Windows machine (10 Dec 2026); the cli and hooks
+    # suites, the other packages and the conformance runs follow. A cancelled job stops the release runner; a failed one is
+    # allowed by name: 240 (MR-511).
+    timeout-minutes: 240
+    # A bound for every test (Coordinator, 10 Dec 2026), applied by scripts/with-tmp-guard.mjs: on Node 24 each test without its own
+    # timeout is cut at 30 min (the slowest measured: 14.6 min, Windows); on Node 22, where the flag bounds whole files, each test
+    # file is cut at 90 min (the slowest measured: f24-windows-rotation, ~48 min on Windows). A hang then fails by name instead
+    # of holding the job until it is cancelled.
+    env:
+      IRONTRELLIS_TEST_TIMEOUT_MS: "1800000"
+      IRONTRELLIS_TEST_FILE_TIMEOUT_MS: "5400000"
     strategy:
       fail-fast: false
       matrix:
@@ -196,6 +215,18 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Temp folder inside the runner account's own profile (as a Windows user has it)
+        # The runner's default TEMP (D:\a\_temp) inherits grants that let other accounts change it, and IronTrellis refuses
+        # a work folder there by design (its private-folder check). A user's default TEMP is in their profile, so the suites
+        # run with that, in a fresh folder.
+        run: |
+          d="$USERPROFILE/AppData/Local/Temp/it-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$d"
+          w="$(cygpath -w "$d")"
+          echo "TEMP=$w" >> "$GITHUB_ENV"
+          echo "TMP=$w" >> "$GITHUB_ENV"
+          echo "TEMP and TMP: $w"
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
@@ -229,22 +260,33 @@ jobs:
       - name: Machine state is clean before the suites (MR-301)
         run: node scripts/windows-machine-state-guard.mjs before
 
+      # Step limits (Coordinator, 10 Dec 2026): a stalled suite ends as this step's FAILURE (the runner kills the step's process tree)
+      # instead of holding the job until it is cancelled; a timed-out step is an allowed failure of this job by design (MR-511), only a
+      # cancel would stop the release runner. Their sum (200 min) leaves about 40 of the job's 240 for install, build and the
+      # !cancelled() machine-state check. Measured on a 4-vCPU Windows machine (10 Dec 2026): core 68.5-78.5, mcp-gateway 45.7,
+      # cli 20.3, hooks 8.1, witness 4.2, mcp-evidence 0.5 min.
       - name: Test core
+        timeout-minutes: 95
         run: pnpm --dir packages/core test
 
       - name: Test cli
+        timeout-minutes: 25
         run: pnpm --dir packages/cli test
 
       - name: Test hooks
+        timeout-minutes: 10
         run: pnpm --dir packages/hooks test
 
       - name: Test mcp-gateway
+        timeout-minutes: 55
         run: pnpm --dir packages/mcp-gateway test
 
       - name: Test mcp-evidence
+        timeout-minutes: 5
         run: pnpm --dir packages/mcp-evidence test
 
       - name: Test witness (including the end-to-end suites)
+        timeout-minutes: 10
         run: pnpm --dir packages/witness test
 
       - name: The suites left no machine state (MR-301)
@@ -360,11 +402,59 @@ jobs:
       - name: Build
         run: pnpm -r build
 
-      - name: Vault Transit suites (core, cli, witness end to end) against the service container
+      # Each suite is its own step, so one failing suite does not hide the others, and each runs through
+      # scripts/with-test-seams.mjs as the packages' own test scripts do: the cli and witness files load test-only helpers.
+      - name: Vault Transit suite, core, against the service container
+        run: cd packages/core && node ../../scripts/with-test-seams.mjs --test --experimental-strip-types test/custody-vault.test.mjs
+
+      - name: Vault Transit suite, cli (custody and doctor), against the service container
+        if: ${{ !cancelled() }}
+        run: cd packages/cli && node ../../scripts/with-test-seams.mjs --test --experimental-strip-types test/custody-vault.test.mjs test/doctor.test.mjs
+
+      - name: Vault Transit suite, witness end to end, against the service container
+        if: ${{ !cancelled() }}
+        run: cd packages/witness && node ../../scripts/with-test-seams.mjs --test --experimental-strip-types test/e2e-custody-vault.test.mjs
+
+  core-full-scale:
+    # The AT024(b,c) full-scale case (16,200 real signed relay chains, packages/core/test/relay-full-scale.test.mjs) in a job of its
+    # own: it alone outlasts the test jobs' limits. The test jobs skip it by name (it runs only with IRONTRELLIS_TEST_FULL_SCALE=1);
+    # here it runs, and the step requires that named case to have completed and passed (scripts/require-test-passed.mjs): a skip, a
+    # missed or renamed case (a name pattern that matches nothing still counts one passing test) or a failure fails the job.
+    name: core full scale (node 24 on ubuntu-latest)
+    runs-on: ubuntu-latest
+    # The case took 60.4 minutes on GitHub's ubuntu runner (node 24) and 53.2 on macOS (node 22) at 107c3646 (10 Dec 2026):
+    # twice that, plus install and build: 150 (MR-511).
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm -r build
+
+      - name: The check below refuses the case absent, skipped or failing (require-test-passed self-test)
+        run: node --test scripts/require-test-passed.test.mjs
+
+      - name: The full-scale case runs and passes (absent, skipped or failing fails this step)
+        working-directory: packages/core
+        env:
+          IRONTRELLIS_TEST_FULL_SCALE: "1"
         run: |
-          (cd packages/core && node --test --experimental-strip-types test/custody-vault.test.mjs)
-          (cd packages/cli && node --test test/custody-vault.test.mjs test/doctor.test.mjs)
-          (cd packages/witness && node --test --experimental-strip-types test/e2e-custody-vault.test.mjs)
+          node ../../scripts/with-test-seams.mjs --test --experimental-strip-types --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/full-scale.tap" --test-name-pattern="full scale:16000" test/relay-full-scale.test.mjs 2>&1 | tee "$RUNNER_TEMP/full-scale.log"
+          status=${PIPESTATUS[0]}
+          # The named case must have completed and passed: counts alone pass a name pattern that matches nothing (Astra 20261210T031537Z).
+          node ../../scripts/require-test-passed.mjs "$RUNNER_TEMP/full-scale.tap" "$status" "AT024(b,c) full scale:16000 real signed chains"
 
   bench-quick:
     # Scale regression check (docs/history/PERFORMANCE-2026-09-26.md §10): a 1,500-event history generated through the owner API, then

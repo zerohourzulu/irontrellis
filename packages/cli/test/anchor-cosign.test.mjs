@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
 import { createServer } from "node:http";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as core from "@ramex-labs/irontrellis";
 import { fakeRekorV2 } from "../../core/test/helpers/fake-rekor.mjs";
@@ -156,7 +156,7 @@ test("two approved anchor commands that passed preflight cannot both submit", as
       assert.notEqual(result.code, 0);
       if (index === 1) {
         assert.equal(result.value?.error?.code, "ANCHOR_ATTEMPT_PENDING", result.stdout);
-        assert.equal(result.value.error.context.journal, attempts[0].journal);
+        assert.equal(result.value.error.context.journal, realpathSync(attempts[0].journal)); // the pending reference names it canonically (macOS: /var -> /private/var)
         assert.match(result.value.error.message, /--archived-entry/);
       }
       assert.equal(target.requests.length, 1);

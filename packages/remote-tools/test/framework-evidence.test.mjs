@@ -26,11 +26,15 @@ test('LangChain amount schema converts exact decimal text, rejects ambiguous qua
 });
 
 test('protected evidence closes and restores actual reviewer access under Core authorization',async t=>{
-  const parent=realpathSync(tracked(mkdtempSync(join(tmpdir(),'it-evidence-'))));t.after(()=>rmSync(parent,{recursive:true,force:true}));
+  // P13: short names, because the reader socket's path must stay within 100 bytes (protected-evidence.mjs refuses a longer one;
+  // macOS's own limit is 104). On a GitHub macOS runner the test's temp folder is /private/var/folders/xx/<28>/T/itt-XXXXXX, about
+  // 67 bytes, so the old names ('it-evidence-XXXXXX', 'reader.sock') left 2 bytes; these leave about 16.
+  const parent=realpathSync(tracked(mkdtempSync(join(tmpdir(),'ev-'))));t.after(()=>rmSync(parent,{recursive:true,force:true}));
   const bundleDirectory=join(parent,'bundle');mkdirSync(bundleDirectory,{mode:0o700});
   const body=Buffer.from('Synthetic case evidence only.\n'),token='7'.repeat(64),file={name:'case.txt',bytes:body.length,sha256:createHash('sha256').update(body).digest('hex')};
   writeFileSync(join(bundleDirectory,file.name),body,{mode:0o400});
-  const evidence={bundleDirectory,resource:'evidence:synthetic',files:[file],reviewerTokenHash:createHash('sha256').update(token).digest('hex'),socketPath:join(parent,'reader.sock')};
+  const evidence={bundleDirectory,resource:'evidence:synthetic',files:[file],reviewerTokenHash:createHash('sha256').update(token).digest('hex'),socketPath:join(parent,'r.sock')};
+  assert.ok(Buffer.byteLength(evidence.socketPath)<=100,'premise: the socket path fits the reader\'s 100-byte limit ('+Buffer.byteLength(evidence.socketPath)+' bytes: '+evidence.socketPath+'); run with a shorter TMPDIR');
   const profile=protectedEvidenceProfile(evidence),s=await setup(t,{tools:profile.registry.tools,serviceId:profile.registry.serviceId,registryAccount:profile.registry.account,destinationFactory:createProtectedEvidenceDestination,destinationConfig:{evidence,initialize:true}});
   assert.equal((await readProtectedEvidence({socketPath:evidence.socketPath,token})).status,200);
   assert.equal((await readProtectedEvidence({socketPath:evidence.socketPath,token:'8'.repeat(64)})).status,401);

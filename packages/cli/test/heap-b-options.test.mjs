@@ -63,7 +63,13 @@ test("T6: --max-old-space-size, --max-old-space-size-percentage and --max-heap-s
   const dir = workDir("t6"), history = sparseHistory(dir, 200 * MiB), n = need(history);
   const percent = String(Math.max(0.001, Math.round((400 / Math.floor(totalmem() / MiB)) * 100 * 1000) / 1000));
   const options = [["max-old-space-size", "100", false], ["max-heap-size", "300", false], ["max-old-space-size-percentage", percent, true]];
+  const OLD_NODE = Number(process.versions.node.split(".")[0]) < 24;
+  // Node 22 releases differ from 24 (10 Dec 2026): 22.18.0 does not know --max-old-space-size-percentage at all ("bad option"), and no
+  // Node 22 allows --max-heap-size in NODE_OPTIONS. On a Node that refuses an option outright there is nothing to keep: the refusal
+  // is asserted as Node's own and the option is not exercised (Node 24, which knows them all, runs every case).
+  const known = (name, v) => { const r = realLimit(["--" + name + "=" + v], COND); return typeof r === "number" || !/bad option/.test(String(r)); };
   for (const [name, v, node] of options) {
+    if (OLD_NODE && !known(name, v)) { assert.match(String(realLimit(["--" + name + "=" + v], COND)), /bad option/, "--" + name + " is unknown to Node " + process.versions.node); continue; }
     const s = sizeSpellings(name, v, { node });
     for (const execArgv of s.execArgv) {
       const limit = realLimit(execArgv, COND);
@@ -73,13 +79,15 @@ test("T6: --max-old-space-size, --max-old-space-size-percentage and --max-heap-s
     }
     for (const spelling of s.nodeOptions) {
       const nodeOptions = COND + " " + spelling;
+      // Node 22 does not allow --max-heap-size in NODE_OPTIONS (Node 24 does): the premise follows the running Node (10 Dec 2026).
+      if (name === "max-heap-size" && Number(process.versions.node.split(".")[0]) < 24) { assert.equal(typeof realLimit([], nodeOptions), "string", spelling + " is refused in NODE_OPTIONS by Node " + process.versions.node); continue; }
       assert.equal(typeof realLimit([], nodeOptions), "number", spelling + " is accepted in NODE_OPTIONS");
       assertKept("NODE_OPTIONS " + spelling, dir, history, [], nodeOptions, "--" + name);
     }
   }
   // The percentage and an explicit old-space setting together, both orders, both places: no restart, both kept in their order.
   const pairs = [["--max-old-space-size-percentage=" + percent, "--max-old-space-size=100"], ["--max-old-space-size=100", "--max-old-space-size-percentage=" + percent]];
-  for (const pair of pairs) {
+  for (const pair of OLD_NODE && !known("max-old-space-size-percentage", percent) ? [] : pairs) {
     assertKept("NODE_OPTIONS " + pair.join(" "), dir, history, [], COND + " " + pair.join(" "));
     assertKept(pair.join(" "), dir, history, pair, COND);
   }
@@ -107,7 +115,11 @@ test("T6b: each of the ten young-generation options, in every accepted spelling 
   const big = workDir("t6b-big"), sparse = sparseHistory(big, 700 * MiB);
   for (const c of cases) {
     const limit = realLimit(c.execArgv, c.nodeOptions);
+    // Node 22 releases do not know every flag Node 24 has (22.18.0: the stress-scavenger pinning flags): there, Node's own refusal.
+    if (typeof limit !== "number" && Number(process.versions.node.split(".")[0]) < 24 && /bad option/.test(String(limit))) continue;
     assert.equal(typeof limit, "number", c.label + " accepted");
+    // MR-513: on Node < 24 the command refuses --lite-mode at start (mr513-lite-mode.test.mjs), so there is no raise to stop.
+    if (c.name === "lite-mode" && Number(process.versions.node.split(".")[0]) < 24) continue;
     // At a measured point (the 1 MiB fixture) with the raise seams: the real limit is above the need, so the write completes.
     const { dir, historyFile } = await freshHistory("t6b");
     assert.ok(limit >= need(historyFile), c.label);
@@ -129,6 +141,7 @@ test("T6b: each of the ten young-generation options, in every accepted spelling 
   // defines and throws from. MR-464: the probe and the Windows arm are the shared ones (support/heap-restart.mjs); the product
   // writes its restart line before it calls execve, so the arm allows that one attempt (why "execve threw") and no restarted image.
   for (const name of YOUNG_BOOLEANS) {
+    { const probe = realLimit(["--" + name], COND); if (typeof probe !== "number" && Number(process.versions.node.split(".")[0]) < 24 && /bad option/.test(String(probe))) continue; } // unknown to this Node 22
     const { dir, historyFile } = await freshHistory("t6b-off");
     if (!RESTART.can) {
       const before = listing(dir).filter(([n]) => !/^(wrap|trace)-|wrapper\.mjs$/.test(n));

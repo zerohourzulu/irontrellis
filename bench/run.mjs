@@ -421,10 +421,14 @@ const log = (...parts) => console.error(`[bench ${new Date().toISOString().slice
 const RSS_PY = join(dirname(SELF), "rss.py");
 const hasPython = spawnSync("python3", ["--version"]).status === 0;
 
+// A task runs with no inherited Node options, for clean timings, except the test-only module condition: without it the
+// format-1 test writer the append task names does not exist, and Core refuses the write as it does for a published install.
+const SEAMS_FLAG = "--conditions=irontrellis-test";
+const SEAMS_ONLY = (process.env.NODE_OPTIONS ?? "").split(/\s+/).includes(SEAMS_FLAG) ? SEAMS_FLAG : "";
 /** Runs one child task; returns its RESULT object. */
 function child(task, extra = []) {
   const argv = [SELF, "--task", task, "--root", ROOT, ...extra];
-  const out = spawnSync(process.execPath, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS: "" } });
+  const out = spawnSync(process.execPath, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS: SEAMS_ONLY } });
   const line = out.stdout.split("\n").reverse().find((l) => l.startsWith("RESULT "));
   if (out.status !== 0 || line === undefined) throw new Error(`task ${task} failed (${out.status}): ${out.stderr.slice(-2000)}`);
   return JSON.parse(line.slice(7));

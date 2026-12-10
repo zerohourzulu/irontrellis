@@ -109,8 +109,13 @@ export async function rotate(a0 = {}) {
     if (a.explicitAce) cp.spawnSync(sys32('icacls.exe'), [historyFile, '/grant', '*S-1-5-32-545:(R)'], {encoding: 'latin1'});
     if (a.readOnly) fs.chmodSync(historyFile, 0o444);
     const held = a.heldReader ? fs.openSync(historyFile, 'r') : undefined;
-    let observer;
-    if (a.observer) observer = cp.spawn(process.execPath, [path.join(HERE, 'f24-observer.cjs'), historyFile, path.join(root, '.observer.json'), path.join(root, '.observer.stop')], {stdio: 'ignore', windowsHide: true});
+    let observer, observerEnded;
+    if (a.observer) {
+      observer = cp.spawn(process.execPath, [path.join(HERE, 'f24-observer.cjs'), historyFile, path.join(root, '.observer.json'), path.join(root, '.observer.stop')], {stdio: 'ignore', windowsHide: true});
+      // Astra's P7 review: the observer's end is watched from its start, so an early exit (or a failed start) is not missed by a
+      // listener attached only after the rotations.
+      observerEnded = new Promise((resolve) => { observer.once('exit', (code, signal) => resolve({code, signal})); observer.once('error', (error) => resolve({error})); });
+    }
     const log = [];
     let seams;
     seams = {onChild: (mode, values) => { out.children[mode] = (out.children[mode] ?? 0) + 1; log.push({mode, keys: Object.keys(values).sort()});
@@ -187,7 +192,13 @@ export async function rotate(a0 = {}) {
     process.env.SystemRoot = realRoot;
     if (held !== undefined) { out.heldRead = sha(fs.readFileSync(held)); fs.closeSync(held); }
     if (observer !== undefined) {
-      fs.writeFileSync(path.join(root, '.observer.stop'), ''); await new Promise((resolve) => observer.on('exit', resolve)); out.observer = JSON.parse(fs.readFileSync(path.join(root, '.observer.json'), 'utf8'));
+      fs.writeFileSync(path.join(root, '.observer.stop'), '');
+      // Bounded: the observer polls its stop file; if it has not ended within 60 s it is killed and the scenario fails by name.
+      let timer;
+      const ended = await Promise.race([observerEnded, new Promise((resolve) => { timer = setTimeout(() => resolve(undefined), 60_000); })]);
+      clearTimeout(timer);
+      if (ended === undefined) { try { observer.kill(); } catch { /* gone */ } throw new Error('f24 observer did not end within 60 s of its stop file'); }
+      out.observer = JSON.parse(fs.readFileSync(path.join(root, '.observer.json'), 'utf8'));
       const final = fs.readFileSync(historyFile);
       out.observer.notPrefix = out.observer.distinct.filter((d) => d.bytes > final.length || sha(final.subarray(0, d.bytes)) !== d.sha).length;
       // MR-227 L5: every content a reader saw is the history before the rotations or after one of them, never an in-between file.

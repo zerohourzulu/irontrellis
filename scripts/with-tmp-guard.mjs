@@ -105,7 +105,23 @@ function finish(code) {
   return code === 0 ? 1 : code;
 }
 
-const child = spawn(process.execPath, process.argv.slice(2), { stdio: "inherit", env });
+// A job-wide bound for every test (Coordinator, 10 Dec 2026): node:test has no per-test limit by default, Node refuses
+// --test-timeout in NODE_OPTIONS, and a hung test would hold a CI job until GitHub cancels it (a cancelled required job stops the
+// release runner). With IRONTRELLIS_TEST_TIMEOUT_MS set to a positive integer, the runner gets --test-timeout=<ms> ahead of its
+// arguments: a test that sets its own timeout keeps it; every other test is cut there and reported as timed out, by name.
+// NOT --test-force-exit (P11, 10 Dec 2026): with it, Node ends a file's process once the tests registered SO FAR have finished, so a
+// file that registers more tests after a later top-level await (about 40 files here) loses them: cancelled on Node 24, never run
+// and not reported on Node 22 (measured: mem52-record-caps.test.mjs, 17 of 23 tests; hooks lock-reclaim.test.mjs). The cost: a test
+// cut while it holds an open handle can keep its file's process alive; the CI jobs' own time limits (per step on Windows) bound
+// that. Only for a test run (--test), and
+// only on Node 24 or later: on Node 22 (22.18.0, 22.24.0) --test-timeout bounds each test FILE as a whole and overrides the tests'
+// own timeouts (measured 10 Dec 2026), so the per-test value would cut long files that pass (f24-windows-rotation.test.mjs takes
+// ~48 min on our Windows VM). On Node 22 the guard uses IRONTRELLIS_TEST_FILE_TIMEOUT_MS instead, as a per-FILE bound (with
+// a hung file is cut there and named; the tests' own timeouts do not apply above it.
+const NODE_MAJOR = Number(process.versions.node.split(".")[0]);
+const boundMs = NODE_MAJOR >= 24 ? process.env.IRONTRELLIS_TEST_TIMEOUT_MS : process.env.IRONTRELLIS_TEST_FILE_TIMEOUT_MS;
+const bound = process.argv.includes("--test") && /^[1-9][0-9]*$/.test(boundMs ?? "") ? ["--test-timeout=" + boundMs] : [];
+const child = spawn(process.execPath, [...bound, ...process.argv.slice(2)], { stdio: "inherit", env });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
 child.on("exit", (code, signal) => {
   const exitCode = finish(code ?? 1);

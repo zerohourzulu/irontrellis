@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { spawnSyncBounded } from "../support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { createPrivateKey, sign as nodeSign } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tracked } from "../support/tmp.mjs";
@@ -66,6 +66,14 @@ export async function startSshAgent(t, dir) {
   t.after(() => { if (!exited) child.kill("SIGKILL"); });
   await waitFor(() => existsSync(socket) || exited, 5000, "ssh-agent socket");
   if (exited) throw new Error("ssh-agent exited at start");
+  // The socket FILE exists from bind(); the agent accepts only after listen(). Under load the first ssh-add could arrive in
+  // between and get "Connection refused" (macOS full-suite runs, 10 Dec 2026), so wait until a connection is accepted.
+  const accepts = () => new Promise((resolve) => { const c = createConnection(socket); c.once("connect", () => { c.destroy(); resolve(true); }); c.once("error", () => resolve(false)); });
+  for (const deadline = Date.now() + 5000; !(await accepts());) {
+    if (exited) throw new Error("ssh-agent exited at start");
+    if (Date.now() > deadline) throw new Error("timed out waiting for the ssh-agent socket to accept a connection");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   const env = { ...process.env, SSH_AUTH_SOCK: socket, SSH_ASKPASS: "/nonexistent", SSH_ASKPASS_REQUIRE: "never", DISPLAY: "" };
   const ssh = (args) => {
     const result = spawnSyncBounded(SSH_ADD, args, { encoding: "utf8", env }, 60_000);

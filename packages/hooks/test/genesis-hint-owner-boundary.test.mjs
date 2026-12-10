@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import * as core from '@ramex-labs/irontrellis';
@@ -17,7 +17,7 @@ import { openOwner } from '../src/hook.ts';
 import { validateConfig } from '../src/config.ts';
 
 function directory(t) {
-  const dir = tracked(mkdtempSync(join(tmpdir(), 'hooks-hint-')));
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), 'hooks-hint-')))); // canonical: the hooks name the history by its real path (macOS: /var -> /private/var)
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

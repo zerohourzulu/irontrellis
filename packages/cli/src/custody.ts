@@ -17,7 +17,7 @@ import {
   OWNER_KEY_REF_VERSION, OWNER_NEXT_KEY_REF_VERSION, keyReference, listAgentIdentities, loadNextOwnerKeyFile, loadOwnerKeyFile, nextOwnerKeyPathFor, openHistoryStore, ownerKeyDigest,
   ownerKeyInForce, ownerKeyPathFor, parseKeyReference, parsePublicKey, referenceSigner, sshPublicKeyOf, writeKeyReferenceFile, agentSocketPath,
   OWNER_KEY_VERSION, OWNER_NEXT_KEY_VERSION, keyPairFromPrivateKey, openSshPrivateKey, readVaultKey, readKeyReferenceFile, EngineError,
-  type OwnerKeyReference, type Signer, type VaultKeyInfo,
+  type OwnerKeyReference, type Signer, type VaultKeyInfo, signerBackend,
 } from "@ramex-labs/irontrellis";
 import { UsageError, flag, need, num, positionals, str, type OptionSpec, type Parsed } from "./args.ts";
 import { causeToken, withFields } from "./refusal-text.ts";
@@ -144,6 +144,14 @@ export function publicKeyFlag(p: Parsed, name: string): string | undefined {
 /** What `owner status` / `init` show for a key's custody. */
 export const custodyLine = (signer: Signer | undefined): string =>
   signer?.custody === undefined ? "a caller's signer" : signer.custody.description;
+
+/**
+ * What `init` and `migrate` show when they SUCCEEDED with an owner key that Vault Transit holds: the key named in full (mount, key, version,
+ * address), as `doctor` names it. The owner ran the command and gave these values; a success line is not a refusal. Every
+ * refusal, and every other signer kind, keeps the fixed sentence of `custodyLine` (a command signer's arguments can carry anything).
+ */
+export const successCustodyLine = (reference: OwnerKeyReference | undefined, signer: Signer | undefined): string =>
+  reference?.signer.kind === "vault-transit" ? signerBackend("vault-transit")?.ownerDescription?.(reference.signer) ?? custodyLine(signer) : custodyLine(signer);
 
 // ---------------------------------------------------------------- signer test
 

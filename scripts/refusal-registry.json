@@ -1855,6 +1855,9 @@
    "MESSAGE_RATE_LIMIT": [
     ""
    ],
+   "NODE_LITE_MODE_UNSUPPORTED": [
+    ""
+   ],
    "NONCANONICAL_REPORT_BYTES": [
     ""
    ],
@@ -2252,11 +2255,11 @@
    "reason": "relayIdentifier(value, code): each caller passes a literal relay code (typed GatewayCodeArg)"
   },
   "packages/mcp-gateway/src/ops-refusal-output.ts#(refused-literal )": {
-   "count": 4,
+   "count": 5,
    "reason": "the ops output step's own refusal objects, built from completeRefusal or the snapshot phase view by spread: rendered and judged by refusal-render.test.mjs on the ops surface; MR-221 L2 adds HOST_ALREADY_OWNED's, completeRefusal with the projection's fixed next step and its bounded holder and leftover"
   },
   "packages/mcp-gateway/src/ops-refusal-output.ts#done.reason": {
-   "count": 1,
+   "count": 2,
    "reason": "the relay refusal line, built from completeRefusal's closed reason (rendered on the ops relay-* rows)"
   },
   "packages/mcp-gateway/src/pack-format.ts#(factory-call GatewayError)": {

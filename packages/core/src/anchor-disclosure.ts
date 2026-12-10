@@ -1,6 +1,6 @@
 import { createPublicKey, verify } from "node:crypto";
 import { hostname } from "node:os";
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
 import { anchorReceiptPath, retainedReceiptPresent, type prepareAnchorReceipt } from "./anchor-recovery.ts";
 import { canonicalEncode, isContentHash, isU53 } from "./canonical.ts";
@@ -69,9 +69,21 @@ function recordedJournalLoss(history: string, state: ReplayState, attempt: strin
   return true;
 }
 
+/**
+ * MR-512: the pending pointer names its journal by its canonical path (realpathSync at submission). A lost journal cannot be
+ * resolved itself, so the path given for it is made canonical by its parent folder: realpath(dirname) + basename, never following
+ * a link at the final component (the lost file). A parent folder that is gone or unreadable refuses with the existing reason.
+ */
+function canonicalLostJournal(journal: string): string {
+  let parent: string;
+  try { parent = realpathSync(dirname(resolve(journal))); }
+  catch { throw refused("Journal-loss recovery requires the original pending reference and a current owner key."); }
+  return join(parent, basename(resolve(journal)));
+}
+
 /** Keep an independent signed decision when the original dispatch journal is unavailable. */
-export async function abandonLostAnchorJournal(store: HistoryStore, journal: string, attempt: string, reason: string, signer: Signer, writerGone = false) {
-  const history = realpathSync(store.path), comment = checkReason(reason);
+export async function abandonLostAnchorJournal(store: HistoryStore, givenJournal: string, attempt: string, reason: string, signer: Signer, writerGone = false) {
+  const history = realpathSync(store.path), comment = checkReason(reason), journal = canonicalLostJournal(givenJournal);
   if (!/^[a-f0-9]{32}$/.test(attempt)) throw refused("Invalid anchor attempt identifier.");
   const state = store.state(), head = state.head, historyId = state.eventHistoryHashes[0]!;
   const binding = lossBinding(history, journal, writerGone ? true : undefined);

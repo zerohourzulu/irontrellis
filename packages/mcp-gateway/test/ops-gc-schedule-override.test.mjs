@@ -101,7 +101,18 @@ test('H1 residual: every option V8 lets override the semi-space (any spelling), 
     [['--optimize-for-size','--stress-compaction'],'not applied:--optimize-for-size, --stress-compaction override it; V8 uses 1','applied:30'],
     [['--stress-compaction','--heap-growing-percent=45'],OVERRIDES('--stress-compaction',1),'operator:45'],
   ];
+  const oldNode=Number(process.versions.node.split('.')[0])<24;
   for(const [node,young,growth] of cases){
+    // MR-513: on Node < 24 the ops command refuses --lite-mode at start, before reading anything.
+    if(oldNode&&node.some((o)=>/^--?lite[-_]mode$/.test(o))&&!node.some((o)=>/^--?no-?lite[-_]mode$/.test(o))){
+      // Astra 20261210T093011Z finding 2: the start-up refusal writes nothing, not even an operator record: an isolated home is
+      // byte-identical before and after (every name and every file's bytes, recursively).
+      const home=temp(),state=(d)=>{const out=[];const walk=(p,rel)=>{for(const n of fs.readdirSync(p).sort()){const q=path.join(p,n),st=fs.lstatSync(q);if(st.isDirectory()){out.push(['d',rel+n]);walk(q,rel+n+'/');}else out.push(['f',rel+n,fs.readFileSync(q).toString('base64')]);}};walk(d,'');return JSON.stringify(out);};
+      const before=state(home);
+      const r=spawnSync(process.execPath,[...node,OPS,...args],{encoding:'utf8',timeout:120_000,env:{...process.env,HOME:home,USERPROFILE:home,IRONTRELLIS_HOME:path.join(home,'.irontrellis')}});
+      assert.equal(state(home),before,node.join(' ')+': nothing written to the operator home');
+      assert.equal(r.status,2,node.join(' ')+': '+r.stdout+r.stderr);const line=JSON.parse(r.stderr.trim().split('\n').pop());assert.equal(line.status,'REFUSED');assert.ok([line.code,line.reason,line.errorReason].includes('NODE_LITE_MODE_UNSUPPORTED'),JSON.stringify(line));continue;
+    }
     const label=node.join(' '),r=run(args,{node});assertTrue(label,r);
     assert.equal(r.result.youngGenerationBound,young,label);assert.equal(r.result.oldGenerationGrowth,growth,label);
   }

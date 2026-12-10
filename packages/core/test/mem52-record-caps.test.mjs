@@ -203,7 +203,7 @@ test('a dedicated lookup slot leaves zero room for an encoding slot', () => {
 test('a checked packet reuses and restores the lookup when staging is full', async t => {
   const {SourceIntentIndex}=await import('../src/source-intent-index.ts');
   const ledger=new OwnerMemoryLedger({stage3A:true});
-  const parent=fs.mkdtempSync(path.join(os.tmpdir(),'full-staging-'));
+  const parent=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'full-staging-'));
   const guard=()=>{},index=new SourceIntentIndex(parent,ledger,guard,guard,guard,undefined,{resident:false});
   t.after(()=>{index.close();ledger.close();fs.rmSync(parent,{recursive:true,force:true});});
   const cap=324;let live=cap;
@@ -250,7 +250,7 @@ test('row admission accounts for external backing before using the remaining rec
   const {PendingLogicalMap} = await import('../src/pending-logical-map.ts');
   const {tmpdir} = await import('node:os');
   const ledger = new OwnerMemoryLedger({stage3A:true});
-  const pending = new PendingLogicalMap(tmpdir(),ledger);
+  const pending = new PendingLogicalMap(fs.realpathSync(tmpdir()),ledger);
   t.after(() => { pending.close(); ledger.close(); });
   ledger.noteRecordBody(1000);
   ledger.registerTextBound('pending', () => pending.textBytes, 'staging');
@@ -269,7 +269,7 @@ test('row admission accounts for external backing before using the remaining rec
 
 test('a spilled pair round-trips six-byte control escapes through admission and publication', async t=>{
   const {PendingLogicalMap}=await import('../src/pending-logical-map.ts');
-  const parent=fs.mkdtempSync(path.join(os.tmpdir(),'pending-controls-'));
+  const parent=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'pending-controls-'));
   const ledger=new OwnerMemoryLedger({stage3A:true}),pending=new PendingLogicalMap(parent,ledger);
   t.after(()=>{pending.close();ledger.close();fs.rmSync(parent,{recursive:true,force:true});});
   ledger.registerTextBound('pending',()=>pending.textBytes,'staging');

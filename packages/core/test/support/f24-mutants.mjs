@@ -81,7 +81,7 @@ export const MUTANTS = {
     [PLAT, "$fb=[IO.FileStream]::new($b,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,$sh,1,[IO.FileOptions]::DeleteOnClose)", "$fb=[IO.FileStream]::new($b,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,$sh,1,[IO.FileOptions]::None)"]],
   // Test 27: the preparation text used at publication.
   'one-text': [[WR, 'sentence = fill((stage === "publication" ? row.publication : row.preparation) ?? row.preparation ?? row.publication ?? "", detail);', 'sentence = fill(row.preparation ?? row.publication ?? "", detail);'],
-    [WR, 'effect: ROTATION_BLOCKED_EFFECT[stage] });', 'effect: ROTATION_BLOCKED_EFFECT.preparation });']],
+    [WR, ': ROTATION_BLOCKED_EFFECT[stage] });', ': ROTATION_BLOCKED_EFFECT.preparation });']],
   // Test 31: the check stops after the volume query (no trial).
   'no-trial': [[PLAT, "$tr=Trial $dir\\nif($tr[0] -ne 0){ Q $tr[0] $tr[1] }", '']],
   // Test 32: no read-only attribute check.
@@ -167,7 +167,8 @@ export const MUTANTS = {
   'no-arg-removal-no-abandon-check': [[WR, '  removeArgumentFile(argFile);', '  void argFile;'], [WR, '  if (typeof r.request === "string" && r.request !== "" && r.request !== ownRequest && !requestAccepted(read, scope, r)) return false;', '']],
   // MR-396: positive binding removed (an approval no asking rotation accepted is used); the success read not refreshed.
   'accept-unaccepted-request-grant': [[WR, '  if (typeof r.request === "string" && r.request !== "" && r.request !== ownRequest && !requestAccepted(read, scope, r)) return false;', '']],
-  'stale-facts-after-success': [[WR, '    return readApproval(scope, temp, stage, path);\n  }\n  if (end.klass === 29 && end.error === 1459) {', '    return after;\n  }\n  if (end.klass === 29 && end.error === 1459) {']],
+  // P14: the fresh read is now named (known issue 128 checks it at preparation), so the mutant returns the stale read in its place.
+  'stale-facts-after-success': [[WR, '    return fresh;\n  }\n  if (end.klass === 29 && end.error === 1459) {', '    return after;\n  }\n  if (end.klass === 29 && end.error === 1459) {']],
   // MR-388 (Astra H1/H2/H3): each new rule removed.
   'boundary-grant-accepted': [[WR, '  if (abandonedByHelper) {\n    const w = appendOperatorRecord(read, PROMPT_DECLINED_KIND', '  if (false) {\n    const w = appendOperatorRecord(read, PROMPT_DECLINED_KIND']],
   'any-fresh-grant-is-success': [[WR, ' && Number(r.at) >= requestStart && r.request === requestId) : undefined;', ' && Number(r.at) >= requestStart) : undefined;']],
