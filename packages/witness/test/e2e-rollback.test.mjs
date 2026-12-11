@@ -12,7 +12,9 @@ import {
 } from "./e2e-harness.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("@ramex-labs/irontrellis/internal-format1"); // A-185.3 / A-194: older formats are test tooling
 
-test("(1) the rc.1 residual attack against a real witness: verify, requireOnOpen readers, library and CLI writers all refuse; the witness receives nothing", { timeout: 120_000 }, async () => {
+// P16: this timeout bounds the TEST'S DURATION only (a hang guard), not a product latency. CI run 48682754588 (40a10d91): 68.4 s on
+// GitHub's ubuntu Node 22 runner, 57% of the 120 s it had; 2x that measured time is about 137 s: 180 s.
+test("(1) the rc.1 residual attack against a real witness: verify, requireOnOpen readers, library and CLI writers all refuse; the witness receives nothing", { timeout: 180_000 }, async () => {
   const space = scratch();
   try {
     const server = await startWitnessServer(space);

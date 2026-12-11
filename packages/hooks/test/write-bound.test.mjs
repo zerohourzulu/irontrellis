@@ -119,7 +119,11 @@ function assertFailedReplaces(p, ops, writers, label) {
 }
 
 // MR-473: an async spawn here is bounded only by this test's own timeout (pnpm test passes no --test-timeout); ~3x its Mac time, at least 60 s.
-test("item 6 control: 3 x maxPerMinute FRESH hook processes of one agent with distinct, non-coalescing keys within a minute record at most maxPerMinute refusals (plus the bucket's refill over the run) and no more count events; a refused process writes neither the history nor the bucket file, at most one pending count line, claims nothing, no side line; every answer is the same deny", { timeout: 60_000 }, async (t) => {
+// P16: the test's timeout bounds its DURATION (three sequences of 3 x maxPerMinute processes), not the rate limiter's promise: that
+// promise is each sequence's own assertions (the run fits in a minute; at most maxPerMinute plus the refill over the run), unchanged.
+// Measured: 35.3 s on 4 CPUs (machine 1, Node 22.23.5); over 60 s on GitHub's 4-vCPU ubuntu runner (CI run 48682754588, its first
+// sequence alone 44.4 s against our 12.8 s, about 3.5x); 2x the runner's estimate (about 124 s): 300 s.
+test("item 6 control: 3 x maxPerMinute FRESH hook processes of one agent with distinct, non-coalescing keys within a minute record at most maxPerMinute refusals (plus the bucket's refill over the run) and no more count events; a refused process writes neither the history nor the bucket file, at most one pending count line, claims nothing, no side line; every answer is the same deny", { timeout: 300_000 }, async (t) => {
   for (const [label, fenced, concurrent] of [["fenced, sequential (A-38.4 CONNECTOR refusals)", true, false], ["fenced, all at once", true, true], ["current session, sequential (CORE refusals of its own session)", false, false]]) {
     const p = await hookProject({ fenced }), N = 3 * MAX;
     const started = Date.now();
@@ -127,7 +131,11 @@ test("item 6 control: 3 x maxPerMinute FRESH hook processes of one agent with di
       ? await Promise.all(Array.from({ length: N }, (_, i) => callAsync(p, "mcp__s" + i + "__op", {}, "toolu_wb_" + i)))
       : Array.from({ length: N }, (_, i) => callSync(p, "mcp__s" + i + "__op", {}, "toolu_wb_" + i));
     const elapsed = Date.now() - started, bound = MAX + Math.floor(elapsed * MAX / MINUTE);
-    assert.ok(elapsed < MINUTE, label + ": the run fits in a minute (" + elapsed + " ms)");
+    // P16: the limiter's promise is checked by the bound below, computed from the ACTUAL elapsed time (a bucket of maxPerMinute,
+    // refilled at maxPerMinute per minute: at most MAX + floor(elapsed * MAX / MINUTE) admitted), for a run of any length. What the
+    // old "the run fits in a minute" protected is that the check is not vacuous: the flood must exceed what the limiter may admit
+    // over the run. That is the premise now (true up to just under 2 minutes for 18 processes; GitHub's runner took 44.4 s).
+    assert.ok(bound < N, label + ": premise: the flood (" + N + " processes) exceeds what the limiter may admit over the run (" + bound + " in " + elapsed + " ms), so the bound bites");
     // The answer: the same deny for every call, whatever the limiter or the recorder did (the tool's name and the head
     // the call was decided at aside: each recorded refusal moves the head).
     const same = (text) => text.replace(/mcp__s\d+__op|mcp:s\d+|\bs\d+\b/g, "X").replace(/head \d+/g, "head N");

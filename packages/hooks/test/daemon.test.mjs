@@ -123,7 +123,9 @@ test("a client whose engine settings (ENGINE_ENV) differ from the daemon's is se
 });
 
 // MR-473: an async spawn here is bounded only by this test's own timeout (pnpm test passes no --test-timeout); ~3x its Mac time, at least 60 s.
-test("agreement (release gate): the daemon answers a host-event sequence byte for byte as the hook does, from the same saved state", { skip: !unix, timeout: 60_000 }, async (t) => {
+// P16: this budget bounds the TEST'S DURATION only (a hang), not a product latency. Measured: 22.2 s on 4 CPUs (machine 1, Node 22.23.5);
+// over 62 s on GitHub's 4-vCPU ubuntu runner (CI run 48682754588, timed out at 60 s); the runner is about 3.5x slower here, so 2x that: 180 s.
+test("agreement (release gate): the daemon answers a host-event sequence byte for byte as the hook does, from the same saved state", { skip: !unix, timeout: 180_000 }, async (t) => {
   const root = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-daemon-"))));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, "app"), state = join(root, "state");

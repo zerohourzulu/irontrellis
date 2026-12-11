@@ -320,15 +320,26 @@ test("claude-code: parallel sessions of one agent are serialized; a session that
 test("claude-code: session checks at tool events — never started, expired, fenced by the operator, released (M3)", async () => {
   const dir = project();
   run(["init", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: dir });
-  // No SessionStart for this host session: refused.
+  // No SessionStart for this host session: refused. (P16: this call is also timed: one hook process on this machine.)
+  const m0 = Date.now();
   const unknown = hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Bash", { command: "ls" }, "never-started"), dir);
+  const oneCall = Date.now() - m0;
   assert.equal(unknown.json.hookSpecificOutput.permissionDecision, "deny");
   assert.match(unknown.json.hookSpecificOutput.permissionDecisionReason, /no runtime session of claude-code is admitted for host session never-started.*\(SESSION_NOT_FOUND\)$/);
-  // An expired session.
-  setConfig(dir, { sessionTtlMs: 2500 });
+  // An expired session. P16 (CI run 48682754588, ubuntu Node 22: on a 4-vCPU runner the fixed 2.5 s ran out before the first
+  // check): the lifetime is relative to this machine's measured hook call: at least 4x the two calls it must outlive, never
+  // below the 2.5 s it was. The product promise tested is unchanged: live before its lifetime, SESSION_EXPIRED after it.
+  const ttl = Math.max(2500, 8 * oneCall);
+  setConfig(dir, { sessionTtlMs: ttl });
+  // Two anchors (Astra, P16 draft): t0 before the SessionStart child starts (the session's expiry is at least t0 + ttl, so a live
+  // check that ends before it is inside the lifetime), and admitted after the synchronous SessionStart returns (the child set the
+  // expiry from its own clock before returning, so it is at most admitted + ttl: the wait for expiry is measured from there).
+  const t0 = Date.now();
   hook("claude-code", "SessionStart", claude.sessionStart(dir, "short"), dir);
+  const admitted = Date.now();
   assertDefer(hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Bash", { command: "ls" }, "short"), dir));
-  await new Promise((r) => setTimeout(r, 2600));
+  assert.ok(Date.now() - t0 < ttl, "premise: the live check ran within the session's lifetime (" + (Date.now() - t0) + " ms of " + ttl + " ms; one hook call " + oneCall + " ms)");
+  await new Promise((r) => setTimeout(r, Math.max(0, admitted + ttl + 100 - Date.now())));
   const expired = hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Bash", { command: "ls" }, "short"), dir);
   assert.match(expired.json.hookSpecificOutput.permissionDecisionReason, /^IronTrellis · DENY: session:short expired at.*\(SESSION_EXPIRED\)$/);
   // An expired session does not block the next one (no epoch advance needed).
