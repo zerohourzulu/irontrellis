@@ -39,7 +39,7 @@ export const RECOVER_STORAGE: Readonly<{ afterRead?: () => Promise<void> | void 
  * while an answer is made. Published: inert.
  */
 export const EARLY_READER: Readonly<{ frameTimeoutMs?: number; beforeAnswer?: () => Promise<void> | void }> = Object.freeze(Object.create(null));
-export const HOST_LEASE: Readonly<{ at?: (point: "swept" | "guarded" | "judged" | "aside" | "guard-judged" | "guard-aside" | "created" | "recovering") => void; replaceRefused?: boolean; place?: Readonly<Record<"platform" | "machine" | "boot" | "pidNamespace" | "timeNamespace", string>> }> = Object.freeze(Object.create(null));
+export const HOST_LEASE: Readonly<{ at?: (point: "swept" | "guarded" | "judged" | "aside" | "guard-judged" | "guard-aside" | "created" | "recovering" | "linked-back" | "link-back-incomplete" | "recover-aside" | "recover-verified" | "recover-removed" | "recover-claimed" | "recover-claim-closed" | "proof-held", detail?: Readonly<{ pid: number }>) => void; replaceRefused?: boolean; volume?: Readonly<{ driveType?: string; driveFormat?: string; sameDev?: boolean; folderProof?: boolean }>; beforeSync?: (directory: string) => void; holder?: Readonly<{ program?: string; lifetimeMs?: number }>; place?: Readonly<Record<"platform" | "machine" | "boot" | "pidNamespace" | "timeNamespace", string>> }> = Object.freeze(Object.create(null));
 /**
  * Every barrier-namespace listing (the storage root once per open, an operation's barriers/<stem>/ folder per call), with
  * the number of entries it returned: the B2 contrast shows per-call listing is bounded by the operation's own chain

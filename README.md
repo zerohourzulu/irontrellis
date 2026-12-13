@@ -11,7 +11,7 @@ Authority, duties and succession for AI agents.
 
 IronTrellis (formerly Continuity) is open-source software that keeps a checkable, append-only record of authority for AI agents. It records grants, revocations and duties; answers whether an action is allowed, denied or cannot be decided, and why; and shows which duties survive when an agent is replaced. It works alongside policy engines such as Cedar and OpenFGA rather than replacing them.
 
-This is **1.0.0-rc.3, history format 2**, a release candidate: owner key recovery, co-signing by several owners, signed counts of rate-limited refusals (version set 2.2 of the format-2 rules) and witness fixes ([CHANGELOG](CHANGELOG.md)).
+This is **1.0.0-rc.3.1, history format 2**, a release candidate that fixes two problems of 1.0.0-rc.3: file creates on Windows and empty gateway lease files ([CHANGELOG](CHANGELOG.md)).
 
 Its first worked example is anchored on Etherlink mainnet: [chapter 1](docs/examples/chapter-1-record.md), an agent-authority scenario told as a storyboard, ten working days of an AI assistant at an invented company, including a refused attempt to copy files out. Finality for that record is reported by nodes we chose. A stronger mode, consensus-verified anchoring, is defined, with some conformance vectors, but is not in this release: the code that confirms finality against independently run Tezos nodes isn't finished yet. Installation checks and passing tests do not establish production readiness, public deployment or certification.
 

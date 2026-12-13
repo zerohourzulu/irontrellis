@@ -300,6 +300,8 @@ test("A-38.4 one recordBudgetMs, per-call (ruling 20261122T092627Z item 3): a re
   const started = performance.now(), r = await g.run("read_incident", { document: "incident" }), elapsed = performance.now() - started;
   assert.deepEqual(r, REFUSED_NOT_CURRENT, JSON.stringify(r));
   t.diagnostic(`answered in ${Math.round(elapsed)} ms (budget ${budget} ms)`);
+  // Sweep row (SWEEP-WALL-CLOCK.md, high), left as it is on purpose: the bound is the product's promise (a per-call refusal is answered within one recordBudgetMs, 500 ms here, while its side line is held) plus 250 ms for the machine. A product promise is not loosened to make a
+  // slow runner pass (the Coordinator's rule); a red here goes to the Builder as a product question, not a test-timing fix.
   assert.ok(elapsed < budget + 250, `answered within one budget: ${Math.round(elapsed)} ms (budget ${budget} ms)`);
   const added = events().slice(from).filter((e) => e.type === "REQUEST_REFUSED");
   assert.deepEqual(added.map((e) => e.data.request.resource), ["document:{document}"], "the record landed within the budget");

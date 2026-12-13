@@ -82,7 +82,11 @@ test("different host, bad metadata and symlink leases are never reclaimed", { sk
   assert.throws(() => recoverDeadHost(f.config.storage), /HOST_RECOVERY_UNVERIFIED/);
   rmSync(path);
   writeFileSync(path, "{}", { mode: 0o600 });
-  assert.throws(() => recoverDeadHost(f.config.storage), /INVALID_INPUT/);
+  // Batch 15 (EMPTY-LEASE-DESIGN-03.md section 4, T3; expectation change, named in its commit): "{}" is valid JSON that is not a
+  // lease record (class B): HOST_RECOVERY_UNVERIFIED with reason LEASE_RECORD_INVALID, the file kept. rc.3: INVALID_INPUT from the
+  // record's field check.
+  assert.throws(() => recoverDeadHost(f.config.storage), (error) => error?.code === "HOST_RECOVERY_UNVERIFIED" && error.reason === "LEASE_RECORD_INVALID");
+  assert.equal(readFileSync(path, "utf8"), "{}", "kept");
   rmSync(path);
   symlinkSync(f.local.historyFile, path);
   assert.throws(() => recoverDeadHost(f.config.storage), /ELOOP/);

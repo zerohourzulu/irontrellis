@@ -9,7 +9,7 @@ export const RECONCILE_STORAGE = {};
 export const RECONCILE_STORAGE_TEST_SEAMS = RECONCILE_STORAGE;
 /** Set `afterRead` to run (awaited) inside recoverAttemptStorage right after it reads the state its decision rests on. */
 export const RECOVER_STORAGE = {};
-/** MR-221: set `at(point)` to run code at acquireHostLease's steps ("swept", "judged", "aside", "created"); `replaceRefused` to force the Windows proof. */
+/** MR-221: set `at(point)` to run code at acquireHostLease's steps ("swept", "judged", "aside", "created"; batch 15: "linked-back" or "link-back-incomplete" after a link-back, and recover-dead-host --confirm-all-stopped's "recover-aside", "recover-verified", "recover-removed" (POSIX) and "recover-claimed", "recover-claim-closed" (Windows)); `replaceRefused` to force the Windows proof; batch 15: `volume` ({ driveType, driveFormat, sameDev, folderProof }) to force the Windows volume rules, `beforeSync(directory)` to run before the folder sync after a removal (a throw fails it); `holder` ({ program, lifetimeMs }) for the Windows control's holder child (a missing program forces a failed launch). */
 export const HOST_LEASE = {};
 /** MR-221 L4: set `frameTimeoutMs` (the early reader's unfinished-frame wait) and `beforeAnswer` (awaited before each server/discover answer). */
 export const EARLY_READER = {};

@@ -13,15 +13,23 @@ function fixture(t) {
   h2Trace.length = 0;
   return { transport, messages };
 }
+// Sweep row (SWEEP-WALL-CLOCK.md, high): these tests check the ORDER of the transport's named awaits against a real child
+// (`node -e` above), not their speed. AWAIT_BOUND_MS only stops a hung await; it is a duration of the machine (a slow shared
+// runner starting the child), not a product promise. It used to be 300 ms.
+const AWAIT_BOUND_MS = 10_000;
 async function bounded(p) {
   let timer;
-  try { return await Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('AWAIT_DID_NOT_SETTLE')),300);})]); }
+  try { return await Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(`AWAIT_DID_NOT_SETTLE within AWAIT_BOUND_MS (${AWAIT_BOUND_MS} ms)`)),AWAIT_BOUND_MS);})]); }
   finally { clearTimeout(timer); }
 }
+// Sweep row (SWEEP-WALL-CLOCK.md, high): until() waits for an observation (an await entered, the real child's echo arriving).
+// OBSERVATION_BOUND_MS only stops a wait that never ends; it is a duration of the machine (a slow shared runner), not a product
+// promise. It used to be 300 ms, which included the child's Node start-up before its echo.
+const OBSERVATION_BOUND_MS = 10_000;
 async function until(predicate) {
-  const deadline = Date.now() + 300;
+  const deadline = Date.now() + OBSERVATION_BOUND_MS;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error('OBSERVATION_TIMEOUT');
+    if (Date.now() >= deadline) throw new Error(`OBSERVATION_TIMEOUT: not seen within OBSERVATION_BOUND_MS (${OBSERVATION_BOUND_MS} ms)`);
     await delay(2);
   }
 }

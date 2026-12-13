@@ -22,6 +22,7 @@ import { closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstat
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { canonicalEncode, type ContentHash, type ExecutionDispatchContext, type ReplayState } from "@ramex-labs/irontrellis";
+import { openNewFileAtName } from "@ramex-labs/irontrellis/platform";
 import { dedicatedBytes, dedicatedRead, stagingBuffer } from "@ramex-labs/irontrellis/internal-memory/gateway";
 import { GatewayError, algorithmFor, check, checkAt, codeOf, hash, privateDirectory, privateFileBytes, privateFileRead, readPrivate, same, sameFile, exactIdentityOf, OWNED_FIELDS, syncDirectory, type ExactIdentity } from "./data.ts";
 import { dispatchPaths, readBarrierChain, readDispatchRequest } from "./dispatch-files.ts";
@@ -101,7 +102,7 @@ export function listPacked(dir: string, admissions: number, identity: NamespaceI
 /** A fresh temporary in packed/ holding `bytes`, written and fsynced; its (dev, ino). */
 function writeTemporary(dir: string, bytes: Uint8Array): Readonly<{ path: string; exact: Identity }> {
   const path = join(dir, `.tmp-${randomBytes(16).toString("hex")}`);
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  const fd = openNewFileAtName(path, 0o600, (constants.O_NOFOLLOW as number | undefined) ?? 0); // batch 15
   try {
     let done = 0;
     while (done < bytes.length) done += writeSync(fd, bytes, done, bytes.length - done);

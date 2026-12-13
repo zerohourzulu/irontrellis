@@ -49,7 +49,7 @@ No bounty is offered.
 - **Behavior of an agent, tool or model *after* it received an ALLOW.** A decision reads a captured history; it does not execute anything and cannot stop what a cooperating process refuses to stop.
 - **Vulnerabilities in the frozen references** (`packages/reference-0.2` and `packages/reference-0.3`) that do not affect the new engine; the references are test oracles, not shipped.
 
-## Known limits of 1.0.0-rc.3
+## Known limits of 1.0.0-rc.3 and 1.0.0-rc.3.1
 
 These limits are already known. A report that shows one of them reaching further than stated here is welcome.
 

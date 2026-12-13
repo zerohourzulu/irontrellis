@@ -466,6 +466,19 @@ function coreFinding(code: unknown, reason: unknown, detail: unknown, operation:
 }
 /** The name verify and inspect used before FIX-PUBLIC-REFUSALS-01 (MEM52 drivers import it): the same mapping. */
 export const anchorReadDiagnostic = publicRefusalDiagnostic;
+/** Before the target, for an error whose own effect is not "none": the snapshot made nothing, but the error's step may have
+ * written (its own words, before this sentence, say what). Carries the "possible" sentence (refusalShape.statesEffect). */
+export const BEFORE_TARGET_POSSIBLE = 'No snapshot directory was created, but some files may have been written; check them as the next step says before running the command again.';
+/** Whether the error states by itself that something may have been written: mayHaveCommitted, or its code's row says
+ * "possible" (own data only; a Proxy or a failed look is not). */
+function possibleOfItsOwn(error: unknown): boolean {
+  try {
+    if (error === null || typeof error !== 'object' || types.isProxy(error)) return false;
+    if (own(error, 'mayHaveCommitted') === true) return true;
+    const code = own(error, 'code');
+    return typeof code === 'string' && Object.hasOwn(GATEWAY_REFUSAL_ROWS, code) && GATEWAY_REFUSAL_ROWS[code]!.effect === 'possible';
+  } catch { return false; }
+}
 function build(error: unknown, phase: SnapshotFailurePhase): SnapshotPublicDiagnostic {
   const primary=replayClosePrimary(error), nextStep=remedy(phase);
   const known = publicRefusalDiagnostic(primary, 'snapshot', phase);
@@ -476,7 +489,12 @@ function build(error: unknown, phase: SnapshotFailurePhase): SnapshotPublicDiagn
   // f22 step 3 (LAYER-DESIGN-02 §1, G14; MR-173, MR-175): the generic branch is completeRefusal. It reads only safe own data, never
   // an arbitrary object's phase, getters, cause or marker fields; the phase sentence is the outcome, and the phase remedy (after
   // the target exists) the next step, as before. Before the target, the code's row gives the next step (G14).
-  const done = completeRefusal(primary, {operation: 'snapshot', outcome: targetOutcome(phase), effect: phase === 'BEFORE_TARGET' ? 'none' : 'possible',
+  // MR-175 (batch 15, the Builder's ruling on addendum 07): before the target the snapshot's effect is "none" only when the
+  // error's own is. The host lease the snapshot takes first can stop after a link-back removed its temporary name
+  // (HOST_ROLLBACK_INCOMPLETE, mayHaveCommitted; its row says "possible"): that refusal states "possible", never "No snapshot
+  // was created." with effect none; the error's own words say what may have changed, and its row gives the next step.
+  const ownPossible = phase === 'BEFORE_TARGET' && possibleOfItsOwn(primary);
+  const done = completeRefusal(primary, {operation: 'snapshot', outcome: ownPossible ? BEFORE_TARGET_POSSIBLE : targetOutcome(phase), effect: phase === 'BEFORE_TARGET' && !ownPossible ? 'none' : 'possible',
     ...(nextStep === undefined ? {} : {nextStep})});
   return Object.freeze({...done});
 }

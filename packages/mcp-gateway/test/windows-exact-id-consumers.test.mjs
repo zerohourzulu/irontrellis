@@ -193,13 +193,22 @@ test("MR-351 row 61, operations.ts ended takeover guard: an ended guard set asid
     try {
       const lease = ops.acquireHostLease(storage);
       lease.release(); outcome = { taken: true };
-    } catch (error) { outcome = { code: error?.code ?? String(error), leftover: error?.hostOwned?.leftover }; }
+    } catch (error) { outcome = { code: error?.code ?? String(error), leftover: error?.hostOwned?.leftover, ...(error?.hostOwned?.message === undefined ? {} : { message: error.hostOwned.message, nextStep: error.hostOwned.nextStep }) }; }
     finally { restore(); restore = () => {}; delete HOST_LEASE.at; }
     assert.equal(setAside, true, "setup: the start judged the guard ended and set it aside");
     const left = readdirSync(storage).filter((n) => n.startsWith("gateway-host.lock.json"));
     return { outcome, guard: existsSync(guard) ? (readFileSync(guard).equals(bytes) ? "PUT_BACK" : "CHANGED") : "REMOVED", left };
   };
   assert.deepEqual(await arm(false), { outcome: { taken: true }, guard: "REMOVED", left: [] }, "contrast: judged exact, the ended guard is removed and the start takes and releases its lease");
-  assert.deepEqual(await arm(true), { outcome: { code: "HOST_ALREADY_OWNED", leftover: GUARD }, guard: "PUT_BACK", left: [GUARD] }, "judged inexact, the set-aside guard is not provably the one judged: it is put back and the start refuses, naming it");
+  // Batch 15 (design-03 section 2, the non-replacing link-back; Astra round 3 point 4): judged inexact, the set-aside guard is
+  // still not provably the one judged, and it is linked back to its name; the link-back's own check (both names one EXACT file
+  // with two links) cannot pass on an inexact id either, so it STOPS with both names, untouched, under the unverified-identity
+  // disposition: neutral words naming the guard, no claim that they are one file, no deletion advice. At rc.3 the guard was
+  // renamed back and the refusal named the guard; at b9fa8eaf the W7 words (expectation changes, each named in its commit).
+  const inexact = await arm(true);
+  const extra = inexact.left.find((n) => aside(n));
+  assert.deepEqual({ ...inexact, left: [...inexact.left].sort() }, { outcome: { code: "HOST_ALREADY_OWNED", leftover: extra, message: ops.LEFTOVER_MESSAGE_PAIR_UNVERIFIED_GUARD, nextStep: ops.LEFTOVER_NEXT_STEP_PAIR_UNVERIFIED }, guard: "PUT_BACK", left: [GUARD, extra].sort() }, "judged inexact: both names kept, the unverified-identity words, naming the extra name");
+  assert.ok(extra !== undefined, "the set-aside name is kept");
+  rmSync(join(storage, extra));
   rmSync(guard);
 });

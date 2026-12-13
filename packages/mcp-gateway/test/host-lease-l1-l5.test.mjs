@@ -82,11 +82,17 @@ test("L4: an unfinished-frame wait that ends while a discover frame is answered 
   const f = await caseFixture(t);
   const g = child(t, [CLI, "--config", f.configFile], ["--conditions=irontrellis-test", "--import", EARLY]);
   const text = frame(PROBE), half = Math.floor(text.length / 2);
-  await new Promise((r) => setTimeout(r, 2000)); // started and reading (else both halves arrive as one chunk)
+  // Sweep row (SWEEP-WALL-CLOCK.md, high): this used to sleep 2 s and assume the gateway had started and was reading stdin by
+  // then (else both halves arrive as one chunk). Now a real signal: one whole server/discover frame first, and its answer on
+  // stdout proves the early reader is up and reading. A probe-only input still takes no lease, so the test's meaning stays.
+  // waitFor's bound (30 s) is a duration of the machine, not a product promise.
+  const READY = { ...PROBE, id: "server-discover-ready-0" };
+  g.p.stdin.write(frame(READY));
+  await waitFor(() => g.out().includes("\n"));
   g.p.stdin.write(text.slice(0, half));        // the unfinished-frame wait (100 ms here) starts
   await new Promise((r) => setTimeout(r, 30));
   g.p.stdin.write(text.slice(half));           // the frame completes; its answer waits 400 ms (the preload), past the 100 ms
-  await waitFor(() => g.out().includes("\n"));
+  await waitFor(() => g.out().split("\n").length > 2);
   // For 4 s with the input still open: had the wait handed the probe frame over, the gateway would open the case, take the
   // lease and answer the frame a second time.
   let leased = false;
@@ -95,7 +101,7 @@ test("L4: an unfinished-frame wait that ends while a discover frame is answered 
   const exit = await g.exit;
   const answers = g.out().trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
   assert.equal(leased, false, "a probe-only input never took the lease: " + g.err());
-  assert.deepEqual(answers.map((a) => a.id), [PROBE.id], "answered once: " + g.out() + g.err());
+  assert.deepEqual(answers.map((a) => a.id), [READY.id, PROBE.id], "each probe answered once: " + g.out() + g.err());
   assert.deepEqual([exit.code, exit.signal], [0, null], g.err());
 });
 

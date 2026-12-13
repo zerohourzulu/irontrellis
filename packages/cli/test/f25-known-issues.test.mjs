@@ -81,7 +81,15 @@ test("test 55: known-issues.json has the document's ids, titles and statuses; ev
   const data = JSON.parse(json);
   assert.ok(data.entries.length >= 100, "entries: " + data.entries.length);
   for (const e of data.entries) assert.ok(STATUSES.includes(e.status), e.id + " " + e.status);
-  assert.equal(data.release, JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")).version, "the list is this release's");
+  // MR-525 (the Coordinator's ruling for 1.0.0-rc.3.1): the list may name this package's version OR the release it fixes, and
+  // only that pair. For a fix release x.y.z-rc.N.M the release it fixes is x.y.z-rc.N, as check-coherence's RC_VERSIONS reads it;
+  // any other version has no such release, so only its own version passes. 1.0.0-rc.3.1 ships 1.0.0-rc.3's frozen record
+  // (docs/records/KNOWN-ISSUES-r3.md, its title naming 1.0.0-rc.3), supplemented by the CHANGELOG's known limits. The
+  // rc.3.2 known-issues record replaces this: then the list names its own release again.
+  const version = JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")).version;
+  const fixes = version.replace(/^(\d+\.\d+\.\d+-rc\.\d+)\.\d+$/, "$1");
+  assert.ok(data.release === version || (fixes !== version && data.release === fixes),
+    "the list is this release's, or the one it fixes: release " + data.release + ", package " + version + (fixes !== version ? " (fixes " + fixes + ")" : ""));
   assert.ok(JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")).files.includes("known-issues.json"), "the package ships the list");
   // "Read these first": the entries the table names, each with the closed tag of its row.
   assert.deepEqual(data.entries.filter((e) => e.audience.includes("hook")).map((e) => e.id), [61, 103, 106, 114]);

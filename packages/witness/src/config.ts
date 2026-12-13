@@ -5,11 +5,11 @@
  * signer key string (`PRIVATE+KEY+<name>+<hash>+<base64>`).
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, statSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { encodeBase64, generateNoteKey, isValidNoteKeyName, LATEST_NOTE_VERSION, parseSignerKey, verifierKey as verifierKeyOf } from "@ramex-labs/irontrellis/transparency";
 import type { NoteSigner } from "@ramex-labs/irontrellis/transparency";
-import { ownerOnlyModeEnforced, readRegularFileSync, replaceFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
+import { openNewFileAtName, ownerOnlyModeEnforced, readRegularFileSync, replaceFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
 import { CONFIG_FILE, fsyncDir, KEY_FILE } from "./log.ts";
 import { causeToken } from "./cause-token.ts";
 
@@ -145,7 +145,7 @@ export function writePrivateFile(path: string, text: string, exclusive = false):
   // The temp is created exclusively too, under a name nobody can predict: a FIFO, symlink or file already at a temp name
   // fails with EEXIST instead of being waited on or written through.
   const temp = exclusive ? path : `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
-  const fd = openSync(temp, "wx", 0o600);
+  const fd = openNewFileAtName(temp, 0o600, "wx"); // batch 15: the opened file is the file at the name (Windows follows a link there)
   try {
     writeAllSync(fd, text);
     fsyncSync(fd);

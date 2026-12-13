@@ -15,7 +15,7 @@ import type { FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { canonicalEncode } from "@ramex-labs/irontrellis";
-import { isNotRegularFileError, isWindowsTransientError, openRegularFileForAppend, openRegularFileForAppendSync, openRegularFileSync, readRegularFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
+import { isNotRegularFileError, isWindowsTransientError, openNewFileAtName, openRegularFileForAppend, openRegularFileForAppendSync, openRegularFileSync, readRegularFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
 import type { WitnessEntry } from "@ramex-labs/irontrellis/transparency";
 import { causeToken } from "./cause-token.ts";
 
@@ -489,7 +489,7 @@ export function acquireServerLock(dataDir: string, options: Readonly<{ force?: b
   for (let attempt = 0, transient = 0; attempt < 5; attempt += 1) {
     let fd: number;
     try {
-      fd = openSync(path, "wx", 0o600);
+      fd = openNewFileAtName(path, 0o600, "wx"); // batch 15: on Windows a link at the lock's name is never written through
     } catch (error) {
       // Windows: a lock just released can be delete-pending (EPERM), or held open by a scanner: retried briefly.
       if (isWindowsTransientError(error) && transient < 100) { transient += 1; attempt -= 1; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); continue; }

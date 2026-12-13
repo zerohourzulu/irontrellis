@@ -452,7 +452,10 @@ test("TS-PACK-8: no packed module reads a seam except through its own property (
     "HISTORY_READS.beginEntry", "HISTORY_READS.enterHost", "HISTORY_READS.leaveHostContext", "HISTORY_READS.settleEntry", "HISTORY_READS.settleHost",
     // Kept (MR-221 M1, M2): operations.ts reads the host lease's step hook and forced proof as ownSeam(HOST_LEASE, "..."). Live
     // only in the Gateway's test seams.
-    "HOST_LEASE.at", "HOST_LEASE.place", "HOST_LEASE.replaceRefused",
+    "HOST_LEASE.at",
+    // Kept (batch 15, the empty-lease recovery): operations.ts reads the folder-sync hook, the Windows volume rules and the
+    // control holder's options as ownSeam(HOST_LEASE, "..."). Live only in the Gateway's test seams.
+    "HOST_LEASE.beforeSync", "HOST_LEASE.holder", "HOST_LEASE.place", "HOST_LEASE.replaceRefused", "HOST_LEASE.volume",
     "IDENTITY.afterIdentity", "IDENTITY.beforeRecheck", "KEY_CHANGE.beforeCheckpoint", "KEY_CHANGE.skip",
     // Kept (FIX-MEMCAPS-01 with w2's observer): owner-memory-ledger.ts reads auditStagingPolls and buffers, replay-held-combined-
     // owner.ts budgets and commit, and history-facts-held-owner.ts pass (below), each as an own property. Live only in Core's

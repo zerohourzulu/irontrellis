@@ -134,7 +134,13 @@ test("serve: listens, SIGHUP (or --reload-interval) reloads admin tokens, SIGTER
     const token = JSON.parse(run(["token", "create", "--data", dir, "--json"]).stdout).token;
     if (!WINDOWS) assert.equal((await register(token)).status, 401, "not loaded yet");
     if (!WINDOWS) child.kill("SIGHUP");
-    for (let i = 0; i < (WINDOWS ? 200 : 50) && !logs.some((line) => /reloaded/.test(line.msg)); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    // Sweep row (SWEEP-WALL-CLOCK.md, high): the loop used to give up silently after 50 x 20 ms (1 s; 4 s on Windows), and the
+    // next assertion then failed with a bare 401. It now waits for the server's own "reloaded" log line (a real signal), for at
+    // most RELOAD_BOUND_MS: a duration of the machine (a slow shared runner; on Windows it also covers the 1 s --reload-interval
+    // above), not a product promise. If the line never comes, the failure says so.
+    const RELOAD_BOUND_MS = 30_000, reloadWaitStarted = Date.now();
+    while (!logs.some((line) => /reloaded/.test(line.msg)) && Date.now() - reloadWaitStarted < RELOAD_BOUND_MS) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(logs.some((line) => /reloaded/.test(line.msg)), `the server did not log "reloaded" within RELOAD_BOUND_MS (${RELOAD_BOUND_MS} ms) after ${WINDOWS ? "the token was created (--reload-interval 1)" : "SIGHUP"}: ${JSON.stringify(logs.slice(-5))}`);
     assert.equal((await register(token)).status, 201);
 
     const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));

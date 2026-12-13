@@ -1,6 +1,6 @@
 # IronTrellis Commissioning Disclosure
 
-*RAmEx Labs · For IronTrellis 1.0.0-rc.3 · Last reviewed: 5 November 2026*
+*RAmEx Labs · For IronTrellis 1.0.0-rc.3 and 1.0.0-rc.3.1 · Last reviewed: 5 November 2026*
 
 ---
 
@@ -188,9 +188,9 @@ The Claude Code route (`irontrellis-hook init`) creates its key files under `~/.
 
 ## Acknowledgement
 
-**Document:** IronTrellis Commissioning Disclosure, for IronTrellis 1.0.0-rc.3
+**Document:** IronTrellis Commissioning Disclosure, for IronTrellis 1.0.0-rc.3 and 1.0.0-rc.3.1
 
-**Fingerprint:** sha256: ______________________________________ (the SHA-256 of this file as shipped in that release)
+**Fingerprint:** sha256: ______________________________________ (this file's SHA-256, as shipped in your release)
 
 **Installation:** ______________________________________ (installation name or deployment identifier)
 

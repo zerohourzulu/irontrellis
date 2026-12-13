@@ -952,6 +952,12 @@ test("MR-351 row 40: on Windows the lock's release, a dead holder's take-over an
   const log3 = join(d, "takeover.jsonl"), lock3 = lockOf(log3);
   appendIntent(log3, intent());
   const deadLock = JSON.stringify({ pid: DEAD_PID, hostname: hostname(), createdAt: 0, token: "d".repeat(32) });
+  // Sweep row (SWEEP-WALL-CLOCK.md, high): the child's hard limit used to be 4000 ms from spawn, so Node's start-up with
+  // --experimental-strip-types (compiling core's TS sources) counted against it. CHILD_HARD_LIMIT_MS only has to stop a writer
+  // that never ends (the MR-395 spin), so it is sized for a slow shared runner: a duration, not a product promise. The time
+  // appendIntent itself takes is measured in the child (start-up excluded) and still held to the old 4000 ms (APPEND_LIMIT_MS),
+  // so the check is no weaker than before; the product's own bound is lockWaitMs (300 ms) and the code DISPOSITION_LOG_BUSY.
+  const CHILD_HARD_LIMIT_MS = 60_000, APPEND_LIMIT_MS = 4000;
   const child = (inexact) => {
     writeFileSync(lock3, deadLock);
     const s = statSync(lock3, { bigint: true });
@@ -960,14 +966,19 @@ test("MR-351 row 40: on Windows the lock's release, a dead holder's take-over an
       const { appendIntent } = await import(${JSON.stringify(MODULE)});
       const [log, dev, ino, inexact] = process.argv.slice(1);
       if (inexact === "1") noteWindowsIdVerdict(dev, ino, { vol64: "", tagged: false, check: 3 });
+      const t0 = performance.now();
       try { appendIntent(log, { path: "p", readOnly: true, noticeId: "n/1", noticeSha256: ${JSON.stringify(NOTICE.noticeSha256)}, noticeText: ${JSON.stringify(NOTICE_TEXT)}, reason: "take-over test", args: [] }, { lockWaitMs: 300 }); console.log("appended"); }
-      catch (e) { console.log(e.code); }`;
-    const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", code, "--", log3, String(s.dev), String(s.ino), inexact ? "1" : "0"], { encoding: "utf8", timeout: 4000, killSignal: "SIGKILL" });
-    return { said: r.stdout.trim(), killed: r.signal !== null, stderr: r.stderr };
+      catch (e) { console.log(e.code); }
+      console.log("appendIntentMs=" + Math.round(performance.now() - t0));`;
+    const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", code, "--", log3, String(s.dev), String(s.ino), inexact ? "1" : "0"], { encoding: "utf8", timeout: CHILD_HARD_LIMIT_MS, killSignal: "SIGKILL" });
+    const lines = r.stdout.trim().split("\n"), timing = lines.find((l) => l.startsWith("appendIntentMs=")), killed = r.signal !== null;
+    const ms = timing === undefined ? undefined : Number(timing.slice("appendIntentMs=".length));
+    if (!killed) assert.ok(ms !== undefined && ms < APPEND_LIMIT_MS, `appendIntent took ${ms} ms in the child (APPEND_LIMIT_MS ${APPEND_LIMIT_MS}): ${r.stdout} ${r.stderr.slice(-400)}`);
+    return { said: lines.filter((l) => !l.startsWith("appendIntentMs=")).join("\n"), killed, stderr: r.stderr };
   };
   const refused = child(true);
-  // MR-395 (F1): the writer must END within its bound: before the fix it spun until this test's 4 s limit killed it.
-  assert.equal(refused.killed, false, "an id that is not exact: the writer was still spinning at the 4 s limit (no refusal within its 300 ms bound)");
+  // MR-395 (F1): the writer must END within its bound: before the fix it spun until this test's hard limit killed it.
+  assert.equal(refused.killed, false, "an id that is not exact: the writer was still spinning at the child's hard limit (CHILD_HARD_LIMIT_MS; no refusal within its 300 ms bound)");
   assert.equal(refused.said, "DISPOSITION_LOG_BUSY", "an id that is not exact: not taken over, refused DISPOSITION_LOG_BUSY within the bound");
   assert.equal(readFileSync(lock3, "utf8"), deadLock, "the dead holder's lock is untouched");
   assert.equal(readDispositionLog(log3).count, 1, "nothing was recorded");
@@ -1010,15 +1021,25 @@ test("M4: a take-over step that keeps failing EPERM refuses DISPOSITION_LOG_BUSY
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 // The loops: in a child with a hard time limit (before the fix each ran until killed).
+// Sweep row (SWEEP-WALL-CLOCK.md, high): the hard limit used to be 4000 ms from spawn, Node's strip-types start-up included.
+// M4_CHILD_HARD_LIMIT_MS only stops a writer that loops for ever, so it is sized for a slow shared runner (a duration, not a
+// product promise). appendIntent's own time is measured in the child (start-up excluded) and still held to the old 4000 ms
+// (M4_APPEND_LIMIT_MS); the product's bound is each test's lockWaitMs and its refusal code, asserted by the tests.
+const M4_CHILD_HARD_LIMIT_MS = 60_000, M4_APPEND_LIMIT_MS = 4000;
 const m4child = (log, options) => {
   const code = `const { appendIntent } = await import(${JSON.stringify(MODULE)});
     const { writeFileSync, unlinkSync } = await import("node:fs");
     const [log] = process.argv.slice(1);
+    const t0 = performance.now();
     try { appendIntent(log, { path: "p", readOnly: true, noticeId: "n/1", noticeSha256: ${JSON.stringify(NOTICE.noticeSha256)}, noticeText: ${JSON.stringify(NOTICE_TEXT)}, reason: "m4", args: [] }, ${options}); console.log("appended"); }
-    catch (e) { console.log(e.code); console.log(e.message); }`;
-  const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", code, "--", log], { encoding: "utf8", timeout: 4000, killSignal: "SIGKILL" });
-  const [said = "", message = ""] = r.stdout.trim().split("\n");
-  return { said, message, killed: r.signal !== null };
+    catch (e) { console.log(e.code); console.log(e.message); }
+    console.log("appendIntentMs=" + Math.round(performance.now() - t0));`;
+  const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", code, "--", log], { encoding: "utf8", timeout: M4_CHILD_HARD_LIMIT_MS, killSignal: "SIGKILL" });
+  const lines = r.stdout.trim().split("\n"), timing = lines.find((l) => l.startsWith("appendIntentMs=")), killed = r.signal !== null;
+  const ms = timing === undefined ? undefined : Number(timing.slice("appendIntentMs=".length));
+  if (!killed) assert.ok(ms !== undefined && ms < M4_APPEND_LIMIT_MS, `appendIntent took ${ms} ms in the child (M4_APPEND_LIMIT_MS ${M4_APPEND_LIMIT_MS}): ${r.stdout} ${r.stderr.slice(-400)}`);
+  const [said = "", message = ""] = lines.filter((l) => !l.startsWith("appendIntentMs="));
+  return { said, message, killed };
 };
 test("M4: a lock that keeps going before it can be read refuses at the bound (never loops)", () => {
   const d = mkdtempSync(join(tmpdir(), "it-m4c-")), log = join(d, "log.jsonl"), lock = lockOf(log);
@@ -1026,7 +1047,7 @@ test("M4: a lock that keeps going before it can be read refuses at the bound (ne
     appendIntent(log, intent());
     writeFileSync(lock, deadLockOf(process.pid));
     const gone = m4child(log, `{ lockWaitMs: 200, testLockOpen: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); } }`);
-    assert.equal(gone.killed, false, "a lock that reads as gone each time: the writer was still looping at the 4 s limit");
+    assert.equal(gone.killed, false, "a lock that reads as gone each time: the writer was still looping at the child's hard limit (M4_CHILD_HARD_LIMIT_MS)");
     assert.equal(gone.said, "DISPOSITION_LOG_BUSY"); assert.match(gone.message, /kept appearing and going/);
     assert.equal(readDispositionLog(log).count, 1, "nothing was recorded");
   } finally { rmSync(d, { recursive: true, force: true }); }
@@ -1037,7 +1058,7 @@ test("M4: a dead holder's lock that comes back after each removal refuses at the
     appendIntent(log, intent());
     writeFileSync(lock, deadLockOf());
     const back = m4child(log, `{ lockWaitMs: 200, testLockStep: (stage, path) => { if (stage === "unlinked") writeFileSync(path, ${JSON.stringify(deadLockOf())}); } }`);
-    assert.equal(back.killed, false, "a dead holder's lock that comes back after each removal: the writer was still looping at the 4 s limit");
+    assert.equal(back.killed, false, "a dead holder's lock that comes back after each removal: the writer was still looping at the child's hard limit (M4_CHILD_HARD_LIMIT_MS)");
     assert.equal(back.said, "DISPOSITION_LOG_BUSY"); assert.match(back.message, /another lock kept taking its place/);
     assert.equal(readDispositionLog(log).count, 1, "nothing was recorded");
   } finally { rmSync(d, { recursive: true, force: true }); }

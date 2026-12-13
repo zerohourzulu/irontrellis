@@ -5,20 +5,21 @@ import {withCommandBufferAccounting,recordSnapshotCensusTable,borrowCommandBuffe
 import {captureCensusTableBytes} from './storage-census.ts';
 import {rememberCompletedCommandRss} from './command-memory-report.ts';
 import { assembleExperimentalOrdinaryCommandMemory, type ExperimentalOrdinaryMemoryReport } from "@ramex-labs/irontrellis/internal-memory/gateway";
-import {takeExperimentalOrdinaryStoreMemoryReport,dedicatedBuffer,stagingBuffer} from "@ramex-labs/irontrellis/internal-memory/gateway";
+import {takeExperimentalOrdinaryStoreMemoryReport,dedicatedBuffer,dedicatedRead,stagingBuffer} from "@ramex-labs/irontrellis/internal-memory/gateway";
 import {rememberExperimentalInspectMemory} from './experimental-inspect-memory.ts';
 import {oldGenerationGrowth,youngGenerationBound} from './young-generation.ts';
 import { heapRefusal } from "@ramex-labs/irontrellis/internal-memory/heap-start";
-import { windowsInoExact } from "@ramex-labs/irontrellis/platform";
+import { openNewFileAtName, windowsInoExact, windowsPowerShell, WINDOWS_O_EXLOCK } from "@ramex-labs/irontrellis/platform";
 /**
  * Operator tools around one case (a history file plus a private record
  * directory): the host lease, dead-host recovery, content-free diagnostics,
  * offline snapshots with verification, and authority revocation.
  */
-import { closeSync, constants as fsConstants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { hostname, userInfo } from "node:os";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readSync, type BigIntStats, opendirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { HISTORY_FILE_LIMITS, canonicalPath, capacityOf, inspectDutyPolicyState, inspectAdmittedIntentState, currentAdmittedDenial, visibleAdmissionLapses, hasAdmissionDispatchEvidence, openHistoryStore, openLocalOwner, DurableAdmissionCoordinator, approvedAdapterProfileForPolicy, REMOTE_SERVICE_REPORT_ADAPTER_ID, keyPairFromPrivateKey, signHashWith, type StorageGenerationView, type ContentHash, type TransactionAdapter, type AuthorizationDomain, type CapacityReport, type HistoryHead, type HistoryStore, type ReplayState } from "@ramex-labs/irontrellis";
 import { checkAt, withFields } from "./data.ts";
 import { GatewayError, historySizeError, algorithmFor, captureData, check, codeOf, describeError, durableCreate, exact, explained, id, isPrivateMode, pathField, privateDirectory, privateFileBytes, privateFileCheck, readPrivate, same, syncDirectory, type Json } from "./data.ts";
@@ -153,14 +154,18 @@ const LEASE_V1 = "irontrellis-gateway-host/1", LEASE_V2 = "irontrellis-gateway-h
 const PLACE_KEYS = ["platform", "machine", "boot", "pidNamespace", "timeNamespace"] as const;
 type Place = Readonly<Record<(typeof PLACE_KEYS)[number], string>>;
 type LockRecord = Readonly<{ version: typeof LEASE_V1 | typeof LEASE_V2; host: string; pid: number; nonce: string; started?: string; account?: string; identity?: string; place?: Place }>;
-function lockRecord(path: string): LockRecord {
-  const raw = readPrivate(path), version = raw !== null && typeof raw === "object" ? (raw as { version?: unknown }).version : undefined;
+/** lockRecord's checks on an already parsed value (batch 15: classifyLease parses on its own descriptor). */
+function lockRecordOf(raw: unknown): LockRecord {
+  const version = raw !== null && typeof raw === "object" ? (raw as { version?: unknown }).version : undefined;
   const value = version === LEASE_V2 ? exact(raw, ["version", "host", "pid", "nonce", "started", "account"], ["identity", "place"]) : exact(raw, ["version", "host", "pid", "nonce"]);
   const place = (value as { place?: unknown }).place;
   check((value.version === LEASE_V1 || value.version === LEASE_V2) && typeof value.host === "string" && Number.isSafeInteger(value.pid) && (value.pid as number) > 0 && typeof value.nonce === "string" &&
     (value.version === LEASE_V1 || (typeof value.started === "string" && typeof value.account === "string" && (value.identity === undefined || typeof value.identity === "string"))) &&
     (place === undefined || (place !== null && typeof place === "object" && !Array.isArray(place) && Object.keys(place).length === PLACE_KEYS.length && PLACE_KEYS.every((k) => typeof (place as Record<string, unknown>)[k] === "string"))), "HOST_LOCK_INVALID");
   return value as LockRecord;
+}
+function lockRecord(path: string): LockRecord {
+  return lockRecordOf(readPrivate(path));
 }
 /**
  * MR-221 H1: where this process runs, read without starting a program. Linux: /etc/machine-id (or /var/lib/dbus/machine-id),
@@ -266,9 +271,34 @@ const SHARING_REFUSED = new Set(["EPERM", "EACCES", "EBUSY"]);
 /** Write a lease record to a fresh name beside the lease and keep it open (Windows: the open lease is the holder's proof of life; renamed into place, it stays protected). */
 function writeHeldLease(path: string, value: LockRecord): { fd: number; temporary: string } {
   const temporary = `${path}.new-${randomUUID()}`, bytes = Buffer.from(JSON.stringify(value));
-  const fd = openSync(temporary, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
-  try { writeFileSync(fd, bytes); fsyncSync(fd); } catch (error) { closeSync(fd); try { unlinkSync(temporary); } catch { /* gone */ } throw error; }
+  const fd = openNewFileAtName(temporary, 0o600, "wx+"); // batch 15: read-write exclusive create, the opened file checked to be the file at the name
+  // Batch 15 (design-03 section 3c): on a write or fsync failure the temporary is KEPT (no handle proves the name still points at
+  // this file; Node cannot delete through a descriptor) and the original error is thrown; the leftover rule judges it later.
+  try { writeFileSync(fd, bytes); fsyncSync(fd); } catch (error) { try { closeSync(fd); } catch { /* secondary: the write's error stands */ } throw error; }
   return { fd, temporary };
+}
+/**
+ * Batch 15, GW4 (Astra 20261213T044201Z): after its candidate-to-lease rename failed, a Windows start removes the candidate it
+ * created, and nothing else. While its descriptor is still open, the name must hold that exact file (the descriptor's dev and
+ * ino, judged exact, one link) with this start's own nonce in its record; the descriptor is then closed and the name looked at
+ * again (the same exact file, the same nonce) just before the unlink. A look that fails, another file at the name, or another
+ * record in the file keeps the name for the leftover rule, as before: never removed by name alone. Never throws: the rename's
+ * error stands (a failed close, unlink or folder sync is secondary to it).
+ */
+function removeOwnCandidate(directory: string, temporary: string, fd: number, nonce: string): void {
+  let created: ExactId | undefined;
+  try {
+    const opened = fstatSync(fd, IDENTITY), named = lstatSync(temporary, IDENTITY);
+    if (opened.isFile() && named.isFile() && named.nlink === 1n && sameExact(named, opened) && lockRecord(temporary).nonce === nonce) created = { ino: opened.ino, dev: opened.dev };
+  } catch { created = undefined; }
+  try { closeSync(fd); } catch { /* secondary: the rename's error stands */ }
+  if (created === undefined) return;
+  try {
+    const again = lstatSync(temporary, IDENTITY);
+    if (!(again.isFile() && again.nlink === 1n && sameExact(again, created) && lockRecord(temporary).nonce === nonce)) return;
+    unlinkSync(temporary);
+    syncDirectory(directory);
+  } catch { /* kept, or removed without a confirmed folder sync: the leftover rule judges what is at the name */ }
 }
 /**
  * MR-221 M2 (Windows): prove, in this process and in the storage folder, that replacing a file another handle holds open is
@@ -311,22 +341,113 @@ function removeEndedLease(directory: string, path: string, judged: Readonly<{ in
   const aside = `${join(directory, LOCK_FILE)}.ended-${randomUUID()}`;
   try { renameSync(path, aside); } catch (error) { if (codeOf(error) === "ENOENT") return true; throw error; }
   ownSeam(HOST_LEASE, "at")?.(point);
-  let same: boolean;
-  try { const s = lstatSync(aside, IDENTITY); same = s.ino === judged.ino && s.dev === judged.dev && windowsInoExact(s.dev, s.ino) && lockRecord(aside).nonce === judged.nonce; } catch { same = false; }
+  let same: boolean, seen: ExactId | undefined;
+  try { const s = lstatSync(aside, IDENTITY); seen = { ino: s.ino, dev: s.dev }; same = s.ino === judged.ino && s.dev === judged.dev && windowsInoExact(s.dev, s.ino) && lockRecord(aside).nonce === judged.nonce; } catch { same = false; }
   if (!same) {
     // MR-221 M1, MR-224 N3: the lease set aside is not the one judged: another start took the ended lease over meanwhile, and
-    // its holder is alive. It is renamed straight back (no hard link, which some file systems lack): if a third start has
-    // meanwhile put its own lease at the name, the set-aside one replaces it, the older live holder wins, and the third start
-    // finds its lease gone at its final ownership check and refuses. An aside already removed (by another start's leftover
-    // rule, which removes only an ended holder's) leaves nothing to put back. Either way this start refuses.
-    try { renameSync(aside, path); } catch (error) { if (codeOf(error) !== "ENOENT") throw error; }
-    syncDirectory(directory);
+    // its holder is alive. Batch 15 (design-03 section 2, S3): it is put back WITHOUT replacing anything (linkBack); a successor
+    // at the name keeps it. An aside already removed (by another start's leftover rule, which removes only an ended holder's)
+    // leaves nothing to put back. Either way this start refuses.
+    linkBack(directory, path, aside, seen);
     return false;
   }
   // MR-219(3): a start that judged this aside a leftover of an ended holder may have removed it meanwhile.
   try { unlinkSync(aside); } catch (error) { if (codeOf(error) !== "ENOENT") throw error; return false; }
   syncDirectory(directory);
   return true;
+}
+/**
+ * Batch 15 (EMPTY-LEASE-DESIGN-03.md section 2; Astra round 2 point 2, S3): put a set-aside file back at `path` without ever
+ * replacing what is there, for both callers of removeEndedLease (the lease takeover, an ended guard in the sweep).
+ * 1. link(aside, path): it fails EEXIST onto an existing name, so a successor keeps the name.
+ * 2. The name holds the aside's exact identity, with two links. 3. The aside still has that identity; only then is it unlinked
+ *    (only the matching aside, never by name alone). 4. The name: the same identity, one link. 5. The folder is synced.
+ * Disposition A: the link fails (EEXIST, or no hard links: EPERM, ENOTSUP, EXDEV...): the aside is kept, the name is not
+ *   touched, and the refusal names the aside (W6). The holder of the set-aside file is no longer at its name: its next ownership
+ *   check refuses; it cannot resume.
+ * Disposition B: both names remain (step 2 or 3 found otherwise): nothing is removed; the refusal names the extra name: W7 when
+ *   both are verified as one exact regular file with two links, otherwise neutral words that keep both. A stop between steps 1
+ *   and 3 leaves the same state; every reader then refuses (single-link check), and the sweep says the same.
+ * Steps 4 and 5 failing after the aside's removal: HOST_ROLLBACK_INCOMPLETE (Astra round 3 point 2).
+ */
+function linkBack(directory: string, path: string, aside: string, seen: ExactId | undefined): void {
+  const canonical = basename(path) === GUARD_FILE ? "guard" : "lease";
+  // Astra round 3 point 3: only a confirmed ENOENT means a name is gone; a failed look is not.
+  const gone = (name: string): boolean => { try { lstatSync(name); return false; } catch (error) { return codeOf(error) === "ENOENT"; } };
+  if (seen === undefined) {
+    // The aside could not be examined: confirmed gone (another start's leftover rule removed an ended holder's), or not
+    // examinable. Not examinable: its identity was never established, so it is not W6 (Astra's implementation review point 3):
+    // it is kept, with words that keep it for inspection and give no deletion advice.
+    if (gone(aside)) { syncDirectory(directory); return; }
+    throw undeterminedRefusal(aside);
+  }
+  try { linkSync(aside, path); } catch (error) {
+    if (codeOf(error) === "ENOENT") {
+      if (gone(aside)) { syncDirectory(directory); return; } // removed meanwhile: nothing to put back
+      throw undeterminedRefusal(aside); // ENOENT, yet the aside is not confirmed gone: what it is now is not established
+    }
+    throw asideRefusal(aside); // disposition A (W6): a successor at the name, or no hard links (the aside's identity is known)
+  }
+  // Steps 2 and 3: both names verified as one exact regular file with exactly two links; otherwise stop with both (neutral words).
+  let named: BigIntStats, again: BigIntStats;
+  try { named = lstatSync(path, IDENTITY); again = lstatSync(aside, IDENTITY); } catch { throw pairRefusal(canonical, aside, false); }
+  if (!(named.isFile() && again.isFile() && sameExact(named, seen) && sameExact(again, seen) && named.nlink === 2n && again.nlink === 2n)) throw pairRefusal(canonical, aside, false);
+  try { unlinkSync(aside); } catch {
+    // Astra's implementation review point 3: the pair is checked again before W7's step is given; otherwise neutral words.
+    let verified = false;
+    try { const a = lstatSync(path, IDENTITY), b = lstatSync(aside, IDENTITY); verified = a.isFile() && b.isFile() && sameExact(a, seen) && sameExact(b, seen) && a.nlink === 2n && b.nlink === 2n; } catch { verified = false; }
+    throw pairRefusal(canonical, aside, verified);
+  }
+  // Step 4 (Astra round 3 point 2): the name must hold the same exact file with one link. If it is missing, changed or
+  // unreadable, STOP: the name is left as it is, the folder sync is still attempted, and the refusal says the aside was removed
+  // and the restoration could not be verified (no W6, no W7, no leftover, no deletion advice, no ownership claim).
+  // What this step observes is the name's exact identity (dev, ino) and its link count AT THAT MOMENT, as recorded from the aside.
+  // A different file that the file system gave the same identity (an inode number just freed and reused, which some file systems
+  // do) cannot be told apart by it: the step then passes, and the caller refuses from what is at the name, as any start does.
+  // Size and timestamps are not taken as proof that the original file, or its ownership, was restored (Astra, 12 Dec 2026).
+  let failure: string | undefined;
+  try { const back = lstatSync(path, IDENTITY); if (!(back.isFile() && sameExact(back, seen) && back.nlink === 1n)) failure = "NAME_CHANGED"; }
+  catch (error) { failure = closedCause(error); }
+  // Step 5: the folder sync; a failure here is the same disposition.
+  try { syncAfterRemoval(directory); } catch (error) { failure ??= closedCause(error); }
+  if (failure !== undefined) {
+    ownSeam(HOST_LEASE, "at")?.("link-back-incomplete");
+    // mayHaveCommitted: the aside's unlink succeeded before this refusal (its effect is "possible", as its row says).
+    throw Object.assign(new GatewayError("HOST_ROLLBACK_INCOMPLETE", true, ROLLBACK_INCOMPLETE_DETAIL), { inspectionCause: failure });
+  }
+  ownSeam(HOST_LEASE, "at")?.("linked-back");
+}
+/** W6: a set-aside file that could not be put back (disposition A). */
+export const LEFTOVER_MESSAGE_ASIDE_KEPT = "A lease file that was set aside could not be put back, because another lease file is now at its name or this file system cannot do it.";
+export const LEFTOVER_NEXT_STEP_ASIDE_KEPT = "Nothing was removed. The file named in leftover is kept. Wait for every gateway and operator command for this storage directory to finish; if the file named in leftover is still there, delete it, then start again.";
+/** W7 for a pair verified as one exact regular file with exactly two links, naming the actual canonical file (Astra round 3 point 3). */
+export const LEFTOVER_MESSAGE_TWO_NAMES = "gateway-host.lock.json and the file named in leftover are two names for one file: a takeover or recovery stopped while putting it back.";
+export const LEFTOVER_NEXT_STEP_TWO_NAMES = "Nothing was removed. Stop every gateway and operator command for this storage directory. Check again that gateway-host.lock.json and the file named in leftover are still one file with two names; only then delete the file named in leftover (not gateway-host.lock.json), and start again.";
+export const LEFTOVER_MESSAGE_TWO_NAMES_GUARD = "gateway-host.lock.json.guard and the file named in leftover are two names for one file: a takeover or recovery stopped while putting it back.";
+export const LEFTOVER_NEXT_STEP_TWO_NAMES_GUARD = "Nothing was removed. Stop every gateway and operator command for this storage directory. Check again that gateway-host.lock.json.guard and the file named in leftover are still one file with two names; only then delete the file named in leftover (not gateway-host.lock.json.guard), and start again.";
+/** A pair that could not be verified (a failed look, an unexpected link count, an inexact or different identity): keep both. */
+export const LEFTOVER_MESSAGE_PAIR_UNVERIFIED = "gateway-host.lock.json and the file named in leftover could not be verified as two names for one file.";
+export const LEFTOVER_MESSAGE_PAIR_UNVERIFIED_GUARD = "gateway-host.lock.json.guard and the file named in leftover could not be verified as two names for one file.";
+export const LEFTOVER_NEXT_STEP_PAIR_UNVERIFIED = "Stop every gateway and operator command for this storage directory. How these two entries are related could not be verified, so keep both as they are for inspection by the owner of the storage directory.";
+/** Astra's implementation review point 3: a leftover whose relation to the lease and the guard could not be determined (its own
+ * look, or a look at a canonical name, failed; or a set-aside whose identity was never established): kept, no deletion advice. */
+export const LEFTOVER_MESSAGE_UNDETERMINED = "A temporary lease file from an earlier start or stop is in this storage directory, and what it is, or how it relates to gateway-host.lock.json and gateway-host.lock.json.guard, could not be determined.";
+export const LEFTOVER_NEXT_STEP_UNDETERMINED = "Stop every gateway and operator command for this storage directory and keep the file named in leftover as it is for inspection by the owner of the storage directory.";
+/** The link-back's step 4 or 5 failed after its aside was removed (HOST_ROLLBACK_INCOMPLETE; refusal-rows.ts gives its next step). */
+export const ROLLBACK_INCOMPLETE_DETAIL = "A set-aside lease file was linked back to its name. The temporary name was removed, but the original name could not be verified.";
+function asideRefusal(aside: string): GatewayError {
+  const projection: HostOwnedProjection = { message: LEFTOVER_MESSAGE_ASIDE_KEPT, nextStep: LEFTOVER_NEXT_STEP_ASIDE_KEPT, leftover: basename(aside) };
+  return Object.assign(new GatewayError("HOST_ALREADY_OWNED", false, projection.message), { hostOwned: Object.freeze(projection) });
+}
+function undeterminedRefusal(leftover: string): GatewayError {
+  const projection: HostOwnedProjection = { message: LEFTOVER_MESSAGE_UNDETERMINED, nextStep: LEFTOVER_NEXT_STEP_UNDETERMINED, leftover: basename(leftover) };
+  return Object.assign(new GatewayError("HOST_ALREADY_OWNED", false, projection.message), { hostOwned: Object.freeze(projection) });
+}
+function pairRefusal(canonical: "lease" | "guard", aside: string, verified: boolean): GatewayError {
+  const message = verified ? (canonical === "guard" ? LEFTOVER_MESSAGE_TWO_NAMES_GUARD : LEFTOVER_MESSAGE_TWO_NAMES) : (canonical === "guard" ? LEFTOVER_MESSAGE_PAIR_UNVERIFIED_GUARD : LEFTOVER_MESSAGE_PAIR_UNVERIFIED);
+  const nextStep = verified ? (canonical === "guard" ? LEFTOVER_NEXT_STEP_TWO_NAMES_GUARD : LEFTOVER_NEXT_STEP_TWO_NAMES) : LEFTOVER_NEXT_STEP_PAIR_UNVERIFIED;
+  const projection: HostOwnedProjection = { message, nextStep, leftover: basename(aside) };
+  return Object.assign(new GatewayError("HOST_ALREADY_OWNED", false, projection.message), { hostOwned: Object.freeze(projection) });
 }
 export type HostLease = Readonly<{ assertOwned(): void; release(): void; /** The canonical record directory this lease was taken for. */ directory: string }>;
 
@@ -390,10 +511,15 @@ function clearLeftoverLeaseFiles(directory: string): void {
   try { for (let entry = dir.readSync(); entry !== null; entry = dir.readSync()) if (LEFTOVER_LEASE.test(entry.name)) found.push(entry.name); }
   finally { dir.closeSync(); }
   if (found.length === 0) return;
+  // Batch 15: the guard last, so a set-aside second name of the guard is met (and named) before the guard itself.
+  found.sort((a, b) => Number(a === GUARD_FILE) - Number(b === GUARD_FILE));
   for (const name of found) {
     const leftover = join(directory, name);
     let record: LockRecord | undefined, ino = 0n, dev = 0n;
-    try { ({ ino, dev } = lstatSync(leftover, IDENTITY)); record = lockRecord(leftover); } catch { record = undefined; }
+    // Astra's implementation review point 3: a failed look is not a confirmed absence. A leftover gone since the listing is
+    // skipped; one whose own look fails is kept with words that give no deletion advice.
+    try { ({ ino, dev } = lstatSync(leftover, IDENTITY)); } catch (error) { if (codeOf(error) === "ENOENT") continue; throw undeterminedRefusal(leftover); }
+    try { record = lockRecord(leftover); } catch { record = undefined; }
     if (record !== undefined && holderState(record) === "ENDED") {
       if (name === GUARD_FILE) {
         // MR-229: the guard's name is reused by every takeover, so an ended one is removed as an ended lease is: set aside,
@@ -405,6 +531,21 @@ function clearLeftoverLeaseFiles(directory: string): void {
       try { unlinkSync(leftover); } catch (error) { if (codeOf(error) !== "ENOENT") throw error; }
       continue;
     }
+    // Batch 15 (design-03 section 2, disposition B): an unreadable leftover that is a second name of the lease (or of the guard)
+    // is the two-name state a stopped link-back leaves: named with W7; neither name is removed.
+    // Astra round 3 point 3: it names the ACTUAL canonical file (the lease or the guard); W7's step only for a verified pair.
+    // W13's ordinary step (delete it) is kept for a leftover established to be independent of both canonical names: each is
+    // confirmed absent (ENOENT) or holds another file (a different dev or ino). A failed look at either keeps it, neutrally.
+    if (record === undefined) for (const other of [LOCK_FILE, GUARD_FILE]) {
+      if (other === name) continue;
+      const canonicalPath = join(directory, other);
+      let pair: BigIntStats, mine: BigIntStats;
+      try { pair = lstatSync(canonicalPath, IDENTITY); } catch (error) { if (codeOf(error) === "ENOENT") continue; throw undeterminedRefusal(leftover); }
+      if (pair.ino !== ino || pair.dev !== dev) continue;
+      try { mine = lstatSync(leftover, IDENTITY); } catch { throw pairRefusal(other === GUARD_FILE ? "guard" : "lease", leftover, false); }
+      const verified = pair.isFile() && mine.isFile() && sameExact(pair, mine) && sameExact(mine, { ino, dev }) && pair.nlink === 2n && mine.nlink === 2n;
+      throw pairRefusal(other === GUARD_FILE ? "guard" : "lease", leftover, verified);
+    }
     throw leftoverRefusal(name, record);
   }
   syncDirectory(directory);
@@ -412,7 +553,10 @@ function clearLeftoverLeaseFiles(directory: string): void {
 /** The refusal for a temporary lease file (or the takeover guard) whose process has not provably ended, or that cannot be read. */
 function leftoverRefusal(name: string, record: LockRecord | undefined): GatewayError {
   const shown = record === undefined ? {} : shownHolder(record);
-  const projection: HostOwnedProjection = { message: HOST_OWNED_MESSAGE_LEFTOVER, nextStep: HOST_OWNED_NEXT_STEP_LEFTOVER, ...(Object.keys(shown).length === 0 ? {} : { holder: shown }), leftover: name };
+  // Batch 15 (design-03 section 4): a leftover whose record cannot be read gets W13 ("it cannot be read"), never "the process
+  // recorded in it may still be running".
+  const projection: HostOwnedProjection = record === undefined ? { message: LEFTOVER_MESSAGE_UNREADABLE, nextStep: LEFTOVER_NEXT_STEP_UNREADABLE, leftover: name }
+    : { message: HOST_OWNED_MESSAGE_LEFTOVER, nextStep: HOST_OWNED_NEXT_STEP_LEFTOVER, ...(Object.keys(shown).length === 0 ? {} : { holder: shown }), leftover: name };
   return Object.assign(new GatewayError("HOST_ALREADY_OWNED", false, projection.message), { hostOwned: Object.freeze(projection) });
 }
 /**
@@ -423,35 +567,216 @@ function leftoverRefusal(name: string, record: LockRecord | undefined): GatewayE
 function takeGuard(directory: string, value: LockRecord): () => void {
   const path = join(directory, GUARD_FILE), record: LockRecord = { ...value, nonce: randomUUID() };
   try { durableCreate(path, record); } catch (error) {
-    if (codeOf(error) !== "EEXIST") throw error;
+    // Batch 15: a name whose ownership cannot be established right after the create (Core's ELOOP, UNEXAMINED) is the guard's
+    // own stable refusal; another file confirmed at the name (MISMATCH) is a name conflict, as EEXIST; a link at the name, and
+    // any other error, are left as they are.
+    if (ownershipNotEstablished(error)) throw notEstablishedRefusal(true, error);
+    if (codeOf(error) !== "EEXIST" && !nameMismatch(error)) throw error;
     let holder: LockRecord | undefined;
     try { holder = lockRecord(path); } catch { holder = undefined; }
     throw leftoverRefusal(GUARD_FILE, holder);
   }
   let ino: bigint, dev: bigint;
   try { ({ ino, dev } = lstatSync(path, IDENTITY)); } catch { throw leftoverRefusal(GUARD_FILE, undefined); }
+  // Batch 15 (design-02 S4, kept by design-03): the guard at the name holds THIS command's own record (its nonce), so another
+  // command's guard put there after the create is never adopted. It refuses, naming the guard and the holder read from it.
+  let holder: LockRecord | undefined;
+  try { holder = lockRecord(path); } catch { holder = undefined; }
+  if (holder?.nonce !== record.nonce) throw leftoverRefusal(GUARD_FILE, holder);
   return () => {
     try { const named = lstatSync(path, IDENTITY); if (named.ino === ino && named.dev === dev && windowsInoExact(named.dev, named.ino) && lockRecord(path).nonce === record.nonce) { unlinkSync(path); syncDirectory(directory); } }
     catch { /* gone, or not this start's: nothing of this start's to remove */ }
   };
 }
 function hostAlreadyOwned(path: string): GatewayError {
+  // Batch 15 (design-03 section 4): the words follow the class of what is at the name. Only a supported record (class A) names
+  // a holder; every other class has its own fixed words, which claim no holder (HOST_OWNED_MESSAGE_UNVERIFIABLE is no longer used).
+  const judged = classifyLease(path);
   let projection: HostOwnedProjection;
-  try {
-    const holder = lockRecord(path), host = publicHost(holder.host), pid = Number.isSafeInteger(holder.pid) && holder.pid > 0 ? holder.pid : undefined;
+  if (judged.kind === "RECORD") {
+    const holder = judged.record;
     const shown = shownHolder(holder);
     // MR-221 L1: the next step follows what this start can say about the holder.
     const verdict = holderVerdict(holder);
     const nextStep = verdict === "OTHER_HOST" ? HOST_OWNED_NEXT_STEP_OTHER_HOST : verdict === "RUNNING" ? HOST_OWNED_NEXT_STEP_RUNNING : verdict === "UNPROVEN_PRESENT" ? HOST_OWNED_NEXT_STEP_UNPROVEN : verdict === "OTHER_PLACE" ? HOST_OWNED_NEXT_STEP_OTHER_PLACE : HOST_OWNED_NEXT_STEP_SAME_HOST;
     projection = { message: HOST_OWNED_MESSAGE, nextStep, ...(Object.keys(shown).length === 0 ? {} : { holder: shown }) };
-  } catch { projection = { message: HOST_OWNED_MESSAGE_UNVERIFIABLE, nextStep: HOST_OWNED_NEXT_STEP_UNVERIFIABLE }; }
-  return Object.assign(new GatewayError("HOST_ALREADY_OWNED", false, projection.message), { hostOwned: Object.freeze(projection) });
+  } else projection = classProjection(judged);
+  return Object.assign(new GatewayError("HOST_ALREADY_OWNED", false, projection.message), { hostOwned: Object.freeze(projection), ...(judged.kind === "NOT_EXAMINED" ? { inspectionCause: judged.causeCode } : {}) });
+}
+/**
+ * Batch 15 (Astra 20261211T210100Z point 5, 20261211T213015Z point 3): Core's openNewFileAtName refuses with ELOOP when, right
+ * after the exclusive create, the name (examined without following) is not the file it created, and says which (nameState,
+ * packages/core/src/platform.ts notTheNewFile):
+ * - "LINK": a symbolic link is at the name, with `strayTarget` when its target can be read. Left as it is: the link refusal.
+ * - "MISMATCH": the name was examined and holds another file. A confirmed name conflict, refused as EEXIST is: the refusal
+ *   reads the record at the name and names its holder when it can (nameMismatch).
+ * - "UNEXAMINED": the look at the name failed (Core keeps its error as `cause` and its code as the closed token `causeCode`).
+ *   This command could not establish that it owns the file it created; nothing was written to it. No holder is claimed; the
+ *   code travels as the refusal's closed field `inspectionCause` (ownershipNotEstablished). An ELOOP without strayTarget and
+ *   without a nameState (an older Core) is read the same way.
+ * Neither refusal grants anything: no file is removed or taken over. Every other error is left as it is.
+ */
+const nameStateOf = (error: unknown): unknown => (codeOf(error) === "ELOOP" ? (error as { nameState?: unknown }).nameState : undefined);
+/** A confirmed conflicting object at the name (Core's MISMATCH): refused as EEXIST is. The decision is on nameState only. */
+function nameMismatch(error: unknown): boolean {
+  return nameStateOf(error) === "MISMATCH";
+}
+/**
+ * Core's UNEXAMINED, or an untagged ELOOP from an older Core (no nameState, no syscall, no strayTarget): ownership could not be
+ * established. LINK (with or without a target), MISMATCH, an untagged ELOOP of the system's own open (it has a syscall), and an
+ * older Core's untagged link refusal (it names strayTarget) are not (design-03 section 1).
+ */
+function ownershipNotEstablished(error: unknown): boolean {
+  if (codeOf(error) !== "ELOOP") return false;
+  const state = nameStateOf(error);
+  if (state !== undefined) return state === "UNEXAMINED";
+  const untagged = error as { syscall?: unknown; strayTarget?: unknown };
+  return untagged.syscall === undefined && untagged.strayTarget === undefined;
+}
+/** Batch 15: the lease's create could not establish that this start owns the file it created (ownershipNotEstablished). */
+export const HOST_OWNED_MESSAGE_NOT_ESTABLISHED = "This start could not establish that it owns this storage directory's lease file, gateway-host.lock.json: right after creating it, the name held another file or could not be examined. Nothing was written to it.";
+export const HOST_OWNED_NEXT_STEP_NOT_ESTABLISHED = "Nothing was removed. Wait for any other gateway or operator command for this storage directory to finish, then start again. If this refusal repeats while none is running, have the owner of the storage directory check gateway-host.lock.json before anything is removed.";
+/** Batch 15: the takeover guard's create (a takeover, or recover-dead-host) could not establish that this command holds it. */
+export const GUARD_MESSAGE_NOT_ESTABLISHED = "This command could not establish that it holds this storage directory's takeover guard, the file named in leftover: right after creating it, the name held another file or could not be examined. Nothing was written to it.";
+export const GUARD_NEXT_STEP_NOT_ESTABLISHED = "Nothing was removed. Wait for any other gateway or operator command for this storage directory to finish, then run this command again. If this refusal repeats while none is running, have the owner of the storage directory check the file named in leftover before anything is removed.";
+/** The stable refusal for ownershipNotEstablished: HOST_ALREADY_OWNED with fixed words; the guard's names its file (leftover).
+ * The failed look's code (Core's closed causeCode token, e.g. "EACCES") travels as the closed field `inspectionCause`; it is
+ * never part of the words, and the error object itself is not carried (refusal-scan MR-193). */
+function notEstablishedRefusal(guard: boolean, error: unknown): GatewayError {
+  const projection: HostOwnedProjection = guard ? { message: GUARD_MESSAGE_NOT_ESTABLISHED, nextStep: GUARD_NEXT_STEP_NOT_ESTABLISHED, leftover: GUARD_FILE } : { message: HOST_OWNED_MESSAGE_NOT_ESTABLISHED, nextStep: HOST_OWNED_NEXT_STEP_NOT_ESTABLISHED };
+  // Astra's implementation review point 4: always present, from the fixed vocabulary, "UNKNOWN" when Core gave none or another.
+  const inspectionCause = closedToken((error as { causeCode?: unknown }).causeCode);
+  return Object.assign(new GatewayError("HOST_ALREADY_OWNED", false, projection.message), { hostOwned: Object.freeze(projection), inspectionCause });
 }
 /** The bounded operator projection a HOST_ALREADY_OWNED refusal carries (undefined for any other error). */
 export function hostOwnedProjection(error: unknown): HostOwnedProjection | undefined {
   if (codeOf(error) !== "HOST_ALREADY_OWNED") return undefined;
   const p = (error as { hostOwned?: unknown } | null)?.hostOwned;
   return p !== null && typeof p === "object" ? (p as HostOwnedProjection) : undefined;
+}
+
+/**
+ * Batch 15 (EMPTY-LEASE-DESIGN-03.md section 4; Astra round 3, 20261211T222945Z): what is at a lease's name, judged on the
+ * opened object (opened without following a link, non-blocking). One class each, one refusal each:
+ *   RECORD (A): a supported lease record (lockRecord's checks): today's verdicts, unchanged.
+ *   INVALID_SCHEMA (B): strict JSON that lockRecord rejects ("{}", another version, a bad pid, an extra field).
+ *   EMPTY (C): 0 bytes, a private single-link regular file owned by this account (POSIX), read 0 bytes, the name the same file.
+ *   UNREADABLE (D): not empty and not strict JSON, the parser's structural limits included (depth, nodes, a duplicate key, UTF-8).
+ *   PROPERTY (E): not a private single-link regular file, or over the size limit (checked before any parse).
+ *   NOT_EXAMINED (F): the open, fstat, read or look failed for another reason; its code is kept as a closed token.
+ *   CHANGED (G): the file changed while it was read, or the name stopped holding it.
+ *   ABSENT: nothing at the name (ENOENT at the open; recover-dead-host keeps its earlier error for it).
+ */
+type ExactId = Readonly<{ ino: bigint; dev: bigint }>;
+type LeaseClass =
+  | Readonly<{ kind: "RECORD"; record: LockRecord; identity: ExactId }>
+  | Readonly<{ kind: "INVALID_SCHEMA" }>
+  | Readonly<{ kind: "EMPTY"; identity: ExactId; mtimeNs: bigint }>
+  | Readonly<{ kind: "UNREADABLE" }>
+  | Readonly<{ kind: "PROPERTY"; detail: string }>
+  | Readonly<{ kind: "NOT_EXAMINED"; causeCode: string }>
+  | Readonly<{ kind: "CHANGED" }>
+  | Readonly<{ kind: "ABSENT"; error: unknown }>;
+const LEASE_LIMIT = 131072;
+const NO_FOLLOW = (fsConstants.O_NOFOLLOW as number | undefined) ?? 0, NON_BLOCKING = (fsConstants.O_NONBLOCK as number | undefined) ?? 0;
+/**
+ * The closed vocabulary of inspectionCause (Astra's implementation review point 4): the system's own error codes a look or a
+ * create can give, and this file's own findings. Anything else, or nothing, is the fixed fallback "UNKNOWN". Never a message.
+ */
+const CAUSE_TOKENS: ReadonlySet<string> = new Set(["EACCES", "EPERM", "EBUSY", "EIO", "ENOENT", "ENOTDIR", "ELOOP", "EMLINK", "EMFILE", "ENFILE", "ENOSPC", "EROFS", "EINVAL", "EAGAIN", "EINTR", "ENOTSUP", "EXDEV", "ENAMETOOLONG", "ETIMEDOUT", "EBADF",
+  "NAME_CHANGED", "NAME_STILL_PRESENT", "IDENTITY_NOT_EXACT", "CLOSE_FAILED"]);
+const closedToken = (value: unknown): string => (typeof value === "string" && CAUSE_TOKENS.has(value) ? value : "UNKNOWN");
+const closedCause = (error: unknown): string => closedToken(codeOf(error));
+/** Whether two exact (bigint) identities are one file: equal dev and ino, and on Windows the id judged exact (MR-267). */
+export function sameExactIdentity(s: ExactId, id: ExactId): boolean { return s.ino === id.ino && s.dev === id.dev && windowsInoExact(s.dev, s.ino); }
+const sameExact = sameExactIdentity;
+/** Class E's property, in privateFileProblem's fixed words (data.ts); undefined when there is none. */
+function leaseFileProblem(s: BigIntStats): string | undefined {
+  if (!s.isFile()) return "is not a regular file";
+  if (s.nlink !== 1n) return `has ${s.nlink} hard links; it must have exactly one`;
+  if (!isPrivateMode(Number(s.mode))) return `has mode 0${(Number(s.mode) & 0o777).toString(8).padStart(3, "0")}; it must be owner-only (0600)`;
+  if (s.size > BigInt(LEASE_LIMIT)) return `is ${s.size} bytes; the limit is ${LEASE_LIMIT} bytes`;
+  return undefined;
+}
+function classifyLease(path: string): LeaseClass {
+  let fd: number;
+  try { fd = openSync(path, fsConstants.O_RDONLY | NO_FOLLOW | NON_BLOCKING); } catch (error) {
+    const code = codeOf(error);
+    if (code === "ENOENT") return { kind: "ABSENT", error };
+    if (code === "ELOOP" || code === "EMLINK") return { kind: "PROPERTY", detail: "is a symbolic link" };
+    return { kind: "NOT_EXAMINED", causeCode: closedCause(error) };
+  }
+  try {
+    let held: BigIntStats;
+    try { held = fstatSync(fd, IDENTITY); } catch (error) { return { kind: "NOT_EXAMINED", causeCode: closedCause(error) }; }
+    const problem = leaseFileProblem(held);
+    if (problem !== undefined) return { kind: "PROPERTY", detail: problem };
+    let bytes: Buffer, after: BigIntStats, named: BigIntStats;
+    // The bytes go to the borrowing parser, so they are read into dedicated storage (R05, staging-buffer.ts), as readPrivate does.
+    try { bytes = dedicatedRead(readFileSync(fd)); after = fstatSync(fd, IDENTITY); } catch (error) { return { kind: "NOT_EXAMINED", causeCode: closedCause(error) }; }
+    try { named = lstatSync(path, IDENTITY); } catch (error) { return codeOf(error) === "ENOENT" ? { kind: "CHANGED" } : { kind: "NOT_EXAMINED", causeCode: closedCause(error) }; }
+    // Windows: the open follows a link at the name; the look does not.
+    if (named.isSymbolicLink()) return { kind: "PROPERTY", detail: "is a symbolic link" };
+    if (BigInt(bytes.length) !== held.size || after.size !== held.size || after.mtimeNs !== held.mtimeNs || after.ctimeNs !== held.ctimeNs || named.ino !== held.ino || named.dev !== held.dev) return { kind: "CHANGED" };
+    if (!windowsInoExact(held.dev, held.ino)) return { kind: "NOT_EXAMINED", causeCode: "IDENTITY_NOT_EXACT" };
+    const identity: ExactId = { ino: held.ino, dev: held.dev };
+    if (bytes.length === 0) {
+      // Design-02 section 2: an EMPTY lease is also this account's own file (POSIX). Only the empty case checks the owner, so a
+      // supported record's verdict stays as before (Astra round 3).
+      const uid = process.getuid?.();
+      if (process.platform !== "win32" && uid !== undefined && held.uid !== BigInt(uid)) return { kind: "PROPERTY", detail: "is owned by another account" };
+      return { kind: "EMPTY", identity, mtimeNs: held.mtimeNs };
+    }
+    let raw: unknown;
+    try { raw = parseStrictJson(bytes, { maxBytes: LEASE_LIMIT, maxDepth: 24, maxNodes: 8192 }); } catch { return { kind: "UNREADABLE" }; }
+    try { return { kind: "RECORD", record: lockRecordOf(raw), identity }; } catch { return { kind: "INVALID_SCHEMA" }; }
+  } finally { closeSync(fd); }
+}
+// Design-03 section 6, the operator's words for a lease that is not a supported record (W1, W8 to W13), and this change's own.
+export const HOST_OWNED_MESSAGE_EMPTY = "This storage directory's lease file, gateway-host.lock.json, is empty. A gateway that is starting leaves it empty for a moment; this start cannot tell whether one is.";
+export const HOST_OWNED_NEXT_STEP_EMPTY = "Nothing was removed. Wait a few seconds and start again. If it is still refused, stop every gateway and operator command for this storage directory, run `irontrellis-mcp-ops recover-dead-host --storage <configured-storage-directory> --confirm-all-stopped`, then start again.";
+export const HOST_OWNED_MESSAGE_RECORD_INVALID = "This storage directory's lease file, gateway-host.lock.json, holds JSON that is not a lease record this gateway can read (it may be from another version of the gateway).";
+export const HOST_OWNED_NEXT_STEP_RECORD_INVALID = "Nothing was removed. If a newer gateway uses this storage directory, use that version. Otherwise stop every gateway and operator command for this storage directory, keep a copy of gateway-host.lock.json, delete it from the storage directory, then start again.";
+export const HOST_OWNED_MESSAGE_UNREADABLE = "This storage directory's lease file, gateway-host.lock.json, is not empty and cannot be read as a lease.";
+export const HOST_OWNED_NEXT_STEP_UNREADABLE = "Nothing was removed. Stop every gateway and operator command for this storage directory, keep a copy of gateway-host.lock.json, delete it from the storage directory, then start again.";
+export const HOST_OWNED_NEXT_STEP_PROPERTY = "Nothing was removed. Stop every gateway and operator command for this storage directory and have its owner check gateway-host.lock.json; delete or repair it, then start again.";
+export const HOST_OWNED_MESSAGE_NOT_EXAMINED = "This storage directory's lease file, gateway-host.lock.json, could not be examined.";
+export const HOST_OWNED_NEXT_STEP_NOT_EXAMINED = "Nothing was removed. Check that this account can read the storage directory and that no other program holds the file, then try again.";
+export const HOST_OWNED_MESSAGE_CHANGED = "This storage directory's lease file, gateway-host.lock.json, changed while it was being checked.";
+export const HOST_OWNED_NEXT_STEP_CHANGED = "Nothing was removed. Something is still using this storage directory: wait for it to finish or stop it, then try again.";
+export const LEFTOVER_MESSAGE_UNREADABLE = "A temporary lease file from an earlier start or stop is in this storage directory, and it cannot be read.";
+export const LEFTOVER_NEXT_STEP_UNREADABLE = "Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again.";
+/** W1r: recover-dead-host and an EMPTY lease without --confirm-all-stopped (the row's next step; refusal-rows.ts holds the same text). */
+export const LEASE_UNFINISHED_NEXT_STEP = "Nothing was removed. gateway-host.lock.json is empty, and a gateway that is starting leaves it empty for a moment, so it is removed only when you confirm that nothing is running. Stop every gateway and operator command for this storage directory, then run recover-dead-host again with --confirm-all-stopped.";
+/** W4 (Windows): the exclusive claim was refused; no holder is known. */
+export const EXCLUSIVE_ACCESS_DETAIL = "Exclusive access to gateway-host.lock.json could not be established.";
+export const EXCLUSIVE_ACCESS_NEXT_STEP = "Nothing was removed. Exclusive access to gateway-host.lock.json could not be established: another program may have it open, or access was refused. Close any program that may use this storage directory (a gateway, an operator command, a backup or virus scanner), then run the command again.";
+/** W3 (Windows), amended (Astra round 3): it never advises deleting a lease whose contents could not be established. */
+export const EXCLUSION_UNPROVEN_MESSAGE = "This storage directory is not on a local fixed NTFS volume, or this computer did not show there that exclusive access to a file can be established, so recover-dead-host does not remove the lease here.";
+export const EXCLUSION_UNPROVEN_NEXT_STEP = "Nothing was removed. Stop every gateway and operator command for this storage directory, then have the owner of the storage directory check gateway-host.lock.json before anything else is done with it.";
+/** W5: the removal happened and could not be confirmed on disk. */
+export const RECOVERY_INCOMPLETE_DETAIL = "The empty lease file was removed, but the removal could not be confirmed on disk. Run the command again: if gateway-host.lock.json is no longer there, start the gateway.";
+/** The class's words at a start (HOST_ALREADY_OWNED's projection) for any class but RECORD. */
+function classProjection(judged: Exclude<LeaseClass, { kind: "RECORD" }>): HostOwnedProjection {
+  switch (judged.kind) {
+    case "EMPTY": return { message: HOST_OWNED_MESSAGE_EMPTY, nextStep: HOST_OWNED_NEXT_STEP_EMPTY };
+    case "INVALID_SCHEMA": return { message: HOST_OWNED_MESSAGE_RECORD_INVALID, nextStep: HOST_OWNED_NEXT_STEP_RECORD_INVALID };
+    case "UNREADABLE": return { message: HOST_OWNED_MESSAGE_UNREADABLE, nextStep: HOST_OWNED_NEXT_STEP_UNREADABLE };
+    case "PROPERTY": return { message: `This storage directory's lease file, gateway-host.lock.json, is not a private regular file (${judged.detail}).`, nextStep: HOST_OWNED_NEXT_STEP_PROPERTY };
+    case "NOT_EXAMINED": return { message: HOST_OWNED_MESSAGE_NOT_EXAMINED, nextStep: HOST_OWNED_NEXT_STEP_NOT_EXAMINED };
+    default: return { message: HOST_OWNED_MESSAGE_CHANGED, nextStep: HOST_OWNED_NEXT_STEP_CHANGED };
+  }
+}
+/** recover-dead-host's refusal for a lease it does not remove: HOST_RECOVERY_UNVERIFIED with the class's reason and words. */
+function recoveryRefusal(reason: string, detail: string, inspectionCause?: string): GatewayError {
+  return Object.assign(new GatewayError("HOST_RECOVERY_UNVERIFIED", false, detail, reason), inspectionCause === undefined ? {} : { inspectionCause });
+}
+// mayHaveCommitted: an unlink succeeded before this refusal (its effect is "possible", as its row says).
+const recoveryIncomplete = (failure: string): GatewayError => Object.assign(new GatewayError("HOST_RECOVERY_INCOMPLETE", true, RECOVERY_INCOMPLETE_DETAIL), { inspectionCause: failure });
+/** The folder sync after a removal (a lease's, or a link-back's aside). A test seam runs first and may throw (a failed sync, T22). */
+function syncAfterRemoval(directory: string): void {
+  ownSeam(HOST_LEASE, "beforeSync")?.(directory);
+  syncDirectory(directory);
 }
 
 /** A process ownership guard for one record directory; it is not core authority or a distributed lock. */
@@ -488,14 +813,19 @@ export function acquireHostLease(storage: string): HostLease {
     if (existing === undefined) {
       // Created open: the name appears with the holder's handle already on it (a name linked to an open file is not protected).
       let fd: number;
-      try { fd = openSync(path, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600); }
-      catch (error) { if (codeOf(error) === "EEXIST") throw hostAlreadyOwned(path); throw error; }
-      try { writeFileSync(fd, Buffer.from(JSON.stringify(value))); fsyncSync(fd); } catch (error) { closeSync(fd); try { unlinkSync(path); } catch { /* gone */ } throw error; }
+      try { fd = openNewFileAtName(path, 0o600, "wx+"); } // batch 15
+      catch (error) { if (codeOf(error) === "EEXIST" || nameMismatch(error)) throw hostAlreadyOwned(path); if (ownershipNotEstablished(error)) throw notEstablishedRefusal(false, error); throw error; }
+      // Batch 15 (design-03 section 3c): a write or fsync failure keeps the path (never unlinked by name) and throws the original
+      // error; the next start then judges what is preserved (an EMPTY lease: W1; recovery with --confirm-all-stopped).
+      try { writeFileSync(fd, Buffer.from(JSON.stringify(value))); fsyncSync(fd); } catch (error) { try { closeSync(fd); } catch { /* secondary: the write's error stands */ } throw error; }
       held = fd;
     } else {
       const { fd, temporary } = writeHeldLease(path, value);
       try { renameSync(temporary, path); } catch (error) {
-        closeSync(fd); try { unlinkSync(temporary); } catch { /* gone */ }
+        // Batch 15, GW4 (Astra 20261213T044201Z): the contender accounts for its own failed attempt. The candidate it created
+        // holds its own live record, which the leftover rule would refuse at its next start or recovery, even after the holder
+        // has gone; it removes that file only, proven by identity, and keeps a name it cannot prove (removeOwnCandidate).
+        removeOwnCandidate(directory, temporary, fd, value.nonce);
         if (SHARING_REFUSED.has(codeOf(error) ?? "")) throw hostAlreadyOwned(path);
         throw error;
       }
@@ -512,10 +842,10 @@ export function acquireHostLease(storage: string): HostLease {
       if (holderState(judged) !== "ENDED") throw hostAlreadyOwned(path);
       ownSeam(HOST_LEASE, "at")?.("judged");
       if (!removeEndedLease(directory, path, { ino, dev, nonce: judged.nonce })) throw hostAlreadyOwned(path);
-      try { durableCreate(path, value); } catch (error) { if (codeOf(error) === "EEXIST") throw hostAlreadyOwned(path); throw error; }
+      try { durableCreate(path, value); } catch (error) { if (codeOf(error) === "EEXIST" || nameMismatch(error)) throw hostAlreadyOwned(path); if (ownershipNotEstablished(error)) throw notEstablishedRefusal(false, error); throw error; }
     } finally { releaseGuard(); }
   } else {
-    try { durableCreate(path, value); } catch (error) { if (codeOf(error) === "EEXIST") throw hostAlreadyOwned(path); throw error; }
+    try { durableCreate(path, value); } catch (error) { if (codeOf(error) === "EEXIST" || nameMismatch(error)) throw hostAlreadyOwned(path); if (ownershipNotEstablished(error)) throw notEstablishedRefusal(false, error); throw error; }
   }
   ownSeam(HOST_LEASE, "at")?.("created");
   // MR-224 N3: the name may already hold another lease here (a takeover put an older live holder's back): a refusal, never a
@@ -549,21 +879,44 @@ export function acquireHostLease(storage: string): HostLease {
   });
 }
 
-/** Explicit operator action: remove only a same-host lease whose PID provably no longer exists. */
-export function recoverDeadHost(storage: string) {
+/**
+ * Explicit operator action: remove only a same-host lease whose PID provably no longer exists, or (batch 15, design-03) an EMPTY
+ * lease when the operator states with --confirm-all-stopped that every gateway, operator command and maintenance tool for this
+ * storage directory is stopped (W2). Every other lease that is not a supported record is refused with its class's reason.
+ */
+export type RecoverDeadHostOptions = Readonly<{ confirmAllStopped?: boolean }>;
+export function recoverDeadHost(storage: string, options: RecoverDeadHostOptions = {}) {
   const directory = privateDirectory(storage);
   // MR-231 G2, G3: recovery removes a lease under the takeover guard, as a takeover replaces one: no start judges, sets
   // aside or replaces the lease while it checks and removes it, and it never removes a lease a start has just put there.
   // Leftovers (an ended guard included) are handled by the same rule as a start's first.
   clearLeftoverLeaseFiles(directory);
-  const releaseGuard = takeGuard(directory, ownLeaseRecord());
+  const own = ownLeaseRecord();
+  const releaseGuard = takeGuard(directory, own);
   try {
     ownSeam(HOST_LEASE, "at")?.("recovering");
-    return recoverUnderGuard(directory);
+    return recoverUnderGuard(directory, options.confirmAllStopped === true, own);
   } finally { releaseGuard(); }
 }
-function recoverUnderGuard(directory: string) {
-  const path = join(directory, LOCK_FILE), value = lockRecord(path), identity = lstatSync(path, IDENTITY);
+function recoverUnderGuard(directory: string, confirmed: boolean, own: LockRecord) {
+  const path = join(directory, LOCK_FILE);
+  // Batch 15 (design-03 section 4): the class of what is at the name, judged on the opened object. Only class C (EMPTY) is new
+  // behaviour; a supported record goes the earlier way below, unchanged (Astra round 3).
+  const judged = classifyLease(path);
+  if (judged.kind === "ABSENT") throw judged.error;
+  // Class E keeps its earlier refusal (design-03 section 4: "as today"): the record read gives it (a link at the name: the open's
+  // ELOOP; otherwise STORAGE_UNAVAILABLE with privateFileProblem's detail). A file that has become a record meanwhile takes the
+  // record path below, as before.
+  if (judged.kind === "PROPERTY") lockRecord(path);
+  if (judged.kind === "INVALID_SCHEMA") throw recoveryRefusal("LEASE_RECORD_INVALID", HOST_OWNED_MESSAGE_RECORD_INVALID);
+  if (judged.kind === "UNREADABLE") throw recoveryRefusal("LEASE_UNREADABLE", HOST_OWNED_MESSAGE_UNREADABLE);
+  if (judged.kind === "NOT_EXAMINED") throw recoveryRefusal("LEASE_NOT_EXAMINED", HOST_OWNED_MESSAGE_NOT_EXAMINED, judged.causeCode);
+  if (judged.kind === "CHANGED") throw recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED);
+  if (judged.kind === "EMPTY") {
+    if (!confirmed) throw recoveryRefusal("LEASE_UNFINISHED", HOST_OWNED_MESSAGE_EMPTY);
+    return process.platform === "win32" ? removeEmptyLeaseWindows(directory, path, judged, own) : removeEmptyLeasePosix(directory, path, judged);
+  }
+  const value = lockRecord(path), identity = lstatSync(path, IDENTITY);
   check(value.host === hostname(), "HOST_RECOVERY_UNVERIFIED");
   // MR-224 N1: the same place check as a start's: a process id is checked only in the process table it was recorded in.
   check(value.version === LEASE_V2 && placeMatches(value.place, hostPlace()), "HOST_RECOVERY_UNVERIFIED", "the lease was written in another container, boot or namespace, or by an older gateway, or this machine has no readable machine id: its process id cannot be checked here", "PLACE_UNPROVEN");
@@ -575,6 +928,217 @@ function recoverUnderGuard(directory: string) {
   unlinkSync(path);
   syncDirectory(directory);
   return { status: "DEAD_HOST_LEASE_REMOVED" as const, historyChanged: false as const, authorityChanged: false as const };
+}
+type EmptyLease = Extract<LeaseClass, { kind: "EMPTY" }>;
+const UNFINISHED_LEASE_REMOVED = (): { status: "UNFINISHED_LEASE_REMOVED"; historyChanged: false; authorityChanged: false } => ({ status: "UNFINISHED_LEASE_REMOVED", historyChanged: false, authorityChanged: false });
+/**
+ * Batch 15, POSIX (design-02 section 3 steps 4 to 7; design-03 sections 2 and 4): the operator's statement plus the guard is the
+ * exclusion. The checks read through one descriptor held across the set-aside. The lease is renamed aside (no writer can publish
+ * that file any more: publication needs the name), checked there (the same file, still empty, unchanged mtime, 0 bytes read),
+ * and only then unlinked. A failed check links it back without replacing anything (linkBack) and refuses LEASE_CHANGED. The
+ * removal is reported only after the folder sync and a look that finds the aside's name gone (ENOENT); a failure after the
+ * unlink is HOST_RECOVERY_INCOMPLETE (W5), never "Nothing was removed".
+ */
+function removeEmptyLeasePosix(directory: string, path: string, judged: EmptyLease) {
+  let fd: number;
+  try { fd = openSync(path, fsConstants.O_RDONLY | NO_FOLLOW | NON_BLOCKING); } catch (error) {
+    if (codeOf(error) === "ENOENT") throw recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED);
+    throw recoveryRefusal("LEASE_NOT_EXAMINED", HOST_OWNED_MESSAGE_NOT_EXAMINED, closedCause(error));
+  }
+  try {
+    // Astra's implementation review point 1: the FULL EMPTY predicate (owner and private mode included) established on the
+    // reopened object, and checked again on the same held descriptor at the aside.
+    const first = emptyOnDescriptor(fd, judged);
+    if (first !== "EMPTY") throw first === "CHANGED" ? recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED) : recoveryRefusal("LEASE_NOT_EXAMINED", HOST_OWNED_MESSAGE_NOT_EXAMINED, first.notExamined);
+    const aside = `${path}.ended-${randomUUID()}`;
+    try { renameSync(path, aside); } catch (error) { if (codeOf(error) === "ENOENT") throw recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED); throw error; }
+    ownSeam(HOST_LEASE, "at")?.("recover-aside");
+    let seen: ExactId | undefined, verdict: EmptyCheck;
+    try {
+      const s = lstatSync(aside, IDENTITY);
+      seen = { ino: s.ino, dev: s.dev };
+      verdict = s.isFile() && s.nlink === 1n && sameExact(s, judged.identity) ? emptyOnDescriptor(fd, judged) : "CHANGED";
+    } catch (error) { verdict = { notExamined: closedCause(error) }; }
+    ownSeam(HOST_LEASE, "at")?.("recover-verified");
+    if (verdict !== "EMPTY") {
+      linkBack(directory, path, aside, seen);
+      throw verdict === "CHANGED" ? recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED) : recoveryRefusal("LEASE_NOT_EXAMINED", HOST_OWNED_MESSAGE_NOT_EXAMINED, verdict.notExamined);
+    }
+    try { unlinkSync(aside); } catch (error) { linkBack(directory, path, aside, seen); throw error; }
+    ownSeam(HOST_LEASE, "at")?.("recover-removed");
+    let failure: string | undefined;
+    try { syncAfterRemoval(directory); } catch (error) { failure = closedCause(error); }
+    if (failure === undefined) { try { lstatSync(aside); failure = "NAME_STILL_PRESENT"; } catch (error) { if (codeOf(error) !== "ENOENT") failure = closedCause(error); } }
+    if (failure !== undefined) throw recoveryIncomplete(failure);
+    return UNFINISHED_LEASE_REMOVED();
+  } finally { try { closeSync(fd); } catch { /* secondary: the outcome above stands */ } }
+}
+/** The EMPTY predicate on an open descriptor: CHANGED when it does not hold, notExamined (a closed cause) when a look failed. */
+type EmptyCheck = "EMPTY" | "CHANGED" | Readonly<{ notExamined: string }>;
+/**
+ * Design-02 section 2 on a held descriptor (Astra's implementation review point 1): a private single-link regular file (owner-only
+ * mode, this account's own on POSIX) of size 0, with the judged exact identity and mtime, from which a bounded ONE-byte read
+ * returns nothing. A failed look is never reported as a change.
+ */
+function emptyOnDescriptor(fd: number, judged: EmptyLease): EmptyCheck {
+  let s: BigIntStats;
+  try { s = fstatSync(fd, IDENTITY); } catch (error) { return { notExamined: closedCause(error) }; }
+  const uid = process.getuid?.();
+  const ownedHere = process.platform === "win32" || uid === undefined || s.uid === BigInt(uid);
+  if (leaseFileProblem(s) !== undefined || !ownedHere || s.size !== 0n || !sameExact(s, judged.identity) || s.mtimeNs !== judged.mtimeNs) return "CHANGED";
+  let got: number;
+  try { got = readSync(fd, Buffer.alloc(1), 0, 1, 0); } catch (error) { return { notExamined: closedCause(error) }; }
+  return got === 0 ? "EMPTY" : "CHANGED";
+}
+/**
+ * Batch 15, Windows (design-03 section 3a): only on a qualified volume (3b), and the exclusion is the claim: the lease opened with
+ * no sharing (WINDOWS_O_EXLOCK), which Windows refuses while any other handle is open (a gateway writer holds its lease open from
+ * its create on). The EMPTY predicate and the exact identity are checked again ON the claim (a bounded one-byte read); the
+ * classification's own descriptor was closed before it. The claim ends at its close: between the close and the unlink, safety
+ * rests on the operator's statement and on the final identity look (W2 says so). A refused claim keeps the file and says exclusive
+ * access could not be established (W4); a volume that does not qualify keeps it too (EXCLUSION_UNPROVEN, W3). A look that FAILS
+ * is LEASE_NOT_EXAMINED with its cause, never LEASE_CHANGED (Astra's implementation review point 1).
+ */
+function removeEmptyLeaseWindows(directory: string, path: string, judged: EmptyLease, own: LockRecord) {
+  if (!exclusionProven(directory, own)) throw recoveryRefusal("EXCLUSION_UNPROVEN", EXCLUSION_UNPROVEN_MESSAGE);
+  let claim: number;
+  try { claim = openSync(path, fsConstants.O_RDONLY | WINDOWS_O_EXLOCK); } catch (error) {
+    const code = codeOf(error) ?? "";
+    if (SHARING_REFUSED.has(code)) throw recoveryRefusal("EXCLUSIVE_ACCESS_NOT_ESTABLISHED", EXCLUSIVE_ACCESS_DETAIL, closedCause(error));
+    if (code === "ENOENT") throw recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED);
+    throw recoveryRefusal("LEASE_NOT_EXAMINED", HOST_OWNED_MESSAGE_NOT_EXAMINED, closedCause(error));
+  }
+  let verdict: EmptyCheck, closeFailed: string | undefined;
+  try {
+    ownSeam(HOST_LEASE, "at")?.("recover-claimed");
+    verdict = emptyOnDescriptor(claim, judged);
+    if (verdict === "EMPTY") {
+      try { const named = lstatSync(path, IDENTITY); if (named.isSymbolicLink() || !sameExact(named, judged.identity)) verdict = "CHANGED"; }
+      catch (error) { verdict = codeOf(error) === "ENOENT" ? "CHANGED" : { notExamined: closedCause(error) }; }
+    }
+  } finally { try { closeSync(claim); } catch (error) { closeFailed = closedCause(error); } }
+  if (verdict === "CHANGED") throw recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED);
+  if (verdict !== "EMPTY") throw recoveryRefusal("LEASE_NOT_EXAMINED", HOST_OWNED_MESSAGE_NOT_EXAMINED, verdict.notExamined);
+  // A claim that could not be closed is not known to have ended: nothing is removed.
+  if (closeFailed !== undefined) throw recoveryRefusal("LEASE_NOT_EXAMINED", HOST_OWNED_MESSAGE_NOT_EXAMINED, "CLOSE_FAILED");
+  ownSeam(HOST_LEASE, "at")?.("recover-claim-closed");
+  let again: BigIntStats;
+  try { again = lstatSync(path, IDENTITY); } catch (error) {
+    if (codeOf(error) === "ENOENT") throw recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED);
+    throw recoveryRefusal("LEASE_NOT_EXAMINED", HOST_OWNED_MESSAGE_NOT_EXAMINED, closedCause(error));
+  }
+  if (!(again.isFile() && again.size === 0n && again.nlink === 1n && sameExact(again, judged.identity))) throw recoveryRefusal("LEASE_CHANGED", HOST_OWNED_MESSAGE_CHANGED);
+  unlinkSync(path);
+  ownSeam(HOST_LEASE, "at")?.("recover-removed");
+  // Windows has no folder sync (data.ts syncDirectory); the removal is reported once the name is seen gone.
+  let failure: string | undefined;
+  try { lstatSync(path); failure = "NAME_STILL_PRESENT"; } catch (error) { if (codeOf(error) !== "ENOENT") failure = closedCause(error); }
+  if (failure !== undefined) throw recoveryIncomplete(failure);
+  return UNFINISHED_LEASE_REMOVED();
+}
+/**
+ * Design-03 section 3b: whether this storage directory qualifies for the Windows removal, checked once per process: a local
+ * drive-letter path; its drive Fixed and NTFS (GetVolumeInformation, through Windows PowerShell); the folder on that drive's own
+ * volume (statSync dev); and the per-folder check (with an ordinary handle open on a scratch file the claim is refused, and
+ * with none it succeeds). The scratch file is a `.new-` file holding this command's own record, so the leftover rule clears it
+ * if this process stops in between. A test seam can force each part (the host-lease seam's volume member, T9).
+ */
+const exclusionProofs = new Map<string, boolean>();
+function exclusionProven(directory: string, own: LockRecord): boolean {
+  const forced = ownSeam(HOST_LEASE, "volume");
+  if (forced === undefined) { const known = exclusionProofs.get(directory); if (known !== undefined) return known; }
+  let proven = false;
+  try {
+    const local = /^[A-Za-z]:\\/.test(directory), root = directory.slice(0, 3);
+    const drive = forced?.driveType !== undefined || forced?.driveFormat !== undefined || !local ? undefined : windowsDrive(root);
+    const type = forced?.driveType ?? drive?.type, format = forced?.driveFormat ?? drive?.format;
+    const sameDev = forced?.sameDev ?? (local && statSync(directory, IDENTITY).dev === statSync(root, IDENTITY).dev);
+    proven = local && type === "Fixed" && format === "NTFS" && sameDev && (forced?.folderProof ?? exclusiveClaimDetectsHandles(directory, own));
+  } catch { proven = false; }
+  if (forced === undefined) exclusionProofs.set(directory, proven);
+  return proven;
+}
+/** The drive's type and file system name (System.IO.DriveInfo), or undefined when Windows PowerShell does not say. */
+function windowsDrive(root: string): Readonly<{ type: string; format: string }> | undefined {
+  let program: Readonly<{ file: string; root: string; cwd: string }>;
+  try { program = windowsPowerShell(); } catch { return undefined; }
+  const text = "$ErrorActionPreference='Stop'; $d=[IO.DriveInfo]::new($env:IRX_ROOT); [Console]::Out.Write([string]$d.DriveType+'|'+[string]$d.DriveFormat)";
+  const run = spawnSync(program.file, ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", text], { shell: false, windowsHide: true, timeout: 15000, cwd: program.cwd, env: { SystemRoot: program.root, IRX_ROOT: root }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const match = run.status === 0 ? /^([A-Za-z]+)\|([A-Za-z0-9]+)$/.exec(String(run.stdout).trim()) : null;
+  return match === null ? undefined : { type: match[1]!, format: match[2]! };
+}
+/**
+ * Design-03 section 3b(4), the per-folder control, across processes (Astra's implementation review point 2): in this storage
+ * directory, a scratch file (a .new- file holding this command's own record, so the leftover rule clears it after a crash) is
+ *   1. claimed with no other handle open: the exclusive open must succeed (and its close too);
+ *   2. opened ordinarily by ANOTHER process (a child of this Node, which then marks a file in the temporary folder), and claimed
+ *      again: the exclusive open must be refused with a sharing code;
+ *   3. claimed once more after that process has ended: it must succeed again.
+ * An exclusive open that succeeded but whose close failed is not a refusal: the control then fails (CLOSE_FAILED).
+ * Any step that does not end as stated, within its time, fails the control: the lease is preserved (EXCLUSION_UNPROVEN).
+ */
+// Astra's round-2 review: the holder never outlives its purpose. It ends when its standard input reaches its end, which happens
+// when this process closes the pipe or ends in any way (killed or crashed included), and in any case after its own lifetime
+// (a stopped parent included). Its listeners are in place before it marks the file held.
+const HOLDER_SCRIPT = 'const fs = require("node:fs"); const fd = fs.openSync(process.argv[1], "r"); const end = () => process.exit(0); process.stdin.on("end", end); process.stdin.on("close", end); process.stdin.on("error", end); process.stdin.resume(); setTimeout(() => { fs.closeSync(fd); end(); }, Number(process.argv[3])); fs.writeFileSync(process.argv[2], String(process.pid));';
+/** The holder's own lifetime: far above what the control needs once it has marked the file held, far below "unbounded". */
+export const CLAIM_HOLDER_LIFETIME_MS = 20000;
+/** The holder's environment: on Windows only SystemRoot (found in any spelling, as Windows does); nothing else, so no Node option
+ * variable in any spelling (NODE_OPTIONS, node_options, ...) and no NODE_PATH reaches it. Exported for its tests. */
+export function claimHolderEnvironment(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) if (value !== undefined && key.toLowerCase() === "systemroot") { env.SystemRoot = value; break; }
+  return env;
+}
+/**
+ * Launch the control's holder: process.execPath (no shell, no window, no execArgv, the environment above), its standard input a
+ * pipe this process holds and never writes. A launch that fails gives no pid: undefined at once. The child's asynchronous
+ * "error" event (a launch or a kill that failed) always has a listener, so it never becomes an uncaught process error.
+ * `options` are the host-lease seam's holder member. Exported for its tests.
+ */
+export function startClaimHolder(file: string, ready: string, options: Readonly<{ program?: string; lifetimeMs?: number }> = {}): ChildProcess | undefined {
+  const child = spawn(options.program ?? process.execPath, ["-e", HOLDER_SCRIPT, file, ready, String(options.lifetimeMs ?? CLAIM_HOLDER_LIFETIME_MS)], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true, env: claimHolderEnvironment() });
+  child.on("error", () => { /* the control fails on what it observes; never an uncaught error */ });
+  child.stdin?.on("error", () => { /* the holder ended first */ });
+  if (child.pid === undefined) { try { child.stdin?.destroy(); } catch { /* none */ } return undefined; }
+  return child;
+}
+/** End the holder: close its pipe (it ends by itself on that), then kill it. Never throws. */
+function endClaimHolder(holder: ChildProcess): void {
+  try { holder.stdin?.destroy(); } catch { /* closed */ }
+  if (holder.exitCode === null && holder.signalCode === null) { try { holder.kill(); } catch { /* ended */ } }
+}
+const pause = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+export function exclusiveClaimDetectsHandles(directory: string, own: LockRecord): boolean {
+  const probe = writeHeldLease(join(directory, LOCK_FILE), own);
+  try { closeSync(probe.fd); } catch { return false; }
+  const claimOnce = (): "CLAIMED" | "REFUSED" | "CLOSE_FAILED" | "OTHER" => {
+    let fd: number;
+    try { fd = openSync(probe.temporary, fsConstants.O_RDONLY | WINDOWS_O_EXLOCK); } catch (error) { return SHARING_REFUSED.has(codeOf(error) ?? "") ? "REFUSED" : "OTHER"; }
+    try { closeSync(fd); } catch { return "CLOSE_FAILED"; }
+    return "CLAIMED";
+  };
+  const ready = join(tmpdir(), `irontrellis-claim-control-${randomUUID()}`);
+  let holder: ChildProcess | undefined;
+  try {
+    if (claimOnce() !== "CLAIMED") return false;
+    holder = startClaimHolder(probe.temporary, ready, ownSeam(HOST_LEASE, "holder") ?? {});
+    if (holder === undefined) return false;
+    let until = Date.now() + 15000;
+    while (!existsSync(ready) && Date.now() < until) pause(10);
+    if (!existsSync(ready) || holder.pid === undefined) return false;
+    ownSeam(HOST_LEASE, "at")?.("proof-held", { pid: holder.pid });
+    if (claimOnce() !== "REFUSED") return false;
+    endClaimHolder(holder);
+    until = Date.now() + 15000;
+    let after = claimOnce();
+    while (after === "REFUSED" && Date.now() < until) { pause(20); after = claimOnce(); }
+    return after === "CLAIMED";
+  } finally {
+    if (holder !== undefined) endClaimHolder(holder);
+    try { unlinkSync(ready); } catch { /* none */ }
+    try { unlinkSync(probe.temporary); } catch { /* kept: the leftover rule judges it */ }
+  }
 }
 
 function historyState(historyFile: string): { state: ReplayState; verification: ReturnType<HistoryStore["verify"]>; remoteWitnessCheck: "NOT_REQUIRED" | "SKIPPED" } {

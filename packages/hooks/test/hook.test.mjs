@@ -1255,7 +1255,21 @@ test("A-38 / A-42 (format 2): a grant DENY is recorded as a CORE refusal of the 
   assert.match(configOf(dir).connector.agentId, /^hooks:/);
   assert.ok(event.data.runtimeSessionId.startsWith(`${configOf(dir).connector.agentId}:`));
   assert.ok(!readFileSync(historyFile, "utf8").includes("/secret/path"), "the rendered input never enters the history");
-  assert.match(readFileSync(`${historyFile}.refusals.rendered.log`, "utf8"), /secret\/path/);
+  // NEXT-RELEASE 6c (Release run 48802825118, test (node 24): the log existed and was empty). The product writes the A-42
+  // side line OFF the answer's path (refusals.ts:159-170, MR-474 sideLate): recordToolRefusal waits for it only for what is
+  // left of recordBudgetMs, and its promise is that the line lands while the process lives, not by the time the call returns.
+  // So the test waits for the line, polling. SIDE_LINE_BOUND_MS is a duration of the machine (GitHub's shared runner), not a
+  // product promise: it only stops a lost line from hanging the test.
+  const SIDE_LINE_BOUND_MS = 10_000, SIDE_LINE_POLL_MS = 25;
+  const sideLog = `${historyFile}.refusals.rendered.log`, waitStarted = Date.now();
+  let sideText = "";
+  for (;;) {
+    sideText = existsSync(sideLog) ? readFileSync(sideLog, "utf8") : "";
+    if (/secret\/path/.test(sideText) || Date.now() - waitStarted > SIDE_LINE_BOUND_MS) break;
+    await new Promise((r) => setTimeout(r, SIDE_LINE_POLL_MS));
+  }
+  assert.match(sideText, /secret\/path/, `the A-42 side line did not land in ${sideLog} within SIDE_LINE_BOUND_MS (${SIDE_LINE_BOUND_MS} ms, a runner duration bound, not a product promise); the log holds ${JSON.stringify(sideText)}`);
+  assert.ok(!readFileSync(historyFile, "utf8").includes("/secret/path"), "the rendered input never enters the history (after the side line landed)");
 });
 
 test("A-22.4: a side-effecting call is denied with CLOCK_AHEAD_OF_READER when the history's head is dated more than 300 s past the host clock", async () => {

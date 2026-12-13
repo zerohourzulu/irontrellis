@@ -41,7 +41,10 @@ Commands
   verify             Check a snapshot's checksums and replay its history (does not establish currentness).
                      --directory <snapshot-dir>
   recover-dead-host  Remove the host lease of a same-host process that provably no longer exists.
-                     --storage <dir>   |   --config <gateway.json>
+                     --storage <dir>   |   --config <gateway.json>   [--confirm-all-stopped]
+                     --confirm-all-stopped: you have stopped every gateway, operator command and maintenance tool that uses
+                     this storage directory, and none will start until this command ends. The flag additionally permits
+                     removing a verified empty lease file; a dead holder's readable lease is removed with or without it.
   recover-storage    Owner-confirm attempt storage after setup or restoration; earlier admissions remain unknown.
                      Needs version set 2.4. The first run records the storage's id in gateway.json and in the history.
                      With no flag and a generation already recorded, it republishes that generation (no new event).
@@ -196,7 +199,7 @@ async function main(): Promise<void> {
       snapshotCompleted = true; result = attempt.value; break;
     }
     case "verify": need(options, ["directory"]); result = verifySnapshot(options.directory!); break;
-    case "recover-dead-host": need(options, ["storage"]); result = recoverDeadHost(options.storage!); break;
+    case "recover-dead-host": need(options, ["storage"]); result = recoverDeadHost(options.storage!, switches.has("--confirm-all-stopped") ? { confirmAllStopped: true } : {}); break;
     case "recover-storage": need(options, ["config"]);
       if (rest.includes("--history") || rest.includes("--storage")) usage("recover-storage takes its history and storage only from --config");
       result = await recoverAttemptStorage(options.config!, { ...(switches.has("--new") ? { new: true } : {}), ...(switches.has("--rebind") ? { rebind: true } : {}) });

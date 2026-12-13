@@ -22,7 +22,7 @@ import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdi
 import { createHash } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { dirname, join, parse, resolve, sep } from "node:path";
-import { windowsFileRules, windowsFinalPathIs } from "@ramex-labs/irontrellis/platform";
+import { openNewFileAtName, windowsFileRules, windowsFinalPathIs } from "@ramex-labs/irontrellis/platform";
 import { GatewayError, historySizeError, isPrivateMode, check, checkAt, codeOf, describeError, withFields } from "./data.ts";
 import { WALK } from "#test-seams";
 
@@ -353,7 +353,7 @@ export function createChildDirectory(parent: HeldDirectory, name: string): HeldD
 export function createChildFile(parent: HeldDirectory, name: string): number {
   if (!segmentSafe(name)) throw unsafe(join(parent.path, name), "is not a safe path segment");
   recheck(parent);
-  return openSync(childPath(parent, name), constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+  return openNewFileAtName(childPath(parent, name), 0o600, (constants.O_NOFOLLOW as number | undefined) ?? 0); // batch 15
 }
 /** Write all of `bytes` to `fd` (a short write continues; zero progress is an error). */
 export function writeAllHeld(fd: number, bytes: Uint8Array): void {

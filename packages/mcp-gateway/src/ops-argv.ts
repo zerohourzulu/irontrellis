@@ -7,8 +7,10 @@ export type OpsOptions = { historyFile?: string; storage?: string; directory?: s
   after?: string; commandId?: string; reason?: string; expiresAt?: string; operatorSession?: string; operatorKey?: string };
 export const OPS_FLAGS: Readonly<Record<string, keyof OpsOptions>> = { "--history": "historyFile", "--storage": "storage", "--directory": "directory", "--authority": "authority", "--config": "config", "--operation": "operation",
   "--after": "after", "--command-id": "commandId", "--reason": "reason", "--expires-at": "expiresAt", "--operator-session": "operatorSession", "--operator-key": "operatorKey" };
-/** recover-storage's two switches and relay-queue's one (no value), taken only at an option position so a value is never mistaken for one. */
-export const OPS_SWITCHES: ReadonlySet<string> = new Set(["--new", "--rebind", "--recovered"]);
+/** recover-storage's two switches, relay-queue's one and recover-dead-host's one (no value), taken only at an option position so a value is never mistaken for one. */
+export const OPS_SWITCHES: ReadonlySet<string> = new Set(["--new", "--rebind", "--recovered", "--confirm-all-stopped"]);
+/** The one command each switch belongs to. */
+const SWITCH_COMMAND: Readonly<Record<string, string>> = { "--new": "recover-storage", "--rebind": "recover-storage", "--recovered": "relay-queue", "--confirm-all-stopped": "recover-dead-host" };
 type Failed = Readonly<{ ok: false; detail: string }>;
 /** The switches out of the arguments, and the valued rest in order. */
 export function splitOpsSwitches(command: string, args: readonly string[]): Readonly<{ ok: true; valued: string[]; switches: ReadonlySet<string> }> | Failed {
@@ -16,8 +18,7 @@ export function splitOpsSwitches(command: string, args: readonly string[]): Read
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
     if (OPS_SWITCHES.has(arg)) {
-      if (arg === "--recovered" ? command !== "relay-queue" : command !== "recover-storage")
-        return { ok: false, detail: `${arg} is a ${arg === "--recovered" ? "relay-queue" : "recover-storage"} option` };
+      if (command !== SWITCH_COMMAND[arg]) return { ok: false, detail: `${arg} is a ${SWITCH_COMMAND[arg]} option` };
       if (switches.has(arg)) return { ok: false, detail: `${arg} is given twice` };
       switches.add(arg);
       continue;

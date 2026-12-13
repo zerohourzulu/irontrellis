@@ -59,8 +59,18 @@ test('changed key cannot authenticate as the configured agent',async t=>{
  await assert.rejects(connect(t,configFile),{name:'SdkError',code:'ERA_NEGOTIATION_FAILED',message:/the connection closed during the server\/discover probe/});assert.deepEqual(readdirSync(config.outputDirectory),[]);
 });
 test('an incomplete frame reaches the actual deadline and leaves no effect',async t=>{
- const {configFile,config}=await setup(t);const child=spawn(process.execPath,[server,'--config',configFile],{stdio:['pipe','pipe','pipe']});let stderr='';child.stderr.on('data',b=>stderr+=b);child.stdin.on('error',()=>{});
- const exit=new Promise((accept,reject)=>{const timer=setTimeout(()=>{child.kill();reject(Error('frame deadline did not fire'))},8000);child.on('exit',code=>{clearTimeout(timer);accept(code)})});
+ // Sweep row (SWEEP-WALL-CLOCK.md), the same premise as NEXT-RELEASE 6d: an 8000 ms timer from spawn covered Node's start-up,
+ // the configuration load AND the server's 5000 ms frame deadline (server.mjs:162). The clock now starts once the server is up:
+ // it has answered an initialize request through the same guarded stdin. FRAME_DEADLINE_MS is the product promise
+ // (server.mjs:162); EXIT_SLACK_MS and SERVER_UP_BOUND_MS are durations of the machine (a shared runner), not product promises.
+ const FRAME_DEADLINE_MS=5000,EXIT_SLACK_MS=3000,SERVER_UP_BOUND_MS=60_000;
+ const {configFile,config}=await setup(t);const child=spawn(process.execPath,[server,'--config',configFile],{stdio:['pipe','pipe','pipe']});let stderr='',stdout='';child.stderr.on('data',b=>stderr+=b);child.stdin.on('error',()=>{});
+ const exited=new Promise(accept=>child.on('exit',code=>accept(code)));t.after(()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();});
+ const up=new Promise((accept,reject)=>{const timer=setTimeout(()=>reject(Error(`the server did not answer initialize within SERVER_UP_BOUND_MS (${SERVER_UP_BOUND_MS} ms); stderr: ${stderr}`)),SERVER_UP_BOUND_MS);
+  child.stdout.on('data',b=>{stdout+=b;if(/"id":1\b/.test(stdout)){clearTimeout(timer);accept();}});exited.then(code=>{clearTimeout(timer);reject(Error(`the server exited (${code}) before answering initialize; stderr: ${stderr}`));});});
+ child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'irontrellis-wire-test',version:'1'}}})+'\n');
+ await up;
+ const exit=new Promise((accept,reject)=>{const timer=setTimeout(()=>{child.kill();reject(Error(`frame deadline did not fire within FRAME_DEADLINE_MS + EXIT_SLACK_MS (${FRAME_DEADLINE_MS+EXIT_SLACK_MS} ms) of the incomplete frame, the server being up`))},FRAME_DEADLINE_MS+EXIT_SLACK_MS);exited.then(code=>{clearTimeout(timer);accept(code)})});
  child.stdin.write('{');assert.equal(await exit,2);assert.match(stderr,/FRAME_TIMEOUT/);assert.deepEqual(readdirSync(config.outputDirectory),[]);
 });
 

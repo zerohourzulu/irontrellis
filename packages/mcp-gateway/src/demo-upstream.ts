@@ -9,6 +9,7 @@ import { Server, type Tool } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { Transform } from "node:stream";
 import { readFileSync, writeFileSync, existsSync, openSync, fsyncSync, closeSync } from "node:fs";
+import { openNewFileAtName } from "@ramex-labs/irontrellis/platform";
 import { join } from "node:path";
 
 type Control = Readonly<Record<string, unknown>>;
@@ -33,7 +34,7 @@ function upstreamServer(): Server {
     else {
       const log = join(directory, kind + ".calls.jsonl");
       const number = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length + 1 : 1;
-      const ticket = openSync(join(directory, "ticket-" + number + ".json"), "wx", 0o600);
+      const ticket = openNewFileAtName(join(directory, "ticket-" + number + ".json"), 0o600, "wx"); // batch 15
       try { writeFileSync(ticket, JSON.stringify({ number, title: args.title }) + "\n"); fsyncSync(ticket); } finally { closeSync(ticket); }
       text = "Created local ticket " + number + ": " + String(args.title);
     }

@@ -2,6 +2,50 @@
 
 All notable changes to the IronTrellis (formerly Continuity) packages are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); every publishable package shares one version (`scripts/check-versions.mjs` enforces it, for the npm packages, the MCP Registry entries and this file). The Python package is the exception: `check-versions` holds it at 1.0.0rc1 until it is ported to format 2. Findings quoted below are from the independent evaluation of Continuity dated 23 September 2026.
 
+## [1.0.0-rc.3.1] — Windows file creates and empty-lease recovery
+
+### In short
+
+This release fixes how three services create files on Windows, and lets an operator clear a gateway lease file that a crash left empty. It changes no history format and no version set.
+
+- **Security, Windows:** the witness server, the managed-agents journal and the MCP gateway now check every new private file they create, as the core library, the `irontrellis` command and the coding-agent hooks already did in 1.0.0-rc.3.
+- **Gateway operators:** a lease file that holds no readable lease record is never taken over, and the refusal now says what was found and what to do. `irontrellis-mcp-ops recover-dead-host --confirm-all-stopped` removes an empty one.
+- **Release files:** the 19 proof and rebuild files attached to the release (the 18 container files and the guest source archive, `guest-source.tar`) are byte for byte the same as 1.0.0-rc.3's, with the same names, sizes and SHA-256. They are published again so that this release is complete on its own.
+
+### Before you upgrade
+
+- **A script that reads `recover-dead-host`'s refusals must change.** For a lease file it cannot read, 1.0.0-rc.3 refused with `INVALID_JSON` (an empty or cut-short file) or `INVALID_INPUT` (JSON that is not a lease record). This release refuses with `HOST_RECOVERY_UNVERIFIED` and a reason: `LEASE_UNFINISHED`, `LEASE_UNREADABLE` or `LEASE_RECORD_INVALID` (see Changed). A symbolic link at the lease's name is refused as before.
+
+### Security
+
+- **On Windows, the witness server, the managed-agents journal and the MCP gateway could write a new private file through a symbolic link at its name.** On Windows, Node's "create only if it does not exist" open follows a symbolic link that stands at the file's name and points to a missing file, and creates that file. These services now check, before they write a byte, that the file they opened is the file at the name: the witness server's lock file and the private files it writes when it is set up, the managed-agents journal's temporary file and its retained copy of a source, and the gateway's record files, host lease and temporary lease files, pack files and snapshot files. If it is not, nothing is written and the link is left as it was. When the name is still a link whose target can be read, the refusal names the file Windows may have created (`strayTarget`): check that file before you remove anything. Linux and macOS were not affected. This closes the 1.0.0-rc.3 known limit "On Windows, some writes in three services do not yet check the file they opened".
+- **The gateway checks the lease file it has just created.** If the name holds another file right after the create, or cannot be examined, the start refuses with `HOST_ALREADY_OWNED` in fixed words, names no holder and writes nothing to the file. Wait for any other gateway or operator command for the storage directory to finish, then start again.
+
+### Added
+
+- **`irontrellis-mcp-ops recover-dead-host --confirm-all-stopped` removes an empty host lease file.** A gateway killed while it starts can leave `gateway-host.lock.json` empty, and every start then refuses. With this option you confirm that every gateway, operator command and maintenance tool that uses the storage directory has stopped and none will start until the command ends. The command then checks, on the file it opened, that the file is still empty, private and the one at the name, and on Linux and macOS that it belongs to this account. It removes the file and checks that the name is gone, and prints `UNFINISHED_LEASE_REMOVED`. It never changes the history. On Windows it removes the file only on a local fixed NTFS drive and only when it can open the file for its own exclusive use. The gateway's operations guide ("An empty lease file") has the steps.
+
+### Changed
+
+- **A gateway lease file that holds no readable lease record is never taken over, and the refusal says what was found.** In 1.0.0-rc.3 a start refused every such file with `HOST_ALREADY_OWNED` and "its lease record cannot be verified". A start, and every operator command that takes the lease, now refuses with `HOST_ALREADY_OWNED`, names no holder, and says which of these it found, each with its own next step: an empty file; JSON that is not a lease record; bytes that cannot be read as a lease; not a private regular file; a file that could not be examined; a file that changed while it was checked. Nothing is removed.
+- **New refusal codes and reasons for the host lease.** `docs/reference/REFUSALS.md` lists each with its next step:
+  - `HOST_RECOVERY_UNVERIFIED` gains seven reasons: `LEASE_UNFINISHED` (the lease is empty and `--confirm-all-stopped` was not given), `LEASE_RECORD_INVALID` (JSON that is not a lease record), `LEASE_UNREADABLE` (not empty, and not readable as a lease), `LEASE_NOT_EXAMINED` (the file could not be examined), `LEASE_CHANGED` (the file changed, or another took its name, while it was checked), `EXCLUSIVE_ACCESS_NOT_ESTABLISHED` (Windows: another program may have the file open, or access was refused) and `EXCLUSION_UNPROVEN` (Windows: not a local fixed NTFS drive, or exclusive access could not be shown to work there). Each removed nothing.
+  - `HOST_RECOVERY_INCOMPLETE`: the empty lease file was removed, but the removal could not be confirmed on disk. Run the command again: if `gateway-host.lock.json` is no longer there, start the gateway.
+  - `HOST_ROLLBACK_INCOMPLETE`: a lease file that was set aside was put back, but its name could not be verified. Stop every gateway and operator command for the storage directory, and have its owner check `gateway-host.lock.json` and `gateway-host.lock.json.guard` before starting again.
+- **A lease file or guard that was set aside is put back without replacing anything.** A start or `recover-dead-host` that sets a file aside and then must not remove it now puts it back by a link that never replaces a file at the name. If it cannot, because another lease file is now there or the file system has no hard links, it keeps the set-aside file and names it (`leftover`). If a start or recovery stopped while putting a file back, every start and recovery refuses and names the extra name, and says to delete only that name after checking again that both are one file. When that cannot be verified, or what a temporary lease file is cannot be determined, the refusal asks you to keep the files for the owner of the storage directory to inspect, and gives no step to delete them.
+- **A snapshot refused before its target is created says when files may have changed.** `irontrellis-mcp-ops snapshot` takes the host lease first. When that step stops after it changed a lease file (`HOST_ROLLBACK_INCOMPLETE`), the refusal now says that some files may have been written, instead of "No snapshot was created.".
+
+### Fixed
+
+- Tests: nine tests that measured time on slow machines now wait for the event they check or start their clock later, and three bounds are marked as product promises. No product code changed.
+
+### Known limits
+
+- **An empty host lease file is never removed without you.** Every start refuses until you stop everything that uses the storage directory and run `recover-dead-host --confirm-all-stopped`. On Windows the command removes the file only on a local fixed NTFS drive; elsewhere it refuses (`EXCLUSION_UNPROVEN`), and the owner of the storage directory must check the file before anything is done with it. A lease file that holds bytes that are not a lease record is never removed by a command.
+- **A lease file put back at its name is checked by its identity at that moment.** The command checks that the name holds the same file (the same device and file number) with one link. A different file that the file system gave the same file number, which some file systems do with a number just freed, passes. The command then refuses from what is at the name, as a start does, and removes nothing.
+- **Known issue 111 (docs/records/KNOWN-ISSUES-r3.md, written for 1.0.0-rc.3) is out of date about the gateway's lease.** It says that when the system ends the gateway server for lack of memory, its next start is refused until you run `recover-dead-host`. In fact the lease stays, and the next start takes it over once it can prove that the process has ended, as after any crash (the gateway's operations guide, "One host per case"). Only when it cannot prove that does it refuse with `HOST_ALREADY_OWNED`, and the refusal names the next step. The rest of that entry still holds.
+- **On Codex, a refusal can arrive too late.** In Codex 0.163.0 a PreToolUse timeout can let a call proceed under Codex's own permissions, even if IronTrellis already decided to deny it. The Codex installer sets a 120-second timeout (known issue 61, still open). In one Linux benchmark using the Claude Code adapter, allowed calls took a median 1.4 s at 10,000 records and 9.0 s at 100,000 when those records preceded session start. For records added after session start the medians were 6.1 s and 53.6 s. A grant denial with recording can open the history three or four times in total before replying, according to the code. These benchmarks ran the hook outside the host and did not time denials. No record count is a safe limit. Not every call reaches an open: a protective-rule refusal comes before it, and the 250 ms recording allowance does not cover these extra opens. **On large histories, keep Codex's own permissions restrictive. Do not rely on IronTrellis refusals alone.**
+
 ## [1.0.0-rc.3] — Co-signing, recovery and signed refusal counts
 
 ### In short

@@ -143,7 +143,20 @@ export const GATEWAY_REFUSAL_ROWS: Readonly<Record<string, GatewayRefusalRow>> =
   HOST_STILL_RUNNING: gw("Stop the gateway that holds the host lease, then run the command again."),
   HOST_RECOVERY_UNVERIFIED: gw("Confirm that the old host is stopped, then run recover-dead-host again.", {
     // MR-224 N1: a lease of another container, boot or namespace, an older format, or an unreadable machine id: recover-dead-host cannot judge it.
-    reasons: { PLACE_UNPROVEN: { nextStep: "Confirm on the machine, boot and container that wrote it that the recorded holder has stopped. Then stop every gateway and operator command for this storage directory, delete gateway-host.lock.json from it, and start again." } } }),
+    reasons: { PLACE_UNPROVEN: { nextStep: "Confirm on the machine, boot and container that wrote it that the recorded holder has stopped. Then stop every gateway and operator command for this storage directory, delete gateway-host.lock.json from it, and start again." },
+      // Batch 15 (EMPTY-LEASE-DESIGN-03.md sections 3 and 6; Astra round 3): a lease that is not a supported record. The same texts
+      // as operations.ts's constants (W1r, W3 as amended, W4, W8, W9, W11, W12); refused, and the file kept.
+      LEASE_UNFINISHED: { nextStep: "Nothing was removed. gateway-host.lock.json is empty, and a gateway that is starting leaves it empty for a moment, so it is removed only when you confirm that nothing is running. Stop every gateway and operator command for this storage directory, then run recover-dead-host again with --confirm-all-stopped." },
+      LEASE_RECORD_INVALID: { nextStep: "Nothing was removed. If a newer gateway uses this storage directory, use that version. Otherwise stop every gateway and operator command for this storage directory, keep a copy of gateway-host.lock.json, delete it from the storage directory, then start again." },
+      LEASE_UNREADABLE: { nextStep: "Nothing was removed. Stop every gateway and operator command for this storage directory, keep a copy of gateway-host.lock.json, delete it from the storage directory, then start again." },
+      LEASE_NOT_EXAMINED: { nextStep: "Nothing was removed. Check that this account can read the storage directory and that no other program holds the file, then try again." },
+      LEASE_CHANGED: { nextStep: "Nothing was removed. Something is still using this storage directory: wait for it to finish or stop it, then try again." },
+      EXCLUSIVE_ACCESS_NOT_ESTABLISHED: { nextStep: "Nothing was removed. Exclusive access to gateway-host.lock.json could not be established: another program may have it open, or access was refused. Close any program that may use this storage directory (a gateway, an operator command, a backup or virus scanner), then run the command again." },
+      EXCLUSION_UNPROVEN: { nextStep: "Nothing was removed. Stop every gateway and operator command for this storage directory, then have the owner of the storage directory check gateway-host.lock.json before anything else is done with it." } } }),
+  // Batch 15 (design-03 section 4, W5): the empty lease was removed; the removal could not be confirmed on disk.
+  HOST_RECOVERY_INCOMPLETE: gw("Run the command again: if gateway-host.lock.json is no longer there, start the gateway.", { effect: "possible", sentence: "The empty lease file was removed, but the removal could not be confirmed on disk." }),
+  // Batch 15 (Astra round 3 point 2): a link-back removed its set-aside name and could not verify the restoration.
+  HOST_ROLLBACK_INCOMPLETE: gw("Stop every gateway and operator command for this storage directory, and have the owner of the storage directory check gateway-host.lock.json and gateway-host.lock.json.guard before starting again.", { effect: "possible", sentence: "The temporary name was removed, but the original name could not be verified." }),
   HOST_LOCK_INVALID: gw("Compare the record directory's lease file with your last snapshot; restore it, then run the command again."),
   ACCESS_NOT_CURRENT: gw("Start a new session, then run the command again.", { sentence: "The session's access is not current." }),
   FORMAT_READ_ONLY: gw("Migrate the history to format 2 (irontrellis migrate) and point gateway.json at the migrated file."),

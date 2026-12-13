@@ -175,7 +175,9 @@ async function buildError(spec, variant) {
   const text = textFor(spec);
   if (spec.kind === "errno") return { built: "errno", error: Object.assign(new Error(spec.code + ": canary, open '" + CANARY_PATH + "history.jsonl'"), { code: spec.code, errno: -1, syscall: "open", path: CANARY_PATH + "history.jsonl" }) };
   if (spec.kind === "internal") return { built: "internal", error: new globalThis[spec.cls](CANARY_MESSAGE + " at " + CANARY_PATH + "file") };
-  if (spec.kind === "object-assign-error") return { built: "class", error: Object.assign(new Error(text ?? CANARY_MESSAGE), spec.code === null ? {} : { code: spec.code }) };
+  // Batch 15 (gate-04 run 05): a site that throws Object.assign(new X(code, true, ...), {...}) states mayHaveCommitted as a
+  // constructor argument the scan reads; the approximation keeps it, as the approximate branch below does (error.mayHaveCommitted).
+  if (spec.kind === "object-assign-error") return { built: "class", error: Object.assign(new Error(text ?? CANARY_MESSAGE), spec.code === null ? {} : { code: spec.code }, spec.mayHaveCommitted === true ? { mayHaveCommitted: true } : {}) };
   const Ctor = await ctorFor(spec);
   const detailObject = () => {
     if (variant === "degraded") return spec.reason === null ? undefined : { reason: spec.reason };

@@ -36,6 +36,8 @@ test("ruling 20261122T123317Z (b), upstreamRefusal in one recordBudgetMs: an ups
   const elapsed = performance.now() - started;
   t.diagnostic("answered in " + Math.round(elapsed) + " ms (budget " + budget + " ms): " + JSON.stringify(r));
   assert.equal(r.recorded, true, "the record landed within the budget: " + JSON.stringify(r));
+  // Sweep row (SWEEP-WALL-CLOCK.md, high), left as it is on purpose: the bound is the product's promise (ruling 20261122T123317Z (b): an upstream refusal is answered within one recordBudgetMs, 500 ms here) plus 250 ms for the machine. A product promise is not loosened to make a
+  // slow runner pass (the Coordinator's rule); a red here goes to the Builder as a product question, not a test-timing fix.
   assert.ok(elapsed < budget + 250, "answered within one budget: " + Math.round(elapsed) + " ms (budget " + budget + " ms)");
   slow.ms = 0;
   await recorder.drain();

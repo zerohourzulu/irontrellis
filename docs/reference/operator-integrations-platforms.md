@@ -12,7 +12,7 @@ This page is the exact reference for four parts of operating a history: the gate
 | `revoke --config <gateway.json> --authority <id>` | Idempotent signed `AUTHORITY_REVOKED`; pending work returns `DENIED` on the next call, already-run work returns `RECONCILIATION_ONLY` with its retained reply |
 | `snapshot --config <gateway.json> --directory <dir>` | Writers must be stopped; new directory under a 0700 parent; history, `.head`, available `.anchors`/`.witness.json`, records and `gateway.json`; excludes owner/session key files |
 | `verify --directory <dir>` | Checks snapshot checksums and replays history against its copied pin |
-| `recover-dead-host --config <gateway.json>` | Removes the host lease of a provably dead local process |
+| `recover-dead-host --config <gateway.json>` | Removes the host lease of a provably dead local process; with `--confirm-all-stopped`, also an empty lease file, once everything that uses the storage directory has stopped |
 
 A snapshot's copy of `<history>.witness.json` has every registration `token` removed; `gateway.json` is copied as it is, and key files are never copied. Retained job results after crashes are `RECONCILIATION_ONLY` or `OUTCOME_UNKNOWN`; they do not authorize resending work under a new business key. The gateway package's own [OPERATIONS](../../packages/mcp-gateway/docs/OPERATIONS.md) and [RECOVERY](../../packages/mcp-gateway/docs/RECOVERY.md) pages give its full operations and recovery contracts.
 

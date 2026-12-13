@@ -139,14 +139,29 @@ test("a changed key cannot authenticate as the configured agent", async (t) => {
 });
 
 test("an incomplete frame reaches the deadline and leaves no effect", async (t) => {
+  // NEXT-RELEASE 6d (Release run 48802825118 attempt 2, test (node 22): 'frame deadline did not fire' after 8247 ms). The old
+  // 8000 ms timer ran from spawn, so Node's start-up and the configuration load ate the margin over the product's deadline.
+  // Now the clock starts only once the server is up: it has answered an initialize request through the same guarded stdin.
+  // FRAME_DEADLINE_MS is the product promise (guard.ts:29, frameTimeoutMs default 5000; the CLI takes no option for it).
+  // EXIT_SLACK_MS and SERVER_UP_BOUND_MS are durations of the machine (GitHub's shared runner), not product promises.
+  const FRAME_DEADLINE_MS = 5000, EXIT_SLACK_MS = 3000, SERVER_UP_BOUND_MS = 60_000;
   const { configFile, config } = await setup(t);
   const child = spawn(process.execPath, [SERVER, "--config", configFile], { stdio: ["pipe", "pipe", "pipe"] });
-  let stderr = "";
+  let stderr = "", stdout = "";
   child.stderr.on("data", (b) => { stderr += b; });
   child.stdin.on("error", () => {});
+  const exited = new Promise((accept) => child.on("exit", (code) => accept(code)));
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
+  const up = new Promise((accept, reject) => {
+    const timer = setTimeout(() => reject(new Error(`the server did not answer initialize within SERVER_UP_BOUND_MS (${SERVER_UP_BOUND_MS} ms); stderr: ${stderr}`)), SERVER_UP_BOUND_MS);
+    child.stdout.on("data", (b) => { stdout += b; if (/"id":1\b/.test(stdout)) { clearTimeout(timer); accept(); } });
+    exited.then((code) => { clearTimeout(timer); reject(new Error(`the server exited (${code}) before answering initialize; stderr: ${stderr}`)); });
+  });
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "irontrellis-wire-test", version: "1" } } }) + "\n");
+  await up;
   const exit = new Promise((accept, reject) => {
-    const timer = setTimeout(() => { child.kill(); reject(new Error("frame deadline did not fire")); }, 8000);
-    child.on("exit", (code) => { clearTimeout(timer); accept(code); });
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`frame deadline did not fire within FRAME_DEADLINE_MS + EXIT_SLACK_MS (${FRAME_DEADLINE_MS + EXIT_SLACK_MS} ms) of the incomplete frame, the server being up`)); }, FRAME_DEADLINE_MS + EXIT_SLACK_MS);
+    exited.then((code) => { clearTimeout(timer); accept(code); });
   });
   child.stdin.write("{");
   assert.equal(await exit, 2);

@@ -20,7 +20,7 @@ import {
 import { dirname, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { captureData } from "@ramex-labs/irontrellis/adapter";
-import { syncDirectorySync } from "@ramex-labs/irontrellis/platform";
+import { openNewFileAtName, syncDirectorySync } from "@ramex-labs/irontrellis/platform";
 import { parseStrictJson } from "./strict-json.mjs";
 export type Entry = {
   digest: string;
@@ -164,7 +164,7 @@ export class RecoveryJournal {
     const body = JSON.stringify(state);
     if (Buffer.byteLength(body) > LIMIT) throw Error("JOURNAL_SIZE");
     const temp = this.path + "." + randomUUID();
-    const fd = openSync(temp, "wx", 0o600);
+    const fd = openNewFileAtName(temp, 0o600, "wx"); // batch 15: on Windows a link at the name is never written through
     try {
       writeFileSync(fd, body);
       fsyncSync(fd);
@@ -217,7 +217,7 @@ export class RecoveryJournal {
       }
     } else {
       if (readdirSync(directory).length >= 4096) throw Error("SOURCE_LIMIT");
-      const fd = openSync(path, "wx", 0o600);
+      const fd = openNewFileAtName(path, 0o600, "wx"); // batch 15
       try {
         writeFileSync(fd, bytes);
         fsyncSync(fd);

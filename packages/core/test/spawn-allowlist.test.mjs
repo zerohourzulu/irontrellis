@@ -58,6 +58,10 @@ const ALLOWLIST = {
     reason: "the operator-configured MCP upstream command (MR-21)",
     lines: ["import { spawn, type ChildProcess } from \"node:child_process\";"],
   },
+  'packages/mcp-gateway/src/operations.ts': {
+    reason: "batch 15, Windows only, recover-dead-host --confirm-all-stopped's volume qualification (EMPTY-LEASE-DESIGN-03.md section 3b; Astra's implementation reviews of 11 and 12 Dec 2026), two call sites and no other: (1) windowsDrive runs %SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe by absolute path (spawnSync; no shell, no window, working folder System32, 15 s, an environment of SystemRoot and IRX_ROOT only) to read the storage drive's type and file system; (2) startClaimHolder spawns process.execPath -e HOLDER_SCRIPT once per process and storage directory (no shell, no window, no execArgv, an environment of SystemRoot only, no Node option variable in any spelling) to hold an ordinary handle on the control's scratch file: it ends when its stdin pipe closes (the control's end, or its parent's end in any way) and after 20 s in any case, its error event is always handled, and a failed launch fails the control (the lease kept). Never on Linux or macOS",
+    lines: ["import { spawn, spawnSync, type ChildProcess } from \"node:child_process\";"],
+  },
   'packages/mcp-gateway/src/young-generation.ts': {
     reason: "launches process.execPath only (ruling RSS-GAP-02): the ops CLI's start-up probe spawnSync(process.execPath, [...flags, '-e', '0']) runs this Node binary once with the flags it is about to add, then process.execve of process.execPath restarts it in place",
     execPathOnly: true,

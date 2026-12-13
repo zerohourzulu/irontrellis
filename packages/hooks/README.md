@@ -41,7 +41,7 @@ Refusing INDETERMINATE has two costs. A granted action whose proof is too large 
 
 ## Refusal records
 
-The verdict comes first, then the record:
+Verdict first, then the record:
 
 | deny | recorded as |
 |---|---|
@@ -53,7 +53,7 @@ The verdict comes first, then the record:
 
 CONNECTOR refusals are signed by the hook's own **connector session** (agent `hooks:<host>`), which signs nothing else: they mean "the hook says so", not that the agent signed. Neither session key is the owner key, so a recorded refusal has no owner attestation or witness statement until the next owner write.
 
-Recording waits about `recordBudgetMs` (250 ms, not a hard real-time bound), shared with the drain of refusals spooled before it. A slower write is spooled, then decided again and recorded with a later refusal (allowed calls do not drain the spool); a hook that cannot record in time still denies. That budget plus opening the history must fit inside the host's 30 s `PreToolUse` timeout.
+Recording and spool draining share about `recordBudgetMs` (250 ms by default). Slower session writes can be spooled and reconsidered on a later refusal. The decision still stands, but recording can require extra history opens outside that budget. The reply must reach the host before its timeout (30 s for Claude Code, 120 s for Codex with the installed settings).
 
 ## Configuration: `irontrellis-hook.json`
 
@@ -120,10 +120,10 @@ After `init --agent codex` and `install codex --write`, Codex needs two things o
 1. **Trust the folder** when Codex asks.
 2. **Review the hooks:** type `/hooks`, check that the four IronTrellis hooks in `.codex/hooks.json` each run `/bin/sh -c '…' <node> <…/irontrellis-hook.mjs> codex <Event>`, and trust them (`t`).
 
-Two Codex settings can leave the project unguarded:
+Two risks remain on Codex.
 
-- **Hooks turned off:** `[features] hooks = false` (or the older `codex_hooks`) in `~/.codex/config.toml` or the project's `.codex/config.toml` stops all hooks: nothing is checked or recorded, and nothing warns you. A live check (Codex 0.163.0, 23 October 2026) let a disallowed write through unrecorded. `init --agent codex` and `irontrellis doctor` (`HOOKS_DISABLED`) warn about the setting: run `doctor` after changing Codex's config. A guarded project's agent cannot change these files; the same OS user still can. An administrator can pin the hooks on for every user with `hooks = true` in a `[features]` table of `/etc/codex/requirements.toml`; `irontrellis doctor` reports it (`CODEX_HOOKS_PINNED`, `CODEX_HOOKS_NOT_PINNED`).
-- **A hook that times out:** Codex 0.163.0 lets the call through when a PreToolUse hook times out, and no Codex setting makes a failed or timed-out hook block; `install codex` gives PreToolUse 120 seconds.
+- **Hooks turned off:** `[features] hooks = false` (or the older `codex_hooks`) in `~/.codex/config.toml` or the project's `.codex/config.toml` stops all hooks: nothing is checked or recorded, and nothing warns you. `init --agent codex` and `irontrellis doctor` warn (`HOOKS_DISABLED`): run `doctor` after changing Codex's config. A guarded project's agent cannot change these files; the same OS user still can. An administrator can pin the hooks on for every user with `hooks = true` in a `[features]` table of `/etc/codex/requirements.toml`; `irontrellis doctor` reports it (`CODEX_HOOKS_PINNED`, `CODEX_HOOKS_NOT_PINNED`).
+- **A hook that times out:** Codex 0.163.0 lets the call through when a PreToolUse hook times out, and no Codex setting makes a failed or timed-out hook block; `install codex` gives PreToolUse 120 seconds, which large histories can exceed. **On Codex, do not rely on IronTrellis refusals alone on a large history; keep Codex's own permissions restrictive.**
 
 ## Remote witnesses
 
@@ -131,7 +131,7 @@ The hook uses the history's bound witnesses and `<history>.witness.json`. A hist
 
 ## Cost per call
 
-Each call is a separate process that replays the history from a valid snapshot, else from the start: at 10,000 events about a second (docs/BENCHMARKS.md). Keep histories small, or try the resident guard.
+The default hook starts a new process per call. In one Linux benchmark, allowed calls took 1–6 seconds at 10,000 records and 9–54 seconds at 100,000. Refusals can take longer. Keep histories small.
 
 ## Experimental: the resident guard (off by default)
 

@@ -55,8 +55,9 @@ test("the table names this release and the first public one; every entry is well
     assert.ok(!notRead.has(e.label), `${e.label} is both read and not read`);
   }
   // Every label here was already read by the first public commit (git log -S on this repository: commit 336bcd1), except
-  // the two renamed literals of version set 2.1 (SPEC §5.1.1), the Continuity 0.3 directory store and its marker, and the
-  // Rekor v2 anchor receipt, which the release being prepared is the first to read.
+  // those below, which 1.0.0-rc.3 was the first to read (the version bump to 1.0.0-rc.3.1 wrote that release's version into
+  // their entries; no label is new in 1.0.0-rc.3.1): the two renamed literals of version set 2.1 (SPEC §5.1.1), the
+  // Continuity 0.3 directory store and its marker, and the Rekor v2 anchor receipt.
   // The witness recovery signer's version-2 witness entry is new in the release being prepared too.
   // So are the 2.3 override labels: the disposition event, the disposition log line and the log binding.
   // And the two 2.4 labels: the storage-generation event and the record-retention policy.
@@ -65,7 +66,7 @@ test("the table names this release and the first public one; every entry is well
   // Experimental ordinary-memory report validation also checks its label in this release.
   // And the hooks' shared refusal bucket (the Coordinator's ruling 20261122T092627Z item 6: <history>.refusals.bucket).
   const NEW = new Set(["irontrellis-anchor-disclosure/1", "irontrellis-anchor-disclosure-entry/1", "irontrellis-anchor-receipt/1", "irontrellis-anchor-disclosure-superseded/1", "irontrellis-witness-disclosure/1", "irontrellis-witness-disclosure-entry/1", "irontrellis-pending-rotation/3", "irontrellis-pending-rotation/2", "irontrellis-memory/1", "irontrellis-witness-entry/2", "irontrellis-query-envelope/2", "irontrellis-remote-service-report-ack/1", "continuity-directory-history/1", "continuity-migrated-file/1", "irontrellis-rekor-v2-receipt/1", "irontrellis-cosign-prepared/1", "irontrellis-cosign-entry/1", "irontrellis-cosign-prepared/2", "irontrellis-cosign-entry/2", "irontrellis-refusal-accounting/1", "irontrellis-rate-count-pending/1", "irontrellis-override-disposition/1", "irontrellis-disposition-log/1", "irontrellis-disposition-binding/1", "irontrellis-storage-generation-event/1", "irontrellis-record-retention/1", "irontrellis-reader-pins/1", "irontrellis-relay-authorization/1", "irontrellis-relay-command/1", "irontrellis-refusal-bucket/1", "irontrellis-operator-record/1", "irontrellis-operator-state/1", "irontrellis-known-issues/1"]);
-  for (const e of fr.FORMAT_RELEASES) assert.equal(fr.releaseText(e), NEW.has(e.label) ? fr.IRONTRELLIS_RELEASE : FIRST, e.label);
+  for (const e of fr.FORMAT_RELEASES) assert.equal(fr.releaseText(e), NEW.has(e.label) ? "1.0.0-rc.3" : FIRST, e.label);
   assert.equal(index.FORMAT_RELEASES, fr.FORMAT_RELEASES, "exported by the package entry point");
 });
 

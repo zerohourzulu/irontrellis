@@ -226,5 +226,7 @@ test("MR-455 (h), POSIX control: a delivered group SIGKILL keeps today's refusal
   assert.equal(r.error.message, STOPPED(1000));
   assert.deepEqual(r.error.detail, { signer: "command", reason: "TIMEOUT" });
   assert.equal(r.aliveAtRefusal, false, "the refusal came after the signer's exit was seen");
+  // Sweep row (SWEEP-WALL-CLOCK.md, high), left as it is on purpose: "refused right after the signer's exit, not at the end bound" (MR-455 (h)) is the product's behaviour; the 500 ms is the machine's margin against the 1,000 ms end bound it is contrasted with. A product promise is not loosened to make a
+  // slow runner pass (the Coordinator's rule); a red here goes to the Builder as a product question, not a test-timing fix.
   assert.ok(r.elapsed < 1000 + 500, `refused right after the exit, not at the end bound (${Math.round(r.elapsed)} ms)`);
 });

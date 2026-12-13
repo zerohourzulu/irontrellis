@@ -1,7 +1,8 @@
 // SPEC-HEAP-SELF-RAISE-05 T28 (SEC-HEAP-B-01): a gateway server killed at start, a bounded control with no large history. The
-// server is killed with SIGKILL, standing in for the system's memory kill, at two points: (a) after it has taken its host lease
+// server is killed with SIGKILL, standing in for the system's memory kill, at three points: (a) after it has taken its host lease
 // and before it serves; (b) during the snapshot rebuild of its first open, before the lease, at the test-only cut
-// before-base-publication (the rebuilt base written, not yet published), starting from a cache the reader rejects.
+// before-base-publication (the rebuilt base written, not yet published), starting from a cache the reader rejects; (c) batch 15:
+// inside the lease's create, after the exclusive create and before the first byte is written, which leaves an EMPTY lease.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -12,13 +13,17 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setup } from "./fixtures.mjs";
 import { readGatewayConfig } from "../dist/config.js";
+import { HOST_OWNED_MESSAGE_EMPTY, HOST_OWNED_NEXT_STEP_EMPTY } from "../dist/operations.js";
 import { tracked } from "./support/tmp.mjs";
 // f21 round 3: Windows has no signals; a process killed there ends with no signal and a non-zero status.
 const killedBySignal = (result, message) => process.platform === "win32" ? assert.ok(result.signal === "SIGKILL" || (result.signal === null && result.status !== 0), message ?? "killed") : assert.equal(result.signal, "SIGKILL", message);
 
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const OPS = fileURLToPath(new URL("../dist/ops-cli.js", import.meta.url));
-const LEASE_KILL = fileURLToPath(new URL("./support/heap-b-lease-kill-preload.mjs", import.meta.url));
+// Batch 15 (EMPTY-LEASE-DESIGN.md section 4): T28 (a) kills at the lease's seam point "created". Its old stand-in, the first look
+// at the lease's name once the file exists, now falls inside Core's openNewFileAtName, before the write: that is T28 (c).
+const LEASE_KILL = fileURLToPath(new URL("./support/heap-b-lease-created-kill-preload.mjs", import.meta.url));
+const LEASE_LOOK_KILL = fileURLToPath(new URL("./support/heap-b-lease-kill-preload.mjs", import.meta.url));
 const STORE_CUT = fileURLToPath(new URL("./support/heap-b-store-cut-preload.mjs", import.meta.url));
 const COUNTERS = fileURLToPath(new URL("./support/heap-b-store-counters-preload.mjs", import.meta.url));
 const SEAMS = pathToFileURL(fileURLToPath(new URL("../../core/test/support/seams-live.mjs", import.meta.url))).href;
@@ -62,7 +67,7 @@ test("T28 (a): killed after its lease and before it serves: the history unchange
   const before = sha(history);
   const killed = await serve(f.configFile, ["--import", pathToFileURL(LEASE_KILL).href], { HEAPB_KILL_LOG: log });
   killedBySignal(killed, killed.stderr);
-  assert.match(readFileSync(log, "utf8"), /^LEASE-KILL /, "killed at the lease point");
+  assert.match(readFileSync(log, "utf8"), /^LEASE-KILL created /, "killed at the lease's seam point \"created\"");
   assert.equal(killed.answered, 0, "it never served");
   assert.ok(existsSync(lock), "the dead process's lease stays behind");
   assert.equal(sha(history), before, "the history's bytes are unchanged");
@@ -131,4 +136,38 @@ test("T28 (b): killed in its first open's snapshot rebuild at before-base-public
   assert.equal(existsSync(lock), false, "the clean start released its lease");
   assert.ok(readdirSync(f.config.storage).every((n) => n !== "gateway-host.lock.json"));
 });
-// UNFINISHED(U-0032): Let recover-dead-host handle a host lease that cannot be read, by name (docs/records/UNFINISHED.md).
+// Batch 15: T28 (a)'s kill point before batch 15 (the first look at the lease's name once the file exists). With batch 15 that
+// look is Core's openNewFileAtName's identity check, right after the create and before the first byte, so the dead process leaves
+// an EMPTY lease. EMPTY-LEASE-DESIGN-03.md section 5 ("(c) kills before the write (an EMPTY lease) and asserts T1, T4 and T5's
+// outcomes"): the next start refuses with W1, recover-dead-host without --confirm-all-stopped refuses LEASE_UNFINISHED (W1r), with
+// it the lease is removed (UNFINISHED_LEASE_REMOVED), and the next start serves. Expectation change, named in its commit: at
+// 2114a78a this case pinned rc.3's refusal (the UNVERIFIABLE words, then INVALID_JSON from recover-dead-host, the lease kept).
+test("T28 (c): killed inside the lease's create, before its first byte: an EMPTY lease is left, the history unchanged; the next start refuses with W1; recover-dead-host refuses LEASE_UNFINISHED without the flag and removes it with --confirm-all-stopped; the next start serves", async (t) => {
+  const f = await caseFixture(t);
+  const history = f.config.historyFile, lock = join(f.config.storage, "gateway-host.lock.json"), log = join(f.root, "kill.log");
+  const before = sha(history);
+  const killed = await serve(f.configFile, ["--import", pathToFileURL(LEASE_LOOK_KILL).href], { HEAPB_KILL_LOG: log });
+  killedBySignal(killed, killed.stderr);
+  assert.match(readFileSync(log, "utf8"), /^LEASE-KILL /, "killed at the first look at the lease's name");
+  assert.equal(killed.answered, 0, "it never served");
+  assert.ok(existsSync(lock), "the dead process's lease stays behind");
+  assert.equal(readFileSync(lock).length, 0, "the lease is EMPTY: the kill came before the first byte");
+  assert.equal(sha(history), before, "the history's bytes are unchanged");
+  const started = await serve(f.configFile);
+  assert.equal(started.answered, 0, "the next start does not serve: " + started.stderr);
+  const refusal = JSON.parse(started.stderr.trim().split("\n").pop());
+  assert.deepEqual((({ code, message, nextStep }) => ({ code, message, nextStep }))(refusal), { code: "HOST_ALREADY_OWNED", message: HOST_OWNED_MESSAGE_EMPTY, nextStep: HOST_OWNED_NEXT_STEP_EMPTY }, "W1");
+  assert.equal(readFileSync(lock).length, 0, "the start left the empty lease as it was");
+  const unconfirmed = ops("recover-dead-host", "--storage", f.config.storage);
+  assert.notEqual(unconfirmed.status, 0, unconfirmed.stdout + unconfirmed.stderr);
+  const line = JSON.parse((unconfirmed.stdout + unconfirmed.stderr).trim().split("\n").pop());
+  assert.deepEqual([line.reason, line.errorReason], ["HOST_RECOVERY_UNVERIFIED", "LEASE_UNFINISHED"], "without the flag: LEASE_UNFINISHED");
+  assert.ok(existsSync(lock) && readFileSync(lock).length === 0, "the empty lease is kept");
+  const confirmed = ops("recover-dead-host", "--storage", f.config.storage, "--confirm-all-stopped");
+  assert.equal(confirmed.status, 0, confirmed.stdout + confirmed.stderr);
+  assert.deepEqual(JSON.parse(confirmed.stdout), { status: "UNFINISHED_LEASE_REMOVED", historyChanged: false, authorityChanged: false });
+  assert.equal(existsSync(lock), false, "removed");
+  const next = await serve(f.configFile);
+  assert.equal(next.answered, 2, "the next start serves: " + next.stderr);
+  assert.equal(sha(history), before);
+});

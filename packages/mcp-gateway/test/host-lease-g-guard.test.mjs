@@ -78,7 +78,11 @@ test("G4: an ended guard is set aside and checked: a live guard put at its name 
   assert.deepEqual(leftovers(storage).filter((n) => n !== GUARD), [], "nothing set aside is left");
 });
 
-test("G4 (M1 restored): a put-back over a third start's lease: the set-aside lease, the older one, wins the name", { skip: POSIX_ONLY }, async (t) => {
+// Batch 15 (design-03 section 2, S3; Astra round 2 point 2): the put-back is a link that never replaces. Expectation change,
+// named in its commit: at rc.3 the set-aside older lease was renamed over the third start's and won the name; now the third
+// start's lease keeps the name, the older one stays set aside and is named in the refusal (W6), and its holder's next ownership
+// check refuses (it cannot resume).
+test("G4 (M1, batch 15): a put-back that meets a third start's lease never replaces it: the third start keeps the name; the set-aside older lease is kept and named (W6)", { skip: POSIX_ONLY }, async (t) => {
   const { storage, lock } = await caseOf(t);
   const own = ownRecord(storage, lock);
   plant(lock, { ...own, pid: gonePid(), nonce: "nonce-m1-judged" });
@@ -91,6 +95,10 @@ test("G4 (M1 restored): a put-back over a third start's lease: the set-aside lea
   const r = attempt(storage);
   delete HOST_LEASE.at;
   assert.equal(r.outcome, "HOST_ALREADY_OWNED");
-  assert.equal(JSON.parse(readFileSync(lock, "utf8")).nonce, "nonce-m1-older", "the older live lease replaced the third start's");
-  assert.deepEqual(leftovers(storage), [], "nothing set aside or guarded is left");
+  assert.equal(JSON.parse(readFileSync(lock, "utf8")).nonce, "nonce-m1-third", "the third start's lease keeps the name");
+  const kept = leftovers(storage);
+  assert.equal(kept.length, 1, "exactly the set-aside lease is left: " + kept.join(", "));
+  assert.match(kept[0], /^gateway-host\.lock\.json\.ended-/);
+  assert.equal(r.leftover, kept[0], "the refusal names it");
+  assert.equal(JSON.parse(readFileSync(join(storage, kept[0]), "utf8")).nonce, "nonce-m1-older", "it is the older live lease, kept as it was");
 });

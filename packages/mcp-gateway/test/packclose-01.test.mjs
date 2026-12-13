@@ -11,7 +11,7 @@ import { availableParallelism, hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setup } from "./fixtures.mjs";
-import { acquireHostLease, recoverDeadHost, LOCK_FILE, HOST_OWNED_MESSAGE, HOST_OWNED_MESSAGE_UNVERIFIABLE, HOST_OWNED_NEXT_STEP_OTHER_HOST, HOST_OWNED_NEXT_STEP_UNVERIFIABLE } from "../dist/operations.js";
+import { acquireHostLease, recoverDeadHost, LOCK_FILE, HOST_OWNED_MESSAGE, HOST_OWNED_NEXT_STEP_OTHER_HOST, HOST_OWNED_MESSAGE_RECORD_INVALID, HOST_OWNED_NEXT_STEP_RECORD_INVALID, HOST_OWNED_MESSAGE_UNREADABLE, HOST_OWNED_NEXT_STEP_UNREADABLE } from "../dist/operations.js";
 import { readGatewayConfig } from "../dist/config.js";
 import { tracked } from "./support/tmp.mjs";
 const WIN_SKIP_SIGTERM = process.platform === "win32" && "sends the gateway SIGTERM; Windows has no SIGTERM, so the process ends outright (docs/PLATFORMS.md section 4)";
@@ -131,11 +131,14 @@ test("(5) HOST_ALREADY_OWNED: fixed message and nextStep by provenance, bounded 
     assert.equal(r.nextStep, HOST_OWNED_NEXT_STEP_OTHER_HOST, "not this host's name, so no local-recovery promise");
   }
 
-  // 5. A bad pid, a wrong version, an unreadable record: generic, fail-closed, no holder; nothing removed.
-  for (const bad of [record({ pid: -1 }), record({ pid: 1.5 }), record({ version: "other/1" }), "{}", "not json"]) {
+  // 5. A bad pid, a wrong version, an unreadable record: fail-closed, no holder; nothing removed. Batch 15 (EMPTY-LEASE-DESIGN-03.md
+  // section 4, T3; expectation change, named in its commit): valid JSON that is not a lease record is class B (W8) and bytes that
+  // are not JSON are class D (W9), each with its own words, where rc.3 gave one generic "cannot be verified" (UNVERIFIABLE) refusal.
+  for (const [bad, words] of [[record({ pid: -1 }), "B"], [record({ pid: 1.5 }), "B"], [record({ version: "other/1" }), "B"], ["{}", "B"], ["not json", "D"]]) {
     bytes = plant(bad);
     r = start();
-    assert.deepEqual(r, { status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", code: "HOST_ALREADY_OWNED", message: HOST_OWNED_MESSAGE_UNVERIFIABLE, nextStep: HOST_OWNED_NEXT_STEP_UNVERIFIABLE }, JSON.stringify(bad));
+    const expected = words === "B" ? { message: HOST_OWNED_MESSAGE_RECORD_INVALID, nextStep: HOST_OWNED_NEXT_STEP_RECORD_INVALID } : { message: HOST_OWNED_MESSAGE_UNREADABLE, nextStep: HOST_OWNED_NEXT_STEP_UNREADABLE };
+    assert.deepEqual(r, { status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", code: "HOST_ALREADY_OWNED", ...expected }, JSON.stringify(bad));
     assert.deepEqual(readFileSync(lock), bytes);
   }
 });

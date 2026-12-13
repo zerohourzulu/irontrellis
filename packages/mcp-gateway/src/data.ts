@@ -7,7 +7,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFi
 import { dirname, resolve } from "node:path";
 import { types } from "node:util";
 import { captureValue, hashCanonical, hashAlgorithmForDomain, type ContentHash } from "@ramex-labs/irontrellis";
-import { ownerOnlyModeEnforced, windowsInoExact } from "@ramex-labs/irontrellis/platform";
+import { openNewFileAtName, ownerOnlyModeEnforced, windowsInoExact } from "@ramex-labs/irontrellis/platform";
 import { dedicatedRead, refusalShape } from "@ramex-labs/irontrellis/internal-memory/gateway";
 import { parseStrictJson } from "./strict-json.ts";
 import { computedCode, type GatewayCodeArg } from "./gateway-codes.ts";
@@ -286,8 +286,12 @@ export function syncDirectory(path: string): void {
 export function durableCreate(path: string, value: unknown, indent?: number): void {
   const bytes = Buffer.from(indent === undefined ? JSON.stringify(data(value)) : `${JSON.stringify(data(value), null, indent)}\n`);
   check(bytes.length <= 131072, "STORAGE_UNAVAILABLE");
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  try { writeFileSync(fd, bytes); fsyncSync(fd); } finally { closeSync(fd); }
+  // Batch 15: O_NOFOLLOW does not exist on Windows, where an exclusive create follows a link at the name; the opened file must be the file at the name.
+  const fd = openNewFileAtName(path, 0o600, (constants.O_NOFOLLOW as number | undefined) ?? 0);
+  // Batch 15 (Astra's implementation review point 4): a write or fsync failure is the primary error; a close that fails after it
+  // is secondary and never replaces it. The file is kept (design-03 section 3c).
+  try { writeFileSync(fd, bytes); fsyncSync(fd); } catch (error) { try { closeSync(fd); } catch { /* secondary */ } throw error; }
+  closeSync(fd);
   syncDirectory(dirname(path));
 }
 /** Re-establish durability after an earlier create or sync may have failed. */

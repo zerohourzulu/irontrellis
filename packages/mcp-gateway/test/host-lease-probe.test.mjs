@@ -269,11 +269,13 @@ test("MR-219(3): a leftover temporary lease file of an ended process is removed 
   assert.deepEqual(readFileSync(livePath), kept, "the live one is untouched");
   assert.equal(existsSync(f.lock), false, "and no lease was taken");
   rmSync(livePath);
-  // 3. Unreadable (a start that ended before writing it): refused, named, no holder.
+  // 3. Unreadable (a start that ended before writing it): refused, named, no holder. Batch 15 (EMPTY-LEASE-DESIGN-03.md section 4,
+  // W13; expectation change, named in its commit): its own words, "it cannot be read", never "the process recorded in it may
+  // still be running" (no record could be read).
   const empty = leftover("new"), emptyPath = join(f.config.storage, empty);
   writeFileSync(emptyPath, "", { mode: 0o600 });
   line = refusal(await session(t, f.configFile, f.lock));
-  assert.deepEqual([line.message, line.leftover, line.holder], [HOST_OWNED_MESSAGE_LEFTOVER, empty, undefined]);
+  assert.deepEqual([line.message, line.nextStep, line.leftover, line.holder], ["A temporary lease file from an earlier start or stop is in this storage directory, and it cannot be read.", "Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again.", empty, undefined]);
   // The next step: delete the named file; then the start serves.
   rmSync(emptyPath);
   r = await session(t, f.configFile, f.lock);

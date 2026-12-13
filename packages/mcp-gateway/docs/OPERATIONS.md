@@ -8,7 +8,7 @@ A case is one history file plus one private record directory (`storage`). The hi
 | `revoke` | Revokes one recorded authority as the owner | Can run alongside; the gateway sees it on its next call |
 | `snapshot` | Writes an offline private copy into a new directory | Stop the gateway and every history writer first |
 | `verify` | Checks a snapshot | Reads only the snapshot |
-| `recover-dead-host` | Removes the lease a crashed host left behind, when a start cannot prove that host ended | Only once that process has stopped |
+| `recover-dead-host` | Removes the lease a crashed host left behind, when a start cannot prove that host ended; with `--confirm-all-stopped`, also an empty lease file | Only once that process has stopped; for an empty lease file, only once every gateway and operator command for the storage directory has stopped |
 
 `--config <gateway.json>` stands in for `--history <file>` and `--storage <dir>`. Every result is JSON on stdout; a refusal is one JSON line on stderr, `{"status":"REFUSED","reason":<CODE>,"errorReason":<subreason>,"detail":<why>,"nextStep":<what to do>}`, with exit code 2. `errorReason` is there when the refusal has a lower-level cause, `detail` ends with what the refusal did to the case, and a path it names is a field of its own (`path`, `target`, `storageDirectory` or `leaseDirectory`). [The refusal reference](../../../docs/reference/REFUSALS.md) in the repository lists every code with its meaning and next step.
 
@@ -49,7 +49,7 @@ A lease left by a host that ended without releasing it (a crash, a kill, the sys
 - On Windows, also when the process id has been reused: a running host keeps its lease file open, and Windows refuses to replace an open file, so a lease that no process holds open belongs to a process that has ended. Each start first checks, in the storage directory, that replacing a closed file works and replacing an open one is refused; if not, it takes no lease over on that machine.
 - On macOS a running process with the recorded id is never taken over: macOS does not report a process's start time to a program without running another program. There the machine, boot and namespaces are not recorded, so the host name stands for the machine.
 
-A lease recorded on another machine, boot, container or PID namespace, by another host name, or by a gateway older than this rule (a lease without that record) is never taken over, and neither is one that cannot be read. In every case that is not proven, the start, and every operator command that takes the lease (`snapshot`, `pack`, `recover-storage`, `reconcile-fenced`), refuses with `HOST_ALREADY_OWNED`. The refusal names the holder (`holder`: its host, process id, start time and account, when the lease records them) and one next step:
+A lease recorded on another machine, boot, container or PID namespace, by another host name, or by a gateway older than this rule (a lease without that record) is never taken over. In every case that is not proven, the start, and every operator command that takes the lease (`snapshot`, `pack`, `recover-storage`, `reconcile-fenced`), refuses with `HOST_ALREADY_OWNED`. The refusal names the holder (`holder`: its host, process id, start time and account, when the lease records them) and one next step:
 
 - The holder is running on this machine: wait for it to finish, or stop it first.
 - The lease is of another place, of an older format, or this machine has no readable machine id: neither a start nor `recover-dead-host` can judge it. Once you have confirmed the holder has stopped, stop every gateway and operator command for this storage directory, delete `gateway-host.lock.json` from it, and start again.
@@ -57,9 +57,26 @@ A lease recorded on another machine, boot, container or PID namespace, by anothe
 - A process here has its process id, and nothing proves it is another process: `recover-dead-host` refuses too. Once you have confirmed the holder has stopped, stop every gateway and operator command for this storage directory, delete `gateway-host.lock.json` from it, and start again.
 - Another host name: check and recover from that host.
 
-A start or a stop that ended between two steps can leave a temporary lease file beside the lease (`gateway-host.lock.json.new-…`, `.ended-…` or `.released-…`). The next start removes it when the process recorded in it has provably ended, by the same rules. Otherwise it refuses with `HOST_ALREADY_OWNED`, naming the file (`leftover`) and the process recorded in it, with the next step: wait for that process to finish; if no gateway or operator command for this storage directory is running, delete the named file, then start again.
+A lease file that does not hold a lease record this gateway can read is never taken over either, and nothing is removed. The start, and every operator command that takes the lease, refuses with `HOST_ALREADY_OWNED`, names no holder, and says what it found:
+
+| What is at `gateway-host.lock.json` | What to do |
+| --- | --- |
+| An empty file. A gateway that is starting leaves it empty for a moment, and one killed while starting can leave it empty. | Wait a few seconds and start again. If it is still refused, follow [An empty lease file](#an-empty-lease-file). |
+| JSON that is not a lease record (it may be from another version of the gateway) | If a newer gateway uses this storage directory, use that version. Otherwise stop every gateway and operator command for this storage directory, keep a copy of the file, delete it, then start again. |
+| Bytes that cannot be read as a lease, such as a record cut short | Stop every gateway and operator command for this storage directory, keep a copy of the file, delete it, then start again. |
+| Not a private regular file (a link, more than one name, the wrong mode, too large); the refusal names which | Stop every gateway and operator command for this storage directory. Have its owner check the file, delete or repair it, then start again. |
+| A file that could not be examined | Check that this account can read the storage directory and that no other program holds the file, then try again. |
+| A file that changed while it was being checked | Something still uses this storage directory: wait for it to finish or stop it, then try again. |
+
+A start that has just created the lease file checks that the name still holds the file it created before it writes. If the name holds another file, or cannot be examined, the start refuses with `HOST_ALREADY_OWNED` and writes nothing to it. Wait for any other gateway or operator command for this storage directory to finish, then start again. If the refusal repeats while none is running, have the owner of the storage directory check `gateway-host.lock.json` before anything is removed.
+
+A start or a stop that ended between two steps can leave a temporary lease file beside the lease (`gateway-host.lock.json.new-…`, `.ended-…` or `.released-…`). The next start removes it when the process recorded in it has provably ended, by the same rules. Otherwise it refuses with `HOST_ALREADY_OWNED`, naming the file (`leftover`) and the process recorded in it, with the next step: wait for that process to finish; if no gateway or operator command for this storage directory is running, delete the named file, then start again. A temporary lease file that cannot be read is never removed by a start: the refusal names it, and if no gateway or operator command for this storage directory is running, delete it, then start again.
 
 A start that finds a lease to take over, and `recover-dead-host`, first create `gateway-host.lock.json.guard`, holding their own lease record, so that no two of them judge and replace or remove a lease at once; each removes the file when it is done. A start or recovery that finds the guard refuses with `HOST_ALREADY_OWNED`, naming it (`leftover`). A guard left by one that ended is handled like the temporary files above: the next start or recovery removes it when the process recorded in it has provably ended; otherwise the refusal names it, with the same next step.
+
+A start or `recover-dead-host` that has set a lease file or the guard aside and must not remove it puts it back at its name, never replacing a file that is there now. It then looks at the name once: it must hold that same file (the same device and file number) with one link, at that moment. If the name is missing or holds another file, or that look or the folder's sync fails, it stops with `HOST_ROLLBACK_INCOMPLETE` and changes nothing more: stop every gateway and operator command for this storage directory, and have the owner of the storage directory check `gateway-host.lock.json` and `gateway-host.lock.json.guard` before starting again. A different file that the file system gave the same file number (some file systems reuse a number just freed) passes that look; the command then refuses from what is at the name, as a start does.
+
+If the file cannot be put back, because another lease file is now at its name or the file system has no hard links, the command keeps the set-aside file and names it (`leftover`). Wait for every gateway and operator command for this storage directory to finish; if the named file is still there, delete it, then start again. A start or recovery that stopped while putting a file back leaves two names for one file. Every start and recovery then refuses and names the extra name: stop every gateway and operator command for this storage directory, check again that both names are still one file, and delete only the name in `leftover`, never `gateway-host.lock.json` or `gateway-host.lock.json.guard`. When the two names cannot be verified as one file, or what a temporary lease file is cannot be determined, the refusal says so and asks you to keep both as they are for the owner of the storage directory to inspect. It never says to delete them.
 
 Owner administration (`irontrellis` commands, `irontrellis-mcp-ops revoke`) may run alongside a live host: the store serializes writers through the history's own writer lock, and the gateway reads the history afresh on every call.
 
@@ -278,6 +295,44 @@ flowchart TD
 ```
 
 Only a lease from this machine whose recorded process id provably no longer exists is removed, and only when it was written in this place (machine, boot and namespaces, as a start checks). A live process, a different hostname, another place or an older lease format (`HOST_RECOVERY_UNVERIFIED` with `PLACE_UNPROVEN`, whose next step says how to clear it), a replaced file or a symbolic link is refused. It never kills a process or changes the history. Restart the gateway with the same configuration: admitted jobs resume as reconciliation, and uncertain outcomes are not sent again.
+
+### An empty lease file
+
+A gateway killed while it starts can leave `gateway-host.lock.json` empty. A start that finds it empty refuses (`HOST_ALREADY_OWNED`), because a gateway that is starting leaves the file empty for a moment and a start cannot tell whether one is. Removing the file is safe only when nothing else uses the storage directory, and only you can confirm that:
+
+1. Wait a few seconds and start the gateway again. If it starts, you are done.
+2. Stop every gateway, every `irontrellis-mcp-ops` command and every maintenance tool (a backup, sync or virus scanner) that uses this storage directory. Make sure none starts until step 4 ends.
+3. Check that `gateway-host.lock.json` is still empty (0 bytes). If it is not, do not go on: follow the refusal a start gives now.
+4. Run:
+
+   ```sh
+   irontrellis-mcp-ops recover-dead-host --config /private/case/gateway.json --confirm-all-stopped
+   ```
+
+   When it removes the empty file it prints `{"status":"UNFINISHED_LEASE_REMOVED","historyChanged":false,"authorityChanged":false}`.
+5. Start the gateway again.
+
+Without `--confirm-all-stopped`, `recover-dead-host` never removes an empty lease file: it refuses with `HOST_RECOVERY_UNVERIFIED`, reason `LEASE_UNFINISHED`. The flag permits only this removal. A lease file that holds a record is judged as above, with or without it. Before it removes the file, the command checks, on the file it opened, that the file is still empty, private and the one at the name, and on Linux and macOS that it belongs to this account. After removing it, it checks that the name is gone. It never changes the history.
+
+On Windows it removes the file only on a local drive (a drive letter) that is a fixed NTFS drive, in a folder on that drive's own volume, and only when it can open the file for its own exclusive use. Windows refuses that open while any other program has the file open.
+
+What `recover-dead-host` can answer for a lease file it cannot read, and what to do. Every refusal here removed nothing, except `HOST_RECOVERY_INCOMPLETE`:
+
+| Answer | What it means | What to do |
+| --- | --- | --- |
+| `UNFINISHED_LEASE_REMOVED` | The empty lease file was removed | Start the gateway |
+| `HOST_RECOVERY_UNVERIFIED`, `LEASE_UNFINISHED` | The file is empty and `--confirm-all-stopped` was not given | Follow the steps above |
+| `HOST_RECOVERY_UNVERIFIED`, `LEASE_CHANGED` | The file changed, or another file took its name, while it was checked; it was put back | Something still uses this storage directory: wait for it to finish or stop it, then try again |
+| `HOST_RECOVERY_UNVERIFIED`, `LEASE_NOT_EXAMINED` | The file could not be examined | Check that this account can read the storage directory and that no other program holds the file, then try again |
+| `HOST_RECOVERY_UNVERIFIED`, `LEASE_RECORD_INVALID` | JSON that is not a lease record | If a newer gateway uses this storage directory, use that version. Otherwise stop every gateway and operator command for it, keep a copy of the file, delete it, then start again |
+| `HOST_RECOVERY_UNVERIFIED`, `LEASE_UNREADABLE` | Not empty, and not readable as a lease | Stop every gateway and operator command for this storage directory, keep a copy of the file, delete it, then start again |
+| `HOST_RECOVERY_UNVERIFIED`, `EXCLUSIVE_ACCESS_NOT_ESTABLISHED` (Windows) | Another program may have the file open, or access was refused | Close any program that may use this storage directory (a gateway, an operator command, a backup or virus scanner), then run the command again |
+| `HOST_RECOVERY_UNVERIFIED`, `EXCLUSION_UNPROVEN` (Windows) | Not a local fixed NTFS drive, or this computer did not show that exclusive access to a file works there | Stop every gateway and operator command for this storage directory, then have the owner of the storage directory check `gateway-host.lock.json` before anything else is done with it |
+| `STORAGE_UNAVAILABLE`, or the system's error for a link | Not a private regular file, as before | Have the owner of the storage directory check the file; delete or repair it, then start again |
+| `HOST_RECOVERY_INCOMPLETE` | The empty file was removed, but the removal could not be confirmed on disk | Run the command again: if `gateway-host.lock.json` is no longer there, start the gateway |
+| `HOST_ROLLBACK_INCOMPLETE` | A file set aside was put back, but its name could not be verified | Stop every gateway and operator command for this storage directory, and have the owner of the storage directory check `gateway-host.lock.json` and `gateway-host.lock.json.guard` before starting again |
+
+[The refusal reference](../../../docs/reference/REFUSALS.md) lists every code and reason with its next step.
 
 ## Offline snapshot
 

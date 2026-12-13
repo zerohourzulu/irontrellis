@@ -762,20 +762,36 @@ export function openNewFileAtName(path: string, mode = 0o600, flags: "wx" | "wx+
   // Exclusive creates only (a FIFO is never opened: O_CREAT|O_EXCL fails on any existing name).
   const fd = flags === "wx" ? openSync(path, "wx", mode) : flags === "wx+" ? openSync(path, "wx+", mode)
     : openSync(path, flags | constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, mode);
-  let held: fs.BigIntStats | undefined, named: fs.BigIntStats | undefined;
-  try { held = fstatSync(fd, { bigint: true }); named = fs.lstatSync(path, { bigint: true }); } catch { /* refused below */ }
-  if (held !== undefined && named !== undefined && named.isFile() && named.dev === held.dev && named.ino === held.ino) return fd;
+  let held: fs.BigIntStats, named: fs.BigIntStats;
+  try { held = fstatSync(fd, { bigint: true }); named = fs.lstatSync(path, { bigint: true }); } catch (error) { closeSync(fd); throw notTheNewFile(path, { state: "UNEXAMINED", cause: error }); }
+  if (named.isFile() && named.dev === held.dev && named.ino === held.ino) return fd;
   closeSync(fd);
-  throw notTheNewFile(path);
+  throw notTheNewFile(path, named.isSymbolicLink() ? { state: "LINK" } : { state: "MISMATCH", seen: named });
 }
-/** MR-483: the refusal when the name does not hold the new file. A link there is named with its target (Windows CREATE_NEW may
- * have made an empty file there); otherwise the name cannot be examined, or another file is at it, and no target is named. */
-function notTheNewFile(path: string): Error {
-  let stray: string | undefined;
-  try { if (fs.lstatSync(path).isSymbolicLink()) stray = resolvePath(dirnamePath(resolvePath(path)), fs.readlinkSync(path)); } catch { /* the refusal says the name cannot be examined */ }
-  const why = stray === undefined ? `${path} is not the new file (the name cannot be examined, or another file is at it)`
-    : `${path} is a symbolic link; Windows may have created an empty file at ${stray} (named from the link; check it before removing anything)`;
-  return Object.assign(new Error(`ELOOP: ${why}; nothing was written`), { code: "ELOOP", path, ...(stray === undefined ? {} : { strayTarget: stray }) });
+/** The decisive observation of the name right after an exclusive create (batch 15; EMPTY-LEASE-DESIGN-03.md section 1). */
+type NameObservation = { state: "LINK" } | { state: "MISMATCH"; seen: fs.BigIntStats } | { state: "UNEXAMINED"; cause: unknown };
+const kindOf = (s: fs.BigIntStats): string => s.isFile() ? "file" : s.isDirectory() ? "directory" : s.isSymbolicLink() ? "link" : s.isFIFO() ? "fifo" : s.isSocket() ? "socket" : s.isCharacterDevice() || s.isBlockDevice() ? "device" : "other";
+/**
+ * MR-483: the refusal when the name does not hold the new file (ELOOP). Batch 15 (design-03 section 1): `nameState` is the
+ * decisive observation itself; this function never looks at the name again.
+ * - "UNEXAMINED": the look at the name (any errno, ENOENT included) or the new descriptor's fstat threw. That error is kept as
+ *   `cause`, and its code as the closed token `causeCode`.
+ * - "MISMATCH": the look saw something other than the new file; `observed` = { dev, ino, kind } of it, for diagnosis only.
+ * - "LINK": the look saw a symbolic link. Its target is read once (readlink) and named as `strayTarget` when that works (Windows
+ *   CREATE_NEW may have made an empty file there); when it fails the state stays LINK, `targetError` keeps readlink's error,
+ *   and the refusal says the target could not be read.
+ */
+function notTheNewFile(path: string, observed: NameObservation): Error {
+  const notNew = `ELOOP: ${path} is not the new file (the name cannot be examined, or another file is at it); nothing was written`;
+  if (observed.state === "UNEXAMINED") {
+    const code = errnoOf(observed.cause), causeCode = code !== undefined && /^[A-Z][A-Z0-9_]{1,31}$/.test(code) ? code : undefined;
+    return Object.assign(new Error(notNew), { code: "ELOOP", path, nameState: "UNEXAMINED", cause: observed.cause, ...(causeCode === undefined ? {} : { causeCode }) });
+  }
+  if (observed.state === "MISMATCH") return Object.assign(new Error(notNew), { code: "ELOOP", path, nameState: "MISMATCH", observed: { dev: observed.seen.dev, ino: observed.seen.ino, kind: kindOf(observed.seen) } });
+  let stray: string | undefined, targetError: unknown;
+  try { stray = resolvePath(dirnamePath(resolvePath(path)), fs.readlinkSync(path)); } catch (error) { targetError = error; }
+  if (stray === undefined) return Object.assign(new Error(`ELOOP: ${path} is a symbolic link (its target could not be read); nothing was written`), { code: "ELOOP", path, nameState: "LINK", targetError });
+  return Object.assign(new Error(`ELOOP: ${path} is a symbolic link; Windows may have created an empty file at ${stray} (named from the link; check it before removing anything); nothing was written`), { code: "ELOOP", path, nameState: "LINK", strayTarget: stray });
 }
 /** How long a lock create looks again at a name that holds nothing: a reclaimer that moved the new lock aside links it back at once. */
 const LOCK_SETTLE_MS = 250;
@@ -796,17 +812,17 @@ const LOCK_SETTLE_MS = 250;
 export function openNewLockFileAtName(path: string, mode = 0o600): number {
   const fd = openSync(path, "wx", mode);
   let held: fs.BigIntStats;
-  try { held = fstatSync(fd, { bigint: true }); } catch { closeSync(fd); throw notTheNewFile(path); }
+  try { held = fstatSync(fd, { bigint: true }); } catch (error) { closeSync(fd); throw notTheNewFile(path, { state: "UNEXAMINED", cause: error }); }
   const settle = performance.now() + LOCK_SETTLE_MS;
   for (let look = 0; ; look += 1) {
     let named: fs.BigIntStats | undefined;
     try { named = fs.lstatSync(path, { bigint: true }); } catch (error) {
       // Nothing at the name (or, on Windows, a name that a rename holds for a moment): look again.
-      if (errnoOf(error) !== "ENOENT" && !isWindowsTransientError(error)) { closeSync(fd); throw notTheNewFile(path); }
+      if (errnoOf(error) !== "ENOENT" && !isWindowsTransientError(error)) { closeSync(fd); throw notTheNewFile(path, { state: "UNEXAMINED", cause: error }); }
     }
     if (named !== undefined) {
       if (named.isFile() && named.dev === held.dev && named.ino === held.ino) return fd;
-      if (named.isSymbolicLink()) { closeSync(fd); throw notTheNewFile(path); }
+      if (named.isSymbolicLink()) { closeSync(fd); throw notTheNewFile(path, { state: "LINK" }); }
       break; // another file is at the name
     }
     if (performance.now() >= settle) break;

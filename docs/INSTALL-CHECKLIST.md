@@ -1,6 +1,6 @@
 # IronTrellis Install Checklist
 
-*RAmEx Labs · For IronTrellis 1.0.0-rc.3, with the Commissioning Disclosure of the same release · Last reviewed: 5 November 2026*
+*RAmEx Labs · For IronTrellis 1.0.0-rc.3 and 1.0.0-rc.3.1, with its Commissioning Disclosure · Last reviewed: 5 November 2026*
 
 ---
 
