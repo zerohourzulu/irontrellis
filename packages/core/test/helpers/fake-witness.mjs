@@ -4,7 +4,7 @@
 // owner key epochs (ownerKeysAt / verifyRotationEvent). It exists so the client can be tested without the server
 // package (core cannot depend on it); packages/witness/test/differential.test.mjs drives this fake and the real server
 // with the same random request sequences and requires identical answers. Test knobs: `down`, `tamper`, `rejectHeads`, `malformedHeads`, `splitView()`,
-// `wrongKey()`, `statements` (every signed statement received, accepted or not), `requests`. Like the server, a `nonce`
+// `wrongKey()`, `dropRequests(match, count)`, `connections` (per request: its connection id and how many it carried before), `statements` (every signed statement received, accepted or not), `requests`. Like the server, a `nonce`
 // query parameter on the history routes adds the signed `latestNote` (docs/reference/witness-protocol.md §9.8) to every reply that carries
 // log state, and EQUIVOCATION evidence is capped (one entry per position, 64 per history).
 import { createServer } from "node:http";
@@ -52,7 +52,7 @@ export async function startFakeWitness(options = {}) {
   let tree = new MerkleTree();
   const entries = [];
   const histories = new Map();
-  const state = {
+  const state = { connections: [], connectionCount: 0, dropRequests: undefined,
     down: false, tamper: undefined, rejectHeads: undefined, malformedHeads: false, acceptHeads: undefined, statements: [], keyEventsReceived: [], requests: [], registrations: 0, alternate: undefined, cappedEquivocations: 0,
     /** Answer every nonce with this latest note instead ("strip": leave it out; a function: (history, nonce) => note text). */
     latestNote: undefined,
@@ -447,6 +447,27 @@ export async function startFakeWitness(options = {}) {
     request.setEncoding("utf8");
     request.on("data", (chunk) => { raw += chunk; });
     request.on("end", async () => {
+      // Connection log: which connection carried each request, and how many it had carried before (a fresh one: 0).
+      const sock = request.socket;
+      if (sock.__fakeId === undefined) { sock.__fakeId = ++state.connectionCount; sock.__served = 0; }
+      const served = sock.__served++;
+      state.connections.push({ id: sock.__fakeId, served, method: request.method, path: new URL(request.url, "http://localhost").pathname });
+      // dropRequests (a test knob): close the connection of a matching request before any response, as a server whose keep-alive
+      // timeout already closed it would.
+      if (state.dropRequests !== undefined && state.dropRequests.count > 0 && state.dropRequests.match.test(request.method + " " + new URL(request.url, "http://localhost").pathname)) {
+        state.dropRequests.count -= 1;
+        if (state.dropRequests.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.dropRequests.delayMs));
+        sock.destroy(); return;
+      }
+      // oversizeRequests (a test knob): answer a matching request with a body of `bytes` (larger than a client accepts).
+      if (state.oversize !== undefined && state.oversize.count > 0 && state.oversize.match.test(request.method + " " + new URL(request.url, "http://localhost").pathname)) {
+        state.oversize.count -= 1;
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("x".repeat(state.oversize.bytes));
+        return;
+      }
+      // delayRequests (a test knob): answer a matching request only after `ms`.
+      if (state.delayRequests !== undefined && state.delayRequests.match.test(request.method + " " + new URL(request.url, "http://localhost").pathname)) await new Promise((resolve) => setTimeout(resolve, state.delayRequests.ms));
       // onRequest (one-shot): awaited before this request is answered, e.g. to change the witness binding mid-check.
       if (state.onRequest !== undefined) { const hook = state.onRequest; state.onRequest = undefined; try { await hook(request.method, request.url); } catch { /* the test asserts its own effects */ } }
       const url = new URL(request.url, "http://localhost");
@@ -498,6 +519,12 @@ export async function startFakeWitness(options = {}) {
     get size() { return tree.size; },
     /** One-shot async hook run before the next request is answered. */
     set onRequest(value) { state.onRequest = value; },
+    /** Closes the connection of the next `count` requests whose "METHOD /path" matches `match`, after `delayMs`, before any response. */
+    dropRequests(match, count = 1, delayMs = 0) { state.dropRequests = { match, count, delayMs }; },
+    /** Answers the next `count` requests whose "METHOD /path" matches `match` with a body of `bytes`. */
+    oversizeRequests(match, bytes, count = 1) { state.oversize = { match, bytes, count }; },
+    /** Answers requests whose "METHOD /path" matches `match` only after `ms` (undefined: stop). */
+    delayRequests(match, ms) { state.delayRequests = match === undefined ? undefined : { match, ms }; },
     set down(value) { state.down = value; },
     get down() { return state.down; },
     /** "proof" | "entry" | undefined: corrupt the receipts this witness returns. */

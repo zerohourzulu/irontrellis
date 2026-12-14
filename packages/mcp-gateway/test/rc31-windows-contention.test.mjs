@@ -177,8 +177,11 @@ test("GW4, across processes: this process holds; a worker, the losing contender,
 function otherRecordBytes(lock) { return JSON.stringify({ ...JSON.parse(readFileSync(lock, "utf8")), nonce: "nonce-gw4-another-record" }); }
 const EIO = (syscall) => Object.assign(new Error("EIO: test, " + syscall), { code: "EIO", syscall });
 // The candidate's descriptor, followed from its open (Core's create) to its close; a reused descriptor number is not it.
+// Only the FIRST open of a candidate's name is followed: that is the create. Later opens of the same name (the identity
+// check reads the record through its own descriptor) are not the candidate's descriptor (NEXT-RELEASE 27: keyed by path,
+// the hook fired on that reader's close, before the candidate's own close, and Windows refused the replacement).
 const followCandidate = (c) => ({
-  openSync: (real) => function (p, ...rest) { const fd = real.call(fs, p, ...rest); if (basename(String(p)).startsWith(LEASE + ".new-")) c.fds.set(String(p), fd); return fd; },
+  openSync: (real) => function (p, ...rest) { const fd = real.call(fs, p, ...rest); if (basename(String(p)).startsWith(LEASE + ".new-") && !c.fds.has(String(p))) c.fds.set(String(p), fd); return fd; },
   closeSync: (real) => function (fd, ...rest) {
     const r = real.call(fs, fd, ...rest);
     if (c.target !== undefined && !c.closed && fd === c.fds.get(c.target)) { c.closed = true; c.afterClose?.(); }
@@ -187,7 +190,7 @@ const followCandidate = (c) => ({
 });
 const UNCERTAIN = [
   ["another file is put at the candidate's name after its descriptor's close", false, (c) => ({
-    hooks: followCandidate(Object.assign(c, { afterClose: () => { c.fired = true; writeFileSync(c.other, c.otherBytes, { mode: 0o600 }); renameSync(c.other, c.target); } })), expect: "other" })],
+    hooks: followCandidate(Object.assign(c, { afterClose: () => { c.fired = true; writeFileSync(c.other, c.otherBytes, { mode: 0o600 }); renameSync(c.other, c.target); c.replaced = true; } })), expect: "other", replaces: true })],
   ["another file is put at the candidate's name at the refusal (its descriptor still open)", true, (c) => ({
     at: (target) => { c.fired = true; writeFileSync(c.other, c.otherBytes, { mode: 0o600 }); renameSync(c.other, target); }, expect: "other" })],
   ["the candidate's record is replaced in the same file (another nonce)", false, (c) => ({
@@ -217,6 +220,9 @@ for (const [label, posixOnly, plan] of UNCERTAIN) test("GW4, uncertain identity:
   // Setup check: the uncertainty met the contender's own look (before the fix no look is made, so the two failed-look rows are
   // red there for that reason only; what they assert about the name holds at both).
   assert.equal(c.fired, true, "setup: the uncertainty was introduced at the contender's look (" + label + ")");
+  // Setup check (NEXT-RELEASE 27): where the row replaces the name after the candidate's close, the replacement happened (a
+  // refused replacement would leave the contender's own file and test nothing about another file at the name).
+  if (p.replaces === true) assert.equal(c.replaced, true, "setup: the other file was put at the candidate's name after its close");
   release(holder.lease);
   const next = attempt(storage);
   assert.deepEqual([next.outcome, next.hostOwned?.leftover], ["HOST_ALREADY_OWNED", name], "the next start refuses, naming the preserved name: " + shown(next));

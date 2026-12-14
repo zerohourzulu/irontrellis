@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * packages/cli/known-issues.json: the known-issues list as data, shipped in the irontrellis package (f25, SPEC-F25-02
- * section 14), generated from docs/records/KNOWN-ISSUES-r3.md, the one source.
+ * section 14), generated from docs/records/KNOWN-ISSUES-r3.2.md, the one source (the list of 1.0.0-rc.3.2; earlier lists stay as published).
  *
  *   node scripts/generate-known-issues.mjs           # rewrite packages/cli/known-issues.json from the document
  *   node scripts/generate-known-issues.mjs --check   # exit 1 when the file differs from the document, or the document has
@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-export const SOURCE = "docs/records/KNOWN-ISSUES-r3.md";
+export const SOURCE = "docs/records/KNOWN-ISSUES-r3.2.md";
 export const OUTPUT = "packages/cli/known-issues.json";
 export const VERSION = "irontrellis-known-issues/1";
 /** The closed statuses, by the words the document uses. */

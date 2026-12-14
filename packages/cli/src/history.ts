@@ -538,10 +538,26 @@ export const write = <T>(g: Global, run: (w: Writer) => Promise<T>, cosign = cos
  * `undefined` for any other error. Used by `write()` and by the commands that append without it (init, anchor,
  * witness remove --accept-loss).
  */
-export function writtenUnattested(error: unknown, result: unknown): CliError | undefined {
+export function writtenUnattested(error: unknown, result: unknown, options: Readonly<{ committedOnly?: boolean }> = {}): CliError | undefined {
   // Conditional owner commands may only have flushed an earlier queued statement. Do not say this command wrote.
   if (result !== null && typeof result === "object" && (result as { written?: unknown }).written === false) return undefined;
   // The owner API raises IronTrellisError; the store (anchor's locked append) raises EngineError, a separate class.
+  // A committed creation whose only finding is the pinned head's attestation (Core reports it against the creation's receipt):
+  // the same WRITTEN_UNATTESTED outcome, with that receipt. With any other finding the committed finding stands as it is.
+  if (error instanceof IronTrellisError && error.code === "COMMITTED_WITH_FINDING") {
+    const d = error.detail as { eventId?: unknown; position?: unknown; findings?: readonly { code?: unknown; step?: unknown; phase?: unknown }[]; moreFindings?: unknown } | undefined;
+    const findings = d?.findings ?? [];
+    // Astra 20261213T053524Z: by Core's structured phase and the signer cause only, every listed finding (none unlisted).
+    const attestationOnly = findings.length > 0 && (d?.moreFindings === undefined || d.moreFindings === 0)
+      && findings.every((f) => f.phase === "pin-attestation" && (f.code === "SIGNER_FAILED" || f.code === "KEY_UNAVAILABLE"));
+    if (!attestationOnly) return undefined;
+    return new CliError("WRITTEN_UNATTESTED", undefined, {
+      written: true, ...(typeof d?.eventId === "string" ? { eventId: d.eventId } : {}), ...(typeof d?.position === "number" ? { position: d.position } : {}),
+      cause: { code: findings[0]!.code, detail: { step: findings[0]!.step } },
+    });
+  }
+  // A caller that cannot tell an append happened (init: Core reports a post-append pin failure as a committed finding) maps only that.
+  if (options.committedOnly === true) return undefined;
   if (!((error instanceof IronTrellisError || error instanceof EngineError) && (error.code === "SIGNER_FAILED" || error.code === "KEY_UNAVAILABLE"))) return undefined;
   const written = result as { eventId?: unknown; head?: unknown } | undefined;
   // MR-190: no Core message as text; the row sentence says it, the detail carries the facts.

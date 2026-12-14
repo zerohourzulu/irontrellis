@@ -14,6 +14,7 @@ import { writerLockHolder } from './support/writer-lock-holder.mjs';
 import * as core from '../src/index.ts';
 import { openGatewaySharedCore } from '../src/store.ts';
 import { WitnessSession } from '../src/witness-session.ts';
+import { WRITER_LOCK_WAIT_MS, writerBudget, inWriterBudget } from '../src/writer-wait.ts';
 import { generateKeyPair, signHashWith } from '../src/crypto/suites.ts';
 
 async function proxyWitness(t, name, seed) {
@@ -551,7 +552,7 @@ function witnessClock(t, { onCheckEnd } = {}) {
 // (support/writer-lock-holder.mjs) from a trigger point; the release is armed once the first refused entry is seen at its
 // named wait. After any wait the entry restarts from its prepare step, so a short hold ends SUBMITTED.
 // releaseMs null: the lock is never released (held until the run returns).
-async function sharedContended(t, { trigger, wait, releaseMs = 200, setupOptions = { count: 2, quorum: 2, transportInterception: true }, queued = true, op, runHooks }) {
+async function sharedContended(t, { trigger, wait, releaseMs = 200, setupOptions = { count: 2, quorum: 2, transportInterception: true }, queued = true, op, runHooks, onEach }) {
   const f = await setup(t, setupOptions), shared = await openGatewaySharedCore(f.local);
   t.after(() => shared.close().catch(() => {}));
   const holder = await writerLockHolder(t), seen = [];
@@ -562,17 +563,17 @@ async function sharedContended(t, { trigger, wait, releaseMs = 200, setupOptions
   }
   await shared.prepareWitness();
   let armed = true, waiting = false;
-  setH2AwaitHook(name => { seen.push(name);
+  setH2AwaitHook(name => { seen.push(name); onEach?.(name);
     if (armed && name.startsWith(trigger)) { armed = false; holder.hold(f.config.historyFile); }
     if (!waiting && name === wait && holder.isHolding(f.config.historyFile)) { waiting = true; if (releaseMs !== null) holder.releaseAfter(f.config.historyFile, releaseMs); }
     return undefined; });
   const a = adapter(), operationIn = op ?? operation('busy-lock-' + wait + '-' + (releaseMs ?? 'held'));
-  const started = performance.now(), result = await shared.run(operationIn, a.value, runHooks ?? hooks()), elapsedMs = Math.round(performance.now() - started);
+  const started = performance.now(), result = await shared.run(operationIn, a.value, runHooks ?? hooks()), ended = performance.now(), elapsedMs = Math.round(ended - started);
   setH2AwaitHook(undefined); holder.release(f.config.historyFile);
   const consumed = f.owner.exportHistory().filter(event => event.type === 'TRANSACTION_INTENT_CONSUMED' && event.data.intentId === operationIn.intentId).length;
   const waits = seen.filter(name => name === wait).length;
   console.log(JSON.stringify({ trigger, wait, releaseMs: releaseMs ?? null, status: result.invocation?.status ?? result.status, adapterCalls: a.calls, consumed, elapsedMs, waits }));
-  return { f, shared, holder, a, result, consumed, seen, waits, elapsedMs, op: operationIn };
+  return { f, shared, holder, a, result, consumed, seen, waits, started, ended, elapsedMs, op: operationIn };
 }
 for (const [site, trigger, wait] of [['the record prepare', 'upstream', 'record-prepare-lock-wait'], ['the record append', 'settlement-sign', 'record-append-lock-wait']]) {
   test(`outcome record: a writer lock another live process holds at ${site} is waited for at ${wait}; run() answers SUBMITTED and the consumption is recorded once`, { timeout: 60000 }, async t => {
@@ -582,12 +583,83 @@ for (const [site, trigger, wait] of [['the record prepare', 'upstream', 'record-
     if (wait === 'record-append-lock-wait') assert.ok(r.seen.filter(n => n === 'settlement-sign').length >= 2, 'the record was prepared and signed again after the wait');
   });
 }
+// rc.3.2 (Astra 20261214T085500Z, test-only; as admission-dispatch-boundary's bound test, 69f97d97). The bound is shown by the
+// run's own budget and its MR-474 timer cause, not by a clock read around run() (writer-wait.ts:246-254: a pause to the budget's
+// end ended by its timer is the budget spent, whatever performance.now() reads just after). The time around run() is printed
+// only. Observed from the test side (no product instrumentation): at each writer-lock wait of the record (record-append-, then
+// after the restart record-prepare-lock-wait), the run's own budget (writerBudget() inside the run) and the pause timer
+// waitForWriterTurn arms next: its ms, the clock when it was armed and whether it fired.
+function lockPauses(t) {
+  const realSetTimeout = globalThis.setTimeout, waits = [];
+  let next = false;
+  const restore = () => { globalThis.setTimeout = realSetTimeout; };
+  t.after(restore);
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    if (!next) return realSetTimeout(fn, ms, ...rest);
+    const pause = { ms, armedAt: performance.now(), fired: false };
+    next = false; waits.at(-1).pause = pause;
+    return realSetTimeout((...args) => { pause.fired = true; return fn(...args); }, ms, ...rest);
+  };
+  return { waits, restore, onEach(name) {
+    if (!name.endsWith('-lock-wait')) return;
+    // waitForWriterTurn arms its pause synchronously after this hook, or returns without one (its budget already spent).
+    waits.push({ name, inBudget: inWriterBudget(), budget: writerBudget(), at: performance.now(), pause: undefined });
+    next = true; queueMicrotask(() => { next = false; });
+  } };
+}
+// The bound's evidence, each part its own assertion. (1) A positive observed wait: record-append-lock-wait was met and every
+// pause at a lock wait ran until its timer fired. (2) The configured bound: one budget for the run, WRITER_LOCK_WAIT_MS
+// (5,000 ms) from the run's start (created after `started`, before the first wait). (3) Its exhaustion: a timer observation
+// (MR-474; the last pause was armed to the budget's end, ms >= deadline - armedAt, and its timer fired; armedAt is read after
+// the product's own `left`) or a deadline reached by return (the product's clock-decided branches, writer-wait.ts:255 and
+// writerBudgetSpent: a read taken after run() returned, so after the product's deciding read, is at or past the deadline).
+// An immediate refusal fails (1); a wait that ends short of the budget fails (3) unless that clock had itself reached the
+// deadline (a test that fakes the clock after a real short wait therefore passes (3): the short-wait limitation).
+function assertRecordBoundSpent(r, pauses) {
+  const armed = pauses.waits.filter(w => w.pause !== undefined), last = armed.at(-1)?.pause;
+  assert.ok(r.waits > 0, 'the record append met the busy lock at record-append-lock-wait: ' + r.waits);
+  assert.ok(armed.length > 0 && armed.every(w => w.pause.fired), 'a positive observed wait: each lock-wait pause ran until its timer fired: ' + JSON.stringify(pauses.waits.map(w => w.pause)));
+  assert.equal(WRITER_LOCK_WAIT_MS, 5000, 'the configured writer-lock bound is 5,000 ms');
+  const budget = pauses.waits[0].budget;
+  assert.ok(pauses.waits.every(w => w.inBudget && w.budget === budget), "every lock wait ran in the run's one budget");
+  assert.ok(budget.deadline >= r.started + WRITER_LOCK_WAIT_MS && budget.deadline <= pauses.waits[0].at + WRITER_LOCK_WAIT_MS, "the run's budget is WRITER_LOCK_WAIT_MS from the run's start: " + JSON.stringify({ deadline: budget.deadline, started: r.started, firstWait: pauses.waits[0].at }));
+  const timer = last.ms >= budget.deadline - last.armedAt, byReturn = r.ended >= budget.deadline;
+  assert.ok(timer || byReturn, 'the budget was spent: a timer observation (the last pause armed to its end, ended by its timer) or the deadline reached by return: ' + JSON.stringify({ lastPauseMs: last.ms, leftAtArming: budget.deadline - last.armedAt, endedBeforeDeadlineMs: budget.deadline - r.ended }));
+  return { cause: timer ? 'timer observation' : 'deadline reached by return', lastWait: armed.at(-1).name, lastPauseMs: last.ms, leftAtArming: budget.deadline - last.armedAt, pauses: armed.length };
+}
 test('outcome record: a writer lock held past the bound is answered OUTCOME_UNKNOWN after the 5 s wait, with no consumption and one adapter call', { timeout: 60000 }, async t => {
-  const r = await sharedContended(t, { trigger: 'settlement-sign', wait: 'record-append-lock-wait', releaseMs: null });
-  assert.ok(r.waits > 0 && r.elapsedMs >= 5000, 'waited at record-append-lock-wait for the whole bound: ' + r.elapsedMs);
-  assert.equal(r.result.invocation.status, 'OUTCOME_UNKNOWN');
-  assert.equal(r.result.invocation.reason, 'The acknowledgment or simulator no-effect outcome could not be durably recorded.');
-  assert.equal(r.a.calls, 1); assert.equal(r.consumed, 0);
+  const pauses = lockPauses(t);
+  const r = await sharedContended(t, { trigger: 'settlement-sign', wait: 'record-append-lock-wait', releaseMs: null, onEach: pauses.onEach });
+  pauses.restore();
+  t.diagnostic('time around run() (printed, not a criterion): ' + (r.ended - r.started) + ' ms; waits at record-append-lock-wait: ' + r.waits);
+  const evidence = assertRecordBoundSpent(r, pauses);
+  t.diagnostic('budget spent: ' + evidence.cause + '; last pause ' + evidence.lastPauseMs + ' ms at ' + evidence.lastWait + ' armed with ' + evidence.leftAtArming + ' ms left; ' + evidence.pauses + ' pauses');
+  assert.equal(r.result.invocation.status, 'OUTCOME_UNKNOWN', 'the outcome is unknown');
+  assert.equal(r.result.invocation.reason, 'The acknowledgment or simulator no-effect outcome could not be durably recorded.', 'the not-recorded reason');
+  assert.equal(r.a.calls, 1, 'one adapter call');
+  assert.equal(r.consumed, 0, 'no consumption recorded');
+});
+// CONTRAST (as the admission test's): the same answer given at once fails the bound's evidence. performance.now() jumps past
+// the budget (test-side only) at the named point: at 'settlement-sign' the record is refused before any wait; at
+// 'record-append-lock-wait' at its first wait, before any pause. The old criterion (waits > 0 && elapsed >= 5000) passed the
+// second.
+for (const at of ['settlement-sign', 'record-append-lock-wait']) test(`outcome record CONTRAST: an answer forced at once (clock jump at ${at}) fails the bound's evidence`, { timeout: 60000 }, async t => {
+  const realNow = performance.now, pauses = lockPauses(t);
+  const restoreNow = () => { performance.now = realNow; };
+  t.after(restoreNow);
+  let jumped = false;
+  const onEach = (name) => { pauses.onEach(name);
+    if (!jumped && name.startsWith(at)) { jumped = true; const now = realNow.bind(performance); performance.now = () => now() + WRITER_LOCK_WAIT_MS + 1000; } };
+  const r = await sharedContended(t, { trigger: 'settlement-sign', wait: 'record-append-lock-wait', releaseMs: null, onEach });
+  restoreNow(); pauses.restore();
+  assert.ok(jumped, 'the premise: the clock jumped at ' + at);
+  assert.equal(r.result.invocation.status, 'OUTCOME_UNKNOWN', JSON.stringify(r.result.invocation));
+  assert.equal(r.result.invocation.reason, 'The acknowledgment or simulator no-effect outcome could not be durably recorded.', 'the same not-recorded reason');
+  assert.equal(r.a.calls, 1, 'one adapter call');
+  assert.equal(r.consumed, 0, 'no consumption recorded');
+  assert.equal(r.waits > 0 && (r.ended - r.started) >= 5000, at === 'record-append-lock-wait', 'the old criterion passes the answer at the first wait: ' + JSON.stringify({ waits: r.waits, elapsedMs: r.ended - r.started }));
+  const failing = at === 'settlement-sign' ? /the record append met the busy lock at record-append-lock-wait: 0/ : /a positive observed wait: each lock-wait pause ran until its timer fired: \[null\]/;
+  assert.throws(() => assertRecordBoundSpent(r, pauses), (error) => error instanceof assert.AssertionError && failing.test(error.message), "the bound's evidence refuses an answer given at once");
 });
 // r14 finding 4: a healthy required witness (cacheMs 0) and a 1.6 s hold: the witness read is renewed before re-entry, so
 // neither the dispatch start nor the record is refused by an expired read.
@@ -1091,7 +1163,11 @@ for (const [site, plan, options] of [
     const trigger = 'coordinators/reconcile/withinPhase:1', wait = 'reconcile-projection-lock-wait', hf = first.f.config.historyFile;
     let armed = true, waiting = false, spun = false, s;
     if (hold) clock.hold(); // before the run's own renewals: from then on only the planned stall expires the view
+    // MR413_TRACE=1 (Astra 20261213T053524Z): every await from the start of the run, in order (renewals, phase and sign hits), with
+    // the spin, the stalls, the cause and the adapter calls, one JSON line per run. Diagnostic only: no assertion reads it.
+    const full = [], traceAll = process.env.MR413_TRACE === '1';
     setH2AwaitHook(name => {
+      if (traceAll && full.length < 600) full.push((spun ? 'S:' : '') + name);
       if (armed && name === trigger) { armed = false; first.holder.hold(hf); }
       // At the reconcile's retry after the lock wait (where round 3's expiry came): the projection read that follows then meets it.
       if (natural && !spun && waiting && name === trigger) { spun = true; spinFor(1200); }
@@ -1100,6 +1176,7 @@ for (const [site, plan, options] of [
       return undefined; });
     const second = await first.shared.run(first.op, first.a.value, { ...hooks(), noDispatchStart: () => false });
     setH2AwaitHook(undefined); first.holder.release(hf); s?.stop();
+    if (traceAll) console.log('MR413_TRACE ' + JSON.stringify({ site, hold, natural, spun, stalls: s?.stalls, renews: s?.renews, allRenews: s?.allRenews, calls: first.a.calls, status: second.status, result: second.result?.status, cause: second.result?.cause, records: second.result?.recorded ?? null, awaits: full }));
     console.log(JSON.stringify({ mr413: site, stalls: s?.stalls, renews: s?.renews, allRenews: s?.allRenews, status: second.status, result: second.result?.status, cause: second.result?.cause, trace: s?.trace }));
     assert.equal(s?.stalls, plan.length, 'every planned stall landed');
     assert.equal(second.status, 'RECONCILIATION_ONLY', JSON.stringify(second));

@@ -9,7 +9,7 @@
  */
 import { loadGatewayConfig } from "./config.ts";
 import { createGateway, type Gateway } from "./gateway.ts";
-import { acquireHostLease, hostOwnedProjection, packAtCloseWithLease, packCaseWithLease, provePackedAtOpen, type HostLease } from "./operations.ts";
+import { acquireHostLease, packAtCloseWithLease, packCaseWithLease, provePackedAtOpen, type HostLease } from "./operations.ts";
 import { readGatewayConfig } from "./config.ts";
 import { gatewayStartHeapWarning, liteModeUnsupported } from "@ramex-labs/irontrellis/internal-memory/heap-start";
 import { SERVER_INFO, discoveryReply, serveGateway } from "./server.ts";
@@ -18,7 +18,7 @@ import { parseStrictJson } from "./strict-json.ts";
 import { EARLY_READER } from "#test-seams";
 import { GatewayError, codeOf, describeError, explained, withFields, withInner } from "./data.ts";
 import { createDemoCase } from "./demo.ts";
-import { writeGatewayStartRefusal } from "./start-refusal-output.ts";
+import { leaseStartError, writeGatewayStartRefusal } from "./start-refusal-output.ts";
 import { computedCode } from "./gateway-codes.ts";
 import { exitAfterClose } from "./exit-after-tree-kills.ts";
 
@@ -159,10 +159,11 @@ try {
   // taken right after them, as before MR-217(1)(b): what the gateway serves is what is there when it takes the storage
   // directory. (The history's first open still comes before the lease: SPEC-HEAP-SELF-RAISE-05 T28 (b).)
   const loaded = loadGatewayConfig(args[1]!);
-  // HOST_ALREADY_OWNED keeps its bounded operator projection (Astra-Sec 132044Z); every other lease error is explained as before.
+  // HOST_ALREADY_OWNED keeps its bounded operator projection (Astra-Sec 132044Z); every other lease error is explained as before
+  // (start-refusal-output.ts leaseStartError; T19: keeping what a failed write of the start's own candidate did with it).
   if (loaded.storage !== undefined) {
     try { lease = acquireHostLease(loaded.storage); }
-    catch (error) { if (hostOwnedProjection(error) !== undefined) throw error; explained("the storage directory (storage):", () => { throw error; }); }
+    catch (error) { throw leaseStartError(error); }
   }
   const inner = await createGateway(loaded.options).catch((error: unknown) => {
     if (error instanceof GatewayError && error.code === "INVALID_CONFIG") throw error;

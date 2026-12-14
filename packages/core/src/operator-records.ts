@@ -1090,3 +1090,5 @@ export { historyReaderText, LINE_REFUSALS } from "./history-reader-text.ts";
 /** MR-346: the closed INVALID_HISTORY subreasons (the CLI shows a subreason only when it is one of them) and the line
  * refusals' finding and next step, for the CLI's sentence, next step and upgrade refusal. */
 export { INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS, LINE_REFUSAL_TEMPLATES } from "./history-reader-text.ts";
+// The checked recovery of the witness side file's lock, for `irontrellis witness recover-lock` (WITNESS-STATE-FIX-DESIGN-02 section 4.3).
+export { recoverWitnessLock, type WitnessRecoveryItem, type WitnessRecoveryReport } from "./witness-lock-recovery.ts";

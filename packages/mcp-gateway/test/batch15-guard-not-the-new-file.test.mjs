@@ -71,7 +71,7 @@ const refusal = (error) => error?.code === "HOST_ALREADY_OWNED" ? { code: error.
 
 const NOT_ESTABLISHED = { code: "HOST_ALREADY_OWNED", message: ops.GUARD_MESSAGE_NOT_ESTABLISHED, nextStep: ops.GUARD_NEXT_STEP_NOT_ESTABLISHED, leftover: GUARD };
 const LEFTOVER_MESSAGE = "A temporary lease file from an earlier start or stop is in this storage directory, and the process recorded in it may still be running.";
-const LEFTOVER_NEXT_STEP = "Wait for that process to finish, then start again. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again.";
+const LEFTOVER_NEXT_STEP = "Wait for that process to finish, then start again. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again. --confirm-all-stopped does not override this leftover check.";
 
 test("guard (a), control: another taker's guard (a readable record) at the name when recover-dead-host creates its own (EEXIST): the guard's leftover refusal naming it and its holder (rc.3 words); the other guard kept", async (t) => {
   const { storage, lock, guard } = await storageOf(t);
@@ -146,7 +146,7 @@ test("guard (e), contrast: an unrelated I/O error at the guard's create stays ra
 
 // Design-03 section 4: a leftover whose record cannot be read gets W13, not the rc.3 leftover words ("the process recorded in it
 // may still be running"). RED until design-03 section 4's words land.
-const W13 = {"message":"A temporary lease file from an earlier start or stop is in this storage directory, and it cannot be read.","nextStep":"Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again."};
+const W13 = {"message":"A temporary lease file from an earlier start or stop is in this storage directory, and it cannot be read.","nextStep":"Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again. --confirm-all-stopped does not override this leftover check."};
 test("guard (f): a confirmed mismatch at the guard on every platform (the look finds another file's identity; MISMATCH): the guard's leftover refusal from the record at the name (here the empty guard: W13, no holder)", async (t) => {
   const { storage, guard } = await storageOf(t);
   const other = join(storage, "b15-other-file");

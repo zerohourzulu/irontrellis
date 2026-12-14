@@ -31,7 +31,7 @@ const GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ["checkpoints", ["checkpoint create", "checkpoint ensure", "checkpoint list", "checkpoint verify", "checkpoint cosign", "checkpoint coverage"]],
   ["owner keys", ["owner status", "owner commit-next-key", "owner rotate-key", "owner recover", "owner export-key-events", "cosign", "upgrade"]],
   ["key custody", ["signer test", "signer ref", "signer list", "signer to-ssh", "doctor"]],
-  ["remote witnesses", ["witness add", "witness status", "witness sync", "witness remove"]],
+  ["remote witnesses", ["witness add", "witness status", "witness sync", "witness remove", "witness recover-lock"]],
   ["overrides", ["dispositions show", "dispositions record", "dispositions repair"]],
   ["structure", ["agent create", "agent terminate", "role create", "appoint", "unappoint", "succession declare", "succeed", "session admit", "epoch advance"]],
   ["authority", ["grant", "delegate", "prohibit", "revoke"]],

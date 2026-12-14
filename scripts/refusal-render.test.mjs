@@ -89,6 +89,13 @@ const CHECK_WHERE = { pack: "irontrellis-mcp-ops inspect --config <gateway.json>
 /** The effect a row must state (LAYER-DESIGN-02 §3; MR-175: the sentence is what the operator reads). */
 export function expectedEffect(spec, operation, view = {}) {
   if (spec.code !== null && RECORDED_CODES.has(spec.code)) return { effect: "recorded", sentence: "The change was recorded." };
+  // Astra 20261213T041451Z section C (the effect decision, upheld 043836Z): WITNESS_STATE_CONFLICT is "possible" by default, every
+  // reason included, behind the recorded outcomes above. The side file may have been replaced (OUTSIDE_CHANGE, WITNESS_LOCK_LOST,
+  // RELEASE_FAILED, ALREADY_RELEASED, an unknown reason: witness-state.ts has sites before and after the replace); an undo that
+  // was declined (UNDO_DECLINED) leaves the call's earlier, published edit in place; and POLICY_CHANGED says only that this policy
+  // change was not applied, not that the operation's earlier steps wrote nothing (F1: the new witness got its registration POST
+  // first). A narrower "none" needs a proven no-write path for the whole operation; none is proven here.
+  if (spec.code === "WITNESS_STATE_CONFLICT") return { effect: "possible", sentence: "Some files may have been written; check " + (CHECK_WHERE[operation] ?? "the history with irontrellis status") + "." };
   // f22 step 3 (MR-175): a USAGE refusal is raised from the command line before the command does anything, a multi-step one
   // included (heap-b-ops.test.mjs AR-F1 shows gateway.json is never opened): its "nothing" sentence is true.
   // f22 step 4: UNKNOWN_COMMAND likewise (no command has started).

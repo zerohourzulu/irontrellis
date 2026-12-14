@@ -560,3 +560,38 @@ test("addWitness of a witness the history already binds, with only a new maxUnwi
   assert.equal(again.eventId, undefined, "nothing changed: no binding");
   assert.equal(bindings(), before + 1);
 });
+
+test("PG4 removeWitness with an accepted loss keeps evidence published after it captured the loss (backdated alarm, the same key at another origin)", async (t) => {
+  const a = await startFakeWitness({ name: "pg4-a", seed: 13 });
+  t.after(() => a.close());
+  const h = await setup(policyOf([a], { mode: "sync" }), 1);
+  const old = snapshot(h.historyFile);
+  await h.owner.createAgent({ id: "agent:lost-1" });
+  h.owner.close();
+  restore(h.historyFile, old);
+  const statePath = h.historyFile + ".witness.json";
+  // Published by another process after the loss evidence was read (the witness's history answer) and before the forget: an
+  // alarm dated BEFORE this removal started, and the same verifier key recorded at another origin.
+  let armed = false, published = false;
+  const hook = async (method, url) => { if (/\/v1\/histories\//.test(url)) armed = true; else a.onRequest = hook; };
+  a.onRequest = hook;
+  const later = () => {
+    if (armed && !published) {
+      published = true;
+      const doc = JSON.parse(readFileSync(statePath, "utf8"));
+      const [origin, entry] = Object.entries(doc.witnesses).find(([, x]) => x.verifierKey === a.verifierKey);
+      doc.witnesses[origin] = { ...entry, splitView: { detectedAt: 1_000, message: "published after the capture, backdated" } };
+      doc.witnesses["irontrellis-witness/pg4-a-elsewhere"] = { url: "http://127.0.0.1:9", verifierKey: a.verifierKey, registered: false };
+      writeFileSync(statePath, JSON.stringify(doc), { mode: 0o600 });
+    }
+    return now();
+  };
+  const owner = h.open({ witnessRecovery: true, now: later });
+  await owner.removeWitness(a.url, { acceptRemoteLoss: true, reason: "restored the last backup" });
+  owner.close();
+  assert.equal(published, true, "guard: the publication happened during the removal");
+  const after = JSON.parse(readFileSync(statePath, "utf8")).witnesses;
+  const entries = Object.entries(after).filter(([, x]) => x.verifierKey === a.verifierKey);
+  assert.deepEqual(entries.map(([origin]) => origin).sort(), ["irontrellis-witness/pg4-a", "irontrellis-witness/pg4-a-elsewhere"], "both later publications are kept: " + JSON.stringify(Object.keys(after)));
+  assert.equal(after["irontrellis-witness/pg4-a"].splitView?.message, "published after the capture, backdated");
+});

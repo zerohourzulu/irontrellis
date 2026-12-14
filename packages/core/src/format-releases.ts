@@ -23,7 +23,7 @@
  */
 
 /** This release (kept equal to packages/core/package.json "version" by test/format-releases.test.mjs). */
-export const IRONTRELLIS_RELEASE = "1.0.0-rc.3.1";
+export const IRONTRELLIS_RELEASE = "1.0.0-rc.3.2";
 /** The first release in the public history. */
 export const FIRST_PUBLIC_RELEASE = "1.0.0-rc.2";
 
@@ -95,6 +95,8 @@ export const FORMAT_RELEASES: readonly FormatRelease[] = Object.freeze([
   entry("irontrellis-snapshot/2", "side-file", "the format-2 state snapshot (<history>.state)"),
   entry("irontrellis-reader-pins/1", "side-file", "the per-reader checkpoint pin cache (<history>.reader-pins): owner-key /2 attestations, each a resume root for its own reader only", "1.0.0-rc.3"),
   entry("irontrellis-witness-state/1", "side-file", "the witness state file (<history>.witness.json)"),
+  entry("irontrellis-witness-lock/2", "side-file", "the witness state file's lock record (<history>.witness.json.lock): generation, holder, place and proof", "1.0.0-rc.3.2"),
+  entry("irontrellis-witness-recovery-claim/1", "side-file", "a claim of irontrellis witness recover-lock on one inode (<history>.witness.json.lock.recover-<dev>-<ino>)", "1.0.0-rc.3.2"),
   entry("irontrellis-migrated/1", "side-file", "the migration fence marker of a migrated source"),
   entry("irontrellis-migration-plan/1", "side-file", "the migration plan"),
   entry("irontrellis-export/2", "side-file", "an export view (and the view header of a history transfer)"),

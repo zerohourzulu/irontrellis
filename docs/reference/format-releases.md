@@ -92,6 +92,8 @@ Such a label is outside the check.
 | `irontrellis-snapshot/2` | the format-2 state snapshot (<history>.state) | 1.0.0-rc.2 (first public release) |
 | `irontrellis-reader-pins/1` | the per-reader checkpoint pin cache (<history>.reader-pins): owner-key /2 attestations, each a resume root for its own reader only | 1.0.0-rc.3 |
 | `irontrellis-witness-state/1` | the witness state file (<history>.witness.json) | 1.0.0-rc.2 (first public release) |
+| `irontrellis-witness-lock/2` | the witness state file's lock record (<history>.witness.json.lock): generation, holder, place and proof | 1.0.0-rc.3.2 |
+| `irontrellis-witness-recovery-claim/1` | a claim of irontrellis witness recover-lock on one inode (<history>.witness.json.lock.recover-<dev>-<ino>) | 1.0.0-rc.3.2 |
 | `irontrellis-migrated/1` | the migration fence marker of a migrated source | 1.0.0-rc.2 (first public release) |
 | `irontrellis-migration-plan/1` | the migration plan | 1.0.0-rc.2 (first public release) |
 | `irontrellis-export/2` | an export view (and the view header of a history transfer) | 1.0.0-rc.2 (first public release) |

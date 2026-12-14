@@ -37,6 +37,8 @@
  * conflicts with a head the witness holds; the witness keeps accepting
  * statements that extend its latest head.
  */
+import { get as httpGet } from "node:http";
+import { get as httpsGet } from "node:https";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { canonicalEncode } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
@@ -60,6 +62,13 @@ export type WitnessFetch = (url: string, init: Readonly<{ method: string; header
 // set and receipt tracker. Only read requests to the selected endpoint may use this phase.
 type RegistrationReadScope = Readonly<{ url: string; verifierKey?: string; start: (send: () => ReturnType<WitnessFetch>) => ReturnType<WitnessFetch> }>;
 const registrationReads = new AsyncLocalStorage<RegistrationReadScope>();
+/**
+ * A contact whose initiation check covers exactly one request (Astra 20261213T043836Z decision 3: the disclosure flow's contact
+ * around info(), the authorized history read in addWitness): the transport never sends a request inside it again. A request
+ * through the scoped opening path (registrationReads) is rechecked per send and may be.
+ */
+const singleAttemptContacts = new AsyncLocalStorage<true>();
+export function withSingleAttemptContact<T>(fn: () => T): T { return singleAttemptContacts.run(true, fn); }
 export function withWitnessRegistrationReads<T>(scope: RegistrationReadScope, check: () => Promise<T>): Promise<T> {
   return registrationReads.run(scope, check);
 }
@@ -392,6 +401,49 @@ export function remoteWitness(config: RemoteWitnessConfig, options: Readonly<{ t
   return new RemoteWitnessClient(checked, options.tracker ?? memoryCheckpointTracker(), checked.fetch ?? options.fetch);
 }
 
+/**
+ * One GET on a connection of its own (no agent: never a pooled one), for the transport retry. A redirect is not followed (the
+ * caller refuses it); the answer is read up to MAX_RESPONSE_BYTES + 1 bytes; `signal` ends it.
+ */
+function freshConnectionGet(url: string, headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<Awaited<ReturnType<WitnessFetch>>> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const get = target.protocol === "https:" ? httpsGet : httpGet;
+    // One outcome only: an answer over the limit, an aborted body or a close before its end refuses, and nothing settles twice.
+    let settled = false;
+    // A rejection here has no code of its own: #call wraps it as WITNESS_UNAVAILABLE.
+    const fail = (why: string) => { if (!settled) { settled = true; reject(new Error(why)); } };
+    const request = get(target, { headers: { ...headers, connection: "close" }, agent: false, signal }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0, ended = false;
+      res.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_RESPONSE_BYTES) { fail("response too large"); res.destroy(); return; }
+        chunks.push(chunk);
+      });
+      res.on("aborted", () => fail("the answer was aborted before its end"));
+      res.on("error", (error) => fail(error instanceof Error ? error.message : String(error)));
+      res.on("end", () => {
+        ended = true;
+        if (settled) return;
+        settled = true;
+        const text = Buffer.concat(chunks).toString("utf8");
+        const status = res.statusCode ?? 0;
+        resolve({ status, ok: status >= 200 && status < 300, text: async () => text } as unknown as Awaited<ReturnType<WitnessFetch>>);
+      });
+      res.on("close", () => { if (!ended) fail("the connection closed before the answer's end"); });
+    });
+    request.on("error", (error) => fail(error instanceof Error ? error.message : String(error)));
+  });
+}
+
+/** A connection-level failure before any response, of the kind a reused, already closed connection gives. */
+function staleConnection(error: unknown): boolean {
+  if (!(error instanceof TypeError)) return false;
+  const code = (error as { cause?: { code?: unknown } }).cause?.code;
+  return code === "UND_ERR_SOCKET" || code === "ECONNRESET" || code === "EPIPE" || code === "UND_ERR_CLOSED";
+}
+
 class RemoteWitnessClient implements RemoteWitness {
   readonly url: string;
   readonly name: string;
@@ -399,6 +451,8 @@ class RemoteWitnessClient implements RemoteWitness {
   readonly #config: RemoteWitnessConfig;
   readonly #tracker: CheckpointTracker;
   readonly #fetch: WitnessFetch;
+  /** A transport the caller supplied: a retry on it could not promise a fresh connection, so none is made. */
+  readonly #customTransport: boolean;
   #origin: string | undefined;
   #splitView: EngineError | undefined;
   /** The largest checkpoint accepted in this process (the side file may be rolled back underneath). */
@@ -411,6 +465,7 @@ class RemoteWitnessClient implements RemoteWitness {
     this.name = config.name ?? parseVerifierKey(config.verifierKey).name;
     this.#tracker = tracker;
     this.#fetch = transport ?? ((url, init) => globalThis.fetch(url, init));
+    this.#customTransport = transport !== undefined;
   }
 
   get origin(): string | undefined { return this.#origin; }
@@ -432,21 +487,41 @@ class RemoteWitnessClient implements RemoteWitness {
     }
     if (authorized && this.#config.token !== undefined) headers.authorization = `Bearer ${this.#config.token}`;
     const timeout = this.#config.timeoutMs ?? DEFAULT_WITNESS_TIMEOUT_MS;
+    // One deadline for every attempt of this request (a retry never resets it).
+    const signal = AbortSignal.timeout(timeout);
     let response: Awaited<ReturnType<WitnessFetch>>;
     let text: string;
+    let attempts = 0;
+    // A witness is asked at its configured (or bound) URL only: a redirect is never followed (K1 #3), so it cannot move
+    // the conversation to another host or from https to plain http.
+    const send = () => { attempts += 1; return this.#fetch(`${this.url}${path}`, { method, headers, ...(payload === undefined ? {} : { body: payload }), signal, redirect: "manual" }); };
+    const opening = registrationReads.getStore();
+    if (opening?.url === this.url && opening.verifierKey !== undefined && (opening.verifierKey !== this.verifierKey || method !== "GET" || authorized || payload !== undefined))
+      throw new EngineError("WITNESS_UNAVAILABLE", "The protected opening check permits only reads from the approved witness.");
+    const dispatch = () => (opening?.url === this.url ? opening.start(send) : send());
     try {
-      // A witness is asked at its configured (or bound) URL only: a redirect is never followed (K1 #3), so it cannot move
-      // the conversation to another host or from https to plain http.
-      const send = () => this.#fetch(`${this.url}${path}`, { method, headers, ...(payload === undefined ? {} : { body: payload }), signal: AbortSignal.timeout(timeout), redirect: "manual" });
-      const opening = registrationReads.getStore();
-      if (opening?.url === this.url) {
-        if (opening.verifierKey !== undefined && (opening.verifierKey !== this.verifierKey || method !== "GET" || authorized || payload !== undefined))
-          throw new EngineError("WITNESS_UNAVAILABLE", "The protected opening check permits only reads from the approved witness.");
-        response = await opening.start(send);
-      } else response = await send();
-      text = await response.text();
+      try { response = await dispatch(); }
+      catch (error) {
+        // Transport recovery (Astra 20261213T030938Z, option 1): an idempotent GET that failed before any response because its
+        // pooled connection was already closed (a stalled event loop could not retire it) is sent once more after yielding, so
+        // the closed connections are dropped and the retry opens a fresh one; on the same deadline and checks. Never a POST, a
+        // response or body failure, an answered refusal, an abort or an arbitrary error; never through a custom transport,
+        // which cannot promise a fresh connection.
+        if (method !== "GET" || signal.aborted || !staleConnection(error)) throw error;
+        if (singleAttemptContacts.getStore() === true && opening?.url !== this.url) throw error; // its check covered one attempt
+        if (this.#customTransport) throw Object.assign(new Error(`${messageOf(error)} (not sent again: a custom transport cannot promise a fresh connection)`), { name: (error as { name?: string } | null)?.name });
+        // A genuinely new connection: the default transport's pool may hand back another warm connection (Astra
+        // 20261213T040711Z item 3), so the retry goes out on its own connection (no agent, no reuse), on the same deadline.
+        if (signal.aborted) throw error;
+        const fresh = () => { attempts += 1; return freshConnectionGet(`${this.url}${path}`, headers, signal); };
+        response = await (opening?.url === this.url ? opening.start(fresh) : fresh());
+      }
     } catch (error) {
-      throw failure("WITNESS_UNAVAILABLE", this.url, `${method} ${path} failed: ${messageOf(error)}`, { cause: (error as { name?: string } | null)?.name });
+      throw failure("WITNESS_UNAVAILABLE", this.url, `${method} ${path} failed: ${messageOf(error)}`, { cause: (error as { name?: string } | null)?.name, attempts });
+    }
+    try { text = await response.text(); } catch (error) {
+      // The body could not be read: never sent again (the witness may have acted on it).
+      throw failure("WITNESS_UNAVAILABLE", this.url, `${method} ${path}: the answer could not be read: ${messageOf(error)}`, { cause: (error as { name?: string } | null)?.name, attempts });
     }
     if (response.status === 0 || (response.status >= 300 && response.status < 400)) {
       throw failure("WITNESS_INVALID_RESPONSE", this.url, `${method} ${path} answered with a redirect (${response.status}); a witness is asked at its configured URL only, and a redirect is not followed`, { status: response.status, reason: "REDIRECT" });

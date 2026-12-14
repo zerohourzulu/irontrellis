@@ -88,7 +88,7 @@ Every owner write, and every session write above, opens the whole history. When 
 | checkpoints | `checkpoint create`, `checkpoint ensure`, `checkpoint list`, `checkpoint verify`, `checkpoint cosign`, `checkpoint coverage` |
 | owner keys | `owner status`, `owner commit-next-key`, `owner rotate-key`, `owner recover`, `owner export-key-events`, `cosign`, `upgrade` |
 | key custody | `signer test`, `signer ref`, `signer list`, `signer to-ssh`, `doctor` |
-| remote witnesses | `witness add`, `witness status`, `witness sync`, `witness remove` |
+| remote witnesses | `witness add`, `witness status`, `witness sync`, `witness remove`, `witness recover-lock` |
 | structure | `agent create`, `agent terminate`, `role create`, `appoint`, `unappoint`, `succession declare`, `succeed`, `session admit`, `epoch advance` |
 | authority | `grant`, `delegate`, `prohibit`, `revoke` |
 | budgets | `budget declare`, `budget update`, `budget close`, `budget show`, `budget headroom` |

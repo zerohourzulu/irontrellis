@@ -1,6 +1,6 @@
 # Glossary
 
-IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. This page defines the words its records, answers and documents use, each in plain language with the limit that matters most. Identifiers in `code` keep their exact wire spelling.
+This page defines the words used in the records, answers and documents of IronTrellis (formerly Continuity), each in plain language with the limit that matters most. Identifiers in `code` keep their exact wire spelling.
 
 Every definition says what a record or an answer claims. None of them establishes anyone's real-world identity, legal responsibility, that an action was carried out, or that an adapter's report is true. [Security](SECURITY.md) and the [history format](HISTORY-FORMAT.md) give the full boundaries. To see many of these words at work in one story, read the example at the top of [Principles](PRINCIPLES.md#a-short-example).
 

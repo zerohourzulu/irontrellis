@@ -1,0 +1,9 @@
+{
+  "ruling": "Astra 20261214T195742Z (RL2): the PE/RL event-loop responsiveness files run one at a time after the rest of the suite, as part of the package's test command (scripts/with-test-seams.mjs). Their bounds (worst gap under 300 ms), assertions and timings are unchanged; no load multiplier, no retry. witness-lock-modes joined (Astra 20261214T204627Z): the same wall-clock heartbeat, with its 100 ms and 50 ms bounds unchanged.",
+  "files": [
+    "test/witness-lock-modes.test.mjs",
+    "test/witness-lock-slow-flush.test.mjs",
+    "test/witness-policy-edits-loop.test.mjs",
+    "test/witness-round-loop.test.mjs"
+  ]
+}

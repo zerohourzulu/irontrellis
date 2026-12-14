@@ -1,5 +1,5 @@
 // f25 (SPEC-F25-02 section 14, test 55): the known-issues list as data. packages/cli/known-issues.json is generated from
-// docs/records/KNOWN-ISSUES-r3.md by scripts/generate-known-issues.mjs; its ids, titles and statuses must equal the document's
+// docs/records/KNOWN-ISSUES-r3.2.md by scripts/generate-known-issues.mjs; its ids, titles and statuses must equal the document's
 // (read here by a second, independent reading), every status is one of the four, `irontrellis brief --known-issues` lists the
 // open ones, and after an acknowledgement a list with one more entry shows that entry as new.
 // CONTRAST (the spec's): a scratch document with one added entry makes the parity check fail, naming the entry; a scratch
@@ -20,7 +20,7 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = resolve(here, "../../..");
 const BIN = resolve(here, "../bin/irontrellis.mjs");
 const KI_HOOK = resolve(here, "support/f25-ki-hook.mjs");
-const DOC = join(ROOT, "docs/records/KNOWN-ISSUES-r3.md");
+const DOC = join(ROOT, "docs/records/KNOWN-ISSUES-r3.2.md");
 const JSON_FILE = resolve(here, "../known-issues.json");
 assert.ok(existsSync(resolve(here, "../dist/cli.js")), "build the package first: pnpm build");
 const gen = await import(pathToFileURL(join(ROOT, "scripts/generate-known-issues.mjs")).href);
@@ -81,15 +81,10 @@ test("test 55: known-issues.json has the document's ids, titles and statuses; ev
   const data = JSON.parse(json);
   assert.ok(data.entries.length >= 100, "entries: " + data.entries.length);
   for (const e of data.entries) assert.ok(STATUSES.includes(e.status), e.id + " " + e.status);
-  // MR-525 (the Coordinator's ruling for 1.0.0-rc.3.1): the list may name this package's version OR the release it fixes, and
-  // only that pair. For a fix release x.y.z-rc.N.M the release it fixes is x.y.z-rc.N, as check-coherence's RC_VERSIONS reads it;
-  // any other version has no such release, so only its own version passes. 1.0.0-rc.3.1 ships 1.0.0-rc.3's frozen record
-  // (docs/records/KNOWN-ISSUES-r3.md, its title naming 1.0.0-rc.3), supplemented by the CHANGELOG's known limits. The
-  // rc.3.2 known-issues record replaces this: then the list names its own release again.
+  // The list is this package's own release's (MR-525's allowance for 1.0.0-rc.3.1, which shipped 1.0.0-rc.3's frozen record,
+  // ends with 1.0.0-rc.3.2's own record, docs/records/KNOWN-ISSUES-r3.2.md).
   const version = JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")).version;
-  const fixes = version.replace(/^(\d+\.\d+\.\d+-rc\.\d+)\.\d+$/, "$1");
-  assert.ok(data.release === version || (fixes !== version && data.release === fixes),
-    "the list is this release's, or the one it fixes: release " + data.release + ", package " + version + (fixes !== version ? " (fixes " + fixes + ")" : ""));
+  assert.equal(data.release, version, "the list is this release's own: release " + data.release + ", package " + version);
   assert.ok(JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")).files.includes("known-issues.json"), "the package ships the list");
   // "Read these first": the entries the table names, each with the closed tag of its row.
   assert.deepEqual(data.entries.filter((e) => e.audience.includes("hook")).map((e) => e.id), [61, 103, 106, 114]);

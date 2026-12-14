@@ -56,12 +56,12 @@ import { EXECUTION_PREFIX_DIGEST, createHistoryStore, prepareRotationPublication
 import { ownerWriteWhenFree } from "./writer-wait.ts";
 import type { AnchorTarget, VerificationReport } from "./anchor.ts";
 import { registerAfterWitnessChecks, witnessDisclosureInput, witnessDisclosureSigners, verifyWitnessDisclosure, witnessDisclosureRules, witnessRegistrationJournalId, type WitnessDisclosureRequest, type WitnessDisclosureInput } from "./witness-disclosure.ts";
-import { withoutWitnessContact, normalizeWitnessConfig, normalizeWitnessPolicy, normalizeWitnessUrl, remoteWitness, type RemoteWitnessConfig, type WitnessMode, type WitnessPolicy } from "./witness-client.ts";
+import { withoutWitnessContact, withSingleAttemptContact, normalizeWitnessConfig, normalizeWitnessPolicy, normalizeWitnessUrl, remoteWitness, type RemoteWitnessConfig, type WitnessMode, type WitnessPolicy } from "./witness-client.ts";
 import {
   bindingPolicyOf, boundPolicyOf, boundRegistrationOf, boundWitnessesOf, witnessBindingEvent, type AcceptedLossRecord, type LossWitness, type BindingWitness, type BoundPolicy, type WitnessBindingAction,
-  type WitnessStatusReport, type WitnessView,
+  isRequiredSideFileFailure, recoveredRotationOf, type ObservedAlarm, type ObservedSideEntry, type PolicyChange, type WitnessStatusReport, type WitnessView,
 } from "./witness-session.ts";
-import { minimumWitnessPolicy, readWitnessState, storedPolicyOf, witnessStatePathFor, type StoredPolicy, type StoredWitnessConfig } from "./witness-state.ts";
+import { minimumWitnessPolicy, readWitnessState, storedPolicyOf, withWitnessUpdateOutcome, witnessStatePathFor, witnessUpdateOutcomeOf, type StoredPolicy, type StoredWitnessConfig } from "./witness-state.ts";
 import { withArmedWitnessDisclosure, armWitnessRegistration, saveWitnessRegistration, type DispositionLine } from "./dispositions.ts";
 import { verifyWitnessReceipt, type WitnessReceipt } from "./transparency/receipt.ts";
 import { assertCapacityTransition, capacityOf, RESERVE_THRESHOLD_BYTES, RESERVE_THRESHOLD_RECORDS, type CapacityReport } from "./capacity.ts";
@@ -1471,7 +1471,7 @@ const captureDomain = (value: unknown): AuthorizationDomain => {
 
 const PASS_THROUGH: ReadonlySet<string> = new Set<IronTrellisErrorCode>([
   "ROLLBACK_DETECTED", "INVALID_HISTORY", "HISTORY_EXISTS", "READ_UNAVAILABLE", "KEY_UNAVAILABLE", "CAPACITY_CONTROL_ONLY", "CAPACITY_EVENT_LIMIT", "CONTROL_AUTHORIZATION_INVALID",
-  "HISTORY_FILE_LIMIT", "KEY_EXISTS", "ANCHOR_LOG_UNREADABLE", "WITNESS_UNREADABLE", "WITNESS_UNAVAILABLE", "WITNESS_SPLIT_VIEW", "SIGNER_FAILED",
+  "HISTORY_FILE_LIMIT", "KEY_EXISTS", "ANCHOR_LOG_UNREADABLE", "WITNESS_UNREADABLE", "WITNESS_UNAVAILABLE", "WITNESS_SPLIT_VIEW", "SIGNER_FAILED", "WITNESS_STATE_CONFLICT",
   // Format 2 (SPEC §18): the store's fence and the replay codes the API reports as such; every other rejected transition is TRANSITION_REJECTED (with the replay code in `detail`).
   "FORMAT_READ_ONLY", "CAPACITY_EXCEEDED", "CAPACITY_RESERVED", "EFFECT_LIMIT", "COUNTERPARTY_SIGNATURE_INVALID", "REFUSAL_NOT_REPRODUCED", "INVALID_INPUT", "SESSION_FENCED", "CLOCK_AHEAD_OF_READER",
   "MIGRATION_MARKER_INVALID", "HISTORY_IDENTITY_MISMATCH", "ATTESTED_STATE_ROOT_MISMATCH", "ATTESTED_HEAD_COMMITMENT_MISMATCH", "OBSERVATION_DUPLICATE",
@@ -1492,8 +1492,59 @@ function causeOfFailure(error: unknown): Readonly<{ causeCode?: string; causeRea
   const token = (v: unknown): v is string => typeof v === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(v);
   return Object.freeze({ ...(token(code) ? { causeCode: code } : {}), ...(token(reason) ? { causeReason: reason } : {}) });
 }
+/** Keeps `primary` as the error and attaches a cleanup or reconciliation failure to it (Astra 20261213T000307Z, item 2). */
+function attachCleanupFailure(primary: unknown, cleanup: unknown): void {
+  if (primary === null || typeof primary !== "object" || Object.isFrozen(primary)) return;
+  const code = (cleanup as { code?: unknown } | null)?.code;
+  // Astra 20261213T041451Z section C: the cleanup's closed reason (UNDO_DECLINED, ...) and its observed side-file outcome too.
+  const cleanupDetail = (cleanup as { detail?: unknown } | null)?.detail;
+  const reason = cleanupDetail !== null && typeof cleanupDetail === "object" ? (cleanupDetail as { reason?: unknown }).reason : undefined;
+  // The observed outcome: the update's own (witnessUpdateOutcomeOf), else what the cleanup's detail says (a refusal inside the change).
+  const said = cleanupDetail !== null && typeof cleanupDetail === "object" ? cleanupDetail as Record<string, unknown> : {};
+  const side = witnessUpdateOutcomeOf(cleanup) ?? (typeof said.publication === "string"
+    ? Object.freeze({ ...(typeof said.phase === "string" ? { phase: said.phase } : {}), publication: said.publication, ...(typeof said.durability === "string" ? { durability: said.durability } : {}), ...(typeof said.released === "boolean" ? { released: said.released } : {}) })
+    : undefined);
+  const view = Object.freeze({ code: typeof code === "string" ? code : "UNKNOWN", ...(typeof reason === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(reason) ? { reason } : {}),
+    ...(side === undefined ? {} : { sideFile: side }), message: cleanup instanceof Error ? cleanup.message : String(cleanup) });
+  try { Object.defineProperty(primary, "cleanupFailure", { value: view, enumerable: false, configurable: true }); } catch { /* the primary error stands as it is */ }
+  // And in the detail the renderers read (`detail.cleanup`), the primary's own detail kept; never INVALID_HISTORY's closed
+  // detail (MR-346), never a detail that is not a plain record.
+  // The detail itself is never replaced (MR-346: no error that could be INVALID_HISTORY gets a new detail): the cleanup is added to
+  // the primary's own plain, unfrozen detail record. A frozen or absent detail keeps only the hidden property above.
+  if (primary instanceof IronTrellisError && primary.code !== "INVALID_HISTORY") {
+    const detail = primary.detail;
+    if (detail !== null && typeof detail === "object" && !Array.isArray(detail) && !Object.isFrozen(detail)) {
+      try { Object.assign(detail as Record<string, unknown>, { cleanup: view }); } catch { /* the primary error stands as it is */ }
+    }
+  }
+}
+/** A passed-through code with the side-file outcome in its detail; never INVALID_HISTORY (its detail is closed, MR-346). */
+const passThroughWithSide = (code: Exclude<IronTrellisErrorCode, "INVALID_HISTORY">, message: string, detail: Readonly<Record<string, unknown>>): IronTrellisError =>
+  new IronTrellisError(code, false, message, detail);
 export function translate(error: unknown, fallback: "WRITE_UNCONFIRMED" | "READ_UNAVAILABLE" | "TRANSITION_REJECTED"): never {
   if (error instanceof IronTrellisError) throw error;
+  // Astra 20261213T043836Z decision 2: a recovered rotation's old-key statement that could not be queued is a finding of that
+  // committed rotation (its event and position), reported by the call that recovered it.
+  const recovered = recoveredRotationOf(error);
+  if (recovered !== undefined) throw committedWithFinding(recovered, "queueing the recovered rotation's old-key statement in the witness side file", error);
+  // A side-file update's observed outcome (phase, publication, durability, release) is kept through every translation, in
+  // `detail.sideFile`, and decides mayHaveCommitted when the update provably changed nothing (Astra 20261213T013806Z section 3).
+  const side = witnessUpdateOutcomeOf(error);
+  // INVALID_HISTORY keeps its own closed detail (MR-346): it is never re-made here.
+  if (side !== undefined && !(error instanceof EngineError && error.code === "INVALID_HISTORY")) {
+    const code = error instanceof EngineError ? error.code : undefined;
+    const base = error instanceof EngineError && error.detail !== null && typeof error.detail === "object" ? error.detail as Record<string, unknown> : {};
+    const detail = { ...base, ...(code === undefined ? { cause: (error as { code?: unknown } | null)?.code ?? "UNKNOWN" } : {}), sideFile: side };
+    const message = error instanceof Error ? error.message : String(error);
+    const may = side.publication !== "unchanged";
+    let out: IronTrellisError;
+    if (code === "STORE_BUSY") out = new IronTrellisError("HISTORY_CONFLICT", false, message, detail);
+    else if (code !== undefined && code !== "INVALID_HISTORY" && PASS_THROUGH.has(code)) out = passThroughWithSide(code as Exclude<IronTrellisErrorCode, "INVALID_HISTORY">, message, detail);
+    else if (code !== undefined && WITNESS_FAILURES.has(code)) out = new IronTrellisError("WITNESS_UNAVAILABLE", false, message, { ...detail, cause: code });
+    else if (code === "WRITE_UNCONFIRMED" || (code === undefined && fallback === "WRITE_UNCONFIRMED")) out = may ? new IronTrellisError("WRITE_UNCONFIRMED", true, message, detail) : new IronTrellisError("TRANSITION_REJECTED", false, message, detail);
+    else out = new IronTrellisError(fallback === "WRITE_UNCONFIRMED" ? "TRANSITION_REJECTED" : fallback, false, message, detail);
+    throw withWitnessUpdateOutcome(out, side);
+  }
   if (error instanceof EngineError) {
     // STORE_BUSY keeps its message and detail (the lock path and its holder).
     if (error.code === "STORE_BUSY") throw new IronTrellisError("HISTORY_CONFLICT", false, error.message, error.detail);
@@ -2317,7 +2368,7 @@ export async function settleAfterAppend(store: HistoryStore, committed: Readonly
   let thrownAttestation: unknown; // a benign failure the attestation step threw (reported below, never dropped)
   const attest = async (): Promise<void> => {
     try { ownSeam(POST_APPEND, "attestation")?.(committed); await attested(store); }
-    catch (error) { if (benignAttestationFailure(error)) thrownAttestation ??= error; else findings.push({ step: "the owner attestation", error }); }
+    catch (error) { if (benignAttestationFailure(error)) thrownAttestation ??= error; else findings.push({ step: "the owner attestation", error, phase: "pin-attestation" }); }
   };
   await attest();
   try {
@@ -2330,7 +2381,7 @@ export async function settleAfterAppend(store: HistoryStore, committed: Readonly
   }
   await attest();
   const { attestation, severe: attestationSevere } = attestationOutcome(store.attestationFailure(), earlier, thrownAttestation);
-  if (attestationSevere !== undefined && !findings.some((f) => f.error === attestationSevere)) findings.push({ step: "the owner attestation", error: attestationSevere });
+  if (attestationSevere !== undefined && !findings.some((f) => f.error === attestationSevere)) findings.push({ step: "the owner attestation", error: attestationSevere, phase: "pin-attestation" });
   if (findings.length > 0) throw committedWithFinding(committed, findings);
   return Object.freeze({ ...(attestation === undefined ? {} : { attestation }), ...(witness === undefined ? {} : { witness }) });
 }
@@ -3840,12 +3891,22 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
   /** Runs `body` under the writer lock; engine failures are translated (an IronTrellisError passes through). */
   type RotationWriter = Readonly<{ appendAtExpectedHead(event: CanonicalEvent, expected: HistoryHead): HistoryHead; appendAllAtExpectedHead?(events: readonly CanonicalEvent[], expected: HistoryHead): HistoryHead }>;
   const lockedRotation = async <T>(body: (writer: RotationWriter) => Promise<T>): Promise<T> => {
+    let result: T, primary: unknown, failed = false;
     try {
-      return await whenWriterFree(store, () => store.withExclusiveWriter((writer) => body(writer)));
-    } catch (error) {
-      if (error instanceof IronTrellisError || error instanceof RotationFault) throw error;
-      translate(error, "WRITE_UNCONFIRMED");
+      result = await whenWriterFree(store, () => store.withExclusiveWriter((writer) => body(writer)));
+    } catch (error) { failed = true; primary = error; }
+    // Astra 20261213T043836Z decision 1: the rotation's side-file records (the pending rotation and its old-key statement),
+    // staged under the writer lock, are written now that it is released: an asynchronous, bounded wait, never inside history
+    // exclusion. Their failure is a finding of the committed rotation; an error the body threw stays primary.
+    let staged: Awaited<ReturnType<NonNullable<ReturnType<typeof witnessSessionOf>>["persistStagedRotations"]>>;
+    try { staged = await witnessSessionOf(store)?.persistStagedRotations(); } catch { staged = undefined; }
+    if (failed) {
+      if (staged !== undefined && primary instanceof IronTrellisError) attachCleanupFailure(primary, staged.failure);
+      if (primary instanceof IronTrellisError || primary instanceof RotationFault) throw primary;
+      translate(primary, "WRITE_UNCONFIRMED");
     }
+    if (staged !== undefined) throw committedWithFinding({ eventId: staged.eventId, position: staged.position }, "queueing the rotation and its old-key statement in the witness side file", staged.failure);
+    return result!;
   };
   /** The rotation goes to every witness now, whatever the mode (docs/WITNESS.md §7); an unreachable witness keeps it first in the queue. */
   const afterRotation = async (): Promise<void> => {
@@ -4117,13 +4178,16 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       throw new IronTrellisError("WRITE_UNCONFIRMED", true, `the recorded rotation head (position ${rotationHead.position}, ${rotationHead.hash}) is not the prepared head (position ${prepared.head.position}, ${prepared.head.hash})`, { recorded: rotationHead, prepared: prepared.head });
     }
     faultAt("after-append");
+    let rotationSideFile: EngineError | undefined;
     // Remote witnesses (docs/WITNESS.md §7): while the old key is still held, sign the statement for the rotation head with it
     // and persist it with the rotation in the side file, BEFORE the key files are swapped. A crash before this point is
     // recovered from the archived key file; the submission itself happens after the swap (sync mode) or in the worker.
     // The bound witnesses that already recorded it (two-phase rotation) are learned first.
     if (session?.active === true) session.commitDelivered();
     if (session?.active === true) {
-      try { await session.recordRotation({ rotation: prepared.event, previousHead: prepared.previousHead, rotationHead, oldSigner: inner.oldSigner }); } catch { /* recoverable, see above */ }
+      // Q2: the side-file part is required (a finding of the committed rotation, raised once the key files are settled below);
+      // a failed signature alone stays recoverable from the archived key file.
+      try { await session.recordRotation({ rotation: prepared.event, previousHead: prepared.previousHead, rotationHead, oldSigner: inner.oldSigner }); } catch (error) { if (isRequiredSideFileFailure(error)) rotationSideFile = error; }
     }
     const after = current();
     dropSettledRecord(historyFile, after);
@@ -4152,6 +4216,8 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
         if (sameKeyMaterial(loadNextOwnerKeyFile(nextPath), inner.incoming) && sameKeyMaterial(loadOwnerKeyFile(keyPath), inner.incoming)) { unlinkSync(nextPath); fsyncDirectoryOf(nextPath); }
       } catch { /* left: owner status reports it */ }
     }
+    // Q2: the rotation is committed; the side file's failure is its finding (key files and signer are settled first).
+    const sideFileFinding = rotationSideFile;
     // A commitment-only rotation keeps the signer (and where it comes from); any other rotation signs with the new key from now on.
     if (inner.recovery !== undefined) {
       // A recovery stages no key file: the handle signs on with a key of the new set it holds, if any.
@@ -4161,6 +4227,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       config = Object.freeze({ ...config, signer: inner.incoming, signerSource: pendingKeyFile === undefined ? "option" as const : "key-file" as const });
       store.setSigner(inner.incoming);
     }
+    if (sideFileFinding !== undefined) throw committedWithFinding({ eventId: prepared.event.id, position: rotationHead.position as U53 }, "queueing the rotation and its old-key statement in the witness side file", sideFileFinding);
     return Object.freeze({
       eventId: prepared.event.id, head: rotationHead, keyId: inner.incoming.keyId, ownerKeys: prepared.ownerKeys, retired: prepared.retired, fromPosition: rotationHead.position + 1,
       ...(keyFile === undefined ? {} : { keyFile }), ...(retiredKeyFile === undefined ? {} : { retiredKeyFile }),
@@ -4219,6 +4286,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     }
     const session = witnessSessionOf(store);
     const oldSigner = ownerSigner(config);
+    let outstandingSideFile: EngineError | undefined;
     const head = await lockedRotation(async (writer) => {
       const state = current();
       if (judgePendingRotation(state, record).status !== "OUTSTANDING") throw new IronTrellisError("HISTORY_CONFLICT", false, "the prepared rotation is no longer outstanding; rotate again");
@@ -4232,7 +4300,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       try { recorded = session === undefined ? append() : session.allowingPending(append); } catch (error) { translate(error, "WRITE_UNCONFIRMED"); }
       if (!sameHead(recorded, record.finalHead ?? record.head)) throw new IronTrellisError("WRITE_UNCONFIRMED", true, "The recorded batch head differs from the sealed head.");
       if (session?.active === true) {
-        try { await session.recordRotation({ rotation: record.event, previousHead: record.previousHead, rotationHead: record.head, oldSigner }); } catch { /* the archived key file signs it later */ }
+        try { await session.recordRotation({ rotation: record.event, previousHead: record.previousHead, rotationHead: record.head, oldSigner }); } catch (error) { if (isRequiredSideFileFailure(error)) outstandingSideFile = error; /* else: the archived key file signs it later */ }
       }
       settleKeyFiles(config.historyFile, current());
       return record.head;
@@ -4240,6 +4308,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     // CHECKPOINT-OUTCOME-01: the rotation is committed from here.
     const committed = { eventId: record.event.id, position: head.position as U53 };
     return afterCommit(committed, async () => {
+      if (outstandingSideFile !== undefined) throw outstandingSideFile; // Q2: a finding of the committed rotation
       await attested(store).catch(() => undefined); // judged by settleAfterAppend below
       refreshSigner(current());
       if (given !== undefined && !keeping) { config = Object.freeze({ ...config, signer: given, signerSource: "option" as const }); store.setSigner(given); }
@@ -5967,6 +6036,25 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       refreshSigner(state);
       requireOwnerKey(state, "binding a witness");
       const base = session.editablePolicy === undefined ? undefined : storedPolicyOf(session.editablePolicy);
+      // The fingerprint of what an authorized edit is staged against (Astra 20261213T000307Z item 3, 001608Z): this witness's own
+      // side-file entry and the scalar fields this call changes, as read before the co-signers are asked.
+      const fingerprintOf = (policy: StoredPolicy | undefined): string => canonicalEncode({
+        entry: policy?.witnesses.find((w) => w.verifierKey === witness.verifierKey) ?? null,
+        scalars: Object.fromEntries(Object.keys(changes).sort().map((k) => [k, (policy as Record<string, unknown> | undefined)?.[k] ?? null])),
+      });
+      // The side file's own policy (never the view with the history's bindings merged in: this call's own binding is not a change).
+      const stagedFingerprint = fingerprintOf(readWitnessState(witnessStatePathFor(store.path)).policy);
+      // The split-view alarms this call may clear are the ones seen now, before any wait (co-signers, a disclosure, the network):
+      // an alarm raised later is never cleared by this call (Astra 20261213T013806Z section 3).
+      const observedAtStaging = session.observedSplitViews(witness.verifierKey);
+      // The consent path writes the side file only after the commit; so that a changed side file refuses BEFORE the binding (as the
+      // co-signed path, which writes it first), the side file is compared once more just before the append. A change in the
+      // instant after this look is still caught after the commit, as a finding of the committed binding.
+      const stillAsStaged = (): void => {
+        if (fingerprintOf(readWitnessState(witnessStatePathFor(store.path)).policy) === stagedFingerprint) return;
+        throw new EngineError("WITNESS_STATE_CONFLICT", `witness ${witness.url}: the side-file policy this authorized change was staged against changed while it was being authorized (this witness's entry, or ${Object.keys(changes).join(", ") || "no field"}); nothing was written and nothing was bound. Check the side file (irontrellis witness status --no-remote --json), then authorize the change again against it`,
+          { reason: "POLICY_CHANGED", phase: "check", publication: "unchanged", durability: "none", released: true });
+      };
       const originalHead = state.head;
       const checkAttempt = scope && authorize ? signingAttempt(originalHead, authorize.operationDeadline, authorize.operationMonotonicDeadline) : undefined;
       checkAttempt?.();
@@ -6028,7 +6116,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
             withArmedWitnessDisclosure(protectedRequest.logPath, protectedRequest.request, protectedRequest.approvals, () => {
               checkConsent();
               writer.guardInitiation?.();
-              return { reply: client.history(historyId) };
+              return { reply: withSingleAttemptContact(() => client.history(historyId)) }; // checked once: one attempt
             })));
           info = await dispatch.reply;
         } else info = await client.history(historyId);
@@ -6107,37 +6195,90 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       // only once the co-signatures are in, so a co-signer who never answers leaves the side file as it was.
       // The policy written is built from the side file as it is now (re-read), so a change another handle committed in the
       // meantime is kept: only this witness and this call's changes are added (Astra, KI22-SCOPING-02 review).
-      let written: { before: StoredPolicy | undefined; after: StoredPolicy; added: boolean } | undefined;
+      let written: { before: StoredPolicy | undefined; after: StoredPolicy; added: boolean; entry: StoredWitnessConfig | undefined; prior: StoredWitnessConfig | undefined; storedBefore: StoredPolicy | undefined; storedAfter: StoredPolicy; scalarsBefore: Record<string, unknown>; cleared: readonly ObservedAlarm[] } | undefined;
       const applySide = async (prepared?: PreparedControlEvent): Promise<void> => {
         // With `authorize`: a moved history is HISTORY_CONFLICT before any side state is touched.
         if (prepared !== undefined) { const checked = witnessChecked(); if (checked !== undefined) await checked; }
         if (prepared !== undefined && !sameHead(current().head, prepared.previousHead)) {
           throw new IronTrellisError("HISTORY_CONFLICT", false, `the history moved while the co-signatures were collected (prepared at ${prepared.previousHead.position}, now at ${current().head.position}); nothing was written; add the witness again`, { prepared: prepared.previousHead, head: current().head });
         }
-        session.reload();
-        const latest = session.editablePolicy === undefined ? undefined : storedPolicyOf(session.editablePolicy);
-        let merged: ReturnType<typeof normalizeWitnessPolicy>;
+        // Merged under the side file's lock, against the side file as it is then (WITNESS-STATE-FIX-DESIGN-02 section 9; Astra
+        // 20261213T000307Z, 001608Z): a change another writer committed meanwhile is kept, and a policy that cannot be written fails
+        // this call (before any binding), never reported as added.
+        const observed = observedAtStaging;
+        let added = false;
+        let prior: StoredWitnessConfig | undefined, storedBefore: StoredPolicy | undefined, storedAfter: StoredPolicy | undefined, scalarsBefore: Record<string, unknown> = {};
+        let change: PolicyChange;
         try {
-          merged = normalizeWitnessPolicy({ ...(latest ?? {}), witnesses: [...(latest?.witnesses ?? []).filter((w) => w.verifierKey !== witness.verifierKey), stored], ...changes });
-        } catch (error) { throw new IronTrellisError("INVALID_INPUT", false, error instanceof Error ? error.message : String(error), error instanceof EngineError ? error.detail : undefined); }
-        const after = storedPolicyOf(merged);
-        written = { before: latest, after, added: !(latest?.witnesses ?? []).some((w) => w.verifierKey === witness.verifierKey) };
-        session.setPolicy(after, { clearSplitView: [witness.verifierKey] });
+          change = await session.updatePolicyAsync((latest, sidePolicy) => {
+            storedBefore = sidePolicy;
+            prior = sidePolicy?.witnesses.find((w) => w.verifierKey === witness.verifierKey);
+            scalarsBefore = Object.fromEntries(Object.keys(changes).map((k) => [k, (sidePolicy as Record<string, unknown> | undefined)?.[k]]));
+            // An authorized edit (co-signed, or approved by a disclosure) conflicts when what it was staged against changed
+            // meanwhile: the authorization is never silently merged over a newer edit of the same witness or the same fields.
+            if ((prepared !== undefined || consent !== undefined) && fingerprintOf(sidePolicy) !== stagedFingerprint) {
+              throw new EngineError("WITNESS_STATE_CONFLICT", `witness ${witness.url}: the side-file policy this authorized change was staged against changed while it was being authorized (this witness's entry, or ${Object.keys(changes).join(", ") || "no field"}); nothing was written. Check the side file (irontrellis witness status --no-remote --json), then authorize the change again against it`,
+                { reason: "POLICY_CHANGED", phase: "change", publication: "unchanged", durability: "none", released: true });
+            }
+            let merged: ReturnType<typeof normalizeWitnessPolicy>;
+            try {
+              merged = normalizeWitnessPolicy({ ...(latest ?? {}), witnesses: [...(latest?.witnesses ?? []).filter((w) => w.verifierKey !== witness.verifierKey), stored], ...changes });
+            } catch (error) { throw new IronTrellisError("INVALID_INPUT", false, error instanceof Error ? error.message : String(error), error instanceof EngineError ? error.detail : undefined); }
+            added = !(latest?.witnesses ?? []).some((w) => w.verifierKey === witness.verifierKey);
+            storedAfter = storedPolicyOf(merged);
+            return { kind: "set", policy: storedAfter };
+          }, { clearSplitView: observed });
+        } catch (error) { translate(error, "WRITE_UNCONFIRMED"); }
+        // Recorded only from the update's own result, once the side file is known to hold it (never before the update).
+        written = { before: change.before, after: change.after!, added, entry: change.after?.witnesses.find((w) => w.verifierKey === witness.verifierKey), prior, storedBefore, storedAfter: storedAfter!, scalarsBefore, cleared: change.clearedAlarms };
         if (bound) return;
         try { await store.flush(); } catch (error) {
           if (error instanceof EngineError && (error.code === "ROLLBACK_DETECTED" || error.code === "WITNESS_SPLIT_VIEW")) translate(error, "READ_UNAVAILABLE");
         }
       };
-      /** After a co-signed binding that was not recorded: restore the side file exactly if nobody changed it since, else take out only this witness. */
-      const undoSide = (): void => {
+      /**
+       * After a binding that was not recorded: take back only this call's own contribution, under the side file's lock (Astra
+       * 20261213T001608Z section 3). The policy goes back to what this call found only while it is still exactly what this call
+       * wrote (the guarantee is limited to that equality test); otherwise only this witness's entry is taken out, and only when
+       * this call added it and the entry is still exactly this call's. A later edit or an unrelated change is kept.
+       */
+      const undoSide = async (): Promise<void> => {
         if (written === undefined) return;
-        session.reload();
-        const now = session.editablePolicy === undefined ? undefined : storedPolicyOf(session.editablePolicy);
-        if (canonicalEncode(now ?? null) === canonicalEncode(written.after)) { session.setPolicy(written.before); return; }
-        if (!written.added || now === undefined) return;
-        try {
-          session.setPolicy(storedPolicyOf(normalizeWitnessPolicy({ ...now, witnesses: now.witnesses.filter((w) => w.verifierKey !== witness.verifierKey) })));
-        } catch { /* the remaining policy is not valid without it (a quorum that needs it): left as another handle wrote it */ }
+        const w = written;
+        let declined: string | undefined;
+        await session.updatePolicyAsync((now, stored) => {
+          // Untouched since: back to the stored preimage (the side file's own policy, never the view with bindings merged in).
+          if (canonicalEncode(now ?? null) === canonicalEncode(w.after)) return w.storedBefore === undefined ? { kind: "clear" } : { kind: "set", policy: w.storedBefore };
+          if (stored === undefined) return { kind: "keep" };
+          // Otherwise this call's exact delta only: its entry (removed if it added it, the prior entry back if it replaced one) while
+          // still exactly its own, and each scalar it set while still its value. A later edit is kept.
+          let witnesses = stored.witnesses, changed = false;
+          // Compared in the side file's own form (what this call stored), never the view with bindings merged in.
+          const mine = stored.witnesses.find((x) => x.verifierKey === witness.verifierKey);
+          const ownEntry = w.storedAfter.witnesses.find((x) => x.verifierKey === witness.verifierKey);
+          if (mine !== undefined && canonicalEncode(mine) === canonicalEncode(ownEntry ?? null)) {
+            witnesses = w.prior === undefined ? witnesses.filter((x) => x.verifierKey !== witness.verifierKey) : witnesses.map((x) => (x.verifierKey === witness.verifierKey ? w.prior! : x));
+            changed = true;
+          }
+          const scalars: Record<string, unknown> = {};
+          for (const [k, before] of Object.entries(w.scalarsBefore)) {
+            if ((stored as Record<string, unknown>)[k] === (w.storedAfter as Record<string, unknown>)[k] && before !== (stored as Record<string, unknown>)[k]) { scalars[k] = before; changed = true; }
+          }
+          if (!changed) return { kind: "keep" };
+          if (witnesses.length === 0) return { kind: "clear" };
+          // Never weaken a later edit: the quorum stays as it is now. An undo the remaining witnesses cannot meet is declined.
+          if (witnesses.length < stored.quorum) {
+            declined = `taking witness ${witness.url} back out would leave ${witnesses.length} witness(es) under the side file's quorum ${stored.quorum}, which another writer set meanwhile`;
+            return { kind: "keep" };
+          }
+          const base = { ...stored, ...scalars } as Record<string, unknown>;
+          for (const [k, v] of Object.entries(scalars)) if (v === undefined) delete base[k];
+          try { return { kind: "set", policy: storedPolicyOf(normalizeWitnessPolicy({ ...base, witnesses } as Parameters<typeof normalizeWitnessPolicy>[0])) }; }
+          catch (error) { declined = `the side file without this call's edit is not a valid policy (${error instanceof Error ? error.message : String(error)})`; return { kind: "keep" }; }
+        }, { restoreSplitView: w.cleared });
+        if (declined !== undefined) {
+          throw new EngineError("WITNESS_STATE_CONFLICT", `the undo of this call's side-file edit was declined: ${declined}; nothing of it was taken back. Reconcile the side file (irontrellis witness status --no-remote --json) with the history's bindings`, { reason: "UNDO_DECLINED", phase: "change", publication: "unchanged", durability: "none", released: true });
+        }
       };
       let recorded: WriteResult | undefined;
       try {
@@ -6158,6 +6299,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
             result = await appendEventsWithDisposition(store, config, state, batch.presigned, prepared.previousHead, undefined, [], true,
               batch.checkAttempt, append => withArmedWitnessDisclosure(consent.logPath, consent.request, consent.approvals, () => {
                 checkConsent();
+                stillAsStaged();
                 return append();
               }));
             scope.recorded = batch.presigned.slice(1).map(event => event.id);
@@ -6184,7 +6326,10 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
         // A binding that was not recorded (refused, a moved head, a failed write) takes back only this call's side-file change.
         // CHECKPOINT-OUTCOME-01: never after the binding may have committed (COMMITTED_WITH_FINDING, WRITE_UNCONFIRMED):
         // the history binds the witness, so the side file keeps it.
-        if ((!bound || scope) && !(error instanceof IronTrellisError && error.mayHaveCommitted)) undoSide();
+        // The original failure stays primary; a failed undo is attached to it, never thrown in its place.
+        if ((!bound || scope) && !(error instanceof IronTrellisError && error.mayHaveCommitted) && !committedFinding(error)) {
+          try { await undoSide(); } catch (cleanup) { attachCleanupFailure(error, cleanup); }
+        }
         throw error;
       }
       const eventId = recorded?.eventId, checkpoint = recorded?.checkpoint;
@@ -6211,6 +6356,9 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       if (scope && (!acceptLoss || scope.plannedIds || authorize?.operationDeadline === undefined || scope.dispositions[0]!.reason !== reason))
         throw new IronTrellisError("INVALID_INPUT", false, "A loss disposition requires one matching removal and an operation-aware authorizer.");
       let committedLoss: { eventId: string; position: U53 } | undefined;
+      /** The ordinary unbinding's commit evidence, kept like committedLoss (Astra 20261213T000307Z, item 2). */
+      let committedUnbind: { eventId: string; position: U53 } | undefined;
+      let observedLoss: readonly ObservedSideEntry[] | undefined;
       let unbindFinding: IronTrellisError | undefined; // CHECKPOINT-OUTCOME-01: the unbinding committed, then a step after it found a problem
       if (acceptLoss) {
         // The Identifier rule, or the comment-string rule of version set 2.3 (replay applies the history's rule).
@@ -6256,7 +6404,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
             suspend: () => { if (aside !== undefined) { session.restoreLoss(aside); suspended = aside; aside = undefined; } },
             resume: () => { if (suspended !== undefined) { aside = session.setAside(suspended.keys, { dropAlarms: false }); suspended = undefined; } },
           });
-          if (unbind.length > 0) { const result = await bind("UNBIND", unbind, policyAfterUnbinding(state, unbind.map((m) => m.verifierKey)), undefined, cosign === undefined ? undefined : { ...cosign, around }); eventId = result.eventId; checkpoint = result.checkpoint; }
+          if (unbind.length > 0) { const result = await bind("UNBIND", unbind, policyAfterUnbinding(state, unbind.map((m) => m.verifierKey)), undefined, cosign === undefined ? undefined : { ...cosign, around }); eventId = result.eventId; checkpoint = result.checkpoint; committedUnbind = { eventId: result.eventId, position: result.head.position }; }
         } catch (error) {
           // CHECKPOINT-OUTCOME-01: an unbinding that committed (with a finding) is not taken back; the side file follows it below.
           if (committedFinding(error)) unbindFinding = error;
@@ -6278,6 +6426,9 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
           if (error instanceof EngineError && error.code === "INVALID_INPUT") throw new IronTrellisError("INVALID_INPUT", false, error.message, error.detail);
           translate(error, "READ_UNAVAILABLE");
         }
+        // What the side file holds of these witnesses now, before any wait: the forget below removes only this, unchanged, never
+        // what another process publishes meanwhile, whatever its date (Astra 20261213T043910Z).
+        try { observedLoss = await session.observeSideEntries(keys); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
         // The unbinding names the witnesses the history binds (a witness only the side file names is dropped from it below).
         const boundKeys = new Set(boundWitnessesOf(fileState).map((b) => b.verifierKey));
         const unbind = matches.filter((m) => boundKeys.has(m.verifierKey));
@@ -6318,6 +6469,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
               cosign === undefined ? undefined : { ...cosign, around, beforeSubmit: async () => { await confirmLoss(); } });
             eventId = result.eventId;
             checkpoint = result.checkpoint;
+            committedUnbind = { eventId: result.eventId, position: result.head.position };
           }
         } catch (error) {
           if (committedFinding(error)) unbindFinding = error;
@@ -6327,17 +6479,17 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
           }
         }
       }
-      const reconcile = () => {
-        if (acceptLoss) session.forgetWitnesses(keys);
-        const base = session.editablePolicy === undefined ? undefined : storedPolicyOf(session.editablePolicy);
-        const remaining = (base?.witnesses ?? []).filter(w => !keys.includes(w.verifierKey));
-        session.setPolicy(remaining.length === 0 ? undefined : storedPolicyOf(normalizeWitnessPolicy({ ...base!, witnesses: remaining, quorum: Math.min(base!.quorum, remaining.length) })));
+      // One read/change/replace under the side file's lock: forget the accepted-loss entries and take the witnesses out of the
+      // side-file policy (CLEAR when none is left). Required: a failure after a committed unbinding is a committed finding.
+      const reconcile = async () => {
+        await session.reconcileRemovalAsync(keys, { forget: acceptLoss, forgetObserved: observedLoss ?? [] });
         session.reload();
       };
-      try { reconcile(); } catch (error) {
-        if (unbindFinding) throw unbindFinding;
-        if (committedLoss) throw committedWithFinding(committedLoss, "reconciling the removed witnesses", error);
-        throw error;
+      try { await reconcile(); } catch (error) {
+        if (unbindFinding) { attachCleanupFailure(unbindFinding, error); throw unbindFinding; }
+        const committed = committedLoss ?? committedUnbind;
+        if (committed) throw committedWithFinding(committed, "reconciling the removed witnesses", error);
+        translate(error, "WRITE_UNCONFIRMED");
       }
       if (unbindFinding !== undefined) throw unbindFinding; // committed: reported, never as a failure
       return Object.freeze({
@@ -6712,6 +6864,11 @@ async function createWithSigner(config: Config, adapterPolicyHash: ContentHash, 
   } catch (error) {
     translate(error, "WRITE_UNCONFIRMED");
   }
+  // The creation's own receipt, from what was appended (Astra 20261213T020553Z Q3): every finding after this point is reported
+  // against it, never against a later read (which can fail) or a placeholder.
+  const receipt = Object.freeze({ eventId: initial.at(-1)!.id, position: (initial.length - 1) as U53 });
+  // Independent findings of the steps after the creation, reported together against the receipt.
+  const findings: PostAppendFinding[] = [];
   // An asynchronous (KMS) signer attests the first pin after the fact: wait for it, so the new history is never left
   // with events after genesis and a pin no reader accepts (PIN_UNATTESTED).
   if (isTrellis(config.format) && signer?.signHashSync === undefined) {
@@ -6721,10 +6878,12 @@ async function createWithSigner(config: Config, adapterPolicyHash: ContentHash, 
       // view) is COMMITTED_WITH_FINDING: the history exists (CHECKPOINT-OUTCOME-01; this used to ignore refusals too).
       if (benignWitnessDelivery(error)) { /* queued */ }
       else if ((error instanceof EngineError || error instanceof IronTrellisError) && WITNESS_FINDING_CODES.has(error.code)) {
-        throw committedWithFinding(creationCommitted(store), "the witness delivery after creating the history", error);
+        findings.push({ step: "the witness delivery after creating the history", error });
       }
-      else if (error instanceof IronTrellisError || error instanceof EngineError) translate(error, "WRITE_UNCONFIRMED");
-      else throw new IronTrellisError("SIGNER_FAILED", false, "the owner signer failed to attest the new history's pinned head; the history was created, attest it with repin");
+      // The history exists (the append committed): an attestation failure is a finding of the creation, against its receipt,
+      // never a refusal that would look safe to retry (Astra 20261213T030808Z item 1).
+      else findings.push({ step: "attesting the new history's pinned head (the history exists: do not create it again; attest it with irontrellis repin)",
+        error: error instanceof IronTrellisError || error instanceof EngineError ? error : new IronTrellisError("SIGNER_FAILED", false, "the owner signer failed to attest the new history's pinned head; the history was created, attest it with repin"), phase: "pin-attestation" });
     }
   }
   const owner = attach(store, config);
@@ -6733,18 +6892,32 @@ async function createWithSigner(config: Config, adapterPolicyHash: ContentHash, 
   if (creationPolicy !== undefined) {
     // CHECKPOINT-OUTCOME-01: the history exists from here. An unreachable witness leaves the head queued (witness status shows
     // it); a finding (rollback or split-view evidence, a witness refusing the head) is raised as COMMITTED_WITH_FINDING.
-    try { const synced = witnessAfterWrite(store); if (synced !== undefined) await synced; } catch (error) {
-      if (!benignWitnessDelivery(error)) throw committedWithFinding(creationCommitted(store), "the witness delivery after creating the history", error);
+    if (findings.length === 0) {
+      try { const synced = witnessAfterWrite(store); if (synced !== undefined) await synced; } catch (error) {
+        if (!benignWitnessDelivery(error)) findings.push({ step: "the witness delivery after creating the history", error });
+      }
     }
+  }
+  // Q3 (Astra 20261213T000307Z): the witness policy of the new history could not be written into the side file. The history
+  // exists (its event and position are kept): a finding of the committed creation, never an invitation to create it again.
+  const policyFailure = await witnessSessionOf(store)?.settleCreationPolicy();
+  if (policyFailure !== undefined) {
+    // What was published is in the finding (detail.sideFile); the advice depends on it, never on a guess about the queue.
+    findings.push({ step: "writing the witness policy into the side file <history>.witness.json (the history exists: do not create it again; check irontrellis witness status --no-remote --json, and irontrellis witness recover-lock if the side file's update did not end cleanly)", error: policyFailure });
+  }
+  if (findings.length > 0) {
+    // No handle is returned, so none of its work may go on: the session's scheduled submissions end with it.
+    // ... and a round already in flight ends before the finding is returned (no request after it).
+    const session = witnessSessionOf(store);
+    try { owner.close(); } catch { /* the findings stand */ }
+    try { await session?.quiesce(); } catch { /* the findings stand */ }
+    // The follow-on is said as it is (Astra 20261213T020553Z Q3): delivery stopped with the unreturned handle; the witnesses may
+    // already have been contacted (registration, a first submission), so nothing here claims zero contact or a queue state.
+    throw committedWithFinding(receipt, findings, undefined, { delivery: Object.freeze({ stopped: true, followOnSubmit: "not run", note: "the creation's witness delivery stopped with it; the witnesses may already have been contacted. Check irontrellis witness status, then irontrellis witness sync" }) });
   }
   return owner;
 }
 
-/** The last creation event, for a finding after creating a history (a placeholder when the store raised its own alarm). */
-function creationCommitted(store: HistoryStore): Readonly<{ eventId: string; position: U53 }> {
-  try { const state = store.state(); return { eventId: state.events.at(-1)!.id, position: state.head.position }; }
-  catch { return { eventId: "the new history's last creation event", position: 0 as U53 }; }
-}
 /** Create a new, operator-owned local policy history (format 2 by default). No runtime keys or effects. */
 export function createLocalOwner(options: LocalOwnerOptions): Promise<LocalOwner> {
   return createLocalOwnerWithPolicy(options, ADAPTER_POLICY_HASH);

@@ -12,7 +12,7 @@ import { acceptsOverrideDispositions } from "./state.ts";
 import type { HistoryStore } from "./store.ts";
 import type { Signer } from "./signer.ts";
 import type { CanonicalEvent, ControlAuthorization, ReplayState } from "./types.ts";
-import { normalizeWitnessConfig, normalizeWitnessPolicy, remoteWitness, withoutWitnessContact, withWitnessRegistrationReads, type RemoteWitnessConfig, type WitnessPolicy } from "./witness-client.ts";
+import { normalizeWitnessConfig, normalizeWitnessPolicy, remoteWitness, withoutWitnessContact, withSingleAttemptContact, withWitnessRegistrationReads, type RemoteWitnessConfig, type WitnessPolicy } from "./witness-client.ts";
 import { bindingPolicyOf, boundPolicyOf, boundWitnessesOf } from "./witness-session.ts";
 
 const version = "irontrellis-witness-disclosure/1";
@@ -216,7 +216,8 @@ export async function registerAfterWitnessChecks(store: HistoryStore, logPath: s
       if (performance.now() >= stopAt) throw refused("Witness disclosure deadline elapsed before dispatch.");
       verifyWitnessDisclosure(state, actual, request, approvals);
     };
-    return startWitnessDisclosureContact(logPath, request, approvals, options, armed, recheck, () => start(state));
+    // Its recheck covers one attempt: the transport never sends a request started here again (Astra 20261213T043836Z decision 3).
+    return startWitnessDisclosureContact(logPath, request, approvals, options, armed, recheck, () => withSingleAttemptContact(() => start(state)));
   });
   const info = contact(() => client.info());
   armed = info.armed;

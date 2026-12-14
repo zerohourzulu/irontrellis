@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { virtualNegatives, parse, declarationsOf, observeWork }
   from './logical-node-read-legacy-access-final44b-v1.mjs';
 import { evaluateCurrentOwnerClosure } from './logical-node-read-owner-closure-final44b-v2.mjs';
-const DATA_SHA256 = '0ede4ba28aaeabafc5b874939a616c6512c49aedaf60f9ba6cd0e29c6cf06f22';
+const DATA_SHA256 = 'bd163f4d0334c0ebb18bb782729a082808a1225a9fcf75386b100403e030fb4d';
 const sha = v => createHash('sha256').update(v).digest('hex');
 const blob = v => createHash('sha1').update(`blob ${v.length}\0`).update(v).digest('hex');
 const need = (ok, label) => { if (!ok) throw new Error(`E05 final44bad candidate: ${label}`); };

@@ -760,12 +760,15 @@ for (const mode of ["retained signer", "retiring signer", "different signers", "
     const args = ["owner", "recover", "--history", r.history, "--next-key", join(r.keys, "n1.json"),
       "--new-next-public-key", r.x1.credential, "--emergency", "--reason", "Approve recovery with an offline current owner",
       ...(reset ? ["--reset-policy"] : ["--keep-owner-key", "owner:2"]), "--cosign-dir", dir,
-      "--cosign-timeout", mode.endsWith("timeout") ? "3s" : "15s", "--json"];
+      // Astra's ruling on candidate 03 rt24: the disposition timeout case gets the 15 s allowance the other cases here already
+      // use, so its round 2 is published while the command is live; the rotation timeout case keeps 3 s.
+      "--cosign-timeout", mode === "rotation timeout" ? "3s" : "15s", "--json"];
     const dry = run([...args, "--dry-run"]);
     assert.equal(dry.code, 0, dry.stdout + dry.stderr);
     assert.equal(dry.value.plan.additionalRotationApprovals, 1);
     assert.deepEqual(readFileSync(r.history), before);
     let result;
+    const started = performance.now(); // the one monotonic origin of the disposition timeout case's phase evidence
     const job = runAsync([...args, "--yes"]).then(value => (result = value));
     const requestFile = async ordinal => {
       for (let i = 0; i < 250 && !result; i++) {
@@ -783,6 +786,53 @@ for (const mode of ["retained signer", "retiring signer", "different signers", "
     assert.equal(request.operation.initialRecovery.data.nextKeyAuthorizations[0].keyId, "next:1");
     assert.deepEqual(readFileSync(r.history), before);
     const sign = (file, key) => runAsync(["cosign", file, "--key", key, "--trusted-history", trusted, "--yes", "--json"]);
+    if (mode === "disposition timeout") {
+      // The retiring owner approves the rotation (round 1) in another process. Round 2, the first disposition, must then be
+      // published for the same operation while the command is live. Nobody signs it, so the command's one deadline refuses
+      // with COSIGN_TIMEOUT and writes nothing. On any failure the phase evidence says which step was reached.
+      const since = () => Math.round(performance.now() - started), marks = { round1Seen: since() };
+      const ended = job.then(() => (marks.commandEnded = since()));
+      let signed;
+      const evidence = async () => {
+        const live = await job.then(value => value, error => ({ error: String(error?.message ?? error) }));
+        await ended.catch(() => {});
+        const requests = readdirSync(dir).filter(name => !name.startsWith(".tmp-")).sort().map(name => {
+          let doc; try { doc = name.endsWith(".json") ? JSON.parse(readFileSync(join(dir, name))) : undefined; } catch { doc = undefined; }
+          return { name, round: doc?.operation?.ordinal, operationId: doc?.operation?.operationId };
+        });
+        let openIntents;
+        try { openIntents = core.openIntents(core.readDispositionLog(r.history + ".dispositions.jsonl")).length; } catch (error) { openIntents = String(error?.message ?? error); }
+        return JSON.stringify({ msSinceCommandStart: { ...marks, inspected: since() }, requests,
+          cosigner: signed && { code: signed.code, signedRounds: signed.value?.signedRounds?.map(round => round.ordinal), error: signed.value?.error?.code },
+          command: { code: live.code, error: live.value?.error?.code ?? live.error, message: live.value?.error?.message, stderr: live.stderr?.slice(-400) },
+          openIntents });
+      };
+      // The fields a request file carries that name its operation; every round of one operation repeats them.
+      const operationOf = doc => ({ commandId: doc.commandId, historyId: doc.historyId, domain: doc.domain, operationId: doc.operation.operationId,
+        requesterKeyId: doc.operation.requesterKeyId, totalRounds: doc.operation.totalRounds, deadline: doc.operation.deadline, baseHead: doc.operation.baseHead });
+      try {
+        signed = await sign(first, offline);
+        marks.cosignerEnded = since();
+        assert.equal(signed.code, 0, signed.stdout + signed.stderr);
+        assert.deepEqual(signed.value.signedRounds.map(round => round.ordinal), [1]);
+        const next = await requestFile(2);
+        marks.round2Seen = since();
+        const second = JSON.parse(readFileSync(next));
+        assert.equal(second.operation.ordinal, 2);
+        assert.equal(next.split(/[\\/]/).pop().split(".")[1], first.split(/[\\/]/).pop().split(".")[1], "round 2's file names round 1's operation");
+        assert.ok(Object.values(operationOf(request)).every(value => value !== undefined), "round 1 names its operation: " + JSON.stringify(operationOf(request)));
+        assert.deepEqual(operationOf(second), operationOf(request), "round 2 belongs to round 1's operation");
+        const live = await job;
+        assert.equal(live.value?.error?.code, "COSIGN_TIMEOUT", live.stdout);
+        assert.deepEqual(readFileSync(r.history), before, "the refused command wrote nothing to the history");
+        assert.equal(core.openIntents(core.readDispositionLog(r.history + ".dispositions.jsonl")).length, 0, "no open disposition intents");
+      } catch (error) {
+        t.diagnostic("disposition timeout phase evidence (failed): " + await evidence());
+        throw error;
+      }
+      t.diagnostic("disposition timeout phase evidence: " + await evidence());
+      return;
+    }
     let moved;
     if (mode === "moved base") {
       const store = core.openLocalOwner({ historyFile: r.history, domain: state(trusted).genesis.domain,
@@ -791,7 +841,7 @@ for (const mode of ["retained signer", "retiring signer", "different signers", "
       moved = readFileSync(r.history);
     }
     if (mode !== "rotation timeout") {
-      const split = mode === "different signers" || mode === "disposition timeout";
+      const split = mode === "different signers";
       const signed = await sign(first, split ? offline : join(r.keys, "co.json"));
       assert.equal(signed.code, 0, signed.stdout + signed.stderr);
       assert.deepEqual(signed.value.signedRounds.map(r => r.ordinal), split || reset ? [1] : [1, 2, 3]);
@@ -809,7 +859,6 @@ for (const mode of ["retained signer", "retiring signer", "different signers", "
     if (mode.endsWith("timeout") || moved) {
       assert.equal(live.value?.error?.code, moved ? "HISTORY_CONFLICT" : "COSIGN_TIMEOUT", live.stdout);
       assert.deepEqual(readFileSync(r.history), moved ?? before);
-      if (mode === "disposition timeout") assert.ok(readdirSync(dir).some(name => name.split(".")[2] === "2" && name.endsWith(".prepared.json")));
       assert.equal(core.openIntents(core.readDispositionLog(r.history + ".dispositions.jsonl")).length, 0);
       return;
     }

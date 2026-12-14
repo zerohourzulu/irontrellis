@@ -25,7 +25,7 @@ const HOST_OWNED_NEXT_STEP_RUNNING = "Wait for the recorded holder to finish: it
 // place is UNPROVEN_PRESENT by design (never taken over), with its own next step.
 const HOST_OWNED_NEXT_STEP_UNPROVEN = "Wait for the recorded holder to finish. A process on this machine has its process id, and this start cannot prove it is another process (an older lease format, another account's process, or another container, boot or PID namespace), so irontrellis-mcp-ops recover-dead-host refuses it too. Once you have confirmed that the recorded holder has stopped, stop every gateway and operator command for this storage directory, delete gateway-host.lock.json from it, then start again.";
 const HOST_OWNED_MESSAGE_LEFTOVER = "A temporary lease file from an earlier start or stop is in this storage directory, and the process recorded in it may still be running.";
-const HOST_OWNED_NEXT_STEP_LEFTOVER = "Wait for that process to finish, then start again. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again.";
+const HOST_OWNED_NEXT_STEP_LEFTOVER = "Wait for that process to finish, then start again. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again. --confirm-all-stopped does not override this leftover check.";
 
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 // The frame the SDK's probe sends (captured from @modelcontextprotocol/client 2.3.0 with a pinned 2026-07-28 connect).
@@ -275,7 +275,7 @@ test("MR-219(3): a leftover temporary lease file of an ended process is removed 
   const empty = leftover("new"), emptyPath = join(f.config.storage, empty);
   writeFileSync(emptyPath, "", { mode: 0o600 });
   line = refusal(await session(t, f.configFile, f.lock));
-  assert.deepEqual([line.message, line.nextStep, line.leftover, line.holder], ["A temporary lease file from an earlier start or stop is in this storage directory, and it cannot be read.", "Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again.", empty, undefined]);
+  assert.deepEqual([line.message, line.nextStep, line.leftover, line.holder], ["A temporary lease file from an earlier start or stop is in this storage directory, and it cannot be read.", "Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again. --confirm-all-stopped does not override this leftover check.", empty, undefined]);
   // The next step: delete the named file; then the start serves.
   rmSync(emptyPath);
   r = await session(t, f.configFile, f.lock);

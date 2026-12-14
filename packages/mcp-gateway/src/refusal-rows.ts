@@ -48,6 +48,8 @@ export const CORE_REFUSAL_ROWS = Object.freeze({
   KEY_EXISTS: core("none", "Remove the key file that is in the way deliberately, or choose another location, then run the command again."),
   ANCHOR_LOG_UNREADABLE: core("none", "Repair or restore the anchor log (or archive it deliberately), then run the command again."),
   WITNESS_UNREADABLE: core("none", "Repair or restore the witness state or witness policy file, then run the command again."),
+  // W1 witness-state fix (WITNESS-STATE-FIX-DESIGN-02): the side file may have been replaced ("possible"); never "run it again" blindly.
+  WITNESS_STATE_CONFLICT: core("possible", "Stop the other writers of this history (an older IronTrellis release included), check the side file with irontrellis witness status --no-remote --json, and reconcile it with what you intended before acting again. Do not repeat a creation or a change that was recorded."),
   WITNESS_UNAVAILABLE: core("none", "Bring the remote witness back (or wait until it holds the latest head), run irontrellis witness sync, then run the command again."),
   WITNESS_SPLIT_VIEW: core("none", "Investigate the witness: it showed two versions of its log. Remove it (irontrellis witness remove) or add it again deliberately."),
   WITNESS_REJECTED: core("none", "Fix the witness policy (its registration token or verifier key), then run the command again."),

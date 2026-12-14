@@ -78,6 +78,9 @@ const CORE_ROWS: Readonly<Record<string, Readonly<{ sentence: string } & Row>>> 
   SESSION_FENCED: { sentence: "The agent's session belongs to an earlier control epoch; it can no longer sign.", ...row("none", "Start a new agent session, then retry the tool call.") },
   ROLLBACK_DETECTED: { sentence: "The history shows that events were removed or replaced after they were recorded.", ...row("none", "Stop the agent; an operator checks the history with irontrellis verify, then restores the latest copy or re-pins it deliberately.") },
   WITNESS_UNAVAILABLE: { sentence: "A remote witness could not be reached, or does not hold the latest head yet.", ...row("none", "Bring the witness back, run irontrellis witness sync, then retry the tool call.") },
+  // Astra 20261213T041451Z section C: a witness side-file conflict may have replaced the side file, whatever its reason.
+  // Astra 20261214T064310Z: the generic sentence covers an unconfirmed release of its lock too.
+  WITNESS_STATE_CONFLICT: { sentence: "The witness state update or release of its lock could not be confirmed. Check whether the change was recorded before acting again.", ...row("possible", "Stop the other writers of this history, check the witness state file with irontrellis witness status --no-remote --json, then retry the tool call.") },
   FORMAT_READ_ONLY: { sentence: "The history is in an older format and opens read only.", ...row("none", "Migrate the history to format 2 (irontrellis migrate) and point the hook at the migrated file.") },
   CAPACITY_CONTROL_ONLY: { sentence: "The history is full: only control events are admitted.", ...row("none", "Start a new history for new work and point the hook at it.") },
   WRITE_UNCONFIRMED: { sentence: "A write the hook made was not confirmed.", ...row("possible", "Run irontrellis status on the history before retrying.") },

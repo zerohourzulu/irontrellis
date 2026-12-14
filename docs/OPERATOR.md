@@ -75,6 +75,8 @@ Keep any generated next key offline, with two protected copies. Do not silently 
 
 Select a witness in another trust domain, and bind it at creation when possible. To cover copies from before a binding, configure the out-of-band minimum policy where the agent cannot change it. Choose event budgets for histories with a known lifecycle, and distinguish them from format-2 state-record limits. Use permanent, meaningful ids without secrets. Every option and format detail is in the [start and backup reference](reference/operator-start-backups.md).
 
+**Upgrading:** stop every writer of a history before switching versions; never run 1.0.0-rc.3.1 or earlier beside a later release ([witness operations, section 6.3](reference/witness-operations.md#63-the-witness-state-files-lock)).
+
 ## 2. Backups
 
 Back up from a quiescent state, with writers stopped. Keep old verified copies: a shorter, internally valid chain can still have lost revocations.

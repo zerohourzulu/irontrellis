@@ -204,6 +204,7 @@ export const CORE_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   KEY_EXISTS: "a key already exists at the configured location",
   ANCHOR_LOG_UNREADABLE: "the anchor log could not be read",
   WITNESS_UNREADABLE: "the witness state could not be read",
+  WITNESS_STATE_CONFLICT: "The witness state update or release of its lock could not be confirmed. Check whether the change was recorded before acting again.",
   WITNESS_UNAVAILABLE: "a required witness is unavailable",
   WITNESS_SPLIT_VIEW: "the witnesses report different heads (split view)",
   WITNESS_REJECTED: "a witness rejected the head",
@@ -249,7 +250,8 @@ const POSSIBLE_OUTCOME = "This call may have been committed: do not repeat it be
 const NO_REPEAT_STEP = "Do not repeat this call. Ask the operator of this gateway to check what it did first.";
 const clientOutcome = (code: string | undefined, mayHaveCommitted: boolean, dispatch: DispatchState): string => code !== undefined && RECORDED_CODES.has(code) ? "The change was recorded."
   : dispatch === "DISPATCHED" ? DISPATCHED_OUTCOME
-  : mayHaveCommitted || code === "WRITE_UNCONFIRMED" || dispatch === "UNKNOWN" ? POSSIBLE_OUTCOME : NOTHING_DISPATCHED;
+  // Astra 20261213T041451Z section C: a witness side-file conflict may have replaced the side file, whatever its reason: possible.
+  : mayHaveCommitted || code === "WRITE_UNCONFIRMED" || code === "WITNESS_STATE_CONFLICT" || dispatch === "UNKNOWN" ? POSSIBLE_OUTCOME : NOTHING_DISPATCHED;
 /** H2: a step that invites the call again is replaced where the call may have taken effect; a "do not repeat" step stays. */
 const clientStepFor = (step: string, outcome: string): string => outcome === NOTHING_DISPATCHED || /^Do not repeat/.test(step) ? step : NO_REPEAT_STEP;
 /**
@@ -316,7 +318,10 @@ export function publicError(error: unknown, dispatch: DispatchState = "UNKNOWN")
     const step = line !== undefined ? `Stop, and report ${line.code} to the operator of this gateway.` : (CORE_REFUSAL_ROWS as Readonly<Record<string, { clientStep: string }>>)[code]!.clientStep;
     // H2: HISTORY_CONFLICT's fixed sentence ends "retry the call"; where the call may have taken effect that clause is dropped.
     const detail = outcome === NOTHING_DISPATCHED ? CORE_REFUSALS[code]! : CORE_REFUSALS[code]!.replace(/; retry the call$/, "");
-    return { status: "REFUSED", reason: code, mayHaveCommitted, ...dispatched, detail, ...remedy, ...history, nextStep: clientStepFor(step, outcome), outcome };
+    // A side-file conflict names its closed subreason (OUTSIDE_CHANGE, WITNESS_LOCK_LOST, POLICY_CHANGED, ...) as errorReason.
+    const conflictReason = code === "WITNESS_STATE_CONFLICT" ? (error as { detail?: { reason?: unknown } } | null)?.detail?.reason : undefined;
+    const errorReason = typeof conflictReason === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(conflictReason) ? { errorReason: conflictReason } : {};
+    return { status: "REFUSED", reason: code, mayHaveCommitted, ...dispatched, detail, ...errorReason, ...remedy, ...history, nextStep: clientStepFor(step, outcome), outcome };
   }
   const reason = code !== undefined && SAFE_CODES.has(code) ? code : "GATEWAY_UNAVAILABLE";
   const inner = innerOf(error);

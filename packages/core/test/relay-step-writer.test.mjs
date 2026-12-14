@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { h2Trace, storeCounters, resetStoreCountersForTests, setH2AwaitHook, STORE_CUT, POST_APPEND } from "#test-seams";
+import { h2Trace, storeCounters, resetStoreCountersForTests, setH2AwaitHook, STORE_CUT, POST_APPEND, HISTORY_READS, setWitnessClockForTests } from "#test-seams";
 import { createRelayFixture, deferred, turn, sleep, closedStep, hooksWith } from "./support/relay-fixture.mjs";
 const { confirmRelay } = await import("../src/adapter.ts");
 const { openHistoryStore, openRelayOperator } = await import("../src/store.ts");
@@ -588,39 +588,155 @@ test("AT-098(f): post-commit finding keeps its real event id and close resolves"
   } finally { delete POST_APPEND.attestation; await operator.close(); }
 });
 
-async function queuedRecorderOrder(t, witness) {
-  let observing = false, signsBefore = 0, requestsAtExpirySign;
+const QUEUED_WORK = "execution/gatewaySharedCoreForStore/queuedRecording/work:1", POOLED_ENTRY = "store/#checkPooledPrefix/entry";
+/** The call stack as text, deep enough to show the product frame that made this call (rerunWithinBudget, renewOnceAfterEntryExpiry). */
+const callStack = () => { const limit = Error.stackTraceLimit; Error.stackTraceLimit = 64; try { return new Error().stack ?? ""; } finally { Error.stackTraceLimit = limit; } };
+/**
+ * AT-103's accounting (Astra 20261214T203618Z; G54, MAC-M22C-TRIAGE-01). The Mac m22c gate counted a fourth visit of the queued
+ * recording's work (4 !== 3), consistent only with one allowed MR-413 rerun: the test counted attempts, not operations. The checks:
+ *  - no witness: exactly three visits, one first attempt per operation (the control, unchanged);
+ *  - witness: three logical operations in FIFO order, each with one or two attempts; a second attempt only after the store's own
+ *    NOT_CHECKED (the one renewal renewOnceAfterEntryExpiry makes for it, and only for it) and with nothing appended between;
+ *  - the three frozen results carry three distinct ids that are exactly the three new events, in FIFO order from the pre-call
+ *    history length (a missing first id, index -1, can no longer pass), with all three types;
+ *  - the one stall is on the expiry's FIRST visit, and the view was renewed before the expiry's FIRST signature (a later signature
+ *    never replaces what the first observed).
+ */
+function queuedAccounting(r) {
+  for (const result of r.results) { assert.ok(Object.isFrozen(result), "a frozen result"); assert.equal(typeof result.eventId, "string", "a result with an event id"); }
+  const ids = r.results.map((result) => result.eventId);
+  assert.equal(new Set(ids).size, 3, "three distinct event ids: " + ids.join(", "));
+  assert.equal(r.events.length, r.before + 3, "exactly three events were added after the pre-call length " + r.before);
+  assert.deepEqual(ids.map((id) => r.events.findIndex((event) => event.id === id)), [r.before, r.before + 1, r.before + 2],
+    "the results are the three new events, in FIFO order from the pre-call history length " + r.before);
+  assert.deepEqual(r.events.slice(r.before).map((event) => event.type), ["REQUEST_REFUSED", "RELAY_COMPENSATION_RECORDED", "EFFECT_RECORDED"]);
+  if (!r.witnessed) {
+    assert.deepEqual(r.visits.map((v) => [v.op, v.attempt]), [[1, 1], [2, 1], [3, 1]], "no witness: exactly three visits, one per operation");
+    return;
+  }
+  assert.deepEqual([...new Set(r.visits.map((v) => v.op))], [1, 2, 3], "three logical operations, in FIFO order");
+  let previousFirst;
+  for (const op of [1, 2, 3]) {
+    const attempts = r.visits.filter((v) => v.op === op);
+    assert.ok(attempts.length === 1 || attempts.length === 2, "operation " + op + ": one or two attempts, not " + attempts.length);
+    assert.deepEqual(attempts.map((v) => v.rerun), attempts.length === 1 ? [false] : [false, true], "operation " + op + ": a first entry, then at most the one rerun");
+    assert.equal(attempts[0].helperRenewalsBefore, 0, "operation " + op + ": its first attempt follows no entry-expiry renewal");
+    if (previousFirst !== undefined) assert.ok(attempts[0].historyBytes > previousFirst.historyBytes, "operation " + op + " starts after the previous operation appended");
+    else assert.equal(attempts[0].historyBytes, r.beforeBytes, "operation 1 starts on the pre-call history");
+    if (attempts.length === 2) {
+      assert.equal(attempts[1].helperRenewalsBefore, 1, "operation " + op + ": its second attempt only after the store's own NOT_CHECKED (one entry-expiry renewal)");
+      assert.equal(attempts[1].historyBytes, attempts[0].historyBytes, "operation " + op + ": nothing appended between its attempts");
+    }
+    previousFirst = attempts[0];
+  }
+  assert.deepEqual(r.stalls, [{ op: 2, attempt: 1 }], "one stall, on the expiry's first visit");
+  assert.ok(r.requestsAtExpirySign > r.requestsBeforeExpiry, "stale view renewed before the expiry's first signature (" + r.requestsBeforeExpiry + " requests at its first visit, " + r.requestsAtExpirySign + " at its first signature)");
+}
+/**
+ * The queued refusal, EXPIRED and effect, with the trace printed before any assertion: each visit of the queued work, classified
+ * at its call site (a first attempt is queuedRecording's first entry and starts the next operation, the queue being FIFO with one
+ * in flight; a rerun is made inside rerunWithinBudget and belongs to the operation in flight), with the history's size, the
+ * connector signatures and witness requests so far, and the entry-expiry renewals since the previous visit. `force` (the
+ * forced-retry cases): the witness read expires once inside operation force.op's entry, after its recording renewal (MR-413 site
+ * 4) or after its signature (site 5), by the seam clock as in mr413-entry-expiry-relay.test.mjs.
+ */
+async function queuedRecorderOrder(t, witness, force) {
+  const trace = { visits: [], signatures: [], stalls: [], forced: [] };
+  let observing = false, renewalsSinceVisit = 0, armed = false, offset = 0, requestsBeforeExpiry, requestsAtExpirySign;
+  const requests = () => witness?.state.requests.length;
+  if (force !== undefined) {
+    assert.deepEqual(Reflect.ownKeys(HISTORY_READS), [], "guard: no other history observer");
+    setWitnessClockForTests({ mono: () => performance.now() + offset, wall: () => Date.now() + offset, learned() {} });
+    Object.defineProperty(HISTORY_READS, "beginEntry", { configurable: true, enumerable: true, value(m) {
+      if (armed && m.entry === POOLED_ENTRY) { armed = false; offset += 1001; const at = trace.visits.at(-1); trace.forced.push({ op: at?.op, attempt: at?.attempt, site: force.site }); }
+      return undefined;
+    } });
+    t.after(() => { delete HISTORY_READS.beginEntry; setWitnessClockForTests(undefined); });
+  }
   const policy = witness === undefined ? false : { witnesses: [{ url: witness.url, verifierKey: witness.verifierKey }], quorum: 1, mode: "sync", maxUnwitnessedEvents: 1000, requireOnOpen: true, cacheMs: 0 };
   const f = await createRelayFixture(t, { witness: policy, connectorSignHash(hash, sign) {
-    if (observing && witness !== undefined && f.signs() === signsBefore + 2) requestsAtExpirySign = witness.state.requests.length;
-    return sign(hash);
+    const visit = observing ? trace.visits.at(-1) : undefined;
+    if (visit !== undefined) {
+      trace.signatures.push({ op: visit.op, attempt: visit.attempt, requests: requests() });
+      if (witness !== undefined && visit.op === 2 && requestsAtExpirySign === undefined) requestsAtExpirySign = requests(); // the first only
+    }
+    const signature = sign(hash);
+    if (visit === undefined || force?.site !== 5 || visit.op !== force.op || trace.forced.length > 0 || armed) return signature;
+    return Promise.resolve(signature).then((value) => { armed = true; return value; });
   } });
   const old = await f.seedOverdue("queued-order-old"), shared = await f.openShared(), effectOp = f.operation("queued-effect");
   submitted(await shared.run(effectOp, f.adapter(), hooksWith(async () => ({ status: "READY" }))));
-  await f.owner.flush(); let work = 0, requestsBeforeExpiry;
+  await f.owner.flush();
+  const before = f.events().length, beforeBytes = f.historyBytes().length;
   setH2AwaitHook((name) => {
-    if (name !== "execution/gatewaySharedCoreForStore/queuedRecording/work:1") return;
-    work++;
-    if (witness !== undefined && work === 2) { requestsBeforeExpiry = witness.state.requests.length; return sleep(1100); }
+    if (!observing) return;
+    if (name === "witness/renew-read") { if (/renewOnceAfterEntryExpiry/.test(callStack())) renewalsSinceVisit += 1; return; }
+    if (name !== QUEUED_WORK) return;
+    const rerun = /rerunWithinBudget/.test(callStack()), last = trace.visits.at(-1);
+    const visit = { op: rerun ? last?.op : (last?.op ?? 0) + 1, attempt: rerun ? (last?.attempt ?? 0) + 1 : 1, rerun,
+      historyBytes: f.historyBytes().length, signs: f.signs(), requests: requests(), helperRenewalsBefore: renewalsSinceVisit };
+    renewalsSinceVisit = 0;
+    trace.visits.push(visit);
+    if (force?.site === 4 && visit.op === force.op && visit.attempt === 1) armed = true;
+    // The stale view: one stall, on the expiry's FIRST visit (operation 2, attempt 1), whichever visit number that is.
+    if (witness !== undefined && visit.op === 2 && visit.attempt === 1) { requestsBeforeExpiry = requests(); trace.stalls.push({ op: 2, attempt: 1 }); return sleep(1100); }
   });
-  const connector = shared.recording().connector; signsBefore = f.signs(); observing = true;
+  const connector = shared.recording().connector; observing = true;
+  let settled, events;
   try {
     const refusal = connector.recordRefusal({ refusalId: "refusal:queued-order", request: { actorId: "bea", action: "queue-order-denied", resource: "incident:42", claimedAt: f.clock.now() }, connector: { connectorId: "connector", refusalCode: "UPSTREAM_TEST", detailDigest: "0x" + "ef".repeat(32) } });
     const expiry = connector.recordRelayExpired({ intentId: old.intentId });
     const effect = connector.recordEffect({ effectId: "effect:queued-order", intentId: effectOp.intentId, measurer: { kind: "CONNECTOR", id: "connector" }, metric: "count", unit: "items", amount: "1", observedAt: f.clock.now() });
-    const results = await Promise.all([refusal, expiry, effect]);
-    for (const result of results) { assert.ok(Object.isFrozen(result)); assert.equal(typeof result.eventId, "string"); }
-    const events = f.events(), positions = results.map((result) => events.findIndex((event) => event.id === result.eventId));
-    assert.ok(positions[0] < positions[1] && positions[1] < positions[2]); assert.equal(work, 3);
-    assert.deepEqual(positions.map((at) => events[at].type), ["REQUEST_REFUSED", "RELAY_COMPENSATION_RECORDED", "EFFECT_RECORDED"]);
-    if (witness !== undefined) assert.ok(requestsAtExpirySign > requestsBeforeExpiry, "stale view renewed before the expiry signature");
-  } finally { setH2AwaitHook(undefined); await shared.close(); }
+    settled = await Promise.all([refusal, expiry, effect].map(capture));
+    events = f.events();
+  } finally { observing = false; setH2AwaitHook(undefined); await shared.close(); }
+  // The operation and attempt trace, before any assertion (a gate failure names the operation that retried).
+  t.diagnostic("AT-103 trace " + JSON.stringify({ witness: witness !== undefined, force, before, beforeBytes,
+    results: settled.map((s) => s.error === undefined ? s.value?.eventId : { error: s.error?.code ?? String(s.error), reason: s.error?.detail?.reason }),
+    added: events.slice(before).map((event) => ({ id: event.id, type: event.type })), requestsBeforeExpiry, requestsAtExpirySign, ...trace }));
+  for (const s of settled) assert.equal(s.error, undefined, String(s.error?.stack ?? s.error));
+  queuedAccounting({ witnessed: witness !== undefined, before, beforeBytes, events, results: settled.map((s) => s.value), visits: trace.visits,
+    stalls: trace.stalls, requestsBeforeExpiry, requestsAtExpirySign });
+  if (force !== undefined) {
+    assert.deepEqual(trace.forced, [{ op: force.op, attempt: 1, site: force.site }], "guard: the one forced expiry landed in operation " + force.op + "'s first attempt");
+    assert.equal(trace.visits.filter((v) => v.op === force.op).length, 2, "operation " + force.op + " was entered again, once");
+  }
 }
 test("AT-103: actual queued refusal/EXPIRED/effect preserve FIFO and frozen results", async (t) => queuedRecorderOrder(t));
 test("AT-103 witness: queued EXPIRED renews its stale view before signing", { timeout: 20_000 }, async (t) => {
   const { startFakeWitness } = await import("./helpers/fake-witness.mjs");
   const witness = await startFakeWitness({ name: "relay-queued-order", seed: 12901 });
   try { await queuedRecorderOrder(t, witness); } finally { await witness.close(); }
+});
+// One allowed MR-413 rerun (G54's forced reproduction, MAC-M22C-TRIAGE-01): the witness read expires once inside one operation's
+// entry; that operation is entered again, the accounting above still holds and the stall stays on the expiry's first visit.
+for (const site of [4, 5]) for (const op of [1, 2, 3]) test("AT-103 witness, one forced rerun (MR-413 site " + site + ", operation " + op + "): three operations, FIFO results, the stall on the expiry's first visit", { timeout: 30_000 }, async (t) => {
+  const { startFakeWitness } = await import("./helpers/fake-witness.mjs");
+  const witness = await startFakeWitness({ name: "relay-queued-order-forced", seed: 12901 });
+  try { await queuedRecorderOrder(t, witness, { site, op }); } finally { await witness.close(); }
+});
+test("AT-103 accounting contrasts: a missing first id, an append between a rerun's attempts, a rerun without the store's NOT_CHECKED, a third attempt, a stall off the expiry's first visit and a signature before the renewal each fail", () => {
+  const event = (id, type) => ({ id, type });
+  const valid = () => ({ witnessed: true, before: 20, beforeBytes: 1000,
+    events: [...Array.from({ length: 20 }, (_, i) => event("e" + i, "X")), event("a", "REQUEST_REFUSED"), event("b", "RELAY_COMPENSATION_RECORDED"), event("c", "EFFECT_RECORDED")],
+    results: ["a", "b", "c"].map((eventId) => Object.freeze({ eventId })),
+    visits: [{ op: 1, attempt: 1, rerun: false, historyBytes: 1000, helperRenewalsBefore: 0 }, { op: 1, attempt: 2, rerun: true, historyBytes: 1000, helperRenewalsBefore: 1 },
+      { op: 2, attempt: 1, rerun: false, historyBytes: 1500, helperRenewalsBefore: 0 }, { op: 3, attempt: 1, rerun: false, historyBytes: 2000, helperRenewalsBefore: 0 }],
+    stalls: [{ op: 2, attempt: 1 }], requestsBeforeExpiry: 40, requestsAtExpirySign: 42 });
+  queuedAccounting(valid()); // the control: one legitimate rerun passes
+  const fails = (change, reason) => { const r = valid(); change(r); assert.throws(() => queuedAccounting(r), (e) => e.code === "ERR_ASSERTION" && reason.test(e.message), reason.source); };
+  // A missing first id: its index is -1, which the earlier order check (p0 < p1 < p2) accepted.
+  const old = (p) => p[0] < p[1] && p[1] < p[2];
+  assert.ok(old([-1, 21, 22]), "guard: the earlier check passes a missing first id");
+  fails((r) => { r.results[0] = Object.freeze({ eventId: "event:not-in-history" }); }, /FIFO order from the pre-call history length/);
+  fails((r) => { r.visits[1].historyBytes = 1200; }, /nothing appended between its attempts/);
+  fails((r) => { r.visits[1].helperRenewalsBefore = 0; }, /only after the store's own NOT_CHECKED/);
+  fails((r) => { r.visits.splice(2, 0, { op: 1, attempt: 3, rerun: true, historyBytes: 1000, helperRenewalsBefore: 1 }); }, /one or two attempts/);
+  fails((r) => { r.stalls = [{ op: 1, attempt: 2 }]; }, /one stall, on the expiry's first visit/);
+  fails((r) => { r.requestsAtExpirySign = 40; }, /stale view renewed before the expiry's first signature/);
+  fails((r) => { r.results[2] = r.results[1]; }, /three distinct event ids/);
+  fails((r) => { r.events.push(event("d", "EFFECT_RECORDED")); }, /exactly three events were added/);
+  fails((r) => { r.witnessed = false; }, /no witness: exactly three visits/);
 });
 
 test("AT-104 pure: actual ANCHORED facts and all specified confirm vectors with relay on/off", async (t) => {

@@ -51,6 +51,14 @@ export type IronTrellisErrorCode =
   | "ANCHOR_LOG_UNREADABLE"
   // Remote witnesses (docs/WITNESS.md)
   | "WITNESS_UNREADABLE"
+  /**
+   * The witness state update or release of its lock could not be confirmed. Check whether the change was recorded before
+   * acting again (Astra 20261214T064310Z; witness-state-lock.ts). `detail.reason` says which: ownership of the lock not kept
+   * (WITNESS_LOCK_LOST, OUTSIDE_CHANGE: an older release beside this one, or a change made by hand) or its release not
+   * confirmed (RELEASE_FAILED). `detail.phase` and `detail.publication` (unchanged, replaced, uncertain) say what happened to
+   * the side file; it never implies anything about the history (WITNESS-STATE-FIX-DESIGN-02 section 6).
+   */
+  | "WITNESS_STATE_CONFLICT"
   | "WITNESS_UNAVAILABLE"
   | "WITNESS_SPLIT_VIEW"
   | "WITNESS_REJECTED"

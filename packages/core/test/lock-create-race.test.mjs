@@ -128,10 +128,22 @@ test("openNewLockFileAtName: another file at the name right after the create is 
 
 test("the witness-state lock moved aside and put back while it is created: the update goes through (was WITNESS_UNREADABLE)", (t) => {
   const dir = workspace(t), path = witnessStatePathFor(join(dir, "history.jsonl")), lock = `${path}.lock`, aside = `${lock}.mover`;
-  const watch = onLstat(t, lock, [moveAside(lock, aside), putBack(lock, aside)]);
+  // Windows (Astra 20261214T053604Z: the Windows-specific refusal and the intended final state): the lock is created with no
+  // sharing and delete on close, so the mover's rename of the new lock is refused by the system (a sharing error) and the race
+  // cannot happen; the mover's step catches its own error (w24r: it escaped through the create's lstat and was refused as an
+  // unexaminable name). The create then finds its own file at the name, the update goes through, and nothing is left behind.
+  let moverRefused;
+  const steps = process.platform === "win32"
+    ? [() => { try { renameSync(lock, aside); moverRefused = "moved"; renameSync(aside, lock); } catch (error) { moverRefused = error.code; } }]
+    : [moveAside(lock, aside), putBack(lock, aside)];
+  const watch = onLstat(t, lock, steps);
   let ran = false;
   const doc = updateWitnessState(path, undefined, () => { ran = true; return undefined; });
   watch.restore();
+  if (process.platform === "win32") {
+    assert.ok(["EBUSY", "EPERM", "EACCES"].includes(moverRefused), "the new lock cannot be moved aside while it is held (a sharing refusal): " + moverRefused);
+    assert.equal(existsSync(aside), false, "nothing was moved aside");
+  }
   assert.equal(ran, true, "the change ran under the lock");
   assert.ok(doc !== undefined);
   assert.equal(existsSync(lock), false, "released");

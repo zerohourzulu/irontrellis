@@ -140,7 +140,7 @@ function docsFindings(pages) {
   const out = [];
   for (const page of ["docs/reference/operator-briefings.md", "docs/OPERATOR.md"]) for (const phrase of LIMITS) if (!norm(pages.get(page) ?? "").includes(phrase)) out.push(page + " lacks \"" + phrase + "\"");
   for (const phrase of ["advisory", "not signed", "an account can change the records it wrote"]) if (!norm(pages.get("docs/SECURITY.md") ?? "").includes(phrase)) out.push("docs/SECURITY.md lacks \"" + phrase + "\"");
-  const ki = pages.get("docs/records/KNOWN-ISSUES-r3.md") ?? "";
+  const ki = pages.get("docs/records/KNOWN-ISSUES-r3.2.md") ?? "";
   const e103 = /^103\. \*\*[\s\S]*?(?=^\d+\. \*\*|^## )/m.exec(ki)?.[0] ?? "";
   if (!e103.includes("**Partly resolved in 1.0.0-rc.3.**") || !/Status: partly resolved in 1\.0\.0-rc\.3/.test(e103)) out.push("KNOWN-ISSUES 103 lacks its \"Partly resolved in 1.0.0-rc.3\" paragraph and status");
   const python = /## The Python verifier\n[\s\S]*?(?=\n## )/.exec(pages.get("docs/reference/REFUSALS.md") ?? "")?.[0] ?? "";
@@ -160,8 +160,8 @@ test("test 57 CONTRAST: a scratch page saying \"tamper-evident briefing\" or \"a
   assert.ok(one.some((f) => f.includes("docs/SCRATCH.md: Read the tamper-evident briefing")), one.join("\n"));
   const two = docsFindings(withPage("# Scratch\n\nWhen a briefing's check fails, it is reliable: a failed check is reliable.\n"));
   assert.ok(two.some((f) => f.includes("docs/SCRATCH.md") && f.includes("a failed check is reliable")), two.join("\n"));
-  const ki = pages.get("docs/records/KNOWN-ISSUES-r3.md");
-  const no103 = docsFindings(new Map([...pages, ["docs/records/KNOWN-ISSUES-r3.md", ki.replace("**Partly resolved in 1.0.0-rc.3.** Every refusal the hook makes", "Every refusal the hook makes")]]));
+  const ki = pages.get("docs/records/KNOWN-ISSUES-r3.2.md");
+  const no103 = docsFindings(new Map([...pages, ["docs/records/KNOWN-ISSUES-r3.2.md", ki.replace("**Partly resolved in 1.0.0-rc.3.** Every refusal the hook makes", "Every refusal the hook makes")]]));
   assert.ok(no103.some((f) => f.startsWith("KNOWN-ISSUES 103")), no103.join("\n"));
   const op = pages.get("docs/OPERATOR.md");
   const noLimit = docsFindings(new Map([...pages, ["docs/OPERATOR.md", op.replace("either the history changed, or the record of what you saw did", "the history may have changed")]]));

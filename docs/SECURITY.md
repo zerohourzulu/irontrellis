@@ -148,6 +148,7 @@ So those records stay unattested and unwitnessed until the next owner write (for
 | Witness tail | Events after the latest witnessed head are outside the witness's protection. Unreachable witnesses can allow bounded unwitnessed writing under policy, and verification can fail closed. A cached answer is only as fresh as its permitted cache interval. |
 | Late binding | A copy that ends before the first witness binding contains no binding. Bind at creation where supported. For a history bound later, use an out-of-band minimum policy kept outside the agent's writable area. |
 | Split views | A malicious witness may equivocate. Clients detect inconsistency against remembered checkpoints; independent witnesses and a quorum reduce dependence on one operator. Protect the distribution of verifier keys and the witness checkpoint keys. |
+| Mixed releases | IronTrellis 1.0.0-rc.3.1 and earlier can mistake a witness state lock more than ten seconds old for an abandoned one, so beside a later release they can still lose witness-state updates. Stop every writer of a history before you switch versions ([known issue 134](records/KNOWN-ISSUES-r3.2.md)). |
 | Loss | A witness may hold a head that no surviving copy contains. Accepting a local rollback does not erase a remote finding. A supported owner-authorized loss acceptance records the loss; it does not reconstruct the missing events. |
 
 ### Transport and anchors

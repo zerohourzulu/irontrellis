@@ -5,7 +5,7 @@
 // bytes), a byte order mark is refused and named.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, constants as fsConstants, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
@@ -342,26 +342,34 @@ test("win32 (MR-351 row 34): the inspect route's witness policy path needs a dri
     assert.notEqual(s.mode & 0o022, 0, "guard: this host reports a group/other-writable mode");
     assert.equal(attempt(() => inspectMinimumPolicyMetadata(file, s)).error, undefined);
   }
-  // (c) The witness state's lock (witness-state.ts withStateLock): a just-released lock can still be delete-pending, so its
-  // exclusive create fails EPERM; on Windows that is waited for like a held lock, and the update lands.
+  // (c) The witness state's lock (witness-state-lock.ts; the W1 witness-state fix, WITNESS-STATE-FIX-DESIGN-02). Native only: the
+  // Windows lock is created with no sharing and delete on close, which a forced platform on another host cannot reproduce (Astra:
+  // forced win32 is not Windows evidence). Before the fix this part forced win32 on any host and failed only a "wx" create.
   const dir = workspace(t), path = join(dir, "history.jsonl.witness.json"), lock = `${path}.lock`;
-  const update = (platformName, times) => {
+  if (!POSIX) {
+    // Windows: a just-released lock can still be delete-pending, so its exclusive create fails EPERM; that is waited for like a
+    // held lock, and the update lands.
     const seen = { refused: 0 };
-    return withFs({ openSync: failingCreate(lock, times, seen) }, () => asPlatform(platformName, () => ({ ...attempt(() => updateWitnessState(path, undefined, (doc) => ({ ...doc }))), seen })));
-  };
-  const win = await update("win32", 3);
-  assert.equal(win.error, undefined, String(win.error?.message));
-  assert.equal(win.seen.refused, 3, "guard: three creates of the lock failed EPERM");
-  assert.equal(existsSync(path), true, "the update was written");
-  assert.equal(readWitnessState(path).version, win.value.version);
-  assert.equal(existsSync(lock), false, "the lock was released");
-  rmSync(path);
-  // Contrast: elsewhere EPERM is a real failure: refused at once, nothing written.
-  const posix = await update("linux", 3);
-  assert.equal(posix.seen.refused, 1);
-  assert.equal(posix.error?.code, "WITNESS_UNREADABLE");
-  assert.equal(posix.error.detail.reason, "WITNESS_STATE_UNREADABLE");
-  assert.equal(existsSync(path), false, "nothing written");
+    const exclusive = (flags) => flags === "wx" || (typeof flags === "number" && (flags & fsConstants.O_EXCL) !== 0);
+    const win = await withFs({ openSync: (real) => function (p, flags, ...rest) { if (p === lock && exclusive(flags) && seen.refused < 3) { seen.refused += 1; throw errno("EPERM"); } return real.call(this, p, flags, ...rest); } },
+      () => attempt(() => updateWitnessState(path, undefined, (doc) => ({ ...doc }))));
+    assert.equal(win.error, undefined, String(win.error?.message));
+    assert.equal(seen.refused, 3, "guard: three creates of the lock failed EPERM");
+    assert.equal(existsSync(path), true, "the update was written");
+    assert.equal(readWitnessState(path).version, win.value.version);
+    assert.equal(existsSync(lock), false, "the lock was released");
+  } else {
+    // Contrast, POSIX: the lock is linked into place from a temporary file, and EPERM there is a real failure: refused at once,
+    // nothing written, and this process's own temporary file removed.
+    const seen = { refused: 0 };
+    const posix = await withFs({ linkSync: (real) => function (from, to) { if (to === lock) { seen.refused += 1; throw errno("EPERM"); } return real.call(this, from, to); } },
+      () => attempt(() => updateWitnessState(path, undefined, (doc) => ({ ...doc }))));
+    assert.equal(seen.refused, 1);
+    assert.equal(posix.error?.code, "WITNESS_UNREADABLE");
+    assert.equal(posix.error.detail.reason, "WITNESS_STATE_UNREADABLE");
+    assert.equal(existsSync(path), false, "nothing written");
+    assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith("history.jsonl.witness.json")), [], "no lock and no temporary file left");
+  }
 });
 
 test("win32 (MR-351 row 36): the writer lock waits through a transient EPERM at its create, and a reclaim whose renamed lock another process moved on competes for the lock again", async (t) => {

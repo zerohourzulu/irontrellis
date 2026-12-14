@@ -1,9 +1,9 @@
 {
  "version": "irontrellis-known-issues/1",
- "release": "1.0.0-rc.3",
+ "release": "1.0.0-rc.3.2",
  "source": {
-  "path": "docs/records/KNOWN-ISSUES-r3.md",
-  "sha256": "24cd3afae96ca616fded4388633daa508a258d52de92ca001fe7de619a95b3d8"
+  "path": "docs/records/KNOWN-ISSUES-r3.2.md",
+  "sha256": "0a547b3427c4060acf311d5d6f141054dab94dc9248f96df891a9d8bc239932f"
  },
  "entries": [
   {
@@ -837,6 +837,59 @@
   {
    "id": 132,
    "title": "On the plugin route, a coding-agent session admitted through a linked project folder can be refused with a config-change message.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 133,
+   "title": "Concurrent writers could lose witness-state updates (1.0.0-rc.2 through 1.0.0-rc.3.1).",
+   "status": "resolved",
+   "readFirst": true,
+   "audience": [
+    "witness"
+   ]
+  },
+  {
+   "id": 134,
+   "title": "1.0.0-rc.3.2 must not run beside 1.0.0-rc.3.1 or earlier on a history that uses a witness.",
+   "status": "by-design",
+   "readFirst": true,
+   "audience": [
+    "witness"
+   ]
+  },
+  {
+   "id": 135,
+   "title": "On Windows, a witness lock file can remain after a machine stops.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 136,
+   "title": "On macOS, a witness lock is judged by the host name and the file lock.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 137,
+   "title": "An empty gateway host lease file is never removed without you.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 138,
+   "title": "A gateway lease file put back at its name is checked by its identity at that moment.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 139,
+   "title": "On Windows, a gateway candidate lease file can remain after a failed write or sync.",
    "status": "open",
    "readFirst": false,
    "audience": []

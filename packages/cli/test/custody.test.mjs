@@ -372,4 +372,26 @@ process.stdout.write(JSON.stringify({ signature: sign(null, Buffer.from(r.messag
   const created = json(["init", "--history", join(dir, "second.jsonl"), ...signer], {});
   assert.equal(created.code, 4, created.stdout);
   assert.equal(created.value.error.code, "WRITTEN_UNATTESTED");
+  // Astra 20261213T053524Z: init's recorded event and its recovery guidance (do not create it again; repin).
+  assert.match(created.value.error.context.eventId, /^event:/, JSON.stringify(created.value.error));
+  assert.equal(created.value.error.context.written, true);
+  assert.match(created.stdout, /repin/, "the repin remedy is named: " + created.stdout);
+  assert.ok(existsSync(join(dir, "second.jsonl")), "the history exists");
+});
+
+// Astra 20261213T053524Z (CLI ruling): the confirmed post-append pin-only case is mapped from a structured phase and a signer cause,
+// never from a step's wording, a file's existence or the first error of an aggregate.
+test("WU1 WRITTEN_UNATTESTED only for a committed finding whose every finding is the post-append pin attestation (its phase) with a signer code", async () => {
+  const { writtenUnattested } = await import("../src/history.ts");
+  const committed = (findings) => new core.IronTrellisError("COMMITTED_WITH_FINDING", true, "committed, then a finding", Object.freeze({ committed: true, eventId: "event:wu1", position: 2, findings }));
+  const pin = (code) => ({ step: "attesting the new history's pinned head", code, phase: "pin-attestation", message: "declined" });
+  for (const code of ["SIGNER_FAILED", "KEY_UNAVAILABLE"]) {
+    const mapped = writtenUnattested(committed([pin(code)]), undefined, { committedOnly: true });
+    assert.equal(mapped?.code, "WRITTEN_UNATTESTED", code);
+    assert.match(JSON.stringify({ ...mapped }), /event:wu1/, code + ": the recorded event is named");
+  }
+  assert.equal(writtenUnattested(committed([pin("SIGNER_FAILED"), { step: "the witness delivery", code: "WITNESS_UNAVAILABLE", message: "down" }]), undefined), undefined, "mixed findings stay COMMITTED_WITH_FINDING");
+  assert.equal(writtenUnattested(committed([{ step: "the witness delivery", code: "SIGNER_FAILED", message: "x" }]), undefined), undefined, "a delivery failure is not a pin failure");
+  assert.equal(writtenUnattested(committed([{ step: "the owner attestation", code: "SIGNER_FAILED", message: "x" }]), undefined), undefined, "a step's wording alone is no phase");
+  assert.equal(writtenUnattested(new core.IronTrellisError("SIGNER_FAILED", false, "declined before the append"), undefined, { committedOnly: true }), undefined, "init: a signer failure before the append keeps its classification");
 });

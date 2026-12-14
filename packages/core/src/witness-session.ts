@@ -75,10 +75,59 @@ import {
 } from "./witness-client.ts";
 import { discardRotationPublication, assessPendingRotation, judgePendingRotation, unknownRotationBatch, pendingRotationKeysMissing, pendingRotationPathFor, pendingRotationRecordPresent, readPendingRotation, removePendingRotation, type PendingRotationRecord } from "./rotation-pending.ts";
 import {
-  cachedLatestIsSealed, EMPTY_WITNESS_STATE, minimumWitnessPolicy, readWitnessState, witnessStateReading, sealCachedLatest, sealCachedLatestAsync, storedPolicyOf, updateWitnessState, witnessConfigFingerprint, witnessStatePathFor, inspectWitnessReadEntries,
+  cachedLatestIsSealed, EMPTY_WITNESS_STATE, minimumWitnessPolicy, readWitnessState, witnessStateReading, sealCachedLatest, sealCachedLatestAsync, storedPolicyOf, updateWitnessState, updateWitnessStateWithOutcome, updateWitnessStateWithOutcomeAsync, witnessConfigFingerprint, witnessStatePathFor, inspectWitnessReadEntries,
   inspectWitnessReadSourceHeader, consumeInspectWitnessReadSource, releaseInspectWitnessReadSource,
-  type CachedLatest, type MinimumWitnessPolicy, type SealedWitness, type PendingItem, type PendingStatement, type StoredPolicy, type StoredWitnessConfig, type WitnessStateDoc, type SideWitness, type InspectWitnessReadSource,
+  type CachedLatest, type MinimumWitnessPolicy, type SealedWitness, type WitnessUpdateOutcome, type PendingItem, type PendingRotation, type PendingStatement, type StoredPolicy, type StoredWitnessConfig, type WitnessStateDoc, type SideWitness, type InspectWitnessReadSource,
+  withWitnessUpdateOutcome, witnessUpdateOutcomeOf,
 } from "./witness-state.ts";
+
+/**
+ * Q2: a required side-file write that failed, as an EngineError the owner API recognises (`detail.sideFileRequired`): its own code
+ * (STORE_BUSY, WITNESS_STATE_CONFLICT, WITNESS_UNREADABLE), what was not written, and the outcome when known.
+ */
+export function requiredSideFileFailure(error: unknown, what: string): EngineError {
+  // The side-file update's own codes, as a closed set (refusal-scan; MR-346: never a code that could be INVALID_HISTORY).
+  const code: "STORE_BUSY" | "WITNESS_STATE_CONFLICT" | "WITNESS_UNREADABLE" =
+    error instanceof EngineError && (error.code === "STORE_BUSY" || error.code === "WITNESS_STATE_CONFLICT") ? error.code : "WITNESS_UNREADABLE";
+  const detail = error instanceof EngineError && error.detail !== null && typeof error.detail === "object" ? error.detail as Record<string, unknown> : {};
+  const outcome = witnessUpdateOutcomeOf(error);
+  // What was published is said as observed (Astra 20261213T020553Z, rotation): a record that is there is never called unwritten.
+  const said = outcome?.publication === "replaced" ? `${what} was written into the witness side file, but its update did not end cleanly (${outcome.phase}${outcome.released ? "" : ", the lock not released"})`
+    : outcome?.publication === "uncertain" ? `${what} may or may not be in the witness side file (its replace could not be observed)`
+    : `${what} could not be written into the witness side file`;
+  const cause = error instanceof EngineError ? {} : { cause: (error as { code?: unknown } | null)?.code ?? "UNKNOWN" };
+  return withWitnessUpdateOutcome(new EngineError(code, `${said}: ${error instanceof Error ? error.message : String(error)}`, { ...detail, ...cause, sideFileRequired: what, ...(outcome === undefined ? {} : { sideFile: outcome }) }), outcome);
+}
+
+/** The codes of a witness round's refusals, alarms and unavailability that #noted re-makes with the side-file note. */
+const NOTED_CODES = ["WITNESS_REJECTED", "WITNESS_INVALID_RESPONSE", "WITNESS_UNAVAILABLE", "WITNESS_SPLIT_VIEW", "ROLLBACK_DETECTED", "WITNESS_UNREADABLE", "STORE_BUSY", "WITNESS_STATE_CONFLICT"] as const;
+type NotedCode = (typeof NOTED_CODES)[number];
+const isNotedCode = (code: string): code is NotedCode => (NOTED_CODES as readonly string[]).includes(code);
+
+/** A side-file record this process could not leave in the side file as intended, and what is known of it (status, findings). */
+export type SideFilePending = Readonly<{
+  kind: "record" | "clear" | "alarm"; reason: string; code?: string; url: string; verifierKey: string;
+  /** true: the record is in the side file (its update failed after the replace); "uncertain": it may be. */
+  recorded: boolean | "uncertain";
+  publication?: WitnessUpdateOutcome["publication"]; durability?: WitnessUpdateOutcome["durability"]; released?: boolean; phase?: WitnessUpdateOutcome["phase"];
+}>;
+function pendingOf(config: Readonly<{ url: string; verifierKey: string }>, kind: SideFilePending["kind"], error: unknown): SideFilePending {
+  const outcome = witnessUpdateOutcomeOf(error);
+  const recorded = outcome?.publication === "replaced" ? true : outcome?.publication === "uncertain" ? "uncertain" as const : false;
+  const code = (error as { code?: unknown } | null)?.code;
+  const reason = recorded === true ? String((error as { detail?: { reason?: unknown } } | null)?.detail?.reason ?? "NOT_FINISHED") : recorded === "uncertain" ? "UNCERTAIN" : "NOT_WRITTEN";
+  return Object.freeze({ kind, reason, code: typeof code === "string" ? code : "UNKNOWN", url: config.url, verifierKey: config.verifierKey, recorded,
+    ...(outcome === undefined ? {} : { publication: outcome.publication, durability: outcome.durability, released: outcome.released, phase: outcome.phase }) });
+}
+export const isRequiredSideFileFailure = (error: unknown): error is EngineError =>
+  error instanceof EngineError && typeof (error.detail as { sideFileRequired?: unknown } | undefined)?.sideFileRequired === "string";
+
+/** A side-file policy edit (WITNESS-STATE-FIX-DESIGN-02 section 9.2): leave it, replace it, or remove it. */
+export type PolicyEdit = Readonly<{ kind: "keep" }> | Readonly<{ kind: "set"; policy: StoredPolicy }> | Readonly<{ kind: "clear" }>;
+/** A split-view alarm as the caller saw it: an edit clears exactly this one. */
+export type ObservedAlarm = Readonly<{ verifierKey: string; detectedAt: number; message: string }>;
+/** What a policy edit did, observed under the lock: the policy before and after, the alarms cleared, the entries forgotten. */
+export type PolicyChange = Readonly<{ before: StoredPolicy | undefined; after: StoredPolicy | undefined; changed: boolean; clearedAlarms: readonly ObservedAlarm[]; forgotten: readonly string[]; outcome: WitnessUpdateOutcome }>;
 
 /** Which binding event `witnessBindingEvent` builds: `BIND` → `WITNESSES_BOUND`, `UNBIND` → `WITNESSES_UNBOUND`. */
 export type WitnessBindingAction = "BIND" | "UNBIND";
@@ -225,6 +274,8 @@ export type WitnessStatusReport = Readonly<{
      */
     bindingWithoutReceipt?: true;
     checkpointSize?: number; splitView?: string; lastError?: Readonly<{ code: string; message: string }>;
+    /** Q2: this process found a refusal or alarm (or a clear) for this witness that it could not write into the side file. */
+    sideFile?: SideFilePending;
     /** An active head refusal record: this witness is excluded from every count until it answers validly at or after `position`. */
     headRefused?: Readonly<{ code: string; position: number }>;
   }>[];
@@ -288,6 +339,12 @@ type Runtime = {
    * found it, kept only as the side file's detectedAt) and `round` (that round's number in this process: the ordering).
    */
   headRefused?: Readonly<{ error: EngineError; position: number; at: number; round: number }> | undefined;
+  /**
+   * Q2 (Astra 20261213T000307Z): a head refusal or split-view alarm this process found but could not write into the side file
+   * (`record`, `alarm`: other processes may not have it), or a verified clear it could not write (`clear`: others may still
+   * refuse). Cleared by the next write of that witness's record or clear; never replayed from memory.
+   */
+  sideFilePending?: SideFilePending | undefined;
   /** QUORUM-REFUSAL-02: the number of the last round (in this process) in which this witness gave a verified answer. */
   verifiedRound?: number | undefined;
   /** QUORUM-REFUSAL-02: this witness's most recent attempt (a refresh, or a statement) failed: it is fresh for neither gate. */
@@ -513,6 +570,30 @@ export function resetWitnessViews(): void {
 export type SessionOptions = Readonly<{ explicit?: WitnessPolicy | false }>;
 const INSPECT_READ_SCOPE = Symbol('private-inspect-read-scope');
 
+/** Promise.all that waits for every promise to settle before it rejects with the first rejection (in input order). */
+async function allOrFirstError<T>(promises: readonly Promise<T>[]): Promise<T[]> {
+  const settled = await Promise.allSettled(promises);
+  const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
+  return settled.map((s) => (s as PromiseFulfilledResult<T>).value);
+}
+
+/** A rotation signed under the writer lock, waiting to be queued in the side file (persistStagedRotations). */
+type StagedRotation = Readonly<{ eventId: string; position: U53; historyId: ContentHash; rotationHead: Readonly<{ hash: ContentHash; position: number }>; statementItem: PendingStatement; rotationItem: PendingRotation }>;
+/** A recovery failure's rotation: the recovered rotation's event and position (Astra 20261213T043836Z decision 2). */
+const recoveredRotations = new WeakMap<object, Readonly<{ eventId: string; position: U53 }>>();
+export const recoveredRotationOf = (error: unknown): Readonly<{ eventId: string; position: U53 }> | undefined =>
+  error !== null && typeof error === "object" ? recoveredRotations.get(error) : undefined;
+
+/** A side-file entry as a caller saw it (its origin and the entry), for the accepted-loss forget. */
+export type ObservedSideEntry = Readonly<{ origin: string; entry: SideWitness }>;
+/** Canonical JSON (sorted keys), so evidence read at different times compares by value. */
+const canonicalJson = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v)
+  ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) : v);
+/** The same witness and the same evidence: its alarms, head refusal and registration rejection (not its cached answers). */
+const sameEvidence = (a: SideWitness, b: SideWitness): boolean =>
+  canonicalJson([a.url, a.verifierKey, a.splitView ?? null, a.headRefused ?? null, a.rejected ?? null]) === canonicalJson([b.url, b.verifierKey, b.splitView ?? null, b.headRefused ?? null, b.rejected ?? null]);
+
 export class WitnessSession {
   readonly #host: WitnessHost;
   readonly #statePath: string;
@@ -582,6 +663,18 @@ export class WitnessSession {
   #lastError: EngineError | undefined;
   /** f24: a refused publication of the pending rotation, found while a witness answered (rethrown after the round). */
   #publicationBlocked: EngineError | undefined;
+  /**
+   * A recovered rotation's old-key statement that could not be queued (Astra 20261213T043836Z decision 2): the call whose round
+   * recovered the rotation reports it (check, resolvePending, lossEvidence, a submission), never a later one. Each failure is
+   * tied to the recovered rotation (recoveredRotationOf).
+   */
+  #recoveryFailures: EngineError[] = [];
+  /** The first recovery failure, if any; all are taken (none is left for a later caller). */
+  #takeRecoveryFailure(): EngineError | undefined { const all = this.#recoveryFailures.splice(0); return all[0]; }
+  /** Rotations recordRotation signed under the writer lock, queued in the side file once it is released (persistStagedRotations). */
+  #stagedRotations: StagedRotation[] = [];
+  /** Q3: the policy of a newly created history that could not be written into the side file (the history exists). */
+  #creationPolicyFailure: unknown;
   #fetch: WitnessFetch | undefined;
   #closed = false;
   /** `<history>.rotation.pending.json` (docs/reference/witness-operations.md §7.1). */
@@ -626,8 +719,10 @@ export class WitnessSession {
     if (!this.#alarms.has(runtime.config.verifierKey)) this.#alarms.set(runtime.config.verifierKey, error);
     return this.#alarm!;
   }
+  /** An alarm first raised before its side-file record failed, and since replaced by the same alarm with that said. */
+  #alarmAliases = new Set<EngineError>();
   #isAlarm(error: unknown): boolean {
-    return error instanceof EngineError && [...this.#alarms.values()].includes(error);
+    return error instanceof EngineError && ([...this.#alarms.values()].includes(error) || this.#alarmAliases.has(error));
   }
 
   // ---- policy and knowledge
@@ -703,6 +798,9 @@ export class WitnessSession {
     this.#loadSideTokens = new Map((this.#explicit === undefined ? doc.policy?.witnesses ?? [] : []).filter((w) => w.token !== undefined).map((w) => [w.verifierKey, w.token!] as const));
     const historyId = state?.eventHistoryHashes[0];
     this.#inspectReadForeign = historyId !== undefined && doc.historyId !== undefined && doc.historyId !== historyId;
+    // A side file of another history seen here (a leftover at this path) may be taken over by this history's writes; one that
+    // appears later is never replaced (#guarded).
+    if (historyId !== undefined && doc.historyId !== undefined && doc.historyId !== historyId) this.#replaceableHistoryIds.add(doc.historyId);
     this.#doc = this.#inspectReadForeign
       ? Object.freeze({ ...doc, witnesses: Object.freeze({}), pending: Object.freeze([]) }) : doc;
     const base = this.#explicit ?? (doc.policy === undefined ? undefined : normalizeWitnessPolicy(doc.policy));
@@ -710,29 +808,8 @@ export class WitnessSession {
     const keep = (w: Readonly<{ verifierKey: string }>): boolean => !this.#excluded.has(w.verifierKey);
     const minimum = this.#minimum;
     const boundPolicy = state === undefined ? undefined : boundPolicyOf(state);
-    // A bound witness is pinned (docs/reference/witness-policy.md §5.3): url, verifier key and allowInsecureHttp from the binding ONLY. The side
-    // file may add a registration token (and a display name); the caller's own options also a timeout and a transport; the
-    // operator's out-of-band minimum a token and a timeout. A binding no config can be made from is skipped (owner code never writes one).
-    const pinned = new Map<string, RemoteWitnessConfig>();
-    for (const b of state === undefined ? [] : boundWitnessesOf(state)) {
-      if (!keep(b)) continue;
-      const given = base?.witnesses.find((w) => w.verifierKey === b.verifierKey), operator = minimum?.witnesses.find((w) => w.verifierKey === b.verifierKey);
-      const token = operator?.token ?? given?.token, name = b.name ?? given?.name, timeoutMs = operator?.timeoutMs ?? (fromCaller ? given?.timeoutMs : undefined);
-      try {
-        pinned.set(b.verifierKey, normalizeWitnessConfig({
-          url: b.url, verifierKey: b.verifierKey, ...(b.allowInsecureHttp === true ? { allowInsecureHttp: true } : {}), ...(name === undefined ? {} : { name }),
-          ...(token === undefined ? {} : { token }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(fromCaller && given?.fetch !== undefined ? { fetch: given.fetch } : {}),
-        }));
-      } catch { /* not a usable witness config */ }
-    }
-    const witnesses: RemoteWitnessConfig[] = [];
-    for (const w of base?.witnesses ?? []) if (keep(w)) witnesses.push(pinned.get(w.verifierKey) ?? w);
-    for (const [key, config] of pinned) if (!witnesses.some((w) => w.verifierKey === key)) witnesses.push(config);
+    const { pinned, witnesses, editable } = this.#policyParts(base, fromCaller, minimum, keep, state, true);
     const transport = this.#fetch === undefined ? {} : { fetch: this.#fetch };
-    const editable = witnesses.length === 0 ? undefined : normalizeWitnessPolicy({
-      witnesses, quorum: Math.min(base?.quorum ?? 1, witnesses.length), mode: base?.mode ?? "async", maxUnwitnessedEvents: base?.maxUnwitnessedEvents,
-      requireOnOpen: base?.requireOnOpen ?? false, cacheMs: base?.cacheMs, ...transport,
-    });
     // The minimum adds its witnesses (its spelling of one the policy already has wins, except a bound one: pinned) and only raises requirements.
     const merged: RemoteWitnessConfig[] = [...witnesses];
     for (const m of minimum?.witnesses ?? []) {
@@ -781,6 +858,38 @@ export class WitnessSession {
     });
     this.#pruneObserved();
     this.#noteBindingChange(previousRef);
+  }
+
+  /**
+   * The editable policy and the pinned bound witnesses, from a base policy (#load: the caller's options or the side file;
+   * updatePolicy: the side file as locked, never the caller's options or the operator's minimum).
+   * A bound witness is pinned (docs/reference/witness-policy.md §5.3): url, verifier key and allowInsecureHttp from the binding ONLY. The side
+   * file may add a registration token (and a display name); the caller's own options also a timeout and a transport; the
+   * operator's out-of-band minimum a token and a timeout. A binding no config can be made from is skipped (owner code never writes one).
+   */
+  #policyParts(base: ResolvedWitnessPolicy | undefined, fromCaller: boolean, minimum: MinimumWitnessPolicy | undefined, keep: (w: Readonly<{ verifierKey: string }>) => boolean,
+    state: ReplayState | undefined, withTransport: boolean): Readonly<{ pinned: Map<string, RemoteWitnessConfig>; witnesses: RemoteWitnessConfig[]; editable: ResolvedWitnessPolicy | undefined }> {
+    const pinned = new Map<string, RemoteWitnessConfig>();
+    for (const b of state === undefined ? [] : boundWitnessesOf(state)) {
+      if (!keep(b)) continue;
+      const given = base?.witnesses.find((w) => w.verifierKey === b.verifierKey), operator = minimum?.witnesses.find((w) => w.verifierKey === b.verifierKey);
+      const token = operator?.token ?? given?.token, name = b.name ?? given?.name, timeoutMs = operator?.timeoutMs ?? (fromCaller ? given?.timeoutMs : undefined);
+      try {
+        pinned.set(b.verifierKey, normalizeWitnessConfig({
+          url: b.url, verifierKey: b.verifierKey, ...(b.allowInsecureHttp === true ? { allowInsecureHttp: true } : {}), ...(name === undefined ? {} : { name }),
+          ...(token === undefined ? {} : { token }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(fromCaller && given?.fetch !== undefined ? { fetch: given.fetch } : {}),
+        }));
+      } catch { /* not a usable witness config */ }
+    }
+    const witnesses: RemoteWitnessConfig[] = [];
+    for (const w of base?.witnesses ?? []) if (keep(w)) witnesses.push(pinned.get(w.verifierKey) ?? w);
+    for (const [key, config] of pinned) if (!witnesses.some((w) => w.verifierKey === key)) witnesses.push(config);
+    const transport = !withTransport || this.#fetch === undefined ? {} : { fetch: this.#fetch };
+    const editable = witnesses.length === 0 ? undefined : normalizeWitnessPolicy({
+      witnesses, quorum: Math.min(base?.quorum ?? 1, witnesses.length), mode: base?.mode ?? "async", maxUnwitnessedEvents: base?.maxUnwitnessedEvents,
+      requireOnOpen: base?.requireOnOpen ?? false, cacheMs: base?.cacheMs, ...transport,
+    });
+    return { pinned, witnesses, editable };
   }
 
   #noteBindingChange(previousRef: string | undefined): void {
@@ -858,13 +967,113 @@ export class WitnessSession {
     return id !== undefined && doc.historyId !== undefined && doc.historyId !== id ? undefined : doc;
   }
 
-  /** Side-file update, best effort (a failure is remembered, never fatal: nothing in the file is needed for safety). */
+  /**
+   * Side-file update, best effort: only for hints (WITNESS-STATE-FIX-DESIGN-02 section 9.1). A failure is remembered (status
+   * shows it), never fatal. Required updates go through #updateRequired.
+   */
   #update(change: (doc: WitnessStateDoc) => WitnessStateDoc | undefined): void {
     if (this.#host.inspect) return;
     try {
-      this.#doc = updateWitnessState(this.#statePath, this.#historyId(), change);
+      // Best effort: one attempt, never a wait (Astra 20261213T030938Z: no seconds-long synchronous wait in a witness round).
+      // A miss is remembered for status; what this process verified stays in memory.
+      this.#doc = updateWitnessState(this.#statePath, this.#historyId(), this.#guarded(change), { tryOnce: true });
     } catch (error) {
       this.#lastError = error instanceof EngineError ? error : unavailable(`witness state file ${this.#statePath} could not be written: ${messageOf(error)}`);
+    }
+  }
+
+  /**
+   * A required side-file update (Astra 20261212T230525Z point 2): its failure is thrown, never reported as success. Throws
+   * STORE_BUSY (no update made), WITNESS_STATE_CONFLICT (update or lock release unconfirmed, see detail for publication),
+   * WITNESS_UNREADABLE, or the change's own error. The failure is also remembered for
+   * status. Inspection handles never write.
+   */
+  /** #updateRequired for an asynchronous path: the contended wait yields to the event loop (one bounded budget). */
+  async #updateRequiredAsync(change: (doc: WitnessStateDoc, raw: Readonly<{ historyId: ContentHash | undefined }>) => WitnessStateDoc | undefined): Promise<WitnessUpdateOutcome> {
+    if (this.#host.inspect) throw new EngineError("INVALID_INPUT", "an inspection handle does not write the witness side file");
+    try {
+      const { doc, outcome } = await updateWitnessStateWithOutcomeAsync(this.#statePath, this.#historyId(), this.#guarded(change));
+      this.#doc = doc;
+      return outcome;
+    } catch (error) {
+      if (error instanceof EngineError) this.#lastError = error;
+      throw error;
+    }
+  }
+  /** Side-file writes a round started and must see settled before it reports (their outcome is in each runtime's sideFilePending). */
+  // Astra 20261213T073616Z item 2: a write stays visible to every waiter until it has settled (a waiter never takes it away from
+  // another one), so overlapping calls each wait for it.
+  #sideWrites = new Set<Promise<void>>();
+  #trackSideWrite(write: Promise<void>): void {
+    const tracked: Promise<void> = write.then(() => undefined, () => undefined).finally(() => { this.#sideWrites.delete(tracked); });
+    this.#sideWrites.add(tracked);
+  }
+  async #settleSideWrites(): Promise<void> {
+    while (this.#sideWrites.size > 0) await Promise.all([...this.#sideWrites]);
+  }
+
+  /**
+   * Under the side file's lock (Astra 20261213T073616Z item 1): the history read now, successfully, is the staged one and holds the
+   * staged head at its position; the side file names no other history. Otherwise the write is refused, nothing changed.
+   */
+  #assertStagedHead(historyId: ContentHash, head: Readonly<{ hash: ContentHash; position: number }>, raw: Readonly<{ historyId: ContentHash | undefined }>, what: string): void {
+    const refuse = (why: string, reason: "HISTORY_CHANGED" | "OTHER_HISTORY"): never => {
+      throw new EngineError("WITNESS_STATE_CONFLICT", `${what} at position ${head.position} is not written into the witness side file ${this.#statePath}: ${why}`,
+        { reason, phase: "change", publication: "unchanged", durability: "none", released: true, statePath: this.#statePath });
+    };
+    if (raw.historyId !== undefined && raw.historyId !== historyId) refuse(`the side file now belongs to another history (${raw.historyId})`, "OTHER_HISTORY");
+    let state: ReplayState | undefined;
+    try { state = this.#host.state(); } catch (error) { refuse(`the history could not be read under the lock (${messageOf(error)})`, "HISTORY_CHANGED"); }
+    if (state === undefined || state.eventHistoryHashes[0] !== historyId) refuse("the history is not the one the write was staged for", "HISTORY_CHANGED");
+    if (state!.head.position < head.position || headAt(state!, head.position).hash !== head.hash) refuse("the history no longer holds that head", "HISTORY_CHANGED");
+  }
+
+  /** Other histories' side files this session saw at this path before writing (see #load): its writes may take them over. */
+  #replaceableHistoryIds = new Set<string>();
+  /**
+   * Every side-file write of this session: a side file that belongs to another history this session never saw here (published
+   * after it looked, Astra 20261213T043836Z) is never replaced; the write is refused (WITNESS_STATE_CONFLICT, OTHER_HISTORY).
+   */
+  #guarded(change: (doc: WitnessStateDoc, raw: Readonly<{ historyId: ContentHash | undefined }>) => WitnessStateDoc | undefined): (doc: WitnessStateDoc, raw: Readonly<{ historyId: ContentHash | undefined }>) => WitnessStateDoc | undefined {
+    return (doc, raw) => {
+      // Astra 20261213T073616Z item 1: a history that cannot be read under the lock is uncertainty, never "no history": a side file
+      // that names a history is then not replaced (the failed read used to skip this check).
+      let own: ContentHash | undefined, unreadable: unknown;
+      try { own = this.#host.state()?.eventHistoryHashes[0]; } catch (error) { unreadable = error ?? "unreadable"; }
+      if (unreadable !== undefined && raw.historyId !== undefined) {
+        throw new EngineError("WITNESS_STATE_CONFLICT", `the history could not be read under the lock of the witness side file ${this.#statePath} (${messageOf(unreadable)}): the side file is not replaced`,
+          { reason: "HISTORY_CHANGED", phase: "change", publication: "unchanged", durability: "none", released: true, statePath: this.#statePath });
+      }
+      if (raw.historyId !== undefined && own !== undefined && raw.historyId !== own && !this.#replaceableHistoryIds.has(raw.historyId)) {
+        throw new EngineError("WITNESS_STATE_CONFLICT", `the witness side file ${this.#statePath} now belongs to another history (${raw.historyId}), published after this process looked: it is not replaced`,
+          { reason: "OTHER_HISTORY", phase: "change", publication: "unchanged", durability: "none", released: true, statePath: this.#statePath });
+      }
+      return change(doc, raw);
+    };
+  }
+
+  /** #updateRequired with one attempt (a synchronous boundary: no wait); its failure is thrown like #updateRequired's. */
+  #updateRequiredOnce(change: (doc: WitnessStateDoc) => WitnessStateDoc | undefined): WitnessUpdateOutcome {
+    if (this.#host.inspect) throw new EngineError("INVALID_INPUT", "an inspection handle does not write the witness side file");
+    try {
+      const { doc, outcome } = updateWitnessStateWithOutcome(this.#statePath, this.#historyId(), this.#guarded(change), { tryOnce: true });
+      this.#doc = doc;
+      return outcome;
+    } catch (error) {
+      if (error instanceof EngineError) this.#lastError = error;
+      throw error;
+    }
+  }
+
+  #updateRequired(change: (doc: WitnessStateDoc) => WitnessStateDoc | undefined): WitnessUpdateOutcome {
+    if (this.#host.inspect) throw new EngineError("INVALID_INPUT", "an inspection handle does not write the witness side file");
+    try {
+      const { doc, outcome } = updateWitnessStateWithOutcome(this.#statePath, this.#historyId(), this.#guarded(change));
+      this.#doc = doc;
+      return outcome;
+    } catch (error) {
+      if (error instanceof EngineError) this.#lastError = error;
+      throw error;
     }
   }
 
@@ -1134,10 +1343,10 @@ export class WitnessSession {
     const failed = gate.kind === "coverage"
       ? `the ${gate.group} group has ${gate.got} fresh valid answer(s) from witnesses without a refusal since it was recorded; it needs ${gate.need} (n - q + 1)`
       : `in the ${gate.group} group ${gate.got} witness(es) without a refusal hold the head at or after position ${gate.position}; it needs ${gate.need} (the quorum)`;
-    return new EngineError("WITNESS_REJECTED",
+    return this.#noted(new EngineError("WITNESS_REJECTED",
       `history ${this.#host.path}: writes are refused: witness(es) ${names} refused or answered invalidly for the head, and ${failed}. Next step: run irontrellis witness sync (it asks every witness again); fix the refusing witness if it keeps refusing. Revocations and checkpoints still go through`,
       { url: first.runtime.config.url, reason: "HEAD_REFUSED", position: first.refusal.position, code: first.refusal.code, witnessMessage: first.refusal.message,
-        refusing: refusing.map((r) => r.runtime.config.url), gate: { group: gate.group, kind: gate.kind, got: gate.got, need: gate.need } });
+        refusing: refusing.map((r) => r.runtime.config.url), gate: { group: gate.group, kind: gate.kind, got: gate.got, need: gate.need } }));
   }
 
   /**
@@ -1229,7 +1438,7 @@ export class WitnessSession {
   }
 
   /** Records (or, with `undefined`, clears) a head refusal: in this runtime and in the side file entries for this witness configuration. */
-  #recordHeadRefusal(runtime: Runtime, refusal: Readonly<{ error: EngineError; position: number; at: number; round: number }> | undefined, authorizingRound?: number): void {
+  async #recordHeadRefusal(runtime: Runtime, refusal: Readonly<{ error: EngineError; position: number; at: number; round: number }> | undefined, authorizingRound?: number): Promise<void> {
     // QUORUM-REFUSAL-02: a clear is authorized by a verified answer in round `authorizingRound`; it clears only records no
     // newer than that round (this process's by its round, the side file's by the round this process first saw them).
     if (refusal === undefined) {
@@ -1238,8 +1447,14 @@ export class WitnessSession {
       runtime.headRefused = refusal;
     }
     const fingerprint = witnessConfigFingerprint(runtime.config), origin = this.#originOf(runtime);
-    if (refusal !== undefined && origin === undefined) return; // no origin known yet: in memory only
-    this.#update((doc) => {
+    if (this.#host.inspect) return;
+    // Q2: no origin known yet: the record stays in memory only, and that is said (other processes cannot have it).
+    if (refusal !== undefined && origin === undefined) { runtime.sideFilePending = Object.freeze({ kind: "record", reason: "NO_ORIGIN", url: runtime.config.url, verifierKey: runtime.config.verifierKey, recorded: false, publication: "unchanged" }); return; }
+    // Q2 (Astra 20261213T000307Z): required. A failure keeps the local finding active and is said on the finding and in status;
+    // nothing is replayed from memory later: only a fresh round records or clears it again (no resurrection).
+    // Required, waited for asynchronously (never a blocking wait while connections are live); the round settles it before it reports.
+    try {
+    await this.#updateRequiredAsync((doc) => {
       // Under the side-file lock, on the doc as it is now (not this process's possibly stale copy).
       const matches = Object.entries(doc.witnesses).filter(([, e]) => e.verifierKey === runtime.config.verifierKey && e.headRefused?.config === fingerprint);
       if (refusal === undefined) {
@@ -1260,6 +1475,45 @@ export class WitnessSession {
       { const key = refusalKey(runtime.config.verifierKey, record); this.#observed.set(key.slot, { record: key.record, round: refusal.round }); }
       return { ...doc, witnesses };
     });
+      runtime.sideFilePending = undefined;
+    } catch (error) {
+      runtime.sideFilePending = pendingOf(runtime.config, refusal === undefined ? "clear" : "record", error);
+    }
+  }
+
+  /**
+   * Q2: a refusal or alarm returned to the caller says when this process could not record it in the side file (other processes
+   * of this history may then not be refused, or not see the alarm, until they meet it themselves). Unchanged otherwise.
+   */
+  #noted(error: EngineError, runtime?: Runtime): EngineError {
+    const all = this.#runtimes.map((r) => r.sideFilePending).filter((p): p is SideFilePending => p !== undefined);
+    if (all.length === 0) return error;
+    // Only the witness round's own codes are re-made with the note (a closed set: refusal-scan, MR-346); any other error stands as it is.
+    if (!isNotedCode(error.code)) return error;
+    const code: NotedCode = error.code;
+    const detail = error.detail !== null && typeof error.detail === "object" ? error.detail as Record<string, unknown> : {};
+    // Attributed to the witness the error is about (its runtime, or the URL it names), never to whichever failed first.
+    const about = runtime?.config.url ?? (typeof detail.url === "string" ? detail.url : undefined) ?? /witness (\S+?):? /.exec(error.message)?.[1];
+    const mine = all.find((p) => p.url === about);
+    const clauses: string[] = [];
+    for (const p of all) {
+      const who = p === mine ? "it" : `the ${p.kind === "alarm" ? "split-view alarm" : p.kind === "clear" ? "verified clear" : "refusal"} of witness ${p.url}`;
+      const why = `${p.reason}${p.code === undefined || p.code === "UNKNOWN" ? "" : `: ${p.code}`}`;
+      // Release and durability are said only as observed (Astra 20261213T030808Z item 4).
+      const ending = p.released === false ? ", the lock not released" : p.released === undefined ? ", its release not observed" : "";
+      if (p.kind === "clear") {
+        if (p.recorded === true) clauses.push(`the verified clear of witness ${p.url} was written into the side file ${this.#statePath} (its refusal is gone), but that update did not end cleanly (${why}${ending})`);
+        else if (p.recorded === "uncertain") clauses.push(`the verified clear of witness ${p.url} may or may not have been written into the side file ${this.#statePath} (its replace could not be observed: ${why})`);
+        else clauses.push(`the verified clear of witness ${p.url} could not be written into the side file ${this.#statePath} (${why}): the side file still holds its refusal until a later round clears it`);
+        continue;
+      }
+      if (p.recorded === true) clauses.push(`${who} is recorded in the side file ${this.#statePath}, but that update did not end cleanly (${why}${ending})`);
+      else if (p.recorded === "uncertain") clauses.push(`${who} may NOT be recorded in the side file ${this.#statePath} (its replace could not be observed: ${why})`);
+      else clauses.push(`${who} is NOT recorded in the side file ${this.#statePath} (${why}), so other processes of this history may not be held back by it until they meet it themselves`);
+    }
+    const view = (p: SideFilePending) => Object.freeze({ ...p });
+    const primary = mine ?? all.find((p) => p.kind !== "clear" && p.recorded !== true) ?? all[0]!;
+    return new EngineError(code, `${error.message}; ${clauses.join("; ")}`, { ...detail, sideFile: view(primary), sideFiles: Object.freeze(all.map(view)) });
   }
 
   /** The first witness that refused to register the history (WITNESS_REJECTED) or denies a registration it signed. */
@@ -1319,7 +1573,24 @@ export class WitnessSession {
     this.#trusted = Object.freeze({ hash: state.head.hash, position: state.head.position });
     if (created) {
       // The history id is known now: a side file left by another history at this path loses its witness state (its policy stays: stricter).
-      if (this.#explicit !== undefined) this.#update((doc) => ({ ...doc, policy: storedPolicyOf(this.#explicit!) }));
+      // Q3 (Astra 20261213T000307Z): required; a failure is kept for the owner API, which reports it as a finding of the
+      // committed creation (never by failing the append, which has committed).
+      // Under the history's writer lock (a synchronous boundary): one attempt, never a wait; when the side file's lock is held the
+      // write is staged and settled outside the writer lock, before the creation resolves (settleCreationPolicy).
+      if (this.#explicit !== undefined) {
+        try { this.#updateRequiredOnce((doc) => ({ ...doc, policy: storedPolicyOf(this.#explicit!) })); }
+        catch (error) {
+          this.#creationPolicyFailure = error;
+          // The base the deferred write is staged against: the side file's own policy as it is now (read without the lock, which
+          // another process holds). Unknown when it cannot be read: then the deferred write is never made blindly.
+          try {
+            const doc = readWitnessState(this.#statePath);
+            this.#creationPolicyBase = { known: true, policy: doc.policy, historyId: doc.historyId };
+            if (doc.historyId !== undefined) this.#replaceableHistoryIds.add(doc.historyId); // seen before the deferred write
+          }
+          catch { this.#creationPolicyBase = { known: false }; }
+        }
+      }
       this.#load();
     }
     if (!this.#ownerKeyed(state)) return;
@@ -1349,13 +1620,25 @@ export class WitnessSession {
     const checked = this.#runtimes.slice();
     const round = ++this.#roundNo;
     this.#observeRecords(round);
+    let answersOf: (boolean | undefined)[] = [];
     const cached = checked.map((runtime) => freshRef === undefined && options.force !== true && runtime.known !== undefined && now - runtime.known.mono < cacheMs && wall - runtime.known.at < cacheMs);
-    const answers = await Promise.all(checked.map((runtime, i) => cached[i] ? Promise.resolve(true) : this.#refresh(runtime)));
-    // QUORUM-REFUSAL-02: only an answer this check actually verified is fresh for the write gate (a cached one is not).
-    checked.forEach((runtime, i) => { if (cached[i]) return; runtime.lastAttemptFailed = answers[i] !== true; if (answers[i] === true) runtime.verifiedRound = round; });
-    const latest = this.#state();
-    this.refreshBinding(latest);
-    if (freshRef !== this.#freshBindingRef) throw unavailable("the signed witness binding changed during the witness check", { reason: "NOT_CHECKED", statePath: this.#statePath });
+    // Any exit of this round waits for the side writes it started (Astra 20261213T043836Z: alarm settlement).
+    try {
+      const answers = await Promise.all(checked.map((runtime, i) => cached[i] ? Promise.resolve(true) : this.#refresh(runtime)));
+      // QUORUM-REFUSAL-02: only an answer this check actually verified is fresh for the write gate (a cached one is not).
+      checked.forEach((runtime, i) => { if (cached[i]) return; runtime.lastAttemptFailed = answers[i] !== true; if (answers[i] === true) runtime.verifiedRound = round; });
+      const latest = this.#state();
+      this.refreshBinding(latest);
+      if (freshRef !== this.#freshBindingRef) throw unavailable("the signed witness binding changed during the witness check", { reason: "NOT_CHECKED", statePath: this.#statePath });
+      answersOf = answers;
+    } catch (error) {
+      await this.#settleSideWrites();
+      const recovered = this.#takeRecoveryFailure();
+      throw recovered ?? error;
+    }
+    await this.#settleSideWrites();
+    const answers = answersOf;
+    { const recovered = this.#takeRecoveryFailure(); if (recovered !== undefined) { this.#persistKnowledge(); throw recovered; } }
     if (this.#alarm !== undefined) { this.#persistKnowledge(); throw this.#alarm; }
     this.#assertKnown(this.#state() ?? state);
     this.#persistKnowledge();
@@ -1531,7 +1814,7 @@ export class WitnessSession {
       }
       const recorded = await this.#host.completePending(record);
       if (recorded === undefined) return false;
-      this.#completedPending(record);
+      await this.#completedPending(record);
       return true;
     }
     return this.#supersede(runtime, head);
@@ -1547,16 +1830,32 @@ export class WitnessSession {
   }
 
   /** After a recovered prepared rotation was appended: its old-key statement for head r (previous r - 1) is queued for every witness. */
-  #completedPending(record: PendingRotationRecord): void {
+  async #completedPending(record: PendingRotationRecord): Promise<void> {
     const statements: Record<string, SignedHeadStatement> = {};
     for (const runtime of this.#runtimes) {
       const origin = this.#originOf(runtime);
       if (origin !== undefined) statements[origin] = record.statement;
     }
     const head = Object.freeze({ hash: record.head.hash, position: record.head.position, canonicalTime: record.head.canonicalTime });
-    this.#update((doc) => ({
-      ...doc, pending: [...doc.pending.filter((item) => item.kind !== "statement" || item.statements !== undefined), { kind: "statement", head, ...(Object.keys(statements).length === 0 ? {} : { statements }) }],
-    }));
+    // Q2: the recovered rotation's old-key statement is required in the side file. Astra 20261213T043836Z decisions 1 and 2: the
+    // wait is asynchronous (the store released its writer lock after the append), the queue is read under the side file's lock
+    // (another writer's items kept, this statement never queued twice), and a failure is reported by the call that recovered it.
+    const item: PendingStatement = Object.freeze({ kind: "statement", head, ...(Object.keys(statements).length === 0 ? {} : { statements }) });
+    const stagedFor = this.#historyId();
+    try {
+      await this.#updateRequiredAsync((doc, raw) => {
+        if (stagedFor === undefined) throw new EngineError("WITNESS_STATE_CONFLICT", `the recovered rotation's old-key statement is not written into the witness side file ${this.#statePath}: the history could not be read when it was staged`,
+          { reason: "HISTORY_CHANGED", phase: "change", publication: "unchanged", durability: "none", released: true, statePath: this.#statePath });
+        this.#assertStagedHead(stagedFor, head, raw, "the recovered rotation's old-key statement");
+        const kept = doc.pending.filter((p) => p.kind !== "statement" || p.statements !== undefined);
+        if (kept.some((p) => p.kind === "statement" && p.statements !== undefined && sameHead(p.head, head))) return kept.length === doc.pending.length ? undefined : { ...doc, pending: kept };
+        return { ...doc, pending: [...kept, item] };
+      });
+    } catch (error) {
+      const failure = requiredSideFileFailure(error, "the recovered rotation's old-key statement");
+      recoveredRotations.set(failure, Object.freeze({ eventId: record.event.id, position: record.head.position as U53 }));
+      this.#recoveryFailures.push(failure);
+    }
   }
 
   /**
@@ -1731,11 +2030,36 @@ export class WitnessSession {
     runtime.lastError = engine;
     this.#lastError = engine;
     if (engine.code === "WITNESS_SPLIT_VIEW") {
-      this.#raise(runtime, engine);
+      // Q2: the sticky alarm is required in the side file. Written first; when it cannot be, this process still raises it, with
+      // that said on it (other processes may not see it until they meet the split view themselves).
       const origin = this.#originOf(runtime);
-      if (origin !== undefined) {
-        this.#update((doc) => ({ ...doc, witnesses: { ...doc.witnesses, [origin]: { ...(doc.witnesses[origin] ?? { url: runtime.config.url, verifierKey: runtime.config.verifierKey, registered: runtime.registered }), splitView: { detectedAt: wallNow(), message: engine.message } } } }));
+      if (this.#host.inspect) { this.#raise(runtime, engine); return; }
+      if (origin === undefined) {
+        runtime.sideFilePending = Object.freeze({ kind: "alarm", reason: "NO_ORIGIN", url: runtime.config.url, verifierKey: runtime.config.verifierKey, recorded: false, publication: "unchanged" });
+        const raised = this.#noted(engine, runtime);
+        runtime.lastError = raised;
+        this.#raise(runtime, raised);
+        return;
       }
+      // The alarm is active in this process at once; its record in the side file is required and waited for asynchronously (never
+      // a blocking wait while connections are live); the round settles it before it reports, and a failed record is said on it.
+      runtime.lastError = engine;
+      this.#raise(runtime, engine);
+      this.#trackSideWrite(this.#recordAlarm(runtime, origin, engine));
+    }
+  }
+
+  /** The split-view alarm's required record in the side file (see #failed). */
+  async #recordAlarm(runtime: Runtime, origin: string, engine: EngineError): Promise<void> {
+    try {
+      await this.#updateRequiredAsync((doc) => ({ ...doc, witnesses: { ...doc.witnesses, [origin]: { ...(doc.witnesses[origin] ?? { url: runtime.config.url, verifierKey: runtime.config.verifierKey, registered: runtime.registered }), splitView: { detectedAt: wallNow(), message: engine.message } } } }));
+      runtime.sideFilePending = undefined;
+    } catch (error) {
+      runtime.sideFilePending = pendingOf(runtime.config, "alarm", error);
+      const noted = this.#noted(engine, runtime);
+      runtime.lastError = noted;
+      this.#alarmAliases.add(engine);
+      if (this.#alarms.get(runtime.config.verifierKey) === engine) this.#alarms.set(runtime.config.verifierKey, noted);
     }
   }
 
@@ -1773,24 +2097,40 @@ export class WitnessSession {
       this.#runtimes.every((runtime) => runtime.epochs?.some((epoch) => epoch.fromPosition === item.rotationHead.position + 1) === true);
     // An asynchronous signer (ssh-agent, command, KMS) seals after this update: queued here, written by #sealLater.
     const later: { origin: string; identity: SealedWitness; head: StatementHead | null; at: number }[] = [];
+    // Seals are signed HERE, before the side file's lock: no signing inside its critical section (Astra 20261213T001608Z
+    // section 4). Each is staged for the very answer it covers; the change below only places it.
+    const staged = entries.map(([origin, runtime]) => {
+      const known = runtime.known!;
+      // Sealed only for a bound or out-of-band-minimum witness, under the identity it is checked against (#sealIdentity).
+      const identity = signer === undefined ? undefined : this.#sealIdentity(runtime, state!);
+      const sealable = identity !== undefined && identity.origin === origin;
+      const seal = !sealable ? undefined : signer!.signHashSync === undefined ? undefined : sealCachedLatest(signer!, identity, known.head, known.at);
+      if (sealable && signer!.signHashSync === undefined && options.sealAsync === true) later.push({ origin, identity, head: known.head, at: known.at });
+      // Frozen inputs (Astra 20261213T013806Z section 4): the callback below reads nothing mutable from the runtime.
+      return Object.freeze({ origin, url: runtime.config.url, verifierKey: runtime.config.verifierKey, registered: runtime.registered, held: runtime.held?.receipt, known: Object.freeze({ ...known }), seal });
+    });
     // The last good head a witness held (docs/reference/witness-operations.md §7.4) is kept for the supersede of a later emergency rotation.
     this.#update((doc) => {
       const witnesses = { ...doc.witnesses };
-      for (const [origin, runtime] of entries) {
-        const known = runtime.known!;
-        // Sealed only for a bound or out-of-band-minimum witness, under the identity it is checked against (#sealIdentity).
-        const identity = signer === undefined ? undefined : this.#sealIdentity(runtime, state!);
-        const sealable = identity !== undefined && identity.origin === origin;
-        const seal = !sealable ? undefined : signer!.signHashSync === undefined ? undefined : sealCachedLatest(signer!, identity, known.head, known.at);
-        if (sealable && signer!.signHashSync === undefined && options.sealAsync === true) later.push({ origin, identity, head: known.head, at: known.at });
+      let skipped = false;
+      for (const { origin, url, verifierKey, registered, held, known, seal } of staged) {
+        const current = witnesses[origin];
+        // Rechecked under the lock: the entry at this origin must still be this witness (another identity is never overwritten),
+        // and an answer fresher than the staged one (another writer's, installed while this process signed) is kept with its
+        // seal and receipt; alarms and records on the entry are kept either way.
+        if (current !== undefined && (current.verifierKey !== verifierKey || current.url !== url)) { skipped = true; continue; }
+        if (current?.latest !== undefined && (current.latest.fetchedAt > known.at ||
+            (current.latest.fetchedAt === known.at && JSON.stringify(current.latest.head) !== JSON.stringify(known.head)))) { skipped = true; continue; }
         witnesses[origin] = {
-          ...(witnesses[origin] ?? {}), url: runtime.config.url, verifierKey: runtime.config.verifierKey, registered: runtime.registered || witnesses[origin]?.registered === true,
-          latest: { head: known.head, fetchedAt: known.at, ...(seal === undefined ? keptSeal(witnesses[origin]?.latest, known) : { seal }) },
+          ...(current ?? {}), url, verifierKey, registered: registered || current?.registered === true,
+          latest: { head: known.head, fetchedAt: known.at, ...(seal === undefined ? keptSeal(current?.latest, known) : { seal }) },
           // The last good head's receipt (docs/reference/witness-operations.md §7.4): witness-signed, so the file cannot forge one, only drop or age it.
-          ...(runtime.held === undefined ? {} : { held: runtime.held.receipt }),
+          ...(held === undefined ? {} : { held }),
         };
       }
-      const pending = doc.pending.filter((item) => item.kind === "statement" ? item.head.position > minimum : !rotated(item));
+      // Pruned only on evidence installed in this same update: an entry skipped above (another identity, a fresher or a different
+      // answer) leaves the queue as it is.
+      const pending = skipped ? doc.pending : doc.pending.filter((item) => item.kind === "statement" ? item.head.position > minimum : !rotated(item));
       return { ...doc, witnesses, pending };
     });
     if (later.length > 0 && signer !== undefined) this.#sealLater(signer, later);
@@ -1810,7 +2150,10 @@ export class WitnessSession {
         this.#update((doc) => {
           const entry = doc.witnesses[job.origin];
           const latest = entry?.latest;
+          // The whole identity the seal covers (witness-state.ts sealHash: history, origin, URL, verifier key) is still this entry's,
+          // and the answer and time are the ones signed (Astra 20261213T030808Z item 2).
           if (entry === undefined || latest === undefined || latest.seal !== undefined || latest.fetchedAt !== job.at ||
+              entry.verifierKey !== job.identity.verifierKey || entry.url !== job.identity.url || (doc.historyId !== undefined && doc.historyId !== job.identity.historyId) ||
               (latest.head === null ? job.head !== null : job.head === null || !sameHead(latest.head, job.head) || latest.head.canonicalTime !== job.head.canonicalTime)) return undefined;
           return { ...doc, witnesses: { ...doc.witnesses, [job.origin]: { ...entry, latest: { ...latest, seal } } } };
         });
@@ -1856,20 +2199,24 @@ export class WitnessSession {
     // itself, never as a witness that did not answer.
     const blocked = this.#publicationBlocked;
     if (blocked !== undefined) { this.#publicationBlocked = undefined; this.#persistKnowledge({ sealAsync: true }); throw blocked; }
+    const required = this.#takeRecoveryFailure();
+    if (required !== undefined) { this.#persistKnowledge({ sealAsync: true }); throw required; }
     const heardSet = new Set(runtimes.filter((_, i) => answered[i] === true));
     runtimes.forEach((runtime, i) => { runtime.lastAttemptFailed = answered[i] !== true; if (answered[i] === true) runtime.verifiedRound = round; });
+    await this.#settleSideWrites();
     if (this.#alarm !== undefined) { this.#persistKnowledge({ sealAsync: true }); throw this.#alarm; }
     // QUORUM-REFUSAL-02 (1): every head refusal this round finds is reported by the committing operation, even when the
     // quorum carries the head (COMMITTED_WITH_FINDING, never plain success or a pending delivery).
     const roundRefusals = this.#recordRefreshRefusals(heardSet, round, startPosition, started);
+    await this.#settleSideWrites();
     const isHeard = (runtime: Runtime): boolean => heardSet.has(runtime);
     const heard = this.#runtimes.filter(isHeard);
     const coverage = this.#coverage(isHeard);
     if (!coverage.ok) {
       this.#persistKnowledge({ sealAsync: true });
       const errors = this.#runtimes.map((runtime) => runtime.lastError).filter((error) => error !== undefined);
-      throw unavailable(`the remote witnesses needed before signing did not answer: ${coverage.short}; the head statement stays queued (${errors.map((error) => error.message).join("; ") || "no answer"})`,
-        { reason: "UNREACHABLE", consulted: heard.length, required: coverage.required, errors: errors.map(errorView), ...(errors[0] === undefined ? {} : { cause: errors[0].code }) });
+      throw this.#noted(unavailable(`the remote witnesses needed before signing did not answer: ${coverage.short}; the head statement stays queued (${errors.map((error) => error.message).join("; ") || "no answer"})`,
+        { reason: "UNREACHABLE", consulted: heard.length, required: coverage.required, errors: errors.map(errorView), ...(errors[0] === undefined ? {} : { cause: errors[0].code }) }));
     }
     this.#pendingOpen = undefined;
     this.#openChecked = true;
@@ -1882,14 +2229,15 @@ export class WitnessSession {
         // Cleared by a VERIFIED answer of this witness, in this round, holding a head at or after the refused one.
         const refused = this.#headRefusalOf(runtime);
         const held = runtime.known?.head?.position;
-        if (refused !== undefined && held !== undefined && held >= refused.position) this.#recordHeadRefusal(runtime, undefined, round);
+        if (refused !== undefined && held !== undefined && held >= refused.position) await this.#recordHeadRefusal(runtime, undefined, round);
       } catch (error) {
         if (this.#isAlarm(error)) return;
         this.#failed(runtime, error);
         runtime.lastAttemptFailed = true;
-        if (isHeadRefusal(error)) { this.#recordHeadRefusal(runtime, { error: error as EngineError, position: startPosition, at: started, round }); roundRefusals.push(error as EngineError); }
+        if (isHeadRefusal(error)) { roundRefusals.push(error as EngineError); await this.#recordHeadRefusal(runtime, { error: error as EngineError, position: startPosition, at: started, round }); }
       }
     }));
+    await this.#settleSideWrites();
     this.#persistKnowledge({ sealAsync: true });
     if (this.#alarm !== undefined) throw this.#alarm;
     const after = this.#state();
@@ -1897,11 +2245,11 @@ export class WitnessSession {
     // The head this round started from must be held by a quorum (later appends are the next round's).
     if ((this.#ownerKeyed(after) && this.#witnessedPosition(after) < startPosition) || this.#pendingRotations(after)) {
       const errors = this.#runtimes.map((runtime) => runtime.lastError).filter((error) => error !== undefined);
-      throw errors[0] ?? unavailable(`the head at position ${after.head.position} is not yet held by ${this.#policy!.quorum} witness(es)`, { reason: "NOT_WITNESSED" });
+      throw errors[0] !== undefined ? this.#noted(errors[0]) : unavailable(`the head at position ${after.head.position} is not yet held by ${this.#policy!.quorum} witness(es)`, { reason: "NOT_WITNESSED" });
     }
     // The quorum carries the head, but a witness refused it or answered invalidly in this round: the committing operation
     // reports it (the record stays; the next write may append while both gates pass).
-    if (roundRefusals.length > 0) throw roundRefusals[0]!;
+    if (roundRefusals.length > 0) throw this.#noted(roundRefusals[0]!);
     // QUORUM-REFUSAL-03 (Astra-Sec 20261109T131213Z): no refusal this round, but a refusal record is still ACTIVE (the
     // witness refused earlier and has not given a verified answer since, e.g. it is now unreachable): the committing
     // operation reports it too, so a write past an unresolved refusal is never plain success.
@@ -1909,8 +2257,8 @@ export class WitnessSession {
       const active = this.#headRefusalOf(runtime);
       if (active === undefined) continue;
       const code = active.code === "WITNESS_INVALID_RESPONSE" ? "WITNESS_INVALID_RESPONSE" : "WITNESS_REJECTED";
-      throw new EngineError(code, `witness ${runtime.config.url} still holds an active head refusal (position ${active.position}, ${active.code}): it has not given a verified answer since; ${active.message}`,
-        { url: runtime.config.url, reason: "HEAD_REFUSED", position: active.position, code: active.code, active: true });
+      throw this.#noted(new EngineError(code, `witness ${runtime.config.url} still holds an active head refusal (position ${active.position}, ${active.code}): it has not given a verified answer since; ${active.message}`,
+        { url: runtime.config.url, reason: "HEAD_REFUSED", position: active.position, code: active.code, active: true }));
     }
   }
 
@@ -1928,7 +2276,7 @@ export class WitnessSession {
     for (const runtime of this.#runtimes) {
       if (!heard.has(runtime)) {
         // Its refresh failed in THIS round (#refresh's own result), so `lastError` is this round's.
-        if (runtime.lastError !== undefined && isHeadRefusal(runtime.lastError)) { this.#recordHeadRefusal(runtime, { error: runtime.lastError, position: startPosition, at: started, round }); found.push(runtime.lastError); }
+        if (runtime.lastError !== undefined && isHeadRefusal(runtime.lastError)) { this.#trackSideWrite(this.#recordHeadRefusal(runtime, { error: runtime.lastError, position: startPosition, at: started, round })); found.push(runtime.lastError); }
         continue;
       }
       // QUORUM-REFUSAL (Astra-Sec 20261109T112747Z): a record clears when that same witness gives, in a round, a fresh
@@ -1937,7 +2285,7 @@ export class WitnessSession {
       // round's bring-up. The check before a write does not clear, so the next write after a refusal is still judged by
       // the record (refused before it is appended unless the other witnesses carry every group).
       const refused = this.#headRefusalOf(runtime);
-      if (refused !== undefined && state !== undefined && this.#trustedPosition(runtime, state) !== undefined) this.#recordHeadRefusal(runtime, undefined, round);
+      if (refused !== undefined && state !== undefined && this.#trustedPosition(runtime, state) !== undefined) this.#trackSideWrite(this.#recordHeadRefusal(runtime, undefined, round));
     }
     return found;
   }
@@ -2319,6 +2667,8 @@ export class WitnessSession {
     const started = answeredSinceNow();
     const checked = this.check({ force: true }).then(() => { if (pending) this.#settlePending(started); });
     return (atLimit ? checked.then(() => this.flush()) : checked).then(undefined, (error: unknown) => {
+      // A recovered rotation's statement this check could not queue is that rotation's finding, never availability (decision 2).
+      if (recoveredRotationOf(error) !== undefined) throw error;
       if (this.#isAlarm(error) || (error instanceof EngineError && (error.code === "ROLLBACK_DETECTED" || error.code === "WITNESS_SPLIT_VIEW"))) throw error;
       // A witness that refused the registration, or denies one it signed: the write is refused (guardWrite would refuse it too).
       if (error instanceof EngineError && error === this.#refused()) throw error;
@@ -2493,6 +2843,9 @@ export class WitnessSession {
     if (this.active) {
       await Promise.all(this.#runtimes.map((runtime) => this.#refresh(runtime)));
       this.#persistKnowledge();
+      await this.#settleSideWrites();
+      const recovered = this.#takeRecoveryFailure(); // reported by this call, which recovered the rotation
+      if (recovered !== undefined) throw recovered;
       if (this.#alarm !== undefined) throw this.#alarm;
     }
     const after = this.#state();
@@ -2580,14 +2933,54 @@ export class WitnessSession {
       }
     }
     const statementItem: PendingStatement = Object.freeze({ kind: "statement", head: target, ...(Object.keys(statements).length === 0 ? {} : { statements: Object.freeze(statements) }) });
-    this.#update((doc) => ({
-      ...doc,
-      pending: [...doc.pending.filter((item) => item.kind !== "statement" || item.statements !== undefined), statementItem, {
-        kind: "rotation", rotation: JSON.parse(JSON.stringify(input.rotation)) as Record<string, unknown>,
-        previousHead: { hash: input.previousHead.hash, position: input.previousHead.position }, rotationHead: { hash: input.rotationHead.hash, position: input.rotationHead.position },
-      }],
-    }));
-    if (this.#policy!.mode === "async") this.#schedule(0);
+    // Q2 (Astra 20261213T000307Z): the pending rotation and its old-key statement are required in the side file. Astra
+    // 20261213T043836Z decision 1: staged here, immutable, under the writer lock; written by persistStagedRotations once the
+    // writer lock is released (never a wait inside history exclusion).
+    const rotationItem: PendingRotation = Object.freeze({
+      kind: "rotation", rotation: JSON.parse(JSON.stringify(input.rotation)) as Record<string, unknown>,
+      previousHead: Object.freeze({ hash: input.previousHead.hash, position: input.previousHead.position }), rotationHead: Object.freeze({ hash: input.rotationHead.hash, position: input.rotationHead.position }),
+    });
+    this.#stagedRotations.push(Object.freeze({ eventId: input.rotation.id, position: input.rotationHead.position as U53, historyId: state.eventHistoryHashes[0]!, rotationHead: rotationItem.rotationHead, statementItem, rotationItem }));
+  }
+
+  /**
+   * The rotations recordRotation staged, into the side file, after the writer lock is released: an asynchronous, bounded wait for
+   * the side file's lock. The history is read again first (the rotation head must still be in it); under the side file's lock the
+   * queue is read as it is (another writer's items kept) and this rotation is never queued twice. Returns the first failure with
+   * the rotation it belongs to (a finding of that committed rotation), else undefined.
+   */
+  async persistStagedRotations(): Promise<Readonly<{ failure: EngineError; eventId: string; position: U53 }> | undefined> {
+    const staged = this.#stagedRotations.splice(0);
+    let first: Readonly<{ failure: EngineError; eventId: string; position: U53 }> | undefined;
+    for (const item of staged) {
+      try {
+        const state = this.#host.state();
+        const held = state !== undefined && state.head.position >= item.rotationHead.position ? headAt(state, item.rotationHead.position) : undefined;
+        if (held === undefined || held.hash !== item.rotationHead.hash) {
+          throw new EngineError("WITNESS_STATE_CONFLICT", `the history no longer holds the rotation at position ${item.rotationHead.position}: it is not queued in the witness side file ${this.#statePath}`,
+            { reason: "HISTORY_CHANGED", phase: "change", publication: "unchanged", durability: "none", released: true, statePath: this.#statePath });
+        }
+        await this.#updateRequiredAsync((doc, raw) => {
+          this.#assertStagedHead(item.historyId, item.rotationHead, raw, "the pending rotation");
+          const kept = doc.pending.filter((p) => p.kind !== "statement" || p.statements !== undefined);
+          const hasRotation = kept.some((p) => p.kind === "rotation" && p.rotationHead.hash === item.rotationHead.hash && p.rotationHead.position === item.rotationHead.position);
+          const hasStatement = item.statementItem.statements === undefined
+            ? kept.some((p) => p.kind === "statement" && sameHead(p.head, item.statementItem.head))
+            : kept.some((p) => p.kind === "statement" && p.statements !== undefined && sameHead(p.head, item.statementItem.head));
+          if (hasRotation && hasStatement) return kept.length === doc.pending.length ? undefined : { ...doc, pending: kept };
+          if (hasRotation) {
+            // The statement goes before its rotation, as when both are queued together.
+            const at = kept.findIndex((p) => p.kind === "rotation" && p.rotationHead.hash === item.rotationHead.hash);
+            return { ...doc, pending: [...kept.slice(0, at), item.statementItem, ...kept.slice(at)] };
+          }
+          return { ...doc, pending: [...kept, ...(hasStatement ? [] : [item.statementItem]), item.rotationItem] };
+        });
+      } catch (error) {
+        first ??= Object.freeze({ failure: requiredSideFileFailure(error, "the pending rotation and its old-key statement"), eventId: item.eventId, position: item.position });
+      }
+    }
+    if (staged.length > 0 && this.active && this.#policy!.mode === "async") this.#schedule(0);
+    return first;
   }
 
   /** Waits until a quorum holds the current head and every rotation was posted; rejects with the alarm or the last witness error. */
@@ -2600,17 +2993,141 @@ export class WitnessSession {
     await this.submit();
   }
 
-  /** Replaces the side-file policy (owner `addWitness` / `removeWitness` / CLI) and reloads. */
-  setPolicy(policy: StoredPolicy | undefined, options: Readonly<{ clearSplitView?: readonly string[] }> = {}): void {
-    this.#update((doc) => {
-      const witnesses = { ...doc.witnesses };
-      for (const [origin, entry] of Object.entries(witnesses)) {
-        if (entry.splitView !== undefined && options.clearSplitView?.includes(entry.verifierKey)) { const { splitView: _dropped, ...rest } = entry; witnesses[origin] = rest; }
+  /**
+   * Q3: settles a creation policy write staged at the append (its one attempt found the side file's lock held): waited for
+   * asynchronously, on one bounded budget, outside the history's writer lock. Returns the failure that remains, once.
+   */
+  async settleCreationPolicy(): Promise<unknown> {
+    const staged = this.#creationPolicyFailure;
+    if (staged === undefined || this.#explicit === undefined) return this.takeCreationPolicyFailure();
+    // Retried only after a known busy result that took nothing and changed nothing.
+    const outcome = witnessUpdateOutcomeOf(staged);
+    const busy = staged instanceof EngineError && staged.code === "STORE_BUSY" && outcome?.acquired === false && outcome.publication === "unchanged";
+    if (!busy) return this.takeCreationPolicyFailure();
+    this.#creationPolicyFailure = undefined;
+    const base = this.#creationPolicyBase;
+    this.#creationPolicyBase = undefined;
+    const desired = storedPolicyOf(this.#explicit);
+    let changed: "edit" | "history" | "unknown" | undefined;
+    try {
+      // Against the side file as it is under the lock (Astra 20261213T040711Z item 1): the same policy is a no-op; the staged base
+      // unchanged installs it; anything else (an edit or a clear acknowledged meanwhile, another history, an unknown base) is kept.
+      await this.#updateRequiredAsync((doc, raw) => {
+        changed = undefined;
+        // The raw identity first, before any no-op: a side file of another history that appeared after the stage (not the old one
+        // this write was staged over) is kept (Astra 20261213T043836Z).
+        const own = this.#historyId();
+        const staged = base !== undefined && base.known ? base.historyId : undefined;
+        if (raw.historyId !== undefined && own !== undefined && raw.historyId !== own && raw.historyId !== staged) { changed = "history"; return undefined; }
+        if (JSON.stringify(doc.policy ?? null) === JSON.stringify(desired)) return undefined;
+        if (base === undefined || !base.known) { changed = "unknown"; return undefined; }
+        const id = this.#historyId();
+        // This process's own side-file writes stamp its history id; only another history's is a change of identity.
+        if (doc.historyId !== undefined && id !== undefined && doc.historyId !== id) { changed = "history"; return undefined; }
+        if (JSON.stringify(doc.policy ?? null) !== JSON.stringify(base.policy ?? null)) { changed = "edit"; return undefined; }
+        return { ...doc, policy: desired };
+      });
+      this.#load();
+    } catch (error) { return error; }
+    if (changed === undefined) return undefined;
+    return new EngineError("WITNESS_STATE_CONFLICT", changed === "edit"
+      ? `the witness policy of the new history was not written into the side file ${this.#statePath}: another writer changed the side file's policy after the creation staged its write, and that change is kept`
+      : changed === "history" ? `the witness policy of the new history was not written into the side file ${this.#statePath}: the side file now belongs to another history state than the one the write was staged against`
+      : `the witness policy of the new history was not written into the side file ${this.#statePath}: what it held when the write was staged could not be read, so it is not replaced blindly`,
+      { reason: "POLICY_CHANGED", phase: "change", publication: "unchanged", durability: "none", released: true, statePath: this.#statePath });
+  }
+
+  /** The side file's own policy when the creation's policy write was staged (see settleCreationPolicy). */
+  #creationPolicyBase: Readonly<{ known: true; policy: StoredPolicy | undefined; historyId: ContentHash | undefined }> | Readonly<{ known: false }> | undefined;
+
+  /** Q3: the creation's side-file policy failure, once (the owner API reports it as a committed finding). */
+  takeCreationPolicyFailure(): unknown {
+    const failure = this.#creationPolicyFailure;
+    this.#creationPolicyFailure = undefined;
+    return failure;
+  }
+
+  /** The split-view alarms the side file records for this verifier key now: what a later edit may clear, exactly. */
+  observedSplitViews(verifierKey: string): readonly ObservedAlarm[] {
+    const doc = this.#readDoc() ?? this.#doc;
+    return Object.freeze(Object.values(doc?.witnesses ?? {}).filter((entry) => entry.verifierKey === verifierKey && entry.splitView !== undefined)
+      .map((entry) => Object.freeze({ verifierKey, detectedAt: entry.splitView!.detectedAt, message: entry.splitView!.message })));
+  }
+
+  /**
+   * Edits the side-file policy under the side file's lock, in one read/change/replace (WITNESS-STATE-FIX-DESIGN-02 section 9.2;
+   * Astra 20261213T001608Z section 3). `edit` receives the editable policy computed from the LOCKED document: the persisted
+   * policy, pinned and completed by the history's bindings, never this handle's explicit options or the operator's minimum. It
+   * returns KEEP, SET (validated) or CLEAR. `clearSplitView` clears only the alarms the caller observed (detectedAt and message
+   * equal), never one matched by key alone. `forget` drops the side file's entries of those verifier keys (an accepted loss).
+   * Required: a failure is thrown and nothing is reported as applied. The result says what the policy was and became.
+   */
+  /** The edit of updatePolicy and updatePolicyAsync: the locked change and how its result is read. */
+  #policyEditor(edit: (current: StoredPolicy | undefined, stored: StoredPolicy | undefined) => PolicyEdit, options: Readonly<{ clearSplitView?: readonly ObservedAlarm[]; forget?: readonly string[]; forgetObserved?: readonly ObservedSideEntry[]; restoreSplitView?: readonly ObservedAlarm[] }>): Readonly<{ change: (doc: WitnessStateDoc) => WitnessStateDoc | undefined; finish: (outcome: WitnessUpdateOutcome) => PolicyChange }> {
+    let state: ReplayState | undefined;
+    // Staged before the lock (no store call inside it). When the history's bindings cannot be read, the edit refuses: an editable
+    // view computed without them would drop the bound witnesses (Astra 20261213T013806Z section 3).
+    try { state = this.#host.state(); } catch (error) {
+      throw new EngineError("WITNESS_UNREADABLE", `the history's witness bindings could not be read (${messageOf(error)}), so the side-file policy of ${this.#statePath} is not edited`, { reason: "WITNESS_STATE_UNREADABLE", witnessPath: this.#statePath });
+    }
+    let before: StoredPolicy | undefined, after: StoredPolicy | undefined, cleared: ObservedAlarm[] = [], forgot: string[] = [];
+    const change = (doc: WitnessStateDoc): WitnessStateDoc | undefined => {
+      const base = doc.policy === undefined ? undefined : normalizeWitnessPolicy(doc.policy);
+      const editable = this.#policyParts(base, false, undefined, () => true, state, false).editable;
+      before = editable === undefined ? undefined : storedPolicyOf(editable);
+      // `stored`: the side file's own policy as it is under the lock (no bindings merged in), for a caller that compares it with
+      // what it staged (owner.ts addWitness: the history's bindings, its own included, are not a change of the side file).
+      const result = edit(before, doc.policy);
+      after = result.kind === "set" ? storedPolicyOf(normalizeWitnessPolicy(result.policy)) : result.kind === "clear" ? undefined : before;
+      cleared = []; forgot = [];
+      const witnesses: Record<string, SideWitness> = {};
+      for (const [origin, entry] of Object.entries(doc.witnesses)) {
+        // The accepted-loss forget (Astra 20261213T043910Z): only the entries the caller captured before its wait, at the same origin
+        // with the same evidence, whatever their dates. A replaced alarm, an addition or the same key at another origin is kept.
+        const captured = options.forgetObserved === undefined || options.forgetObserved.some((o) => o.origin === origin && sameEvidence(o.entry, entry));
+        if (options.forget?.includes(entry.verifierKey) && captured) { forgot.push(origin); continue; }
+        const alarm = entry.splitView;
+        const observed = alarm === undefined ? undefined : options.clearSplitView?.find((a) => a.verifierKey === entry.verifierKey && a.detectedAt === alarm.detectedAt && a.message === alarm.message);
+        if (observed !== undefined) { const { splitView: _cleared, ...rest } = entry; witnesses[origin] = rest; cleared.push(observed); }
+        else witnesses[origin] = entry;
       }
+      // An undo puts back the alarms its call cleared, where the entry has none now (a newer one is never replaced).
+      let restored = 0;
+      for (const alarm of options.restoreSplitView ?? []) {
+        const at = Object.keys(witnesses).find((origin) => witnesses[origin]!.verifierKey === alarm.verifierKey && witnesses[origin]!.splitView === undefined);
+        if (at !== undefined) { witnesses[at] = { ...witnesses[at]!, splitView: { detectedAt: alarm.detectedAt, message: alarm.message } }; restored += 1; }
+      }
+      if (result.kind === "keep" && cleared.length === 0 && forgot.length === 0 && restored === 0) return undefined;
       const { policy: _old, ...rest } = doc;
+      const policy = result.kind === "keep" ? doc.policy : after;
       return { ...rest, witnesses, ...(policy === undefined ? {} : { policy }) };
-    });
+    };
+    const finish = (outcome: WitnessUpdateOutcome): PolicyChange => {
     this.#load();
+    // `before` and `after` are both built by storedPolicyOf (one key order), so their JSON compares them.
+    return Object.freeze({ before, after, changed: JSON.stringify(before ?? null) !== JSON.stringify(after ?? null), clearedAlarms: Object.freeze(cleared), forgotten: Object.freeze(forgot), outcome });
+    };
+    return { change, finish };
+  }
+
+  updatePolicy(edit: (current: StoredPolicy | undefined, stored: StoredPolicy | undefined) => PolicyEdit, options: Readonly<{ clearSplitView?: readonly ObservedAlarm[]; forget?: readonly string[]; forgetObserved?: readonly ObservedSideEntry[]; restoreSplitView?: readonly ObservedAlarm[] }> = {}): PolicyChange {
+    const editor = this.#policyEditor(edit, options);
+    return editor.finish(this.#updateRequired(editor.change));
+  }
+
+  /**
+   * updatePolicy for an asynchronous caller (the owner API): a contended side-file lock is waited for with timers on one bounded
+   * budget, never a blocking wait (Astra 20261213T030938Z); the locked read, change and replace stay synchronous and short.
+   */
+  async updatePolicyAsync(edit: (current: StoredPolicy | undefined, stored: StoredPolicy | undefined) => PolicyEdit, options: Readonly<{ clearSplitView?: readonly ObservedAlarm[]; forget?: readonly string[]; forgetObserved?: readonly ObservedSideEntry[]; restoreSplitView?: readonly ObservedAlarm[] }> = {}): Promise<PolicyChange> {
+    const editor = this.#policyEditor(edit, options);
+    return editor.finish(await this.#updateRequiredAsync(editor.change));
+  }
+
+  /** Replaces the side-file policy as a whole (SET or CLEAR) under the lock; required. Prefer updatePolicy with a delta. */
+  setPolicy(policy: StoredPolicy | undefined, options: Readonly<{ clearSplitView?: readonly string[] }> = {}): PolicyChange {
+    const observed = (options.clearSplitView ?? []).flatMap((key) => this.observedSplitViews(key));
+    return this.updatePolicy(() => (policy === undefined ? { kind: "clear" } : { kind: "set", policy }), { clearSplitView: observed });
   }
 
   /** Re-reads bindings and the side file (after a binding event was appended). */
@@ -2654,6 +3171,9 @@ export class WitnessSession {
       let found = this.#lossOf(runtime);
       if (found === undefined) {
         await this.#refresh(runtime);
+        await this.#settleSideWrites();
+        const recovered = this.#takeRecoveryFailure(); // reported by this call, which recovered the rotation
+        if (recovered !== undefined) throw recovered;
         found = this.#lossOf(runtime);
       }
       if (found === undefined) {
@@ -2754,10 +3274,40 @@ export class WitnessSession {
     this.#pruneObserved();
   }
 
-  /** After an accepted loss was recorded: the side file forgets what it remembered of those witnesses. */
+  /**
+   * The side file's entries of these witnesses as they are now, after this session's own pending side writes settled: what an
+   * accepted loss captures before it waits, so that its forget removes only this evidence, unchanged (Astra 20261213T043910Z).
+   */
+  async observeSideEntries(verifierKeys: readonly string[]): Promise<readonly ObservedSideEntry[]> {
+    await this.#settleSideWrites();
+    const doc = readWitnessState(this.#statePath);
+    return Object.freeze(Object.entries(doc.witnesses).filter(([, entry]) => verifierKeys.includes(entry.verifierKey)).map(([origin, entry]) => Object.freeze({ origin, entry })));
+  }
+
+  /** After an accepted loss was recorded: the side file forgets what it remembered of those witnesses (required). */
   forgetWitnesses(verifierKeys: readonly string[]): void {
-    this.#update((doc) => ({ ...doc, witnesses: Object.fromEntries(Object.entries(doc.witnesses).filter(([, entry]) => !verifierKeys.includes(entry.verifierKey))) }));
-    this.#load();
+    this.updatePolicy(() => ({ kind: "keep" }), { forget: verifierKeys });
+  }
+
+  /**
+   * After witnesses were removed (removeWitness): in ONE read/change/replace, forget their entries when the loss was accepted and
+   * take them out of the side-file policy (CLEAR when none is left). Required.
+   */
+  reconcileRemoval(verifierKeys: readonly string[], options: Readonly<{ forget: boolean; forgetObserved?: readonly ObservedSideEntry[] }>): PolicyChange {
+    return this.updatePolicy(...this.#removalEdit(verifierKeys, options));
+  }
+  /** reconcileRemoval for an asynchronous caller: the contended wait yields to the event loop. */
+  reconcileRemovalAsync(verifierKeys: readonly string[], options: Readonly<{ forget: boolean; forgetObserved?: readonly ObservedSideEntry[] }>): Promise<PolicyChange> {
+    return this.updatePolicyAsync(...this.#removalEdit(verifierKeys, options));
+  }
+  #removalEdit(verifierKeys: readonly string[], options: Readonly<{ forget: boolean; forgetObserved?: readonly ObservedSideEntry[] }>): [(current: StoredPolicy | undefined) => PolicyEdit, Readonly<{ forget?: readonly string[]; forgetObserved?: readonly ObservedSideEntry[] }>] {
+    return [(current) => {
+      if (current === undefined) return { kind: "keep" };
+      const remaining = current.witnesses.filter((w) => !verifierKeys.includes(w.verifierKey));
+      if (remaining.length === current.witnesses.length) return { kind: "keep" };
+      if (remaining.length === 0) return { kind: "clear" };
+      return { kind: "set", policy: { ...current, witnesses: remaining, quorum: Math.min(current.quorum, remaining.length) } };
+    }, options.forget ? { forget: verifierKeys, ...(options.forgetObserved === undefined ? {} : { forgetObserved: options.forgetObserved }) } : {}];
   }
 
   // ---- worker
@@ -2790,6 +3340,16 @@ export class WitnessSession {
   #workerTickForTests(): Promise<void> {
     if (this.#timer !== undefined) { clearTimeout(this.#timer); this.#timer = undefined; }
     return this.#work();
+  }
+
+  /**
+   * Stops the worker and waits for a round already in flight to end (with the side-file writes it started), so nothing of this
+   * session runs after its owner has answered (Astra 20261213T030808Z item 1: an unreturned creation).
+   */
+  async quiesce(): Promise<void> {
+    this.close();
+    await this.#round;
+    await this.#settleSideWrites();
   }
 
   /** Stops the worker (the store is closing). Queued items stay in the side file. */
@@ -2828,6 +3388,7 @@ export class WitnessSession {
         ...(this.#rejectionOf(runtime, entry) === undefined ? {} : { rejected: this.#rejectionOf(runtime, entry)! }), ...(runtime.denied === undefined ? {} : { registrationDenied: errorView(runtime.denied)! }),
         ...(entry?.checkpoint === undefined ? {} : { checkpointSize: entry.checkpoint.size }), ...(entry?.splitView === undefined ? {} : { splitView: entry.splitView.message }),
         ...(runtime.lastError === undefined ? {} : { lastError: errorView(runtime.lastError)! }),
+        ...(runtime.sideFilePending === undefined ? {} : { sideFile: Object.freeze({ ...runtime.sideFilePending }) }),
         ...(this.#headRefusalOf(runtime) === undefined ? {} : { headRefused: Object.freeze({ code: this.#headRefusalOf(runtime)!.code, position: this.#headRefusalOf(runtime)!.position }) }),
       });
     });
@@ -2889,7 +3450,12 @@ export class WitnessSession {
   async remoteFindings(state: ReplayState, options: Readonly<{ allowUnreachable?: boolean }> = {}): Promise<RemoteFindings> {
     if (!this.active || !isTrellis(state.format)) return Object.freeze({ failures: [], notes: [], witnesses: [], status: "NOT_CONSULTED" });
     const historyId = state.eventHistoryHashes[0]!;
-    const reports = await Promise.all(this.#runtimes.map(async (runtime): Promise<RemoteWitnessReport> => {
+    const runtimes = this.#runtimes.slice();
+    // Every report waits for the side writes its round started (a split-view alarm): the finding comes after its record, or says
+    // that the record failed (Astra 20261213T043836Z); a refusal thrown out of the round waits for them too.
+    let reports: RemoteWitnessReport[];
+    // Every witness's part ends before this call answers (allSettled): a slower sibling never registers a write after the answer.
+    try { reports = await allOrFirstError(runtimes.map(async (runtime): Promise<RemoteWitnessReport> => {
       const base = { url: runtime.config.url, name: runtime.client.name, verifierKey: runtime.config.verifierKey, bound: this.#isBound(runtime, state) };
       try {
         if (runtime.client.origin === undefined) await runtime.client.checkpoint();
@@ -2953,7 +3519,13 @@ export class WitnessSession {
           error: Object.freeze({ code, message: messageOf(error) }),
         });
       }
-    }));
+    })); } catch (error) { await this.#settleSideWrites(); throw error; }
+    await this.#settleSideWrites();
+    for (const [index, report] of reports.entries()) {
+      const settled = runtimes[index]?.lastError;
+      if (report.status === "SPLIT_VIEW" && settled?.code === "WITNESS_SPLIT_VIEW" && report.error !== undefined && report.error.message !== settled.message)
+        reports[index] = Object.freeze({ ...report, error: Object.freeze({ code: report.error.code, message: settled.message }) });
+    }
     this.#persistKnowledge();
     // A split view recorded in the side file stays a finding (the file only adds findings, like the store's read guard):
     // after one, the witness may answer consistently with the checkpoint remembered BEFORE it, so asking again proves nothing.

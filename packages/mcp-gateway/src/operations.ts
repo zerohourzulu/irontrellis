@@ -206,6 +206,9 @@ function placeMatches(recorded: Place | undefined, own: Place): boolean {
   const mayBeNone = PLATFORM_NONE[own.platform] ?? PLACE_KEYS.filter((k) => k !== "platform");
   return PLACE_KEYS.every((k) => own[k] !== UNREADABLE && (own[k] !== NONE || mayBeNone.includes(k)));
 }
+// Tests only, through the live #test-seams (never published: the inert seam has no such member): the shared place vectors
+// (packages/core/test/fixtures/place-vectors.json) run this very function.
+ownSeam(HOST_LEASE, "exposePlaceMatches")?.(placeMatches);
 /**
  * MR-217(1)(a): a process's exact identity on this host where the system gives it without starting a program: on Linux, the
  * kernel's boot id and the process's start time in clock ticks since boot (/proc/<pid>/stat field 22). Undefined elsewhere,
@@ -268,14 +271,58 @@ function holderState(record: LockRecord): "ENDED" | "LIVE" {
   return holderVerdict(record) === "ENDED" ? "ENDED" : "LIVE";
 }
 const SHARING_REFUSED = new Set(["EPERM", "EACCES", "EBUSY"]);
-/** Write a lease record to a fresh name beside the lease and keep it open (Windows: the open lease is the holder's proof of life; renamed into place, it stays protected). */
-function writeHeldLease(path: string, value: LockRecord): { fd: number; temporary: string } {
+/**
+ * Write a lease record to a fresh name beside the lease and keep it open (Windows: the open lease is the holder's proof of life;
+ * renamed into place, it stays protected). `failed`: only the takeover's candidate (acquireHostLease, T19) passes it.
+ */
+function writeHeldLease(path: string, value: LockRecord, failed?: (temporary: string, fd: number) => CandidateOutcome): { fd: number; temporary: string } {
   const temporary = `${path}.new-${randomUUID()}`, bytes = Buffer.from(JSON.stringify(value));
   const fd = openNewFileAtName(temporary, 0o600, "wx+"); // batch 15: read-write exclusive create, the opened file checked to be the file at the name
   // Batch 15 (design-03 section 3c): on a write or fsync failure the temporary is KEPT (no handle proves the name still points at
   // this file; Node cannot delete through a descriptor) and the original error is thrown; the leftover rule judges it later.
-  try { writeFileSync(fd, bytes); fsyncSync(fd); } catch (error) { try { closeSync(fd); } catch { /* secondary: the write's error stands */ } throw error; }
+  // T19 (1.0.0-rc.3.2, Astra 20261213T232641Z; the narrow section 3c exception): the takeover's candidate is the one exception. Its
+  // `failed` removes it only on GW4's full proof (removeFailedCandidate) and closes the descriptor; the original error is
+  // still the one thrown, carrying only what happened to the candidate. The replace proof's and the exclusion probe's
+  // temporaries, the canonical lease and the guard keep the rule above unchanged.
+  try { writeFileSync(fd, bytes); fsyncSync(fd); } catch (error) {
+    if (failed === undefined) { try { closeSync(fd); } catch { /* secondary: the write's error stands */ } throw error; }
+    throw withCandidateOutcome(error, failed(temporary, fd));
+  }
   return { fd, temporary };
+}
+/**
+ * T19 (1.0.0-rc.3.2, NEXT-RELEASE 26; Astra 20261213T232641Z): what a start whose write or fsync of its own candidate failed did
+ * with that candidate. Never a public code: the start's refusal keeps the write's or sync's own failure category, and only
+ * these fixed words are added to its detail (start-refusal-output.ts). "Removed" only after a successful removal; a kept
+ * file is never claimed to still be there.
+ */
+type CandidateOutcome = "REMOVED" | "REMOVED_UNCONFIRMED" | "NOT_REMOVED";
+export const CANDIDATE_REMOVED = "The temporary lease file this start created was removed.";
+export const CANDIDATE_REMOVED_UNCONFIRMED = "The temporary lease file this start created was removed, but the removal could not be confirmed on disk.";
+export const CANDIDATE_NOT_REMOVED = "This start did not remove its temporary lease file. If a later start or recovery refuses because of that file, see leftover.";
+const CANDIDATE_WORDS: Readonly<Record<CandidateOutcome, string>> = Object.freeze({ REMOVED: CANDIDATE_REMOVED, REMOVED_UNCONFIRMED: CANDIDATE_REMOVED_UNCONFIRMED, NOT_REMOVED: CANDIDATE_NOT_REMOVED });
+/** Module-private: only writeHeldLease (and withCandidateOutcomeOf, copying it to a wrapper) sets it. */
+const CANDIDATE_OUTCOME = Symbol("candidateOutcome");
+/** The same error, with the candidate's outcome as a non-enumerable own value; an error that cannot take it is thrown as it is. */
+function withCandidateOutcome<E>(error: E, outcome: CandidateOutcome | undefined): E {
+  if (outcome === undefined || error === null || typeof error !== "object" || types.isProxy(error) || !Object.isExtensible(error)) return error;
+  try { Object.defineProperty(error, CANDIDATE_OUTCOME, { value: outcome, enumerable: false, configurable: false, writable: false }); } catch { /* the error stands as it is */ }
+  return error;
+}
+function candidateOutcomeOf(error: unknown): CandidateOutcome | undefined {
+  if (error === null || typeof error !== "object" || types.isProxy(error)) return undefined;
+  const own = Object.getOwnPropertyDescriptor(error, CANDIDATE_OUTCOME);
+  const value: unknown = own !== undefined && "value" in own ? own.value : undefined;
+  return value === "REMOVED" || value === "REMOVED_UNCONFIRMED" || value === "NOT_REMOVED" ? value : undefined;
+}
+/** T19: the fixed words for what a failed start did with its own candidate, or undefined (any other error). */
+export function candidateOutcomeWords(error: unknown): string | undefined {
+  const outcome = candidateOutcomeOf(error);
+  return outcome === undefined ? undefined : CANDIDATE_WORDS[outcome];
+}
+/** T19: `wrapper` (the start's explained form of `error`) keeps `error`'s candidate outcome. */
+export function withCandidateOutcomeOf<E>(wrapper: E, error: unknown): E {
+  return withCandidateOutcome(wrapper, candidateOutcomeOf(error));
 }
 /**
  * Batch 15, GW4 (Astra 20261213T044201Z): after its candidate-to-lease rename failed, a Windows start removes the candidate it
@@ -286,19 +333,49 @@ function writeHeldLease(path: string, value: LockRecord): { fd: number; temporar
  * error stands (a failed close, unlink or folder sync is secondary to it).
  */
 function removeOwnCandidate(directory: string, temporary: string, fd: number, nonce: string): void {
-  let created: ExactId | undefined;
-  try {
-    const opened = fstatSync(fd, IDENTITY), named = lstatSync(temporary, IDENTITY);
-    if (opened.isFile() && named.isFile() && named.nlink === 1n && sameExact(named, opened) && lockRecord(temporary).nonce === nonce) created = { ino: opened.ino, dev: opened.dev };
-  } catch { created = undefined; }
+  const created = ownCandidateOpen(temporary, fd, nonce);
   try { closeSync(fd); } catch { /* secondary: the rename's error stands */ }
   if (created === undefined) return;
   try {
-    const again = lstatSync(temporary, IDENTITY);
-    if (!(again.isFile() && again.nlink === 1n && sameExact(again, created) && lockRecord(temporary).nonce === nonce)) return;
+    if (!ownCandidateClosed(temporary, created, nonce)) return;
     unlinkSync(temporary);
     syncDirectory(directory);
   } catch { /* kept, or removed without a confirmed folder sync: the leftover rule judges what is at the name */ }
+}
+/**
+ * GW4's proof, its first look (T19 shares it): while the descriptor is still open, the name holds the descriptor's exact file
+ * (fstat vs lstat, dev and ino judged exact), with one link, and a complete readable valid lease record with this attempt's own
+ * nonce. Undefined when any part does not hold or a look fails (empty, partial, unreadable, another file or record).
+ */
+function ownCandidateOpen(temporary: string, fd: number, nonce: string): ExactId | undefined {
+  try {
+    const opened = fstatSync(fd, IDENTITY), named = lstatSync(temporary, IDENTITY);
+    if (opened.isFile() && named.isFile() && named.nlink === 1n && sameExact(named, opened) && lockRecord(temporary).nonce === nonce) return { ino: opened.ino, dev: opened.dev };
+  } catch { /* not proven */ }
+  return undefined;
+}
+/** GW4's proof, its second look, after the close and just before the unlink: the same exact file, one link, the same nonce. Throws when the look fails. */
+function ownCandidateClosed(temporary: string, created: ExactId, nonce: string): boolean {
+  const again = lstatSync(temporary, IDENTITY);
+  return again.isFile() && again.nlink === 1n && sameExact(again, created) && lockRecord(temporary).nonce === nonce;
+}
+/**
+ * T19 (1.0.0-rc.3.2, NEXT-RELEASE 26; Astra 20261213T232641Z (a)): the takeover's candidate whose write or fsync failed (a write error
+ * may still leave a whole record). GW4's full proof: the first look on the open descriptor, then the close, then the second
+ * look. A close that fails is not known to have ended: nothing more is done. Any part that does not hold keeps the name for
+ * the leftover rule, unchanged (NOT_REMOVED). After a successful unlink: REMOVED once the folder sync succeeded, otherwise
+ * REMOVED_UNCONFIRMED. Never throws: the write's or sync's error is the primary one.
+ */
+function removeFailedCandidate(directory: string, temporary: string, fd: number, nonce: string): CandidateOutcome {
+  const created = ownCandidateOpen(temporary, fd, nonce);
+  try { closeSync(fd); } catch { return "NOT_REMOVED"; }
+  if (created === undefined) return "NOT_REMOVED";
+  try {
+    if (!ownCandidateClosed(temporary, created, nonce)) return "NOT_REMOVED";
+    unlinkSync(temporary);
+  } catch { return "NOT_REMOVED"; }
+  try { syncAfterRemoval(directory); } catch { return "REMOVED_UNCONFIRMED"; }
+  return "REMOVED";
 }
 /**
  * MR-221 M2 (Windows): prove, in this process and in the storage folder, that replacing a file another handle holds open is
@@ -432,7 +509,9 @@ export const LEFTOVER_NEXT_STEP_PAIR_UNVERIFIED = "Stop every gateway and operat
 /** Astra's implementation review point 3: a leftover whose relation to the lease and the guard could not be determined (its own
  * look, or a look at a canonical name, failed; or a set-aside whose identity was never established): kept, no deletion advice. */
 export const LEFTOVER_MESSAGE_UNDETERMINED = "A temporary lease file from an earlier start or stop is in this storage directory, and what it is, or how it relates to gateway-host.lock.json and gateway-host.lock.json.guard, could not be determined.";
-export const LEFTOVER_NEXT_STEP_UNDETERMINED = "Stop every gateway and operator command for this storage directory and keep the file named in leftover as it is for inspection by the owner of the storage directory.";
+// T19 (1.0.0-rc.3.2, Astra 20261213T232641Z (b)): the leftover refusals' next steps end with the fixed sentence "--confirm-all-stopped
+// does not override this leftover check." (recover-dead-host's flag adds authority only for an empty canonical lease).
+export const LEFTOVER_NEXT_STEP_UNDETERMINED = "Stop every gateway and operator command for this storage directory and keep the file named in leftover as it is for inspection by the owner of the storage directory. --confirm-all-stopped does not override this leftover check.";
 /** The link-back's step 4 or 5 failed after its aside was removed (HOST_ROLLBACK_INCOMPLETE; refusal-rows.ts gives its next step). */
 export const ROLLBACK_INCOMPLETE_DETAIL = "A set-aside lease file was linked back to its name. The temporary name was removed, but the original name could not be verified.";
 function asideRefusal(aside: string): GatewayError {
@@ -475,7 +554,7 @@ export type HostOwnedProjection = Readonly<{ message: string; nextStep: string; 
  */
 // MR-221 L2: the record in an `.ended-` file is the earlier holder's, not its writer's: "the process recorded in it".
 export const HOST_OWNED_MESSAGE_LEFTOVER = "A temporary lease file from an earlier start or stop is in this storage directory, and the process recorded in it may still be running.";
-export const HOST_OWNED_NEXT_STEP_LEFTOVER = "Wait for that process to finish, then start again. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again.";
+export const HOST_OWNED_NEXT_STEP_LEFTOVER = "Wait for that process to finish, then start again. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again. --confirm-all-stopped does not override this leftover check.";
 /** The temporary lease names (operations.ts): a takeover's new lease (Windows), an ended lease set aside (POSIX), a released lease (Windows). */
 export const LEFTOVER_LEASE = /^gateway-host\.lock\.json\.(?:(?:new|ended|released)-[0-9a-f-]{36}|guard)$/;
 /**
@@ -745,7 +824,7 @@ export const HOST_OWNED_NEXT_STEP_NOT_EXAMINED = "Nothing was removed. Check tha
 export const HOST_OWNED_MESSAGE_CHANGED = "This storage directory's lease file, gateway-host.lock.json, changed while it was being checked.";
 export const HOST_OWNED_NEXT_STEP_CHANGED = "Nothing was removed. Something is still using this storage directory: wait for it to finish or stop it, then try again.";
 export const LEFTOVER_MESSAGE_UNREADABLE = "A temporary lease file from an earlier start or stop is in this storage directory, and it cannot be read.";
-export const LEFTOVER_NEXT_STEP_UNREADABLE = "Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again.";
+export const LEFTOVER_NEXT_STEP_UNREADABLE = "Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again. --confirm-all-stopped does not override this leftover check.";
 /** W1r: recover-dead-host and an EMPTY lease without --confirm-all-stopped (the row's next step; refusal-rows.ts holds the same text). */
 export const LEASE_UNFINISHED_NEXT_STEP = "Nothing was removed. gateway-host.lock.json is empty, and a gateway that is starting leaves it empty for a moment, so it is removed only when you confirm that nothing is running. Stop every gateway and operator command for this storage directory, then run recover-dead-host again with --confirm-all-stopped.";
 /** W4 (Windows): the exclusive claim was refused; no holder is known. */
@@ -820,7 +899,9 @@ export function acquireHostLease(storage: string): HostLease {
       try { writeFileSync(fd, Buffer.from(JSON.stringify(value))); fsyncSync(fd); } catch (error) { try { closeSync(fd); } catch { /* secondary: the write's error stands */ } throw error; }
       held = fd;
     } else {
-      const { fd, temporary } = writeHeldLease(path, value);
+      // T19 (1.0.0-rc.3.2): a write or fsync failure of this candidate removes it only on GW4's full proof (removeFailedCandidate);
+      // the original error is thrown, with what happened to the candidate (the start's refusal says it in fixed words).
+      const { fd, temporary } = writeHeldLease(path, value, (failed, opened) => removeFailedCandidate(directory, failed, opened, value.nonce));
       try { renameSync(temporary, path); } catch (error) {
         // Batch 15, GW4 (Astra 20261213T044201Z): the contender accounts for its own failed attempt. The candidate it created
         // holds its own live record, which the leftover rule would refuse at its next start or recovery, even after the holder

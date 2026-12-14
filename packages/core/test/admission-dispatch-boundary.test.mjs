@@ -733,11 +733,11 @@ test('NEW8: session snapshot repeated reopen without touching owner handle', {ti
 // (support/writer-lock-holder.mjs) from a trigger point; the release is armed only once the first refused entry is seen at its
 // named wait, so a slow signer or setup cannot miss the contention. After any wait nothing prepared before it is reused.
 // releaseMs null: the lock is never released (held until teardown).
-async function contended(t, { trigger, wait, releaseMs = 200, grantExpiresAt = 180, versionSet, hooksFor, onWait }) {
+async function contended(t, { trigger, wait, releaseMs = 200, grantExpiresAt = 180, versionSet, hooksFor, onWait, onEach }) {
   const f = await fixture(t, grantExpiresAt, versionSet), adapter = core.createSimulatedAdapter(), holder = await writerLockHolder(t), seen = [];
   t.after(() => setH2AwaitHook(undefined));
   let armed = true, waiting = false;
-  setH2AwaitHook(name => { seen.push(name);
+  setH2AwaitHook(name => { seen.push(name); onEach?.(name);
     if (armed && name === trigger) { armed = false; holder.hold(f.local.historyFile); }
     if (!waiting && name === wait && holder.isHolding(f.local.historyFile)) {
       waiting = true; onWait?.(f);
@@ -747,10 +747,10 @@ async function contended(t, { trigger, wait, releaseMs = 200, grantExpiresAt = 1
   const extra = { recordVisibleStop() {}, clearRecordedStop() { extra.cleared = true; }, cleared: false };
   const execution = core.openLocalExecution(f.local, adapter, 'REMOTE_REPORT', { ...(hooksFor ?? (() => hooks(async () => {})))(f), recordVisibleStop: extra.recordVisibleStop, clearRecordedStop: () => extra.clearRecordedStop() });
   t.after(() => execution.close?.());
-  const started = performance.now(), result = await execution.run(f.operation), elapsedMs = performance.now() - started;
+  const started = performance.now(), result = await execution.run(f.operation), ended = performance.now(), elapsedMs = ended - started;
   setH2AwaitHook(undefined);
   const events = f.owner.exportHistory();
-  return { f, adapter, result, seen, elapsedMs, waits: seen.filter(n => n === wait).length, cleared: extra.cleared, events };
+  return { f, adapter, result, seen, started, ended, elapsedMs, waits: seen.filter(n => n === wait).length, cleared: extra.cleared, events };
 }
 const revoking = (f) => hooks(async () => { await f.owner.revoke('read'); });
 const outcomeWrites = (events) => events.filter(e => e.type === 'TRANSACTION_INTENT_CONSUMED' || e.type === 'TRANSACTION_OUTCOME_RECORDED');
@@ -766,13 +766,86 @@ test('admission: a writer lock another live process holds is waited for at admit
   assert.equal(r.result.invocation?.status, 'SUBMITTED', JSON.stringify(r.result)); assert.equal(r.adapter.attempts.length, 1);
   assert.ok(r.seen.filter(n => n === 'sign-admission').length >= 2, 'the admission challenge was signed again after the wait');
 });
+// rc.3.2 n22 (Astra 20261214T081257Z, test-only). The bound is shown by the run's own budget and its MR-474 timer cause, not by
+// a second clock read around run(): writer-wait.ts takes a pause to the budget's end that its timer ended as the budget spent
+// (MR-474 (2)), so performance.now() just after can read slightly early (n22: 4999.427 ms). The time around run() is printed
+// only. Observed from the test side (no product instrumentation): at each admit-lock-wait the run's own budget (writerBudget()
+// inside the run) and the pause timer waitForWriterTurn arms next: its ms, the clock when it was armed and whether it fired.
+// A static import here (bound before any test starts) keeps the file's earlier line numbers, which the spec's pins cite.
+import { WRITER_LOCK_WAIT_MS, writerBudget, inWriterBudget } from "../src/writer-wait.ts";
+function admitPauses(t) {
+  const realSetTimeout = globalThis.setTimeout, waits = [];
+  let next = false;
+  const restore = () => { globalThis.setTimeout = realSetTimeout; };
+  t.after(restore);
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    if (!next) return realSetTimeout(fn, ms, ...rest);
+    const pause = { ms, armedAt: performance.now(), fired: false };
+    next = false; waits.at(-1).pause = pause;
+    return realSetTimeout((...args) => { pause.fired = true; return fn(...args); }, ms, ...rest);
+  };
+  return { waits, restore, onEach(name) {
+    if (name !== 'admit-lock-wait') return;
+    // waitForWriterTurn arms its pause synchronously after this hook, or returns without one (its budget already spent).
+    waits.push({ inBudget: inWriterBudget(), budget: writerBudget(), at: performance.now(), pause: undefined });
+    next = true; queueMicrotask(() => { next = false; });
+  } };
+}
+// The bound's evidence, each part its own assertion. (1) A positive observed wait: admit-lock-wait was met and at least one
+// pause there ran until its timer fired. (2) The configured bound: one budget for the run, WRITER_LOCK_WAIT_MS (5,000 ms) from
+// the run's start (created after `started`, before the first wait). (3) Its exhaustion. The timer cause (MR-474,
+// writer-wait.ts :246-254): the last pause was armed to the budget's end (ms >= deadline - armedAt; armedAt is read after the
+// product's own `left`, so a pause the product armed to the deadline always meets this) and its timer fired. Or the clock
+// cause, the product's other spent-budget checks (:255, writerBudgetSpent): a read taken after run() returned, so after the
+// product's deciding read on the same monotonic clock, is at or past the same deadline. An immediate refusal fails (1) (no
+// pause ran there); a wait that ends short of the budget fails (3) unless that clock had itself reached the deadline.
+function assertAdmissionBoundSpent(r, pauses) {
+  const armed = pauses.waits.filter(w => w.pause !== undefined), last = armed.at(-1)?.pause;
+  assert.ok(r.waits > 0, 'the admission met the busy lock at admit-lock-wait: ' + r.waits);
+  assert.ok(armed.length > 0 && armed.every(w => w.pause.fired), 'a positive observed wait: each admit-lock-wait pause ran until its timer fired: ' + JSON.stringify(pauses.waits.map(w => w.pause)));
+  assert.equal(WRITER_LOCK_WAIT_MS, 5000, 'the configured writer-lock bound is 5,000 ms');
+  const budget = pauses.waits[0].budget;
+  assert.ok(pauses.waits.every(w => w.inBudget && w.budget === budget), "every admit-lock-wait ran in the run's one budget");
+  assert.ok(budget.deadline >= r.started + WRITER_LOCK_WAIT_MS && budget.deadline <= pauses.waits[0].at + WRITER_LOCK_WAIT_MS, "the run's budget is WRITER_LOCK_WAIT_MS from the run's start: " + JSON.stringify({ deadline: budget.deadline, started: r.started, firstWait: pauses.waits[0].at }));
+  const timerCause = last.ms >= budget.deadline - last.armedAt, clockCause = r.ended >= budget.deadline;
+  assert.ok(timerCause || clockCause, 'the budget was spent: the last pause was armed to its end and ended by its timer (MR-474), or the clock after run() reached its deadline: ' + JSON.stringify({ lastPauseMs: last.ms, leftAtArming: budget.deadline - last.armedAt, endedBeforeDeadlineMs: budget.deadline - r.ended }));
+  return { cause: timerCause ? 'timer' : 'clock', lastPauseMs: last.ms, leftAtArming: budget.deadline - last.armedAt, pauses: armed.length };
+}
 test('admission: a writer lock held past the bound refuses the run as retryable after the 5 s wait, with nothing admitted', async t => {
-  const r = await contended(t, { trigger: 'sign-admission', wait: 'admit-lock-wait', releaseMs: null });
-  assert.ok(r.waits > 0 && r.elapsedMs >= 5000, 'waited at admit-lock-wait for the whole bound: ' + r.elapsedMs);
+  const pauses = admitPauses(t);
+  const r = await contended(t, { trigger: 'sign-admission', wait: 'admit-lock-wait', releaseMs: null, onEach: pauses.onEach });
+  pauses.restore();
+  t.diagnostic('time around run() (printed, not a criterion): ' + r.elapsedMs + ' ms; waits at admit-lock-wait: ' + r.waits);
+  const evidence = assertAdmissionBoundSpent(r, pauses);
+  t.diagnostic('budget spent by the ' + evidence.cause + ' cause: last pause ' + evidence.lastPauseMs + ' ms armed with ' + evidence.leftAtArming + ' ms left; ' + evidence.pauses + ' pauses');
   assert.equal(r.result.status, 'NOT_ADMITTED', JSON.stringify(r.result));
-  assert.equal(r.result.admission.status, 'UNAVAILABLE'); assert.equal(r.result.admission.admissionMayHavePersisted, false);
-  assert.equal(r.result.admission.reason, "Another writer held the history's writer lock, so nothing was admitted; the run can be retried.");
-  assert.equal(r.adapter.attempts.length, 0); assert.equal(r.events.some(e => e.type === 'TRANSACTION_INTENT_ADMITTED'), false);
+  assert.equal(r.result.admission.status, 'UNAVAILABLE', 'refused as unavailable (retryable)');
+  assert.equal(r.result.admission.admissionMayHavePersisted, false, 'no admission may have persisted');
+  assert.equal(r.result.admission.reason, "Another writer held the history's writer lock, so nothing was admitted; the run can be retried.", 'the writer-busy refusal, retryable');
+  assert.equal(r.adapter.attempts.length, 0, 'the adapter was never asked');
+  assert.equal(r.events.some(e => e.type === 'TRANSACTION_INTENT_ADMITTED'), false, 'nothing admitted in the history');
+});
+// CONTRAST (n22 ruling): the same refusal given at once fails the bound's evidence. performance.now() jumps past the budget
+// (test-side only) at the named point: at 'sign-admission' the run refuses before any wait; at 'admit-lock-wait' it refuses
+// at its first wait before any pause. The refusal and zero-effect checks alone pass both, and the old criterion
+// (waits > 0 && elapsed >= 5000) passed the second.
+for (const at of ['sign-admission', 'admit-lock-wait']) test(`admission CONTRAST: a refusal forced at once (clock jump at ${at}) is the same refusal but fails the bound's evidence`, async t => {
+  const realNow = performance.now, pauses = admitPauses(t);
+  const restoreNow = () => { performance.now = realNow; };
+  t.after(restoreNow);
+  let jumped = false;
+  const onEach = (name) => { pauses.onEach(name);
+    if (!jumped && name === at) { jumped = true; const now = realNow.bind(performance); performance.now = () => now() + WRITER_LOCK_WAIT_MS + 1000; } };
+  const r = await contended(t, { trigger: 'sign-admission', wait: 'admit-lock-wait', releaseMs: null, onEach });
+  restoreNow(); pauses.restore();
+  assert.ok(jumped, 'the premise: the clock jumped at ' + at);
+  assert.equal(r.result.status, 'NOT_ADMITTED', JSON.stringify(r.result));
+  assert.equal(r.result.admission.reason, "Another writer held the history's writer lock, so nothing was admitted; the run can be retried.", 'the same writer-busy refusal');
+  assert.equal(r.adapter.attempts.length, 0, 'the adapter was never asked');
+  assert.equal(r.events.some(e => e.type === 'TRANSACTION_INTENT_ADMITTED'), false, 'nothing admitted in the history');
+  assert.equal(r.waits > 0 && r.elapsedMs >= 5000, at === 'admit-lock-wait', 'the old criterion passes the refusal at the first wait: ' + JSON.stringify({ waits: r.waits, elapsedMs: r.elapsedMs }));
+  const failing = at === 'sign-admission' ? /the admission met the busy lock at admit-lock-wait: 0/ : /a positive observed wait: each admit-lock-wait pause ran until its timer fired: \[null\]/;
+  assert.throws(() => assertAdmissionBoundSpent(r, pauses), (error) => error instanceof assert.AssertionError && failing.test(error.message), 'the bound\'s evidence refuses an immediate refusal');
 });
 test('resume: a writer lock another live process holds when an undispatched admission resumes is waited for at resume-lock-wait; it resumes once', async t => {
   const f = await fixture(t, 180), adapter = core.createSimulatedAdapter(), holder = await writerLockHolder(t), seen = [];

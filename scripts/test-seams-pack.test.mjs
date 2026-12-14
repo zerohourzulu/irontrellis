@@ -455,7 +455,9 @@ test("TS-PACK-8: no packed module reads a seam except through its own property (
     "HOST_LEASE.at",
     // Kept (batch 15, the empty-lease recovery): operations.ts reads the folder-sync hook, the Windows volume rules and the
     // control holder's options as ownSeam(HOST_LEASE, "..."). Live only in the Gateway's test seams.
-    "HOST_LEASE.beforeSync", "HOST_LEASE.holder", "HOST_LEASE.place", "HOST_LEASE.replaceRefused", "HOST_LEASE.volume",
+    // Kept (1.0.0-rc.3.2, the shared place vectors, 6bb9c65c): operations.ts hands placeMatches to the vectors' test as
+    // ownSeam(HOST_LEASE, "exposePlaceMatches")?.(placeMatches). Live only in the Gateway's test seams.
+    "HOST_LEASE.beforeSync", "HOST_LEASE.exposePlaceMatches", "HOST_LEASE.holder", "HOST_LEASE.place", "HOST_LEASE.replaceRefused", "HOST_LEASE.volume",
     "IDENTITY.afterIdentity", "IDENTITY.beforeRecheck", "KEY_CHANGE.beforeCheckpoint", "KEY_CHANGE.skip",
     // Kept (FIX-MEMCAPS-01 with w2's observer): owner-memory-ledger.ts reads auditStagingPolls and buffers, replay-held-combined-
     // owner.ts budgets and commit, and history-facts-held-owner.ts pass (below), each as an own property. Live only in Core's

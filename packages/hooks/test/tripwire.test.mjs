@@ -111,6 +111,8 @@ test("known gaps of the tripwire (documented, not claimed)", () => {
 // Every irontrellis command, classified for the tripwire (independent review A, RA-02). WRITES are refused; READS are not;
 // OVER are reading commands of a group the tripwire lists whole, so they are refused too (fails safe).
 const CLI_WRITES = ["init", "repin", "migrate", "anchor", "checkpoint create", "checkpoint ensure", "checkpoint cosign", "owner commit-next-key", "owner rotate-key", "owner recover", "signer ref", "witness add", "witness sync", "witness remove",
+  // The witness fix: witness recover-lock removes the side file's lock and leftovers with --confirm-all-stopped (a control command).
+  "witness recover-lock",
   "agent create", "agent terminate", "role create", "appoint", "unappoint", "succession declare", "succeed", "session admit", "epoch advance", "grant", "delegate", "prohibit", "revoke",
   "budget declare", "budget update", "budget close", "counterparty register", "counterparty rotate", "counterparty retire", "duty activate", "duty dispose", "duty contest", "cosign", "upgrade",
   "dispositions record", "dispositions repair", "quarantine rotation-batch", "repair rotation-batch",

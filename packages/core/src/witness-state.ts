@@ -1,6 +1,6 @@
 /**
  * `<history>.witness.json`: the witness side file (mode 0600, written
- * atomically under a short lock `<history>.witness.json.lock`).
+ * atomically under its lock `<history>.witness.json.lock`, witness-state-lock.ts: one writer at a time for the whole update).
  *
  *   { version: "irontrellis-witness-state/1",
  *     historyId,                                   // the history the state belongs to
@@ -46,9 +46,10 @@
  * policy as a minimum (it adds witnesses and raises requirements, never
  * removes or lowers them).
  */
-import { closeSync, constants, fstatSync, fsyncSync, openSync, readFileSync, readSync, statSync, unlinkSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, statSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
-import { openNewFileAtName, openNewLockFileAtName, isFullyQualifiedPath, isWindowsTransientError, openRegularFileSync, ownerOnlyModeEnforced, readRegularFileSync, replaceFileSync, syncDirectorySync, writeAllSync } from "./platform.ts";
+import { openNewFileAtName, isFullyQualifiedPath, openRegularFileSync, ownerOnlyModeEnforced, readRegularFileSync, replaceFileSync, syncDirectorySync, windowsInoExact, writeAllSync } from "./platform.ts";
+import { acquireWitnessLock, acquireWitnessLockAsync, acquisitionOutcomeOf, cancelledReleaseUnconfirmed, releaseUnconfirmed, releaseWitnessLock, witnessLockHeld, type WitnessLockReleaseReason, type WitnessLockTenure } from "./witness-state-lock.ts";
 import { profileHandleRefusal, profilePathRefusal, profileRuleApplies } from "./custody/profile.ts";
 import { openWitnessPolicy, witnessPolicyRefusalAt, type WitnessPolicyRefusal } from "./trusted-input.ts";
 import { isContentHash, isU53, jsonParseWithBigints, jsonParseWithBigintsCursor, jsonStringifyWithBigints } from "./canonical.ts";
@@ -230,84 +231,194 @@ export function parseWitnessStateText(text: string, path: string): WitnessStateD
 
 // ---------------------------------------------------------------- writing
 
-const sleep = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
-const LOCK_STALE_MS = 10_000;
-let temporaryCounter = 0;
+/**
+ * How a side-file update ended (WITNESS-STATE-FIX-DESIGN-02 section 6; Astra 20261213T000307Z Q1 and 001608Z section 3). Every
+ * field is observed, never inferred: `publication` is "replaced" only once the rename returned, "unchanged" when no replace was
+ * made (or the rename provably left the temporary file in place), "uncertain" when neither can be seen. `durability` is the
+ * folder sync after a replace: "not-applicable" on Windows (platform.ts syncDirectorySync does not sync there), "not-synced"
+ * when the best-effort sync failed. Replace, durability and release are separate facts.
+ */
+export type WitnessUpdateOutcome = Readonly<{
+  acquired: boolean;
+  phase: "acquire" | "read" | "change" | "write" | "before-replace" | "replace" | "after-replace" | "release" | "done";
+  publication: "unchanged" | "replaced" | "uncertain";
+  durability: "synced" | "not-synced" | "not-applicable" | "none";
+  released: boolean;
+}>;
+// Kept beside the error, not on it: a frozen error keeps its outcome too (Astra 20261213T013806Z section 3).
+const OUTCOMES = new WeakMap<object, WitnessUpdateOutcome>();
+/** The outcome a failed side-file update carries (any error it threw, the change's own included). */
+export const witnessUpdateOutcomeOf = (error: unknown): WitnessUpdateOutcome | undefined =>
+  (error !== null && (typeof error === "object" || typeof error === "function") ? OUTCOMES.get(error as object) : undefined);
+function carrying<E>(error: E, outcome: WitnessUpdateOutcome): E {
+  if (error !== null && (typeof error === "object" || typeof error === "function")) OUTCOMES.set(error as object, Object.freeze({ ...outcome }));
+  return error;
+}
+/** Marks another error with an outcome already observed (a translation or a wrapper keeps it). */
+export function withWitnessUpdateOutcome<E>(error: E, outcome: WitnessUpdateOutcome | undefined): E {
+  return outcome === undefined ? error : carrying(error, outcome);
+}
 
-const fsyncDirectory = (path: string): void => { syncDirectorySync(dirname(path), { bestEffort: true }); };
-
-const writeAtomically = (path: string, text: string): void => {
-  const temporary = `${path}.tmp-${process.pid}-${(temporaryCounter += 1)}`;
-  const fd = openNewFileAtName(temporary, 0o600); // MR-483: never through a link at the name (Windows CREATE_NEW)
+type StateMark = Readonly<{ absent: true }> | Readonly<{ absent: false; dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }>;
+/** The side file as it is at its name (not followed): what this tenure compares before its replace and at its release. */
+function markOf(path: string): StateMark {
   try {
-    const bytes = Buffer.from(text);
-    writeAllSync(fd, bytes);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  try {
-    replaceFileSync(temporary, path);
+    const s = lstatSync(path, { bigint: true });
+    return Object.freeze({ absent: false, dev: s.dev, ino: s.ino, size: s.size, mtimeNs: s.mtimeNs });
   } catch (error) {
-    try { unlinkSync(temporary); } catch { /* best effort */ }
+    if (errnoOf(error) === "ENOENT") return Object.freeze({ absent: true });
     throw error;
   }
-  fsyncDirectory(path);
+}
+const sameMark = (a: StateMark, b: StateMark): boolean =>
+  a.absent === b.absent && (a.absent || b.absent || (a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && windowsInoExact(b.dev, b.ino)));
+const markHere = (path: string): StateMark | undefined => { try { return markOf(path); } catch { return undefined; } };
+
+/** Writes `text` to a new temporary file (write, fsync) and returns its mark; a failure removes only that very file. */
+function writeTemporary(temporary: string, text: string): StateMark {
+  const fd = openNewFileAtName(temporary, 0o600); // MR-483: never through a link at the name (Windows CREATE_NEW)
+  let id: Readonly<{ dev: bigint; ino: bigint }> | undefined, mark: StateMark;
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    id = { dev: opened.dev, ino: opened.ino };
+    writeAllSync(fd, Buffer.from(text));
+    fsyncSync(fd);
+    const s = fstatSync(fd, { bigint: true });
+    mark = Object.freeze({ absent: false, dev: s.dev, ino: s.ino, size: s.size, mtimeNs: s.mtimeNs });
+  } catch (error) {
+    try { closeSync(fd); } catch { /* the write's error stands */ }
+    // Removed only when the name still holds this very file (its identity); otherwise kept for the checked recovery.
+    try { const s = lstatSync(temporary, { bigint: true }); if (id !== undefined && s.isFile() && s.dev === id.dev && s.ino === id.ino && windowsInoExact(s.dev, s.ino)) unlinkSync(temporary); } catch { /* kept */ }
+    throw error;
+  }
+  closeSync(fd);
+  return mark;
+}
+const removeOwnTemporary = (temporary: string, mark: StateMark): void => {
+  const here = markHere(temporary);
+  if (here !== undefined && !here.absent && sameMark(here, mark)) { try { unlinkSync(temporary); } catch { /* left for the checked recovery */ } }
 };
 
-/** Runs `critical` holding `<path>.lock` (O_EXCL, waits up to ~2 s, reclaims a lock older than 10 s). Never awaits inside. */
-function withStateLock<T>(path: string, critical: () => T): T {
-  const lock = `${path}.lock`;
-  const deadline = Date.now() + 2000;
-  let fd: number | undefined;
-  for (let delay = 1; fd === undefined; delay = Math.min(delay * 2, 50)) {
-    try {
-      fd = openNewLockFileAtName(lock, 0o600); // MR-483: never through a link at the name; a stale removal racing the create is contention (EEXIST)
-    } catch (error) {
-      // Windows: a just-released lock can be delete-pending (EPERM) or held by a scanner; wait like for a held lock.
-      if (isWindowsTransientError(error) && Date.now() <= deadline) { sleep(delay); continue; }
-      if (errnoOf(error) !== "EEXIST") throw new EngineError("WITNESS_UNREADABLE", `cannot lock witness state ${path}: ${messageOf(error)}`, { reason: "WITNESS_STATE_UNREADABLE", witnessPath: path });
-      // MR-477: only ENOENT (the lock was released meanwhile) means try again; a lock that cannot be examined refuses, named
-      // (it was read as "gone" and retried without end). A stale lock's removal keeps its old leniency.
-      let age: number;
-      try { age = Date.now() - statSync(lock).mtimeMs; } catch (statError) {
-        if (errnoOf(statError) === "ENOENT") continue;
-        if (isWindowsTransientError(statError) && Date.now() <= deadline) { sleep(delay); continue; }
-        throw new EngineError("WITNESS_UNREADABLE", `cannot lock witness state ${path}: the lock ${lock} cannot be examined (${messageOf(statError)})`, { reason: "WITNESS_STATE_UNREADABLE", witnessPath: path });
-      }
-      if (age > LOCK_STALE_MS) { try { unlinkSync(lock); } catch { /* taken or removed by another process */ } continue; }
-      if (Date.now() > deadline) throw new EngineError("STORE_BUSY", `witness state ${path} is locked by another process (${lock})`, { lockPath: lock });
-      sleep(delay);
-    }
+function conflict(path: string, lockPath: string, reason: "OUTSIDE_CHANGE" | WitnessLockReleaseReason, outcome: WitnessUpdateOutcome, release?: Readonly<{ cause?: string; generation: string }>): EngineError {
+  const what = outcome.publication === "replaced" ? "replaced by this update, and may have been overwritten since"
+    : outcome.publication === "unchanged" ? "not changed by this update" : "possibly changed by this update (its outcome could not be observed)";
+  // A failed release (Astra 20261214T062238Z, P3) establishes only that the release is unconfirmed, not that ownership was lost:
+  // said as such, with its cause, distinct from WITNESS_LOCK_LOST; the outcome keeps what was published and its durability.
+  // Astra 20261214T064310Z: the earlier identity check cannot establish who owns a file later seen at the lock's name, or that
+  // the lock has ended: her text, after what was published and the release's cause.
+  if (reason === "RELEASE_FAILED") {
+    const cause = release?.cause;
+    return new EngineError("WITNESS_STATE_CONFLICT", `witness state ${path}: the side file was ${what}${cause === undefined ? "" : `; the release of its lock reported ${cause}`}. ${releaseUnconfirmed(lockPath, release?.generation)}`, {
+      statePath: path, lockPath, reason, ...(cause === undefined ? {} : { cause }), ...(release === undefined ? {} : { generation: release.generation }), ...outcome,
+    });
   }
-  try {
-    return critical();
-  } finally {
-    closeSync(fd);
-    try { unlinkSync(lock); } catch { /* already gone */ }
-  }
+  return new EngineError("WITNESS_STATE_CONFLICT", `witness state ${path}: this process did not keep exclusive ownership of ${lockPath} through its update (${outcome.phase}); the side file was ${what}. Stop the other writers (an older IronTrellis release, or a change made by hand, can cause this), check the side file (irontrellis witness status --no-remote --json) and reconcile it with what you intended before acting again`, {
+    statePath: path, lockPath, reason, ...outcome,
+  });
 }
 
 const serialize = (doc: WitnessStateDoc): string => `${jsonStringifyWithBigints(doc)}\n`;
 
 /**
- * Read-modify-write under the lock. `change` receives the current document
- * (the empty one when absent, or when it belongs to another history: its
- * witness state is dropped, its policy kept) and returns the new one, or
- * `undefined` to leave the file as it is.
+ * Read-modify-write under the lock (witness-state-lock.ts), the whole interval in one tenure: acquire, read, `change`, write
+ * `<path>.tmp-<generation>` and fsync, check that the lock and the side file are still as this tenure left them, replace, sync
+ * the folder, check again, release. `change` receives the current document (the empty one when absent, or when it belongs to
+ * another history: its witness state is dropped, its policy kept) and returns the new one, or `undefined` to leave the file as
+ * it is. Nothing is awaited inside. Throws STORE_BUSY when the lock cannot be taken, WITNESS_STATE_CONFLICT when ownership was
+ * lost at either phase (detail: phase, publication, durability, released) or the release could not be confirmed (reason
+ * RELEASE_FAILED with its cause: unconfirmed, not lost; Astra 20261214T062238Z), and the change's own error unchanged; each carries
+ * its outcome (witnessUpdateOutcomeOf).
  */
-export function updateWitnessState(path: string, historyId: ContentHash | undefined, change: (doc: WitnessStateDoc) => WitnessStateDoc | undefined): WitnessStateDoc {
-  return withStateLock(path, () => {
+export function updateWitnessStateWithOutcome(path: string, historyId: ContentHash | undefined, change: (doc: WitnessStateDoc, raw: Readonly<{ historyId: ContentHash | undefined }>) => WitnessStateDoc | undefined, options: Readonly<{ budgetMs?: number; tryOnce?: boolean }> = {}): Readonly<{ doc: WitnessStateDoc; outcome: WitnessUpdateOutcome }> {
+  let tenure: WitnessLockTenure;
+  try { tenure = acquireWitnessLock(path, options); }
+  catch (error) { throw carrying(error, { acquired: false, phase: "acquire", publication: "unchanged", durability: "none", released: false }); }
+  return underTenure(tenure, path, historyId, change);
+}
+
+/**
+ * `updateWitnessStateWithOutcome` for an asynchronous caller: the contended wait for the lock yields to the event loop (timers,
+ * on one deadline; Astra 20261213T030938Z), then the read, change, replace and release run synchronously and short, as always.
+ */
+export async function updateWitnessStateWithOutcomeAsync(path: string, historyId: ContentHash | undefined, change: (doc: WitnessStateDoc, raw: Readonly<{ historyId: ContentHash | undefined }>) => WitnessStateDoc | undefined, options: Readonly<{ budgetMs?: number; signal?: AbortSignal }> = {}): Promise<Readonly<{ doc: WitnessStateDoc; outcome: WitnessUpdateOutcome }>> {
+  let tenure: WitnessLockTenure;
+  try { tenure = await acquireWitnessLockAsync(path, options); }
+  catch (error) {
+    // Astra 20261214T064310Z (1): a cancellation after the lock was won knows that, and whether its release was confirmed.
+    const known = acquisitionOutcomeOf(error);
+    throw carrying(error, { acquired: known?.acquired ?? false, phase: "acquire", publication: "unchanged", durability: "none", released: known?.released ?? false });
+  }
+  // The transfer point: once the lock is held, a cancellation that arrived meanwhile releases it untouched (nothing read or written).
+  // An unsuccessful release is reported, the cancellation primary (Astra 20261214T064310Z, 1); the release runs once.
+  if (options.signal?.aborted === true) {
+    const release = releaseWitnessLock(tenure);
+    throw carrying(release.released ? new EngineError("STORE_BUSY", `witness state ${path}: the update was cancelled; nothing was written`, { reason: "WITNESS_LOCK_HELD", lockPath: `${path}.lock`, cancelled: true })
+      : cancelledReleaseUnconfirmed(path, tenure, release),
+      { acquired: true, phase: "acquire", publication: "unchanged", durability: "none", released: release.released });
+  }
+  return underTenure(tenure, path, historyId, change);
+}
+
+/** The synchronous critical section of one tenure: read, change, write, check, replace, sync, check, release. */
+function underTenure(tenure: WitnessLockTenure, path: string, historyId: ContentHash | undefined, change: (doc: WitnessStateDoc, raw: Readonly<{ historyId: ContentHash | undefined }>) => WitnessStateDoc | undefined): Readonly<{ doc: WitnessStateDoc; outcome: WitnessUpdateOutcome }> {
+  let phase: WitnessUpdateOutcome["phase"] = "read", publication: WitnessUpdateOutcome["publication"] = "unchanged", durability: WitnessUpdateOutcome["durability"] = "none";
+  const now = (released: boolean): WitnessUpdateOutcome => Object.freeze({ acquired: true, phase, publication, durability, released });
+  try {
+    const before = markOf(path);
     let current = readWitnessState(path);
+    // The side file's own history id as it is under the lock, before a foreign history's state is dropped below: a caller that
+    // must not replace another history's side file compares it (Astra 20261213T043836Z).
+    const raw = Object.freeze({ historyId: current.historyId });
     if (historyId !== undefined && current.historyId !== undefined && current.historyId !== historyId) {
       current = Object.freeze({ ...EMPTY_WITNESS_STATE, ...(current.policy === undefined ? {} : { policy: current.policy }) });
     }
-    const next = change(current);
-    if (next === undefined) return current;
-    const doc: WitnessStateDoc = Object.freeze({ ...next, version: WITNESS_STATE_VERSION, ...(historyId === undefined ? {} : { historyId }) });
-    writeAtomically(path, serialize(doc));
-    return doc;
-  });
+    phase = "change";
+    const next = change(current, raw);
+    let doc: WitnessStateDoc, expected: StateMark;
+    if (next === undefined) { doc = current; expected = before; }
+    else {
+      doc = Object.freeze({ ...next, version: WITNESS_STATE_VERSION, ...(historyId === undefined ? {} : { historyId }) });
+      phase = "write";
+      const temporary = `${path}.tmp-${tenure.generation}`;
+      const written = writeTemporary(temporary, serialize(doc));
+      phase = "before-replace";
+      const held = witnessLockHeld(tenure), here = markHere(path);
+      if (!held || here === undefined || !sameMark(here, before)) {
+        removeOwnTemporary(temporary, written);
+        throw conflict(path, tenure.lockPath, held ? "OUTSIDE_CHANGE" : "WITNESS_LOCK_LOST", now(false));
+      }
+      phase = "replace";
+      try { replaceFileSync(temporary, path); } catch (error) {
+        const there = markHere(path), left = markHere(temporary);
+        publication = there !== undefined && sameMark(there, written) ? "replaced" : left !== undefined && sameMark(left, written) ? "unchanged" : "uncertain";
+        if (publication === "unchanged") removeOwnTemporary(temporary, written);
+        throw error;
+      }
+      publication = "replaced";
+      phase = "after-replace";
+      durability = process.platform === "win32" ? "not-applicable" : syncDirectorySync(dirname(path), { bestEffort: true }) ? "synced" : "not-synced";
+      expected = written;
+    }
+    phase = "release";
+    const here = markHere(path), stillAsLeft = here !== undefined && sameMark(here, expected);
+    const release = releaseWitnessLock(tenure);
+    if (!release.released || !stillAsLeft) {
+      throw conflict(path, tenure.lockPath, !release.released ? (release.reason ?? "RELEASE_FAILED") : "OUTSIDE_CHANGE", now(release.released), { ...(release.cause === undefined ? {} : { cause: release.cause }), generation: tenure.generation });
+    }
+    phase = "done";
+    return Object.freeze({ doc, outcome: now(true) });
+  } catch (error) {
+    // The primary error stands; the lock is released (its look first) on every path, and the outcome says what happened.
+    let released = false;
+    if (!tenure.closed) released = releaseWitnessLock(tenure).released;
+    else released = (error as { detail?: { released?: unknown } } | null)?.detail?.released === true;
+    throw carrying(error, now(released));
+  }
+}
+
+/** `updateWitnessStateWithOutcome`, returning the document only (the callers that treat the side file as best effort). */
+export function updateWitnessState(path: string, historyId: ContentHash | undefined, change: (doc: WitnessStateDoc, raw: Readonly<{ historyId: ContentHash | undefined }>) => WitnessStateDoc | undefined, options: Readonly<{ budgetMs?: number; tryOnce?: boolean }> = {}): WitnessStateDoc {
+  return updateWitnessStateWithOutcome(path, historyId, change, options).doc;
 }
 
 // ---------------------------------------------------------------- owner seals over cached witness answers

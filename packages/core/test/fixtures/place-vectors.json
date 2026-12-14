@@ -1,0 +1,288 @@
+{
+  "version": "irontrellis-place-vectors/1",
+  "note": "Shared by the core lock (packages/core/src/process-place.ts placeMatches) and the gateway host lease (packages/mcp-gateway/src/operations.ts placeMatches): the same recorded and own places give the same verdict. Only well-formed places (all five keys, string values) are listed; core alone also refuses malformed records.",
+  "cases": [
+    {
+      "name": "linux, the same place",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "expected": true
+    },
+    {
+      "name": "linux, another boot",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-666666666666",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "expected": false
+    },
+    {
+      "name": "linux, another pid namespace (a container)",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026532000]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "expected": false
+    },
+    {
+      "name": "linux, another time namespace",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026532001]"
+      },
+      "expected": false
+    },
+    {
+      "name": "linux, another machine",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000002",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "expected": false
+    },
+    {
+      "name": "linux, own boot unreadable (never matches, not even itself)",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "unreadable",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "unreadable",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "expected": false
+    },
+    {
+      "name": "linux, own pid namespace unreadable",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "unreadable",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "unreadable",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "expected": false
+    },
+    {
+      "name": "linux, no time namespace on this kernel (none is allowed there)",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "none"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "none"
+      },
+      "expected": true
+    },
+    {
+      "name": "linux, boot none is not allowed",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "none",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "none",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "expected": false
+    },
+    {
+      "name": "darwin, the same place",
+      "own": {
+        "platform": "darwin",
+        "machine": "none",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "recorded": {
+        "platform": "darwin",
+        "machine": "none",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "expected": true
+    },
+    {
+      "name": "darwin recorded, linux own",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": {
+        "platform": "darwin",
+        "machine": "none",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "expected": false
+    },
+    {
+      "name": "win32, the same volume",
+      "own": {
+        "platform": "win32",
+        "machine": "volume:1234",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "recorded": {
+        "platform": "win32",
+        "machine": "volume:1234",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "expected": true
+    },
+    {
+      "name": "win32, another volume",
+      "own": {
+        "platform": "win32",
+        "machine": "volume:1234",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "recorded": {
+        "platform": "win32",
+        "machine": "volume:5678",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "expected": false
+    },
+    {
+      "name": "win32, machine unreadable",
+      "own": {
+        "platform": "win32",
+        "machine": "unreadable",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "recorded": {
+        "platform": "win32",
+        "machine": "unreadable",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "expected": false
+    },
+    {
+      "name": "win32, machine none is not allowed",
+      "own": {
+        "platform": "win32",
+        "machine": "none",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "recorded": {
+        "platform": "win32",
+        "machine": "none",
+        "boot": "none",
+        "pidNamespace": "none",
+        "timeNamespace": "none"
+      },
+      "expected": false
+    },
+    {
+      "name": "no recorded place",
+      "own": {
+        "platform": "linux",
+        "machine": "00000000000000000000000000000001",
+        "boot": "11111111-2222-3333-4444-555555555555",
+        "pidNamespace": "pid:[4026531836]",
+        "timeNamespace": "time:[4026531834]"
+      },
+      "recorded": null,
+      "expected": false
+    }
+  ]
+}

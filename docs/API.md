@@ -1,6 +1,6 @@
 # API guide: `@ramex-labs/irontrellis`
 
-IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. Owners grant authority to agents, agents act through runtime sessions, and anyone holding the file can replay it and check every recorded decision. This guide is for a developer who drives that history from JavaScript or TypeScript with the core package, `@ramex-labs/irontrellis`. It walks through the handles in the order you usually meet them, says what each one promises and what it does not, and links to the reference pages for exact shapes.
+Owners grant authority to agents, agents act through runtime sessions, and anyone holding the file can replay it and check every recorded decision. This guide is for a developer who drives that history from JavaScript or TypeScript with the core package, `@ramex-labs/irontrellis`. It walks through the handles in the order you usually meet them, says what each one promises and what it does not, and links to the reference pages for exact shapes.
 
 > **A decision describes the supplied history.** It is not an execution capability, and it is not proof of an external effect.
 

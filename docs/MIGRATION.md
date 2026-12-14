@@ -1,6 +1,6 @@
 # Migrating from Continuity
 
-IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. This page is for anyone moving Continuity code, or history files written in the Continuity era, to IronTrellis 1.0.0-rc.3.1.
+IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. This page is for anyone moving Continuity code, or history files written in the Continuity era, to IronTrellis 1.0.0-rc.3.2.
 
 Two things move, and they move separately:
 
@@ -35,7 +35,7 @@ irontrellis --history team-v2.jsonl verify
 
 ## 1. Moving your code
 
-| Continuity | IronTrellis 1.0.0-rc.3.1 |
+| Continuity | IronTrellis 1.0.0-rc.3.2 |
 |---|---|
 | `@ramex-labs/continuity`: the local owner, runtime and execution APIs | `@ramex-labs/irontrellis/local` and the documented core entry points |
 | The Continuity engine and store | The core's root entry point and `/store`, under the supported history profile |
@@ -48,7 +48,7 @@ irontrellis --history team-v2.jsonl verify
 
 The gateway's `/http`, `/cooperative`, `/tasks` and `/access-http` entry points are part of this release. The MCP client and server libraries are pinned to **2.3.0**.
 
-If you build, fork or repackage these packages, keep their workspace dependencies, `publishConfig`, the `default` export entries and the full `1.0.0-rc.3.1` version spelling. Keep the repository's NOTICE and the required third-party notices too. An older suggestion to discard dependency notices doesn't apply to this package set.
+If you build, fork or repackage these packages, keep their workspace dependencies, `publishConfig`, the `default` export entries and the full `1.0.0-rc.3.2` version spelling. Keep the repository's NOTICE and the required third-party notices too. An older suggestion to discard dependency notices doesn't apply to this package set.
 
 ## 2. Changing callers
 

@@ -1,6 +1,6 @@
 # Release checklist
 
-This is the list a maintainer works through, in order, to publish IronTrellis (formerly Continuity): first each release candidate (now 1.0.0-rc.3.1), then 1.0.0. Everything goes out at one version: eleven npm packages, the Python package, the witness container image and the two MCP Registry entries. (The Python package is the one exception to the shared version; see section C, step 1.)
+This is the list a maintainer works through, in order, to publish IronTrellis (formerly Continuity): first each release candidate (now 1.0.0-rc.3.2), then 1.0.0. Everything goes out at one version: eleven npm packages, the Python package, the witness container image and the two MCP Registry entries. (The Python package is the one exception to the shared version; see section C, step 1.)
 
 Pushing a version tag starts two GitHub workflows. `release.yml` publishes the npm packages and a GitHub release; `docker-witness.yml` publishes the witness image. A person does the rest: the decisions in section 0, the identity and accounts the workflows rely on (sections A and B), the checks before tagging, the Python and MCP Registry uploads, and the clean-up afterwards (section C).
 

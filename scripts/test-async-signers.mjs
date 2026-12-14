@@ -12,12 +12,15 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const SUITES = {
-  core: ["owner", "owner-key-rotation", "pre-rotation", "two-phase-rotation", "witness-integration", "witness-hardening", "witness-review", "witness-client", "migrate", "lifecycle", "runtime", "custody", "custody-examples"]
+  core: ["owner", "owner-key-rotation", "pre-rotation", "two-phase-rotation", "witness-integration", "witness-hardening", "witness-review", "witness-client", "migrate", "lifecycle", "runtime", "custody", "custody-examples",
+    // The witness side-file fix (owner writes under the side file's lock): the policy edits, the required updates and their cases.
+    "witness-policy-concurrency", "witness-required-propagation", "witness-required-cases",
+    "witness-side-outcome", "witness-undo", "witness-creation-receipt", "witness-seal"]
     .map((name) => `test/${name}.test.mjs`),
   // fuzz-smoke is left out: its harness signs statements with signHeadStatementSync on purpose (it drives the wire format).
   witness: ["cli", "crash", "differential", "e2e-availability", "e2e-equivocation", "e2e-network", "e2e-prerotation", "e2e-rollback", "e2e-rotation", "e2e-custody", "http", "key-events", "local-owner", "persistence", "platform", "state"]
     .map((name) => `test/${name}.test.mjs`),
-  cli: ["cli", "witness", "custody", "doctor"].map((name) => `test/${name}.test.mjs`),
+  cli: ["cli", "witness", "custody", "doctor", "witness-consent-side-file", "init-creation-receipt"].map((name) => `test/${name}.test.mjs`),
   hooks: ["hook", "platform", "tripwire", "witness", "custody"].map((name) => `test/${name}.test.mjs`),
 };
 const chosen = process.argv.slice(2).length > 0 ? process.argv.slice(2) : Object.keys(SUITES);

@@ -499,7 +499,8 @@ export function writeWitnessError(error: unknown, asJson: boolean, io: Pick<Io, 
   const errorReason = errno ?? reasonToken;
   // What a library refusal says about the write it stopped (LAYER-DESIGN-02 §3): recorded, possibly written, or nothing.
   const effect = library !== undefined && ["WRITTEN_UNATTESTED", "COMMITTED_WITH_FINDING", "DISPOSITION_NOT_RECORDED", "WRITTEN_PENDING"].includes(library) ? "recorded"
-    : library !== undefined && (library === "WRITE_UNCONFIRMED" || (error as { mayHaveCommitted?: unknown }).mayHaveCommitted === true) ? "possible"
+    // Astra 20261213T041451Z section C: a witness side-file conflict may have replaced the side file, whatever its reason.
+    : library !== undefined && (library === "WRITE_UNCONFIRMED" || library === "WITNESS_STATE_CONFLICT" || (error as { mayHaveCommitted?: unknown }).mayHaveCommitted === true) ? "possible"
     // M3 (the MR-183 rule): a raw file error is "possible" on a command that writes (or one not named), unless a no-write test
     // lists it (none does), and a write-class errno on every command.
     : code === "FILE_UNAVAILABLE" && ((typeof raw === "string" && WITNESS_WRITE_ERRNO.has(raw)) || command === undefined || !WITNESS_READ_ONLY.has(command)) ? "possible"

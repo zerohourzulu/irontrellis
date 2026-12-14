@@ -67,7 +67,7 @@ const W = {
  },
  "W13": {
   "message": "A temporary lease file from an earlier start or stop is in this storage directory, and it cannot be read.",
-  "nextStep": "Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again."
+  "nextStep": "Nothing was removed. If no gateway or operator command for this storage directory is running, delete the file named in leftover from the storage directory, then start again. --confirm-all-stopped does not override this leftover check."
  }
 };
 

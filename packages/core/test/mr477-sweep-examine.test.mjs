@@ -273,7 +273,9 @@ for (const code of ["EPERM", "EACCES"]) {
     const before = snapshot(dir);
     // Only the look at the lock fails (its O_EXCL create still meets the real file); after 300 looks the name answers
     // again, so fc9d587a's loop ends (in STORE_BUSY, after the 2 s wait) instead of spinning until the run is killed.
-    const st = examineStandIn(t, { at: [lock], code, root: dir, ops: ["statSync"], limit: 300 });
+    // W1 witness-state fix (WITNESS-STATE-FIX-DESIGN-02): the lock is now examined without following a link (lstat), so the stand-in
+    // covers that call too; the property is unchanged: a lock that cannot be examined refuses, named.
+    const st = examineStandIn(t, { at: [lock], code, root: dir, ops: ["statSync", "lstatSync"], limit: 300 });
     let refusal;
     try { updateWitnessState(path, undefined, () => undefined); } catch (error) { refusal = error; }
     st.restore();

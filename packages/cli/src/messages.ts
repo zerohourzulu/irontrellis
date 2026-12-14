@@ -42,6 +42,7 @@ export const CORE_MESSAGES = {
   KEY_EXISTS: "An owner key file already exists where the new history's key would go (left by an earlier or interrupted run, or planted); it is not adopted silently. Remove it, or pass --reuse-existing-key to make it the owner key.",
   ANCHOR_LOG_UNREADABLE: "An anchor log of this history exists but cannot be read, so a rollback cannot be ruled out. Repair or restore it (or archive it deliberately), then run the command again.",
   WITNESS_UNREADABLE: "The remote witness state file or the witness policy file of this history exists but cannot be read, so a rollback cannot be ruled out. Repair or restore it, then run the command again.",
+  WITNESS_STATE_CONFLICT: "The witness state update or release of its lock could not be confirmed. Check whether the change was recorded before acting again.",
   WITNESS_UNAVAILABLE: "A remote witness could not be reached, or does not hold the latest head yet. Events already recorded stay recorded; queued head statements wait in <history>.witness.json (irontrellis witness sync submits them).",
   WITNESS_SPLIT_VIEW: "A remote witness showed two versions of its log that it cannot prove consistent (a split view), so it can no longer vouch for this history. Investigate the witness, then remove it (irontrellis witness remove) or add it again deliberately.",
   WITNESS_REJECTED: "A witness refused this history or this request (a missing or wrong registration token, another verifier key, an answer that does not verify, or a statement it does not accept); nothing was recorded for it. Fix the witness policy (irontrellis witness add … --token, or witness remove), then run the command again.",
@@ -105,6 +106,8 @@ export const CORE_MESSAGE_ROWS = Object.freeze({
   KEY_EXISTS: cliRow("none", "Remove the key file that is in the way deliberately, or choose another location, then run the command again."),
   ANCHOR_LOG_UNREADABLE: cliRow("none", "Repair or restore the anchor log (or archive it deliberately), then run the command again."),
   WITNESS_UNREADABLE: cliRow("none", "Repair or restore the witness state or witness policy file, then run the command again."),
+  // W1 witness-state fix (WITNESS-STATE-FIX-DESIGN-02): "possible": the refusal's publication may be "replaced" or "uncertain".
+  WITNESS_STATE_CONFLICT: cliRow("possible", "Stop the other writers of this history (an older IronTrellis release included), check the side file with irontrellis witness status --no-remote --json, and reconcile it with what you intended before acting again. Do not repeat a creation or a change that was recorded."),
   // MR-190 item 3: "possible" (no no-write proof covers every reason: a queued head statement may have been written).
   WITNESS_UNAVAILABLE: cliRow("possible", "Bring the remote witness back (or wait until it holds the latest head), run irontrellis witness sync, then run the command again."),
   WITNESS_SPLIT_VIEW: cliRow("none", "Investigate the witness: it showed two versions of its log. Remove it (irontrellis witness remove) or add it again deliberately."),

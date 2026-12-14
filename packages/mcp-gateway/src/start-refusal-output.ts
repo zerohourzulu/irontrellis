@@ -10,12 +10,23 @@
  * bounded projection verbatim (Astra-Sec 132044Z).
  */
 import type { Writable } from "node:stream";
-import { GatewayError, codeOf, fieldsOf } from "./data.ts";
-import { hostOwnedProjection } from "./operations.ts";
+import { GatewayError, codeOf, explained, fieldsOf } from "./data.ts";
+import { candidateOutcomeWords, hostOwnedProjection, withCandidateOutcomeOf } from "./operations.ts";
 import { completeRefusal, refusalEffect } from "./refusal-complete.ts";
 import { recordGatewayStartRefusal, statedEffect } from "./operator-refusals.ts";
 
 export type GatewayStartRefusalContext = Readonly<{ usage: string; stderr: Writable; command?: "start" | "setup" }>;
+
+/**
+ * The lease's start error as cli.ts throws it (moved here so a test runs the same step): HOST_ALREADY_OWNED as it is; any other
+ * error explained as the storage directory's, as before. T19 (1.0.0-rc.3.2): the explained form keeps what a failed write or fsync
+ * of the start's own candidate did with it (operations.ts candidateOutcomeWords).
+ */
+export function leaseStartError(error: unknown): unknown {
+  if (hostOwnedProjection(error) !== undefined) return error;
+  try { explained("the storage directory (storage):", () => { throw error; }); } catch (wrapped) { return withCandidateOutcomeOf(wrapped, error); }
+  return error;
+}
 
 /** Write the start-up refusal for `error` as the command does: the usage text for USAGE, then one JSON line. */
 export function writeGatewayStartRefusal(error: unknown, context: GatewayStartRefusalContext): void {
@@ -32,10 +43,13 @@ export function writeGatewayStartRefusal(error: unknown, context: GatewayStartRe
   const completeContext = { operation: context.command ?? "start",
     ...(code === "USAGE" ? { nextStep: "Run irontrellis-mcp-gateway --help and check the command line." } : {}) };
   const done = completeRefusal(error, completeContext);
+  // T19 (1.0.0-rc.3.2, Astra 20261213T232641Z): the same refusal (its code, subreason and effect unchanged), and after its detail the
+  // fixed words for what the failed start did with its own candidate.
+  const candidate = candidateOutcomeWords(error);
   const configurationReason = error instanceof GatewayError && code === "INVALID_CONFIG" && error.reason !== undefined ? error.reason : undefined;
   context.stderr.write(JSON.stringify({ status: "REFUSED", reason: "GATEWAY_CONFIGURATION_UNAVAILABLE", code: done.reason,
     ...(configurationReason !== undefined ? { configurationReason } : {}),
-    ...(done.errorReason === undefined ? {} : { errorReason: done.errorReason }), detail: done.detail, ...fieldsOf(error), nextStep: done.nextStep }) + "\n");
+    ...(done.errorReason === undefined ? {} : { errorReason: done.errorReason }), detail: candidate === undefined ? done.detail : `${done.detail} ${candidate}`, ...fieldsOf(error), nextStep: done.nextStep }) + "\n");
   // f25 P2: the refusal's own code, its innermost closed subreason (the configuration's reason first, as the refusal leads
   // with it) and its effect, after the line above is written.
   recordGatewayStartRefusal(context.command ?? "start", { code: done.reason, errorReason: configurationReason ?? done.errorReason, effect: statedEffect(done.detail, refusalEffect(error, completeContext)) });

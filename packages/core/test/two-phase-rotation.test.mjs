@@ -1116,3 +1116,335 @@ for (const mode of ["local", "additional", "remote proof"]) test(mode === "remot
   assert.equal(existsSync(pending), false);
   assert.equal(witness.state.keyEventsReceived.filter(body => body.event.id === record.event.id).length, 1);
 });
+
+// Astra 20261213T043836Z decisions 1 and 2: the rotation's side-file records wait asynchronously, outside the history writer lock,
+// and a failure to record a recovered rotation's old-key statement is reported by the call that recovered it.
+const LOCK_MODULE = new URL("../src/witness-state.ts", import.meta.url).href;
+const LOCK_CHILD = fileURLToPath(new URL("./support/witness-lock-child.mjs", import.meta.url));
+/** Another process holding the side file's lock until released. */
+async function holdSideFile(h) {
+  const statePath = witnessStatePathFor(h.historyFile), go = join(h.directory, "rw-go"), inside = join(h.directory, "rw-holder.inside");
+  const spec = { id: "rw-holder", dir: h.directory, module: LOCK_MODULE, statePath, lockPath: statePath + ".lock", edit: { kind: "latestCheckpoint", origin: "unrelated.example" }, hold: go };
+  const cp = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", LOCK_CHILD, JSON.stringify(spec)], { stdio: "ignore" });
+  const ended = new Promise((resolve) => cp.on("exit", resolve));
+  const end = Date.now() + 15000;
+  while (!existsSync(inside)) { if (Date.now() > end) throw new Error("holder never got in"); await new Promise((r) => setTimeout(r, 5)); }
+  return async () => { writeFileSync(go, ""); await ended; };
+}
+
+test("RW1 rotateOwnerKey queues the rotation in the side file without blocking: the wait for the side file's lock yields to the event loop", async (t) => {
+  const w = await startFakeWitness({ name: "rw1", seed: 241 });
+  t.after(() => w.close());
+  const h = await setup([w], { mode: "sync" });
+  const before = h.head();
+  const release = await holdSideFile(h);
+  // The lock is released by a timer: it can run only if the rotation's wait for the lock yields (a blocking wait spends its
+  // whole budget, then fails STORE_BUSY).
+  let releasedAt;
+  const timer = setTimeout(() => { releasedAt = Date.now(); release(); }, 400);
+  let result, error;
+  try { result = await h.owner.rotateOwnerKey(); } catch (caught) { error = caught; }
+  const endedAt = Date.now();
+  clearTimeout(timer);
+  await release().catch(() => undefined);
+  assert.equal(error, undefined, String(error?.stack));
+  assert.ok(releasedAt !== undefined && releasedAt <= endedAt, "the release timer ran while the rotation waited");
+  assert.equal(result.head.position, before.position + 1);
+  const pending = readWitnessState(witnessStatePathFor(h.historyFile)).pending;
+  assert.ok(pending.filter((p) => p.kind === "rotation").length <= 1, "the rotation is queued at most once: " + JSON.stringify(pending.map((p) => p.kind)));
+});
+
+test("RW2 a recovered rotation whose old-key statement cannot be queued is reported by the call that recovered it, never by a later one", async (t) => {
+  const w = await startFakeWitness({ name: "rw2", seed: 242 });
+  t.after(() => w.close());
+  const h = await setup([w], { mode: "sync" });
+  const id = h.historyId();
+  const before = h.head();
+  let delivering = false;
+  h.net.hook = (url, init) => {
+    if (isKeyEvents(url, init)) { delivering = true; return "lose"; }
+    return delivering ? "drop" : undefined;
+  };
+  await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.reason === "ROTATION_OUTCOME_UNKNOWN");
+  assert.equal(w.latest(id).position, before.position + 1, "guard: the witness holds head r");
+  h.net.hook = undefined;
+  resetWitnessViews();
+  const next = h.open();
+  t.after(() => next.close());
+  const release = await holdSideFile(h);
+  let recovering;
+  try { await next.createAgent({ id: "agent:recovering" }); } catch (caught) { recovering = caught; } finally { await release(); }
+  const rotation = h.disk().events[before.position + 1];
+  assert.equal(rotation.type, "OWNER_KEYS_ROTATED", "guard: the recovery appended the rotation");
+  assert.equal(recovering?.code, "COMMITTED_WITH_FINDING", String(recovering?.stack));
+  assert.equal(recovering.detail.eventId, rotation.id, "the finding is the recovered rotation's: " + recovering.message);
+  assert.equal(recovering.detail.position, before.position + 1);
+  // The next, unrelated operation does not inherit it.
+  await next.createAgent({ id: "agent:later" });
+});
+
+import fsAll from "node:fs";
+import { syncBuiltinESMExports as syncFsExports } from "node:module";
+/** One node:fs call wrapped for this process (the product's imports see it); restored after the test. */
+function wrapFs(t, name, make) {
+  const real = fsAll[name];
+  fsAll[name] = make(real);
+  syncFsExports();
+  const restore = () => { if (fsAll[name] !== real) { fsAll[name] = real; syncFsExports(); } };
+  t.after(restore);
+  return restore;
+}
+/**
+ * P3 (Astra 20261214T062238Z): the Windows release of the witness lock is its identity look and then the close of its handle
+ * (delete on close; no unlink). From the first lstat of `lockPath` for which `when()` holds (the release's look) to the next
+ * closeSync (the release's close), that close fails EIO without closing: the handle stays open and the lock really remains.
+ * `lookFails`: that look fails EIO too. Windows: native. Elsewhere process.platform reads "win32" for exactly that interval (the
+ * release's own steps), so the Windows release runs on this process's own descriptor and name; everything before and after runs as
+ * this platform. `secondCloses` counts any later close of the failed descriptor (no retry, no second close). `cleanup` closes it
+ * for real and, where no delete on close happened (forced), removes the lock; it also runs after the test.
+ */
+function failWindowsReleaseClose(t, lockPath, { when = () => true, lookFails = false } = {}) {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const forced = process.platform !== "win32";
+  const realLstat = fsAll.lstatSync, realClose = fsAll.closeSync;
+  const s = { fired: 0, armed: false, fd: undefined, secondCloses: 0, forced };
+  const unforce = () => { if (forced) Object.defineProperty(process, "platform", platform); };
+  fsAll.lstatSync = function (p, ...rest) {
+    if (s.fired === 0 && !s.armed && String(p) === lockPath && when()) {
+      s.armed = true;
+      if (forced) Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+      if (lookFails) throw Object.assign(new Error("EIO: gated by the test"), { code: "EIO" });
+    }
+    return realLstat.call(this, p, ...rest);
+  };
+  fsAll.closeSync = function (fd) {
+    if (s.armed) { s.armed = false; s.fired += 1; s.fd = fd; unforce(); throw Object.assign(new Error("EIO: gated by the test"), { code: "EIO" }); }
+    if (s.fd !== undefined && fd === s.fd) s.secondCloses += 1;
+    return realClose.call(this, fd);
+  };
+  syncFsExports();
+  let restored = false;
+  const restore = () => { unforce(); if (!restored) { restored = true; fsAll.lstatSync = realLstat; fsAll.closeSync = realClose; syncFsExports(); } };
+  s.cleanup = () => {
+    restore();
+    if (s.fd !== undefined) { try { realClose(s.fd); } catch { /* closed */ } s.fd = undefined; }
+    if (forced) fsAll.rmSync(lockPath, { force: true });
+  };
+  t.after(s.cleanup);
+  return s;
+}
+/** The recovered rotation's old-key statement for head `r` (a signed statement item) is in this side-file text. */
+const holdsStatement = (text, r) => { try { return JSON.parse(text).pending.some((p) => p.kind === "statement" && p.head.position === r && p.statements !== undefined); } catch { return false; } };
+
+// Astra 20261213T043836Z decision 2, the remaining cases: the recovered rotation's statement write fails before or after its
+// replace took effect, or its lock's release fails after the publication; then the handle is reopened and an unrelated operation runs.
+for (const mode of ["rename fails before the replace", "rename fails after the replace", "release fails after the publication", "release fails at its close after the publication (the Windows release; elsewhere win32 forced for it)"]) test(`RW3 a recovered rotation's statement whose write ${mode}: that call reports the rotation's finding as observed; a reopened handle neither appends it again nor inherits it`, async (t) => {
+  const w = await startFakeWitness({ name: "rw3", seed: 245 });
+  t.after(() => w.close());
+  const h = await setup([w], { mode: "sync" });
+  const id = h.historyId();
+  const before = h.head(), r = before.position + 1;
+  let delivering = false;
+  h.net.hook = (url, init) => {
+    if (isKeyEvents(url, init)) { delivering = true; return "lose"; }
+    return delivering ? "drop" : undefined;
+  };
+  await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.reason === "ROTATION_OUTCOME_UNKNOWN");
+  assert.equal(w.latest(id).position, r, "guard: the witness holds head r");
+  h.net.hook = undefined;
+  resetWitnessViews();
+  // The path the product uses: it canonicalises the history path (realpathSync), so the injections below compare that. The
+  // fixture path stays as made; under a linked TMPDIR (macOS /var -> /private/var) it never matched (G54; Astra 20261214T195742Z).
+  const statePath = witnessStatePathFor(realpathSync(h.historyFile));
+  let fired = 0, publishedAtFault = false, closeFault;
+  if (mode.startsWith("rename")) {
+    const after = mode.includes("after");
+    wrapFs(t, "renameSync", (real) => function (from, to, ...rest) {
+      if (fired === 0 && /\.witness\.json\.tmp-/.test(String(from)) && holdsStatement(fsAll.readFileSync(from, "utf8"), r)) {
+        fired += 1;
+        if (after) real.call(this, from, to, ...rest);
+        publishedAtFault = holdsStatement(fsAll.readFileSync(statePath, "utf8"), r);
+        throw Object.assign(new Error("EIO: gated by the test"), { code: "EIO" });
+      }
+      return real.call(this, from, to, ...rest);
+    });
+  } else if (mode === "release fails at its close after the publication (the Windows release; elsewhere win32 forced for it)") {
+    // Astra 20261214T062238Z (P3): the Windows release's close itself fails (identity loss alone cannot cover it): RELEASE_FAILED.
+    const published = () => { try { return holdsStatement(fsAll.readFileSync(statePath, "utf8"), r); } catch { return false; } };
+    closeFault = failWindowsReleaseClose(t, statePath + ".lock", { when: () => { const p = published(); if (p) publishedAtFault = true; return p; } });
+  } else {
+    // The release after the publication fails. POSIX: its unlink of the lock name (RELEASE_FAILED). Windows (Astra
+    // 20261214T053604Z: a native release-error injection, no skip): the release is the identity look and then the close (delete
+    // on close, no unlink); the look, the first lstat of the lock name once the statement is published, fails (WITNESS_LOCK_LOST).
+    const published = () => { try { return holdsStatement(fsAll.readFileSync(statePath, "utf8"), r); } catch { return false; } };
+    wrapFs(t, process.platform === "win32" ? "lstatSync" : "unlinkSync", (real) => function (p, ...rest) {
+      if (fired === 0 && String(p) === statePath + ".lock" && published()) { fired += 1; publishedAtFault = true; throw Object.assign(new Error("EIO: gated by the test"), { code: "EIO" }); }
+      return real.call(this, p, ...rest);
+    });
+  }
+  const next = h.open();
+  let recovering;
+  try { await next.createAgent({ id: "agent:recovering" }); } catch (caught) { recovering = caught; }
+  next.close();
+  if (closeFault !== undefined) {
+    fired = closeFault.fired;
+    assert.equal(closeFault.secondCloses, 0, "no retry, no second close");
+    assert.equal(fsAll.existsSync(statePath + ".lock"), true, "the lock remains (the close did not take effect)");
+    closeFault.cleanup();
+  }
+  assert.equal(fired, 1, "guard: the gated write was the recovered statement's");
+  const rotation = h.disk().events[r];
+  assert.equal(rotation.type, "OWNER_KEYS_ROTATED", "guard: the recovery appended the rotation");
+  assert.equal(recovering?.code, "COMMITTED_WITH_FINDING", String(recovering?.stack));
+  assert.equal(recovering.detail.eventId, rotation.id, "the recovered rotation's finding: " + recovering.message);
+  assert.equal(recovering.detail.position, r);
+  // What the side file held when the write failed (a later round may deliver and prune the statement: the witness holds head r).
+  const published = publishedAtFault;
+  if (mode === "rename fails before the replace") {
+    assert.equal(published, false, "guard: nothing was published");
+    assert.match(recovering.message, /could not be written/, "said as not written: " + recovering.message);
+  } else {
+    assert.equal(published, true, "guard: the statement was on disk when the write failed");
+    assert.doesNotMatch(recovering.message, /could not be written/, "a published statement is never called unwritten: " + recovering.message);
+    assert.match(recovering.message, /was written into the witness side file/, recovering.message);
+  }
+  if (mode.startsWith("release")) {
+    // The release's own failure is what the finding carries: the lock not released, and why.
+    assert.match(recovering.message, /the lock not released/, recovering.message);
+    const reason = mode === "release fails at its close after the publication (the Windows release; elsewhere win32 forced for it)" || process.platform !== "win32" ? "RELEASE_FAILED" : "WITNESS_LOCK_LOST";
+    const finding = recovering.detail.finding;
+    assert.deepEqual({ code: finding?.code, reason: finding?.reason, phase: finding?.sideFile?.phase, released: finding?.sideFile?.released, publication: finding?.sideFile?.publication },
+      { code: "WITNESS_STATE_CONFLICT", reason, phase: "release", released: false, publication: "replaced" }, "the release's own failure: " + JSON.stringify(recovering.detail.finding));
+  }
+  // Reopen: the rotation is never appended again, and an unrelated operation inherits nothing.
+  if (mode.startsWith("release")) fsAll.rmSync(statePath + ".lock", { force: true }); // this test's own stranded lock (the fault left it)
+  resetWitnessViews();
+  const reopened = h.open();
+  t.after(() => reopened.close());
+  await reopened.createAgent({ id: "agent:after-reopen" });
+  assert.equal(h.disk().events.filter((e) => e.type === "OWNER_KEYS_ROTATED").length, 1, "the rotation is appended once");
+});
+
+test("RW4 a rotation recovered by flush (resolvePending), its statement not queued: flush reports the rotation's finding, never COMPLETED over it", async (t) => {
+  const w = await startFakeWitness({ name: "rw4", seed: 246 });
+  t.after(() => w.close());
+  const h = await setup([w], { mode: "sync" });
+  const id = h.historyId();
+  const before = h.head(), r = before.position + 1;
+  let delivering = false;
+  h.net.hook = (url, init) => {
+    if (isKeyEvents(url, init)) { delivering = true; return "lose"; }
+    return delivering ? "drop" : undefined;
+  };
+  await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.reason === "ROTATION_OUTCOME_UNKNOWN");
+  assert.equal(w.latest(id).position, r, "guard: the witness holds head r");
+  h.net.hook = undefined;
+  resetWitnessViews();
+  const statePath = witnessStatePathFor(h.historyFile);
+  let fired = 0;
+  wrapFs(t, "renameSync", (real) => function (from, to, ...rest) {
+    if (fired === 0 && /\.witness\.json\.tmp-/.test(String(from)) && holdsStatement(fsAll.readFileSync(from, "utf8"), r)) { fired += 1; throw Object.assign(new Error("EIO: gated by the test"), { code: "EIO" }); }
+    return real.call(this, from, to, ...rest);
+  });
+  const next = h.open();
+  t.after(() => next.close());
+  let recovering;
+  try { await next.flush(); } catch (caught) { recovering = caught; }
+  assert.equal(fired, 1, "guard: the recovered statement's write was gated");
+  const rotation = h.disk().events[r];
+  assert.equal(rotation?.type, "OWNER_KEYS_ROTATED", "guard: the recovery appended the rotation");
+  assert.equal(recovering?.code, "COMMITTED_WITH_FINDING", String(recovering?.stack ?? "flush returned"));
+  assert.equal(recovering.detail.eventId, rotation.id, recovering.message);
+  await next.createAgent({ id: "agent:later" }); // not inherited
+});
+
+// Astra 20261213T073616Z item 1: a rotation write (the pending rotation, or a recovered rotation's statement) waits for the side file's
+// lock; meanwhile the history is cut back to before r (and, in the foreign variants, another history's side file is published).
+// Under the lock nothing may be published for r, and the other history's file is kept. Every real publication is recorded.
+const FOREIGN = "0x" + "ab".repeat(32);
+for (const [path, foreign] of [["rotateOwnerKey", false], ["rotateOwnerKey", true], ["flush recovery", false], ["flush recovery", true]]) test(`RW5 ${path}${foreign ? " with another history's side file published" : ""}: a history cut back during the side-file wait gets no rotation record for r${foreign ? ", and the other history's file is kept" : ""}`, async (t) => {
+  const w = await startFakeWitness({ name: "rw5", seed: 247 });
+  t.after(() => w.close());
+  const h = await setup([w], { mode: "sync" });
+  const id = h.historyId();
+  const before = h.head(), r = before.position + 1;
+  const savedBefore = readFileSync(h.historyFile);
+  const statePath = witnessStatePathFor(h.historyFile);
+  let handle = h.owner;
+  if (path === "flush recovery") {
+    let delivering = false;
+    h.net.hook = (url, init) => { if (isKeyEvents(url, init)) { delivering = true; return "lose"; } return delivering ? "drop" : undefined; };
+    await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.reason === "ROTATION_OUTCOME_UNKNOWN");
+    assert.equal(w.latest(id).position, r, "guard: the witness holds head r");
+    h.net.hook = undefined;
+    resetWitnessViews();
+    handle = h.open();
+    t.after(() => handle.close());
+  }
+  const published = [];
+  wrapFs(t, "renameSync", (real) => function (from, to, ...rest) {
+    const result = real.call(this, from, to, ...rest);
+    if (String(to) === statePath) {
+      const text = fsAll.readFileSync(statePath, "utf8");
+      let doc; try { doc = JSON.parse(text); } catch { doc = { pending: [] }; }
+      published.push({ historyId: doc.historyId, rotation: doc.pending.some((p) => p.kind === "rotation" && p.rotationHead.position === r), statement: holdsStatement(text, r) });
+    }
+    return result;
+  });
+  const release = await holdSideFile(h);
+  let ended = false, outcome;
+  const run = (path === "rotateOwnerKey" ? handle.rotateOwnerKey() : handle.flush()).then((v) => { outcome = v; }, (e) => { outcome = e; }).finally(() => { ended = true; });
+  const end = Date.now() + 15000;
+  while (statSync(h.historyFile).size <= savedBefore.length && !ended) { if (Date.now() > end) throw new Error("the rotation was never appended"); await new Promise((r2) => setTimeout(r2, 5)); }
+  await new Promise((r2) => setTimeout(r2, 60));
+  assert.equal(ended, false, "guard: the operation is still waiting for the side file's lock: " + String(outcome));
+  writeFileSync(h.historyFile, savedBefore); // the history cut back to before r while the write waits
+  if (foreign) {
+    const doc = JSON.parse(readFileSync(statePath, "utf8"));
+    writeFileSync(statePath, JSON.stringify({ ...doc, historyId: FOREIGN, witnesses: {}, pending: [] }));
+    assert.equal(readWitnessState(statePath).historyId, FOREIGN, "guard: a valid side file of another history");
+  }
+  await release();
+  await run;
+  const rotationRecords = published.filter((p) => p.historyId !== FOREIGN && (p.rotation || p.statement));
+  assert.deepEqual(rotationRecords, [], "nothing for the absent r was published: " + JSON.stringify(published) + " / " + String(outcome?.message ?? outcome));
+  if (foreign) assert.equal(JSON.parse(readFileSync(statePath, "utf8")).historyId, FOREIGN, "the other history's side file is kept: " + JSON.stringify(published));
+});
+
+test("RW6 a rotation recovered by removeWitness with an accepted loss (lossEvidence), its statement not queued: that call reports the rotation's finding", async (t) => {
+  // Astra 20261213T073616Z item 3: the public lossEvidence path (removing only its recovery-failure take left RW3 and RW4 green).
+  const w = await startFakeWitness({ name: "rw6", seed: 248 });
+  t.after(() => w.close());
+  const h = await setup([w], { mode: "sync" });
+  const id = h.historyId();
+  const before = h.head(), r = before.position + 1;
+  let delivering = false;
+  h.net.hook = (url, init) => {
+    if (isKeyEvents(url, init)) { delivering = true; return "lose"; }
+    return delivering ? "drop" : undefined;
+  };
+  await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.reason === "ROTATION_OUTCOME_UNKNOWN");
+  assert.equal(w.latest(id).position, r, "guard: the witness holds head r");
+  h.net.hook = undefined;
+  resetWitnessViews();
+  let fired = 0;
+  wrapFs(t, "renameSync", (real) => function (from, to, ...rest) {
+    if (fired === 0 && /\.witness\.json\.tmp-/.test(String(from)) && holdsStatement(fsAll.readFileSync(from, "utf8"), r)) { fired += 1; throw Object.assign(new Error("EIO: gated by the test"), { code: "EIO" }); }
+    return real.call(this, from, to, ...rest);
+  });
+  const next = h.open();
+  t.after(() => next.close());
+  const eventsBefore = h.disk().events.length;
+  let recovering;
+  try { await next.removeWitness(w.verifierKey, { acceptRemoteLoss: true, reason: "owner test" }); } catch (caught) { recovering = caught; }
+  assert.equal(fired, 1, "guard: the recovered statement's write was gated");
+  const rotation = h.disk().events[r];
+  assert.equal(rotation?.type, "OWNER_KEYS_ROTATED", "guard: the recovery appended the rotation");
+  assert.equal(recovering?.code, "COMMITTED_WITH_FINDING", String(recovering?.stack ?? "removeWitness returned"));
+  assert.equal(recovering.detail.eventId, rotation.id, recovering.message);
+  assert.equal(recovering.detail.position, r);
+  assert.match(recovering.message, /could not be written/, "the statement is said as not written: " + recovering.message);
+  assert.equal(h.disk().events.length, eventsBefore + 1, "only the recovered rotation was appended (no unbinding)");
+  await next.createAgent({ id: "agent:later" });
+  assert.equal(h.disk().events.filter((e) => e.type === "OWNER_KEYS_ROTATED").length, 1, "the rotation is appended once");
+});

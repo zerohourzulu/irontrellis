@@ -9,7 +9,7 @@ import { OVERRIDE_PLAN } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
 import { causeToken, withFields } from "./refusal-text.ts";
 import { refusalShape } from "./refusal-shape.ts";
-import { historyReaderText, LINE_REFUSAL_TEMPLATES } from "@ramex-labs/irontrellis/internal-operator";
+import { historyReaderText, LINE_REFUSAL_TEMPLATES, recoverWitnessLock } from "@ramex-labs/irontrellis/internal-operator";
 import { INPUT_ROWS, inputError } from "./input-rows.ts";
 import { readTrustedFile } from "./trusted-file.ts";
 import { closeSync, existsSync, openSync } from "node:fs";
@@ -19,7 +19,7 @@ import {
   type AnchorRecord, abandonLostAnchorJournal, abandonAnchorAttempt, pendingAnchorAttempt, anchorReceiptPath, intentSameAppend, publicAnchorEndpoint, anchorApprovalQuorum, signAnchorRecord, prepareAnchorDisclosure, anchorJournalId, anchorTransport, freshRekorPublisherKey, sha256Hex, controlEffect, guardRekorUrl, prepareAnchorReceipt, readAnchorReceipt, appendAgainstAnchorIntents, appendOutcome, approveWitnessDisclosure, type AddWitnessOptions, witnessRegistrationJournalId, readDispositionLog, checkDisclosureIntents, prepareWitnessDisclosure, noticeForPath, inspectRotationBatch, quarantineRotationBatch, repairRotationBatch, EngineError, IronTrellisError, LEGACY_FORMAT, TRELLIS2_FORMAT, effectiveThreshold, ownerPolicyAt, controlRuleAt, eligibleSigners, anchorRecordedEvent, attestHead, createLocalDomain, createLocalOwner, generateKeyPair,
   loadNextOwnerKeyFile, loadOwnerKeyFile, localAnchorLog, migrateHistory, migrationStatus, migrationPlanPathFor, canonicalPath, nextOwnerKeyPathFor, readMigratedMarker, markerTargetPath, isContinuityDirectoryHistory, openHistoryStore, openLocalOwner, ownerKeyPathFor, ownerKeyStatusOf, ownerKeysAt, rekorAnchor,
   rekorLogKey, loadRekorPublisherKey, rekorPublisherKeyFromPem, createRekorPublisherKey, publisherSpkiOf, verifyRekorAnchors, type RekorLogKey,
-  sigstoreRekorLogs, sigstoreRekorWriteLog, sigstoreTrustSource, SIGSTORE_ENVIRONMENTS, type SigstoreEnvironment, type RekorAnchorCheck, type ReplayState,
+  sigstoreRekorLogs, sigstoreRekorWriteLog, sigstoreTrustSource, SIGSTORE_ENVIRONMENTS, type SigstoreEnvironment, type RekorAnchorCheck, type ReplayState, witnessStatePathFor,
   checkLocalAnchorReceipts, anchorsPathFor, type LocalAnchorReceiptCheck,
   rekorWitnessKey, sigstoreStagingWitnessKeys, type RekorWitnessKey,
   sigstoreTimestampAuthorities, sigstoreTimestampAuthority, checkPinnedChain, type PinnedTsa,
@@ -220,7 +220,8 @@ const init = command("init", "init --history <file> [--owner <id>] [--controller
     // An asynchronous signer can fail on the pin's attestation after the genesis is written; the history then
     // exists, so the answer is WRITTEN_UNATTESTED (exit 4), never "nothing written" (a retried init would only meet
     // "the history exists").
-    throw (existsSync(historyFile) ? writtenUnattested(error, undefined) : undefined) ?? error;
+    // Astra 20261213T053524Z: from Core's committed finding (its pin-attestation phase), never from the file's existence.
+    throw writtenUnattested(error, undefined, { committedOnly: true }) ?? error;
   });
   let owner: Awaited<ReturnType<typeof create>>;
   if (uses.length === 0) owner = await create([]);
@@ -1795,6 +1796,42 @@ const witnessStatus = command("witness status", "witness status [--no-remote]", 
   }
 });
 
+/**
+ * The checked recovery of the witness side file's lock (WITNESS-STATE-FIX-DESIGN-02 section 4.3; Astra 20261213T001608Z): report-
+ * only by default; with --confirm-all-stopped it removes, by a checked method, only what is provably no one's. Never a live,
+ * unproven or foreign holder's file, a link, or a name this release does not write; never for its age. Windows: report only.
+ */
+const witnessRecoverLock = command("witness recover-lock", "witness recover-lock [--confirm-all-stopped]", "show the witness side file's lock and its leftovers with what each one is; with --confirm-all-stopped, remove by a checked method those that are provably no one's (never a live or unproven holder's, never for its age)", [], [
+  o("confirm-all-stopped", "boolean", "every IronTrellis process and background worker that writes this history (hooks, the gateway, owner commands, a scheduled witness sync), on every host, has stopped; without it nothing is changed"),
+], async (p, g) => {
+  positionals(p, []);
+  const path = historyPath(g);
+  if (!existsSync(path)) throw withFields(new CliError("HISTORY_NOT_FOUND", "no history at the path given"), { history: path });
+  const report = recoverWitnessLock(witnessStatePathFor(path), { confirmAllStopped: p.options.get("confirm-all-stopped") === true });
+  const kept = report.items.filter((item) => item.decision === "KEPT").length;
+  const would = report.items.filter((item) => item.decision === "WOULD_REMOVE").length;
+  return {
+    json: report,
+    render: (s, out) => {
+      out.add(`${report.confirmed ? "WITNESS LOCK RECOVERY" : "WITNESS LOCK REPORT"}  ${report.lockPath}`);
+      if (report.items.length === 0) out.add(`  ${s.paint("nothing found: no lock and no leftovers", "secondary")}`);
+      for (const item of report.items) {
+        const when = item.holder === undefined ? "" : Number.isNaN(new Date(item.holder.since).getTime()) ? `${item.holder.since} (not a valid time)` : new Date(item.holder.since).toISOString();
+        const holder = item.holder === undefined ? "" : ` · pid ${item.holder.pid} on ${item.holder.host} since ${when}`;
+        out.add(`  ${item.decision === "KEPT" ? s.strong(item.decision) : item.decision}  ${item.name} · ${item.kind}${holder}`);
+        out.add(`    ${s.paint(item.reason, "secondary")}`);
+        if (item.syncFailed) out.add(`    ${s.strong("the folder could not be synced after the removal: it may not survive a crash")}`);
+        if (item.cleanupFailed !== undefined) out.add(`    ${s.strong(`this recovery's own claim ${item.cleanupFailed} could not be removed: remove it by hand once no recovery runs`)}`);
+      }
+      if (report.truncated) out.add(s.strong("The recovery is incomplete: more than 1000 related names are in this folder, so nothing was removed. Remove unrelated names, then run it again."));
+      if (!report.confirmed && would > 0) out.add(s.paint("Nothing was changed. Stop every IronTrellis process and background worker that writes this history (hooks, the gateway, owner commands, a scheduled witness sync) on every host, verify that none runs, then run this again with --confirm-all-stopped.", "secondary"));
+      if (!report.removalSupported) out.add(s.paint("Windows: this release has no checked removal, so nothing is removed here. Keep every writer of this history stopped.", "secondary"));
+    },
+    // Not a success: an incomplete set (nothing was removed), or a confirmed run that kept something or could not finish cleanly.
+    exit: report.truncated || (report.confirmed && (kept > 0 || report.items.some((item) => item.syncFailed === true || item.cleanupFailed !== undefined))) ? 1 : 0,
+  };
+});
+
 const witnessSync = command("witness sync", "witness sync", "submit queued head statements and owner key rotations to the remote witnesses now", [], [], async (p, g) => {
   positionals(p, []);
   const w = await openWriter(g);
@@ -2773,7 +2810,7 @@ export const COMMANDS: readonly Command[] = Object.freeze([
   agentCreate, agentTerminate, roleCreate, appoint, unappoint, successionDeclare, succeed, sessionAdmit, epochAdvance,
   grant, delegate, prohibit, revoke,
   questionOverrides(authorize), questionOverrides(why), responsible, questionOverrides(survives), questionOverrides(handover), anchor, anchorVerify, capacityCommand,
-  witnessAdd, witnessStatus, witnessSync, witnessRemove, ...SIGNER_COMMANDS, doctorCommand,
+  witnessAdd, witnessStatus, witnessSync, witnessRemove, witnessRecoverLock, ...SIGNER_COMMANDS, doctorCommand,
   ...FORMAT2_COMMANDS.map((c) => c.name === "export" ? questionOverrides(c) : c), cosignCommand, upgradeCommand,
   ...DISPOSITIONS_COMMANDS, ...WINDOWS_COMMANDS, ...BRIEF_COMMANDS,
 ]);

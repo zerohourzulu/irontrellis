@@ -427,6 +427,10 @@ function coreFinding(code: unknown, reason: unknown, detail: unknown, operation:
     return make(`${where} holds a valid owner signature over a state root this history does not have${at(own(detail, 'attestedHead') ?? own(detail, 'pinnedHead'))}: the owner key signed a state this history never reached.`, COMPROMISED_KEY, COMPROMISED_KEY);
   }
   if (code === 'ATTESTED_HEAD_COMMITMENT_MISMATCH') return make(`An owner-signed reader pin names a head this history never had${at(own(detail, 'attestedHead') ?? own(detail, 'pinnedHead'))}: the owner key signed a head this history does not have.`, COMPROMISED_KEY, COMPROMISED_KEY);
+  // Astra 20261213T041451Z section C: a side-file conflict may have replaced the witness state file, whatever its reason; the
+  // effect is said as possible (never "nothing"), and the recorded outcomes of the operation stay as they are. Astra
+  // 20261214T064310Z: the generic sentence covers an unconfirmed release of its lock too.
+  if (code === 'WITNESS_STATE_CONFLICT') return make('The witness state update or release of its lock could not be confirmed. Check whether the change was recorded before acting again. Some files may have been written; check what was done with irontrellis witness status --no-remote --json.', 'Stop the other writers of this history, check the witness state file, then run the command again.');
   if (code === 'WITNESS_UNREADABLE') {
     if (sub === 'WITNESS_POLICY_UNREADABLE') return make('The witness policy file named by IRONTRELLIS_WITNESS_POLICY cannot be used, so a rollback cannot be ruled out.', 'Fix the file or the IRONTRELLIS_WITNESS_POLICY variable, then run the command again.', 'Fix the file or the IRONTRELLIS_WITNESS_POLICY variable, then run verify again.');
     return make("The witness state file beside the history cannot be read, so it cannot be used to rule out a rollback.", 'Restore the witness state file, or move it aside deliberately: the remote witnesses are asked again and the bound witnesses stay in force. Then run the command again.');

@@ -826,6 +826,8 @@ test("--help works for every command and the command list is complete", () => {
     "init", "status", "verify", "export", "migrate", "agent create", "agent terminate", "role create", "appoint", "unappoint", "succession declare", "succeed",
     "session admit", "epoch advance", "grant", "delegate", "prohibit", "revoke", "authorize", "why", "responsible", "survives", "handover", "anchor", "anchor verify", "capacity", "demo", "repin",
     "owner status", "owner commit-next-key", "owner rotate-key", "owner recover", "owner export-key-events", "witness add", "witness status", "witness sync", "witness remove",
+    // W1 witness-state fix (WITNESS-STATE-FIX-DESIGN-02 section 4.3): the checked recovery of the side file's lock.
+    "witness recover-lock",
     "signer test", "signer ref", "signer list", "signer to-ssh", "doctor", "cosign", "upgrade",
     "budget declare", "budget update", "budget close", "budget show", "budget headroom", "checkpoint create", "checkpoint ensure", "checkpoint list", "checkpoint verify", "checkpoint cosign", "checkpoint coverage",
     "counterparty register", "counterparty rotate", "counterparty retire", "counterparty receipts",

@@ -4,6 +4,7 @@
  * A benign outcome goes on the write's result; a severe one is raised as COMMITTED_WITH_FINDING. Neither undoes the append.
  */
 import { EngineError } from "./errors.ts";
+import { witnessUpdateOutcomeOf } from "./witness-state.ts";
 import { IronTrellisError } from "./input.ts";
 import type { U53 } from "./types.ts";
 
@@ -71,14 +72,35 @@ export function benignWitnessDelivery(error: unknown): boolean {
   return true;
 }
 /** One severe finding of a step after a committed append. */
-export type PostAppendFinding = Readonly<{ step: string; error: unknown }>;
+/**
+ * One finding after a committed append. `phase` is structured: "pin-attestation" marks the attestation of the pinned head after
+ * the append (the CLI's WRITTEN_UNATTESTED, exit 4, is mapped from it, never from the step's wording; Astra 20261213T053524Z).
+ */
+export type PostAppendFinding = Readonly<{ step: string; error: unknown; phase?: "pin-attestation" }>;
 /** At most this many findings are listed in `detail.findings` (the rest are counted in `detail.moreFindings`). */
 export const MAX_LISTED_FINDINGS = 8;
 /** A finding's code, its `reason`, and its `cause` (the witness answer a translated WITNESS_UNAVAILABLE stands for, e.g. WITNESS_REJECTED). */
-const findingOf = (error: unknown): Readonly<{ code: string; reason?: string; cause?: string }> => {
-  const detail = error instanceof IronTrellisError || error instanceof EngineError ? (error.detail as { reason?: unknown; cause?: unknown } | undefined) : undefined;
-  const reason = detail?.reason, cause = detail?.cause;
-  return Object.freeze({ code: codeOf(error) ?? (error instanceof Error ? error.name : "UNKNOWN"), ...(typeof reason === "string" ? { reason } : {}), ...(typeof cause === "string" ? { cause } : {}) });
+/** A bounded copy of a structured side-file outcome (its plain fields only), when the error carries one. */
+const sideView = (value: unknown): Readonly<Record<string, unknown>> | undefined => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 16)) if (typeof v === "string" ? v.length <= 4096 : typeof v === "boolean" || typeof v === "number") out[k] = v;
+  return Object.freeze(out);
+};
+const findingOf = (error: unknown): Readonly<{ code: string; reason?: string; cause?: string; sideFile?: Readonly<Record<string, unknown>> }> => {
+  const detail = error instanceof IronTrellisError || error instanceof EngineError ? (error.detail as { reason?: unknown; cause?: unknown; sideFile?: unknown } | undefined) : undefined;
+  // The observed side-file outcome: in the detail when a wrapper put it there, otherwise kept beside the error itself.
+  const reason = detail?.reason, cause = detail?.cause, sideFile = sideView(detail?.sideFile ?? witnessUpdateOutcomeOf(error));
+  return Object.freeze({ code: codeOf(error) ?? (error instanceof Error ? error.name : "UNKNOWN"), ...(typeof reason === "string" ? { reason } : {}), ...(typeof cause === "string" ? { cause } : {}), ...(sideFile === undefined ? {} : { sideFile }) });
+};
+/** Every per-witness side-file outcome the findings carry (`detail.sideFiles`), bounded. */
+const sideFilesOf = (errors: readonly unknown[]): readonly Readonly<Record<string, unknown>>[] => {
+  const out: Readonly<Record<string, unknown>>[] = [];
+  for (const error of errors) {
+    const list = error instanceof IronTrellisError || error instanceof EngineError ? (error.detail as { sideFiles?: unknown } | undefined)?.sideFiles : undefined;
+    if (Array.isArray(list)) for (const item of list) { const v = sideView(item); if (v !== undefined && out.length < 16) out.push(v); }
+  }
+  return Object.freeze(out);
 };
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /**
@@ -88,17 +110,18 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
  * and the non-enumerable `causes` holds every original error.
  */
 export function committedWithFinding(committed: Readonly<{ eventId: string; position: U53 }>, step: string, error: unknown): IronTrellisError;
-export function committedWithFinding(committed: Readonly<{ eventId: string; position: U53 }>, findings: readonly PostAppendFinding[]): IronTrellisError;
-export function committedWithFinding(committed: Readonly<{ eventId: string; position: U53 }>, stepOrFindings: string | readonly PostAppendFinding[], error?: unknown): IronTrellisError {
+export function committedWithFinding(committed: Readonly<{ eventId: string; position: U53 }>, findings: readonly PostAppendFinding[], error?: undefined, extra?: Readonly<Record<string, unknown>>): IronTrellisError;
+export function committedWithFinding(committed: Readonly<{ eventId: string; position: U53 }>, stepOrFindings: string | readonly PostAppendFinding[], error?: unknown, extra: Readonly<Record<string, unknown>> = {}): IronTrellisError {
   const all: readonly PostAppendFinding[] = typeof stepOrFindings === "string" ? [{ step: stepOrFindings, error }] : stepOrFindings;
   if (all.length === 0) throw new Error("committedWithFinding needs at least one finding");
   const first = all[0]!, finding = findingOf(first.error);
-  const listed = all.slice(0, MAX_LISTED_FINDINGS).map((f) => Object.freeze({ step: f.step, ...findingOf(f.error), message: messageOf(f.error).slice(0, 1024) }));
+  const listed = all.slice(0, MAX_LISTED_FINDINGS).map((f) => Object.freeze({ step: f.step, ...(f.phase === undefined ? {} : { phase: f.phase }), ...findingOf(f.error), message: messageOf(f.error).slice(0, 1024) }));
   const others = all.length > 1 ? `; ${all.length - 1} more finding(s): ${listed.slice(1).map((f) => `${f.step} found ${f.code}`).join(", ")}${all.length > MAX_LISTED_FINDINGS ? ", …" : ""}` : "";
   const result = new IronTrellisError("COMMITTED_WITH_FINDING", true,
     `${committed.eventId} was committed at position ${committed.position} (do not retry it: a retry writes a duplicate); then ${first.step} found ${finding.code}: ${messageOf(first.error)}${others}`,
     Object.freeze({
       committed: true, eventId: committed.eventId, position: committed.position, step: first.step, finding, findings: Object.freeze(listed),
+      ...(sideFilesOf(all.map((f) => f.error)).length === 0 ? {} : { sideFiles: sideFilesOf(all.map((f) => f.error)) }), ...extra,
       ...(all.length > MAX_LISTED_FINDINGS ? { moreFindings: all.length - MAX_LISTED_FINDINGS } : {}),
     }));
   Object.defineProperty(result, "cause", { value: first.error, enumerable: false, configurable: true, writable: true });

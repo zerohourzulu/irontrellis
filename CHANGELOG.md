@@ -2,6 +2,51 @@
 
 All notable changes to the IronTrellis (formerly Continuity) packages are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); every publishable package shares one version (`scripts/check-versions.mjs` enforces it, for the npm packages, the MCP Registry entries and this file). The Python package is the exception: `check-versions` holds it at 1.0.0rc1 until it is ported to format 2. Findings quoted below are from the independent evaluation of Continuity dated 23 September 2026.
 
+## [1.0.0-rc.3.2] — One writer at a time for the witness state file
+
+### In short
+
+This release fixes lost updates to a history's witness state file. It changes no history format or version set.
+
+- **Security, everyone who uses a remote witness:** two processes updating the same history's witness state file could both report success while only one change survived. This release keeps one writer at a time through the read, change and replacement of that file, and never removes its lock based on age.
+- **Upgrade with every writer stopped.** Do not mix releases on the same history. "Before you upgrade" has the steps.
+- **New command:** `irontrellis witness recover-lock` reports the witness state file's lock and related files. On Linux and macOS, after every writer has stopped, it can remove eligible files by a checked method. On Windows it only reports.
+
+### Before you upgrade
+
+- **Before upgrading or downgrading, stop every writer for each history that uses a witness, on every host,** including hooks, the gateway, owner commands and scheduled witness syncs. Verify that all have stopped. Switch all writers together. An older writer can mistake a lock whose modification time is more than ten seconds old for an abandoned one. Do not mix releases on the same history (known issue 134).
+- **A script that reads refusals may receive a new code,** `WITNESS_STATE_CONFLICT` (see Changed).
+
+### Security
+
+- **Lost witness-state updates.** In 1.0.0-rc.2 through 1.0.0-rc.3.1, two processes updating the same history's witness state file could both report success while only one change survived. In 1.0.0-rc.3 and 1.0.0-rc.3.1, the lost change could include a witness's refusal of the history's head. A later writer could then miss a refusal that would have stopped it. This release keeps one writer at a time through the read, change and replacement of the witness state file. It never removes the lock based on age (known issue 133).
+- **A busy witness state file could delay a witness exchange during creation.** A creation could report a problem saving its policy without learning that the witness had refused the head. Required updates in that exchange now wait asynchronously within a time limit. When creation has already been recorded, IronTrellis reports the policy problem and any refusal it received against the same creation receipt. Check the result before taking further action. Do not create the history again.
+
+### Added
+
+- **`irontrellis witness recover-lock [--confirm-all-stopped]`.** It reports the lock and related files. By default it changes nothing. On Linux and macOS, after you verify that every writer has stopped on every host, `--confirm-all-stopped` allows checked removal of eligible files. The command keeps files whose ownership it cannot establish. Read the decision for each file. If more than 1,000 related names are found, the report is incomplete and nothing is removed. On Windows the command only reports, even with `--confirm-all-stopped`.
+- **This release's known-issues list,** docs/records/KNOWN-ISSUES-r3.2.md, carries 1.0.0-rc.3's list forward with the issues found since; `known-issues.json` in the `irontrellis` package is generated from it.
+
+### Changed
+
+- **Scripts may now receive `WITNESS_STATE_CONFLICT`.** IronTrellis checks the witness state file and the lock during the update. If it reports `WITNESS_STATE_CONFLICT`, check what was recorded before retrying. The file may already have been replaced. Do not repeat an operation that was recorded. Stop other writers and compare `irontrellis witness status --no-remote --json` with what you intended. `docs/reference/REFUSALS.md` lists the code for the command line, the gateway and the hooks.
+- **`STORE_BUSY` now gives more detail when the witness state lock cannot be obtained in time.** Its reasons begin with `WITNESS_LOCK_` and are listed in `docs/reference/REFUSALS.md`.
+- **Taking the witness state lock asynchronously on Linux and macOS no longer blocks on the lock file's write and flush.** The record is still written completely and flushed before the lock is published, and the wait counts against the same time limit. A cancellation waits for outstanding I/O and scheduling, then refuses before the lock is published; there is no fixed wall-time guarantee. Synchronous acquisition, the Linux retirement of an ended holder's lock and Windows are unchanged.
+- **A required witness policy change that could not be written is reported as a failure.** If the write may have taken effect, check the witness state before acting again.
+- **On Windows, a gateway start whose write or sync of its temporary lease file failed removes that file when it can prove it is its own.** The proof is the same as for a refused contender's file in 1.0.0-rc.3.1. The refusal keeps the original error, and a start launched with `irontrellis-mcp-gateway` says whether it removed the file. A file it cannot prove is kept, and a later refusal that names it says: --confirm-all-stopped does not override this leftover check.
+- **New format labels for the lock's coordination records:** `irontrellis-witness-lock/2` for the lock's record, and `irontrellis-witness-recovery-claim/1` for the claim a checked removal by `irontrellis witness recover-lock` can write (docs/reference/format-releases.md). The witness state file's own label is unchanged.
+
+### Fixed
+
+- Tests: the gateway's Windows test row for another file put at a candidate lease name after the candidate's own close now reaches that case on Windows (Node 22 and 24); in 1.0.0-rc.3.1 its setup stopped earlier there. This change is to the test fixture only.
+
+### Known limits
+
+- **Mixed releases are not supported** (known issue 134).
+- **On Windows, a lock file can remain after a machine stops** (known issue 135). If a command refuses with `STORE_BUSY` and reason `WITNESS_LOCK_LEFT_WITHOUT_HANDLE`, or `irontrellis witness recover-lock` reports an item of kind `LEFT_WITHOUT_HANDLE`, the file remains in place. On Windows `irontrellis witness recover-lock` reports only, even with `--confirm-all-stopped`. On Linux and macOS, once every writer has stopped on every host, confirmation allows checked removal of eligible files. Read the decision for each file. If more than 1,000 related names are found, the report is incomplete and nothing is removed.
+- **On macOS, IronTrellis uses the host name to identify the Mac and checks the file lock.** If the Mac's host name has changed, the old lock may be left unproven (known issue 136).
+- **The known limits of 1.0.0-rc.3.1 still apply:** an empty gateway lease file and a lease file put back at its name (known issues 137 and 138), the correction to known issue 111, refusals that can reach Codex too late on a large history (known issue 61), and a gateway temporary lease file that can still remain on Windows after a failed write or sync when it cannot be proven to be the start's own (known issue 139).
+
 ## [1.0.0-rc.3.1] — Windows file creates and empty-lease recovery
 
 ### In short

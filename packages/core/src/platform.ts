@@ -187,6 +187,12 @@ export function windowsFileRules(options?: PlatformOption): boolean {
 export const WINDOWS_O_TEMPORARY = 0x40;
 /** libuv's UV_FS_O_EXLOCK (no sharing). Only recovery's claim uses it: on the creating open it makes the name removal fail EBUSY (probe P3). */
 export const WINDOWS_O_EXLOCK = 0x10000000;
+/**
+ * macOS's O_EXLOCK (sys/fcntl.h: 0x20; Node does not export it): an open that takes an exclusive flock(2) on the file at once, with
+ * O_NONBLOCK failing EAGAIN while another descriptor holds it. Only the witness side file's lock uses it (witness-state-lock.ts),
+ * and only on darwin (0x20 is another flag elsewhere). Its holder passes no access mode: openNewFileAtName adds O_WRONLY.
+ */
+export const DARWIN_O_EXLOCK = 0x20;
 /** The first Windows build that removes the name of an open file (Windows 10 version 1709). */
 export const WINDOWS_POSIX_DELETE_BUILD = 16299;
 

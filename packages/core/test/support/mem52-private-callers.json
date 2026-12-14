@@ -3,7 +3,7 @@
     "agent-shims": 6,
     "anchor-outbox": 16,
     "cli": 41,
-    "core": 240,
+    "core": 243,
     "hooks": 35,
     "managed-agents": 8,
     "mcp-evidence": 15,
@@ -14,8 +14,8 @@
     "remote": 16,
     "witness": 24
   },
-  "fileCount": 909,
-  "sourceTreeSha256": "6955e7bc57d9a74bfe6842b98598a8a04385485ab1b72191dc7b55c2e411d2fa",
+  "fileCount": 912,
+  "sourceTreeSha256": "2358514a1633b049f049a2b5876a24186a69503da52c0e6fc13e2a26e5185643",
   "sites": [
     {
       "file": "packages/core/src/admission.ts",

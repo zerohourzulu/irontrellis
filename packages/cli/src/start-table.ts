@@ -24,7 +24,7 @@ export const COMMAND_NAMES: readonly string[] = Object.freeze([
   "migrate", "owner status", "owner commit-next-key", "owner rotate-key", "owner recover", "owner export-key-events",
   "agent create", "agent terminate", "role create", "appoint", "unappoint", "succession declare", "succeed", "session admit",
   "epoch advance", "grant", "delegate", "prohibit", "revoke", "authorize", "why", "responsible", "survives", "handover",
-  "anchor", "anchor verify", "capacity", "witness add", "witness status", "witness sync", "witness remove", "signer test",
+  "anchor", "anchor verify", "capacity", "witness add", "witness status", "witness sync", "witness remove", "witness recover-lock", "signer test",
   "signer ref", "signer list", "signer to-ssh", "doctor", "budget declare", "budget update", "budget close", "budget show",
   "budget headroom", "checkpoint create", "checkpoint ensure", "checkpoint cosign", "checkpoint coverage", "checkpoint list",
   "checkpoint verify", "counterparty register", "counterparty rotate", "counterparty retire", "counterparty receipts",
