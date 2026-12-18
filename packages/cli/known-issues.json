@@ -3,7 +3,7 @@
  "release": "1.0.0-rc.3.2",
  "source": {
   "path": "docs/records/KNOWN-ISSUES-r3.2.md",
-  "sha256": "0a547b3427c4060acf311d5d6f141054dab94dc9248f96df891a9d8bc239932f"
+  "sha256": "5321fcf77cd340e5708ea375789281dc0b05e47fab7ab0c39c66be6983e7bb74"
  },
  "entries": [
   {
