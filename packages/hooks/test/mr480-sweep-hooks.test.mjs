@@ -8,7 +8,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 const setup = await import("../dist/setup.js");
 const { protection } = await import("../dist/protect.js");
 const { runtimePinFile } = await import("../dist/paths.js");
@@ -84,7 +87,7 @@ const write = (p, path) => protection(p.config, "Write", { file_path: path, cont
 const VARIANTS = [["invalid content", undefined], ["open fails after stat (EPERM)", "EPERM"], ["open fails after stat (EACCES)", "EACCES"]];
 
 for (const [variant, code] of VARIANTS) {
-  test(`MR-480 protect.ts hookPrograms, ${variant}: a settings file that cannot be loaded refuses the check, never drops the programs it names`, async (t) => {
+  test(`MR-480 protect.ts hookPrograms, ${variant}: a settings file that cannot be loaded refuses the check, never drops the programs it names`, { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
     const p = await project(t);
     const settings = join(p.dir, ".claude", "settings.json"), launcher = join(p.root, "opt", "irontrellis-launcher.mjs");
     fs.mkdirSync(join(p.dir, ".claude"), { recursive: true });
@@ -110,7 +113,7 @@ for (const [variant, code] of VARIANTS) {
     assert.ok(verdict.reason.includes(`the settings file ${settings} cannot be loaded (${why})`), verdict.reason);
   });
 
-  test(`MR-480 protect.ts runtime pin, ${variant}: a pin that cannot be loaded refuses the check, never drops the guard's interpreter and launcher`, async (t) => {
+  test(`MR-480 protect.ts runtime pin, ${variant}: a pin that cannot be loaded refuses the check, never drops the guard's interpreter and launcher`, { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
     const p = await project(t);
     const pin = runtimePinFile(p.env), node = join(p.root, "opt", "pinned-node"), launcher = join(p.root, "opt", "pinned-launcher.mjs");
     fs.mkdirSync(join(p.root, "state"), { recursive: true, mode: 0o700 });

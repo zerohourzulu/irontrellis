@@ -13,9 +13,12 @@ import { createLocalDomain, createLocalOwner, keyPairFromPrivateKey, openLocalRu
 import { storeCounters, resetStoreCountersForTests } from "@ramex-labs/irontrellis/test-seams"; // TEST-SEAMS-01: test-only
 import { readFileSync } from "node:fs";
 import { admitSession, decideTool, openOwner, sessionKeyFile, sessionStatus, validateConfig } from "../dist/index.js";
-import { tracked } from "./support/tmp.mjs";
+import { tracked } from "./support/tmp.mjs"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
-test("PreToolUse on a format-2 history resumes from the snapshot: no full replay (replay-call counter), the decision unchanged", async () => {
+test("PreToolUse on a format-2 history resumes from the snapshot: no full replay (replay-call counter), the decision unchanged", { skip: LINUX_ACCOUNT_SKIP }, async () => {
   const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-resume-")));
   try {
     let clock = 1_000_000, n = 0;

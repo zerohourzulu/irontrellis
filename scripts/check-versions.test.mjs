@@ -10,7 +10,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const COPIED = ["scripts/check-versions.mjs", "package.json", "CHANGELOG.md", "python/pyproject.toml", "python/src/irontrellis/__init__.py"];
+const COPIED = ["scripts/check-versions.mjs", "scripts/hooks-release.mjs", "scripts/hook-host-writer.mjs",
+  ".claude-plugin/marketplace.json", "plugins/irontrellis/.claude-plugin/plugin.json",
+  "plugins/irontrellis/scripts/launch.sh", "plugins/irontrellis/hooks/hooks.json", "packages/hooks/src/guard-account-reader.ts",
+  "packages/hooks/bin/irontrellis-hook.mjs", "packages/hooks/bin/irontrellis-hook-client.mjs",
+  "package.json", "CHANGELOG.md", "python/pyproject.toml", "python/src/irontrellis/__init__.py",
+  "packages/hooks/contrib/guard-launch.h", "packages/hooks/bin/irontrellis-hook-c-v2.mjs"];
 
 /** The files check-versions reads, copied into a scratch tree. */
 const copyTree = (t) => {

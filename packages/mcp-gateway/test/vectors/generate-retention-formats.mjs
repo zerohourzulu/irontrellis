@@ -1,6 +1,6 @@
 // B3 spec r3 §3.8 (SNAPSHOT2-CHOICES-02 N2): the format vectors of the seven small packed/ records, generated from the codecs.
-//   node --conditions=irontrellis-test test/vectors/generate-retention-formats.mjs          writes retention-formats.json
-//   node --conditions=irontrellis-test test/vectors/generate-retention-formats.mjs --check  refuses if the file differs
+//   node ../../scripts/with-test-seams.mjs test/vectors/generate-retention-formats.mjs          writes retention-formats.json
+//   node ../../scripts/with-test-seams.mjs test/vectors/generate-retention-formats.mjs --check  refuses if the file differs
 // For each format: two accepted inputs with their exact bytes and SHA-256; the high-water `segments` values the spec lists,
 // accepted and refused; and refusals with their code: an extra key, a missing key, keys out of canonical order, a trailing
 // newline, a wrong version, an upper-case hash, 4,097 bytes; for the receipts `round` 0 and 5, a name whose <n> or <p>

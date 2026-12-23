@@ -2,11 +2,24 @@
 // MR-302 (3): every assert.rejects / assert.throws in the test trees names what it expects (a predicate, class, RegExp or object
 // as its second argument). A bare call passes on ANY error, so an earlier, unrelated refusal can satisfy it silently (found:
 // two-phase-rotation's post-replacement test passed on Windows on the helper's HELPER_NOT_APPROVED). Exit 1 lists each bare call.
+//
+// MR-582 A, addendum 5: the findings are compared with a committed baseline, scripts/check-test-asserts-baseline.txt (the test
+// debt of 1.0.0-rc.4, one finding identifier per line). Exit 0 only when every finding is in the baseline and every baseline line is still
+// found. A finding outside the baseline (new), a baseline line no longer found (stale) and a baseline that cannot be read
+// exactly each exit 1, named. A finding with no identifier (a bare assert.rejects/throws, an armed fault) cannot be listed, so
+// it is always new. The last line of output is "matched N, new N, stale N".
+// Usage: node scripts/check-test-asserts.mjs [--baseline=<file>] [root ...]   (the flag and the roots are for the checker's tests)
 import fs from 'node:fs';
+import { exitStreamFindings, findingIdOf, isFindingId } from './check-exit-streams.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const roots = process.argv.slice(2).length ? process.argv.slice(2) : ['packages', 'scripts', 'conformance', 'integrations'];
+const flags = process.argv.slice(2).filter((a) => a.startsWith('--'));
+const named = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const unknown = flags.filter((a) => !/^--baseline=./.test(a));
+if (unknown.length || flags.length > 1) { console.error('FAIL usage: ' + (unknown.length ? 'unknown option ' + unknown.join(' ') : '--baseline given more than once')); process.exit(1); }
+const baselineFile = path.resolve(root, flags.length ? flags[0].slice('--baseline='.length) : path.join('scripts', 'check-test-asserts-baseline.txt'));
+const roots = named.length ? named : ['packages', 'scripts', 'conformance', 'integrations'];
 const files = [];
 // packages/reference-0.3 is frozen material (verify-freeze.mjs: Continuity v0.3.0-preview.10.2): never edited, so not scanned.
 const FROZEN = path.join(root, 'packages', 'reference-0.3');
@@ -49,6 +62,7 @@ const bad = [];
 for (const f of files) {
   const src = fs.readFileSync(f, 'utf8');
   if (f.endsWith(path.join('scripts', 'check-test-asserts.mjs'))) continue;
+  bad.push(...exitStreamFindings(root, f, src));
   const re = /\b(?:assert(?:\.strict)?|t\.assert|strict)\.(rejects|throws)\s*\(/g; let m;
   while ((m = re.exec(src))) {
     const a = argTexts(src, m.index + m[0].length);
@@ -100,5 +114,46 @@ for (const f of files) {
   }
 }
 
-if (bad.length) { console.error(bad.join('\n')); console.error(bad.length + ' finding(s): give each bare assert.rejects/assert.throws the error it expects, and clear each armed fault in a finally or after hook.'); process.exit(1); }
+// The baseline: comment lines start with "#"; every other line is exactly one finding identifier, listed once. Anything else
+// (a missing or unreadable file, a blank line, a trailing space, a second copy, no final newline) refuses the whole file, so a
+// damaged or cut baseline is never read as a shorter one.
+function readBaseline(p) {
+  const name = path.relative(root, p).split(path.sep).join('/');
+  let text;
+  try { text = fs.readFileSync(p, 'utf8'); } catch (e) { return { errors: [name + ': cannot be read (' + (e.code ?? e.message) + ')'] }; }
+  const errors = [], ids = new Map();
+  if (!text.endsWith('\n')) errors.push(name + ': does not end with a newline');
+  const lines = text.split(/\r?\n/);
+  if (lines[lines.length - 1] === '') lines.pop();
+  lines.forEach((line, i) => {
+    if (line.startsWith('#')) return;
+    if (!isFindingId(line)) errors.push(name + ':' + (i + 1) + ': not a finding identifier (path:line:column:sha256)');
+    else if (ids.has(line)) errors.push(name + ':' + (i + 1) + ': the same identifier as line ' + ids.get(line));
+    else ids.set(line, i + 1);
+  });
+  return { errors, ids: [...ids.keys()] };
+}
+const baseline = readBaseline(baselineFile);
+if (baseline.errors.length) {
+  for (const e of baseline.errors) console.error('FAIL baseline ' + e);
+  console.error('check-test-asserts: FAIL, the baseline is malformed; nothing was compared (' + bad.length + ' finding(s) now).');
+  process.exit(1);
+}
+const listed = new Set(baseline.ids), found = new Set();
+const fresh = [];
+for (const finding of bad) {
+  const id = findingIdOf(finding);
+  if (id !== undefined && listed.has(id)) found.add(id); else fresh.push(finding);
+}
+const stale = baseline.ids.filter((id) => !found.has(id));
+const summary = 'matched ' + found.size + ', new ' + fresh.length + ', stale ' + stale.length;
+if (fresh.length || stale.length) {
+  for (const finding of fresh) console.error('FAIL new ' + finding);
+  for (const id of stale) console.error('FAIL stale ' + id + ' is in the baseline and is no longer found');
+  if (fresh.length) console.error('new: give each bare assert.rejects/assert.throws the error it expects, and clear each armed fault in a finally or after hook, and check output bytes with exit 2.');
+  if (stale.length) console.error('stale: remove each line from ' + path.relative(root, baselineFile).split(path.sep).join('/') + ' once its assertion is fixed.');
+  console.error(summary);
+  process.exit(1);
+}
 console.log('check-test-asserts: ok (' + files.length + ' files)');
+console.log(summary);

@@ -15,13 +15,17 @@ import { fileURLToPath } from "node:url";
 import { openHistoryStore, openLocalOwner } from "@ramex-labs/irontrellis";
 import { startFakeWitness } from "../../core/test/helpers/fake-witness.mjs";
 import { tracked } from "./support/tmp.mjs";
+import { hookCalls } from "./support/hook-settle.mjs"; import { withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { macProjectSet } from "./support/mac-account.mjs"; const MAC = macProjectSet(); // MR-586 addendum 8 (3): on macOS each project of this file has a private test account, published before its first host event
 
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
 const STATE_HOME = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
 
 /** MR-475 item 3: bound to the test (killed with its process group past 60 s; the wait then rejects naming the command). */
-const run = (args, { cwd, stdin = "" }) => runBounded(process.execPath, [BIN, ...args], { cwd, env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME } }, { input: stdin, limitMs: 60_000 })
-  .then(({ code, stdout, stderr }) => {
+// Item 17 step 1 (STEP-1-DESIGN-02 section 6): the race-safe wait; each hook call below waits until its processes have ended.
+const CALLS = hookCalls();
+const run = (args, { cwd, stdin = "" }) => runBounded(process.execPath, [BIN, ...(MAC?.of(cwd)?.args(args) ?? args)], { cwd, env: CALLS.env((MAC?.of(cwd)?.beforeRun(args), MAC?.of(cwd)?.env()) ?? { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME }) }, { input: stdin, limitMs: 60_000 })
+  .then(async ({ code, stdout, stderr }) => {
+    await CALLS.settle();
     let json;
     try { json = stdout.trim() === "" ? undefined : JSON.parse(stdout); } catch { json = undefined; }
     return { code, stdout, stderr, json };
@@ -41,10 +45,10 @@ const snapshot = (h) => Object.fromEntries(SUFFIXES.map((x) => [x, existsSync(h 
 const restore = (h, snap) => { for (const [x, bytes] of Object.entries(snap)) { if (bytes === undefined) rmSync(h + x, { force: true }); else writeFileSync(h + x, bytes, { mode: 0o600 }); } };
 
 // MR-473: an async spawn here is bounded only by this test's own timeout (pnpm test passes no --test-timeout); ~3x its Mac time, at least 60 s.
-test("a hook-triggered write submits its head statement to the remote witness before the hook exits", { timeout: 60_000 }, async (t) => {
+test("a hook-triggered write submits its head statement to the remote witness before the hook exits", withLinuxAccountSkip({ timeout: 60_000 }), async (t) => {
   const w = await startFakeWitness({ name: "hook-witness" });
   t.after(() => w.close());
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-witness-"))));
+  const dir = (MAC?.create("irontrellis-hook-witness-") ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-witness-")))));
   assert.equal((await run(["init"], { cwd: dir })).code, 0);
   const owner = ownerOf(dir);
   const added = await owner.addWitness({ url: w.url, verifierKey: w.verifierKey }); // async mode: the hook must flush itself
@@ -65,10 +69,10 @@ test("a hook-triggered write submits its head statement to the remote witness be
   assert.equal(w.state.statements.length, statements);
 });
 
-test("a history rolled back behind the witness makes the hook fail closed", { timeout: 60_000 }, async (t) => {
+test("a history rolled back behind the witness makes the hook fail closed", withLinuxAccountSkip({ timeout: 60_000 }), async (t) => {
   const w = await startFakeWitness({ name: "hook-witness-2" });
   t.after(() => w.close());
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-witness-"))));
+  const dir = (MAC?.create("irontrellis-hook-witness-") ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-witness-")))));
   assert.equal((await run(["init"], { cwd: dir })).code, 0);
   const owner = ownerOf(dir);
   await owner.addWitness({ url: w.url, verifierKey: w.verifierKey }, { mode: "sync" });
@@ -106,7 +110,7 @@ const eventsOf = (history) => openHistoryStore(history, { inspect: true, witness
 async function atTheLimit(t, name) {
   const w = await startFakeWitness({ name });
   t.after(() => w.close());
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-witness-limit-"))));
+  const dir = (MAC?.create("irontrellis-hook-witness-limit-") ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-witness-limit-")))));
   assert.equal((await run(["init"], { cwd: dir })).code, 0);
   // A limit of 1: the hook coalesces a repeated refusal by the same actor within a minute (session-writes), so this
   // test, whose hook processes run on the wall clock, records one runtime event; one is enough to reach the limit.
@@ -122,7 +126,7 @@ async function atTheLimit(t, name) {
 }
 const admitted = (events, host) => events.some((e) => e.type === "RUNTIME_SESSION_ADMITTED" && JSON.stringify(e.data).includes(`session:${host}`));
 
-test("at maxUnwitnessedEvents after runtime events, the next session start flushes, then fences and admits", { timeout: 60_000 }, async (t) => {
+test("at maxUnwitnessedEvents after runtime events, the next session start flushes, then fences and admits", withLinuxAccountSkip({ timeout: 60_000 }), async (t) => {
   const { w, dir, history } = await atTheLimit(t, "hook-witness-limit-1");
   const start = await hook("SessionStart", sessionStart(dir, "s-2"), dir);
   assert.equal(start.code, 0, start.stderr);
@@ -133,7 +137,7 @@ test("at maxUnwitnessedEvents after runtime events, the next session start flush
   assert.deepEqual(w.latest(historyId), openHistoryStore(history).state().head, "the witness holds the new head");
 });
 
-test("the same with the witness down: the fence is written, the admission refused (MAX_UNWITNESSED) naming the remedy; \"queued\" only for the fence's real statement", { timeout: 60_000 }, async (t) => {
+test("the same with the witness down: the fence is written, the admission refused (MAX_UNWITNESSED) naming the remedy; \"queued\" only for the fence's real statement", withLinuxAccountSkip({ timeout: 60_000 }), async (t) => {
   const { w, dir, history } = await atTheLimit(t, "hook-witness-limit-2");
   w.down = true;
   const start = await hook("SessionStart", sessionStart(dir, "s-2"), dir);
@@ -152,10 +156,10 @@ test("the same with the witness down: the fence is written, the admission refuse
 // outstanding (a bound witness may already hold its head; an append on its previous head would fork that witness). The
 // hook's own owner handle resolves a pending rotation when it opens, if it can; one it cannot resolve (witnesses
 // unreachable) is still there when the recorder runs, which is the case tested here, by calling the recorder directly.
-test("while a prepared rotation is pending, the recorder spools a session refusal and records no CONNECTOR refusal; nothing is appended", { timeout: 60_000 }, async () => {
+test("while a prepared rotation is pending, the recorder spools a session refusal and records no CONNECTOR refusal; nothing is appended", withLinuxAccountSkip({ timeout: 60_000 }), async () => {
   const { loadConfigFile } = await import("../dist/config.js");
   const { recordToolRefusal } = await import("../dist/refusals.js");
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-rotation-pending-"))));
+  const dir = (MAC?.create("irontrellis-hook-rotation-pending-") ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-rotation-pending-")))));
   assert.equal((await run(["init"], { cwd: dir })).code, 0);
   assert.equal((await hook("SessionStart", sessionStart(dir, "s-1"), dir)).code, 0);
   const config = loadConfigFile(join(dir, "irontrellis-hook.json"));
@@ -182,7 +186,7 @@ test("while a prepared rotation is pending, the recorder spools a session refusa
 async function raceSetup(name) {
   const { loadConfigFile } = await import("../dist/config.js");
   const { recordToolRefusal } = await import("../dist/refusals.js");
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), name))));
+  const dir = MAC?.create(name) ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), name))));
   assert.equal((await run(["init"], { cwd: dir })).code, 0);
   assert.equal((await hook("SessionStart", sessionStart(dir, "race-session"), dir)).code, 0);
   const config = loadConfigFile(join(dir, "irontrellis-hook.json")), history = historyOf(dir);
@@ -200,7 +204,7 @@ async function raceSetup(name) {
 }
 const spooled = (file) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).length : 0;
 
-test("a rotation prepared between the recorder's check and its locked append: the refusal is spooled, nothing appended (Astra's reproducer)", { timeout: 60_000 }, async () => {
+test("a rotation prepared between the recorder's check and its locked append: the refusal is spooled, nothing appended (Astra's reproducer)", withLinuxAccountSkip({ timeout: 60_000 }), async () => {
   const r = await raceSetup("irontrellis-rotation-race-");
   const before = r.read().head;
   const outcome = await r.raced("mcp:rotation-race");
@@ -210,7 +214,7 @@ test("a rotation prepared between the recorder's check and its locked append: th
   assert.equal(spooled(r.spool), 1);
 });
 
-test("the spool drain under the same race: a rotation prepared during the drain keeps the spooled entries, nothing appended", { timeout: 60_000 }, async () => {
+test("the spool drain under the same race: a rotation prepared during the drain keeps the spooled entries, nothing appended", withLinuxAccountSkip({ timeout: 60_000 }), async () => {
   const r = await raceSetup("irontrellis-rotation-race-drain-");
   writeFileSync(r.pending, "{}\n", { mode: 0o600 });
   assert.deepEqual(await r.refuse("mcp:first"), { recorded: false, reason: "SPOOLED" });

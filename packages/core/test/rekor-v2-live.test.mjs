@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { tracked } from "./support/tmp.mjs";
 
 const env = process.env;
-const skip = !(env.REKOR_LOCAL_URL && env.REKOR_LOCAL_LOG_PUB && env.REKOR_LOCAL_ORIGIN) && "REKOR_LOCAL_URL / REKOR_LOCAL_LOG_PUB / REKOR_LOCAL_ORIGIN not set; runs against a local rekor-tiles at the final head in skips-01 PLAN.md run D (receipt docker/rekor-core.tap)";
+const skip = !(env.REKOR_LOCAL_URL && env.REKOR_LOCAL_LOG_PUB && env.REKOR_LOCAL_ORIGIN) && "REKOR_LOCAL_URL / REKOR_LOCAL_LOG_PUB / REKOR_LOCAL_ORIGIN not set (needs a local rekor-tiles log); docs/TESTING.md says when it last ran";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts");
 const rekor = await import("../src/rekor.ts");
 const anchor = await import("../src/anchor.ts");

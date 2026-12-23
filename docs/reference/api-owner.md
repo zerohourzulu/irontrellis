@@ -46,11 +46,11 @@ Every write returns `Promise<WriteResult>` = `{ eventId: string, head: Head }` a
 |---|---|---|
 | `createAgent({ id })` | | `AGENT_CREATED` (epoch 1, this handle's controller) |
 | `createRole({ id, exclusive? })` | `exclusive` default `true`, the only value both event schemas accept; `exclusive: false` is refused before anything is read or written with `INVALID_INPUT` ("only exclusive roles are supported in this release") | `ROLE_CREATED` |
-| `grant(g)` | `Grant`: `{ id, to, actions: Id[], resources: Id[], expiresAt, notBefore?, maxAmount?: bigint, maxCumulativeAmount?: bigint, maxTransactions?, delegable?: number (maxDelegationDepth, default 0), requires?: Id[] (requiredIntersectionIds), independent?: boolean (default true), parent?: Id, from?: Id }` | `AUTHORITY_GRANTED` with a PERMISSION. Without `parent` it is a root grant from the owner; with `parent` and `from` it is a delegation whose root is the parent's |
+| `grant(g)` or the [`hookGrantAt` form](#ids-generated-for-hooks) | `Grant`: `{ id, to, actions: Id[], resources: Id[], expiresAt, notBefore?, maxAmount?: bigint, maxCumulativeAmount?: bigint, maxTransactions?, delegable?: number (maxDelegationDepth, default 0), requires?: Id[] (requiredIntersectionIds), independent?: boolean (default true), parent?: Id, from?: Id }` | `AUTHORITY_GRANTED` with a PERMISSION. Without `parent` it is a root grant from the owner; with `parent` and `from` it is a delegation whose root is the parent's |
 | `delegate(d)` | `Delegation` = `Grant` with `parent` and `from` required | `AUTHORITY_GRANTED`; replay enforces attenuation against the parent |
 | `prohibit(p)` | `Prohibition`: `{ id, actions, resources, subject?, root?, anchor?, from?, global?, expiresAt?, notBefore?, maxAmount? }` | `AUTHORITY_GRANTED` with a PROHIBITION: `global: true` → GLOBAL scope issued by the genesis policy source (no `root`/`anchor`/`from`); otherwise ROOT scope with `root` required, `from` the grantor (default owner) and `anchor` the parentAuthorityId an agent needs when it issues one itself. A ROOT prohibition must be attenuated relative to its root: same-or-narrower actions and resources **and an `expiresAt` no later than the root's** (a prohibition without `expiresAt` under a root that has one is `TRANSITION_REJECTED: root prohibition not attenuated`) |
 | `revoke(authority)` | Id | `AUTHORITY_REVOKED` by the owner; always admitted, whatever the capacity |
-| `appoint({ agent, role, tenure, number, succession? })` | `number` ≥ 1 | `AGENT_APPOINTED` |
+| `appoint({ agent, role, tenure, number, succession? })` or the [`hookTenure` form](#ids-generated-for-hooks) | `number` ≥ 1 | `AGENT_APPOINTED` |
 | `unappoint({ agent, role, tenure })` | | `AGENT_UNAPPOINTED` |
 | `terminate({ agent, succession, role, tenure })` | | `AGENT_TERMINATED` |
 | `declareSuccession({ id, from, to, role })` | | `SUCCESSION_RULE_DECLARED` (trigger `AGENT_TERMINATED`; permits `AGENT_TERMINATED`, `ROLE_TRANSFERRED`, `OBLIGATION_PERFORMANCE_ASSIGNED`) |
@@ -66,6 +66,26 @@ Every write returns `Promise<WriteResult>` = `{ eventId: string, head: Head }` a
 | `prepareControlEvent({ type, data })` / `submitControlEvent(prepared, authorizations)` | format 2: a control event that several owner keys sign. `prepareControlEvent` refuses `WITNESSES_BOUND` and `WITNESSES_UNBOUND` (`INVALID_INPUT`, reason `USE_WITNESS_METHODS`): use `addWitness` or `removeWitness` with `authorize`. See below | `prepare` records nothing and returns `PreparedControlEvent`; `submit` records its `event` |
 | `prepareOwnerPolicyRotation(input)` | format 2: `rotateOwnerPolicy` in two phases | `PreparedControlEvent`, submitted with `submitControlEvent` |
 | `exportKeyEvents({ since? })` | format 1 only. Writes a key-event bundle (`<history>.key-event-<position>.bundle.json`, `docs/WITNESS.md` §9.9) for every `OWNER_KEYS_ROTATED` at or after `since` (default all), for a witness that cannot be reached over the network | nothing recorded; returns `KeyEventExport[]` = `{ position, kind: "ROTATED", eventId, path?, chain?: { hash, position }, error? }` (`error`: the statement could not be signed, e.g. the retired key file is not beside the history) |
+
+#### IDs generated for Hooks
+
+Choose new IDs outside the `grant-sha256:` and `tenure-sha256:` prefixes. Keep the exact recorded ID for lookups and revocations. See the [history rules](../HISTORY-FORMAT.md#ids-generated-for-hooks) for existing names and imports.
+
+When a composed ID would exceed 128 Unicode code points or 256 UTF-8 bytes, Hooks can ask Core to generate a compact ID.
+
+| Owner method | Required input | Result |
+|---|---|---|
+| `owner.grant({ to, actions, resources, expiresAt, hookGrantAt })` | Supply the setup time as a nonnegative safe integer in `hookGrantAt`. Omit `id` and all optional grant fields. The event has its own timestamp. | An independent root permission for an existing agent (`AUTHORITY_GRANTED`) |
+| `owner.appoint({ agent, role, number, hookTenure: true })` | Supply a positive tenure number. Omit `tenure` and `succession`. | A direct appointment without a succession rule (`AGENT_APPOINTED`) |
+
+| Ordinary ID | Compact ID |
+|---|---|
+| `grant:<agent>:<time>` | `grant-sha256:<digest>:<time>` |
+| `tenure:<role>:<number>` | `tenure-sha256:<digest>:<number>` |
+
+Core computes the lowercase hexadecimal SHA-256 digest of the exact agent or role name in UTF-8. The decimal suffix has no leading zeros. The signed event ID is `hook-init:` followed by the record ID.
+
+Core checks the name, digest, suffix and event ID when writing. Copying the event ID into a direct append cannot request generation. A second creation with the same ID fails even after revocation or the end of a tenure. Authorization still uses the original agent and role.
 
 #### `rotateOwnerKey(input?)`
 

@@ -6,7 +6,7 @@
 // fails its own test, named, instead of stalling the run. Its twins: packages/{hooks,cli,core}/test/support/bounded-child.mjs (the same file).
 // MR-475 addendum: spawnSyncBounded gives a synchronous child the same rule: a timeout that kills it, and a hang that is named.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "./spawn-guard.mjs";
 import { basename, join } from "node:path";
 
 const WINDOWS = process.platform === "win32";

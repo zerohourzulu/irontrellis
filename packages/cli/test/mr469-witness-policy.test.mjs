@@ -86,7 +86,7 @@ test("MR-469 forced Windows (the platform seam, every host): no profile rule (a 
 // The real-Windows arm (both accounts): the Windows run's setup (as itagent, an administrator) writes an admin-only-writable policy
 // under C:\ProgramData\it-test-policy\ and names it in IRONTRELLIS_TEST_WIN_POLICY; each account reads it in the agent's context.
 const WIN_POLICY = process.env.IRONTRELLIS_TEST_WIN_POLICY ?? "";
-test("MR-469 real Windows: a machine-wide policy under ProgramData is read in the agent's context; an account's own policy is read too (the owner is not checked on Windows: stated limitation)", { skip: process.platform === "win32" && WIN_POLICY !== "" ? false : "Windows only, after the run's setup writes IRONTRELLIS_TEST_WIN_POLICY (itagent, Administrators-only write)" }, (t) => {
+test("MR-469 real Windows: a machine-wide policy under ProgramData is read in the agent's context; an account's own policy is read too (the owner is not checked on Windows: stated limitation)", { skip: process.platform === "win32" && WIN_POLICY !== "" ? false : "Windows only, after an administrator has written the policy that IRONTRELLIS_TEST_WIN_POLICY names; docs/TESTING.md says when it last ran" }, (t) => {
   assert.equal(agentRead(WIN_POLICY), "ACCEPTED", "the admin-made ProgramData policy, read in the agent's context");
   const own = placed(t, "win-own");
   assert.equal(agentRead(own.file), "ACCEPTED", "stated limitation: a policy this account owns is not refused on Windows (Node cannot read the owner SID from the handle)");

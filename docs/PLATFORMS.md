@@ -10,7 +10,7 @@ The short version: Linux and macOS are the documented development and CI targets
 |---|---|---|
 | Linux | A documented development and CI target | `ubuntu-latest` with Node 24 and 22; the install check also on Node 22.18.0 |
 | macOS | A documented development and CI target | `macos-latest` with Node 24 and 22; the install check also on Node 22.18.0 |
-| Windows | A CI job and platform-specific tests exist. Count it as CI-tested only after that job's first green run. Supported on 64-bit x64 Windows only; arm64 and 32-bit Windows are untested and not supported in this release, with any Node version. `snapshot`, `verify` and `inspect` need Windows 10 version 1709 or later, or Windows Server 2019 or later, and `TEMP` on an NTFS disk. Keep histories, keys and the gateway's storage on an NTFS volume. ReFS and Dev Drive are not supported: IronTrellis does not read a volume's file system, so an operation there may still run, including with most ReFS and Dev Drive file ids on a volume it has learned nothing about ([KNOWN-ISSUES 128](records/KNOWN-ISSUES-r3.md)). | `windows-latest` with Node 24 and 22 |
+| Windows | A CI job and platform-specific tests exist. Count it as CI-tested only after that job's first green run. Supported on 64-bit x64 Windows only; arm64 and 32-bit Windows are untested and not supported in this release, with any Node version. `snapshot`, `verify` and `inspect` need Windows 10 version 1709 or later, or Windows Server 2019 or later, and `TEMP` on an NTFS disk. Keep histories, keys and the gateway's storage on an NTFS volume. ReFS and Dev Drive are not supported: IronTrellis does not read a volume's file system, so an operation there may still run, including with most ReFS and Dev Drive file ids on a volume it has learned nothing about ([KNOWN-ISSUES 128](records/KNOWN-ISSUES-r4.md)). | `windows-latest` with Node 24 and 22 |
 
 The last column lists jobs, not passes: check a release's CI results before calling a platform qualified for it.
 
@@ -36,13 +36,13 @@ Keep histories, key files and a witness's data directory on a local filesystem. 
 | Atomic rename | A rewritten file, such as the pinned head `<history>.head`, is written beside the old one, flushed, and renamed over it. A reader sees the old file or the new one, never a mix. |
 | Exclusive creation | Lock files, key files and temporary files are created only when no file of that name exists. |
 | fsync | An append is flushed to disk before it counts (the store's default; its `fsync: false` option turns this off). |
-| Hard links | A key file is linked into place from a finished temporary file. A stale writer lock is renamed aside, and linked back if it turns out to be another writer's. FAT32 and exFAT have none: making a history, writing its key files or locking its disposition log there is refused with reason `NO_HARD_LINKS`, which names the next step (use NTFS, APFS, ext4 or another file system with hard links); a history copied there can be read and verified, but its key rotation is refused before anything changes ([KNOWN-ISSUES 131](records/KNOWN-ISSUES-r3.md)). |
+| Hard links | A key file is linked into place from a finished temporary file. A stale writer lock is renamed aside, and linked back if it turns out to be another writer's. FAT32 and exFAT have none: making a history, writing its key files or locking its disposition log there is refused with reason `NO_HARD_LINKS`, which names the next step (use NTFS, APFS, ext4 or another file system with hard links); a history copied there can be read and verified, but its key rotation is refused before anything changes ([KNOWN-ISSUES 131](records/KNOWN-ISSUES-r4.md)). |
 
 Network shares and cloud-synchronized folders don't provide the locking and rollback guarantees the history assumes. Keep the files an agent can write separate from authority and recovery state.
 
 ## 3. Windows: ACLs instead of modes, and full paths
 
-On Linux and macOS, IronTrellis refuses a secret file, such as an owner key, that other users can read. On Windows the file's access control list (ACL), not its mode bits, decides that, so the protection is yours to set up.
+On Linux and macOS, IronTrellis refuses secret files that other users can read. On Windows, it neither checks for this exposure nor refuses the file. You must protect owner keys and other secrets with access control lists (ACLs).
 
 | | Linux and macOS | Windows |
 |---|---|---|
@@ -52,18 +52,26 @@ On Linux and macOS, IronTrellis refuses a secret file, such as an owner key, tha
 | The account `snapshot`, `verify` and `inspect` run as | Any | A user account, a virtual service account (`NT SERVICE\<name>`), an application pool identity, LOCAL SERVICE or NETWORK SERVICE; any other (SYSTEM, for example) is refused with `EACCOUNT` |
 | Publishing a witnessed key rotation | A rename by IronTrellis | A rename by Windows PowerShell from `System32`, approved by an administrator: `irontrellis windows approve-helper --history <file>` in a terminal opened as administrator; on a local NTFS disk only |
 
-- **Set the ACLs first**, before any secret is created in a directory, so later files inherit them; check them under the real service identity ([the `icacls` form](reference/operator-integrations-platforms.md#windows-specific-contracts)).
-- **Keep the agent's account out.** An ACL that gives the agent's own account access to an owner credential defeats the boundary.
+- **Set folder ACLs before creating secrets** so files inherit them. [Check access](reference/operator-integrations-platforms.md#windows-specific-contracts) as the service account.
+- **Deny the agent's account access to owner credentials.**
 - **Use full paths.** Windows paths must be unambiguous: `IRONTRELLIS_WITNESS_POLICY` and a gateway upstream's `command` and `cwd` must be drive-qualified (`C:\…`) or UNC (`\\server\share\…`).
 - **Name programs, not wrappers.** A gateway upstream and a command signer's `argv[0]` name an executable such as `node.exe`, never a `.cmd`, `.bat` or `#!` script.
 
 The approval is a record that an administrator knew about and allowed the helper, not a security control: the helper runs with the user's own rights and does only what that user could do. ([Details](reference/operator-integrations-platforms.md#windows-specific-contracts).)
 
-**What Windows lacks** (tests needing it skip there, with the reason):
+**Other Windows differences**
 
-- **Restart in place.** Linux and macOS commands restart once with heap flags (`process.execve`); Windows has no such call. An owner write on a large history may then refuse `OWNER_WRITE_HEAP_TOO_SMALL`; its message gives the `NODE_OPTIONS` to set.
+- **Restart in place.** Linux and macOS commands restart once with heap flags. Windows lacks `process.execve`. A large history can cause an owner write to fail with `OWNER_WRITE_HEAP_TOO_SMALL`. The message gives the required `NODE_OPTIONS`.
 - **Cgroup limits**, read on Linux only; **FIFOs** and **`/dev/fd`** do not exist.
-- **Symbolic links** need administrator rights or developer mode; the refusal of links is the same code everywhere.
+- **Symbolic links.** Creating a link requires write access to the folder and either administrator rights or developer mode. On Windows, IronTrellis can read several files through symbolic links that it refuses on Linux and macOS. It can also write through a link to the log of rendered refusals.
+
+### Windows package limits in 1.0.0-rc.4
+
+| Package | Windows behavior |
+| --- | --- |
+| Anchor Outbox | The outbox cannot open. It rejects the paths it builds for its own subfolders. |
+| Remote Tools | The protected-evidence profile cannot be set up. Setup requires a user ID check unavailable on Windows. |
+| Managed Agents | The journal's POSIX ownership and permission check is skipped. Check who can read and change the journal and its folder. Reading the journal can follow a symbolic link at the file, an exception to the package README. In the Windows test, updating the journal replaced the link with a regular file and left the target unchanged. Managed Agents refused both a symbolic link and a junction in place of the journal folder. |
 
 ## 4. Processes, signals and locks
 
@@ -85,12 +93,14 @@ On macOS the gateway's host lease knows a machine only by its host name, so two 
 
 ### Logon sessions and sign-in briefings
 
-The first `irontrellis` command in a logon session ends with a short briefing ([OPERATOR](OPERATOR.md#12-briefings-at-sign-in)); no platform prompts for anything. Where a session cannot be told apart, the first command after 8 hours without one is the sign-in (the eight-hour rule).
+The first eligible terminal command can show a briefing without prompting. If IronTrellis cannot distinguish sessions, it checks whether more than eight hours have passed since the last briefing for the account and history.
+
+A shared tmux or screen session can retain the original login. Run [`irontrellis brief`](OPERATOR.md#12-briefings-at-sign-in) at handoff.
 
 | | How a logon session is told apart | How the sign-in method is read | Under `sudo` |
 |---|---|---|---|
-| Linux | `/proc/self/sessionid`, counted only when systemd-logind keeps a record of that session (`/run/systemd/sessions/<id>`); a cron job, a system or user service, a container without logind, and tmux or screen panes (which keep the first login's session) get the eight-hour rule | The logind record's type, remoteness and service | The account that signed in comes from the logind record, else `/proc/self/loginuid`; no automatic briefing |
-| macOS | One `/bin/ps` call walks up from the command to the login shell that leads a terminal; each Terminal window or tab and each ssh login is its own session. With no terminal (a GUI app, launchd), the eight-hour rule. A shell's session is reused for up to 15 minutes without asking again, so a new session whose shell reuses a process id within them can miss one short briefing ([known issue 124](records/KNOWN-ISSUES-r3.md)) | ssh when the session leader is the ssh server's; a session with no terminal is a service; otherwise not known | The session leader's owner; no automatic briefing |
+| Linux | IronTrellis uses `/proc/self/sessionid` when it finds the corresponding systemd-logind record (`/run/systemd/sessions/<id>`). Otherwise it uses the eight-hour rule. | The logind record's type, remoteness and service | The logind record identifies the original account, with `/proc/self/loginuid` as fallback. No automatic briefing. |
+| macOS | One `/bin/ps` call walks up from the command to the login shell that leads a terminal; each Terminal window or tab and each ssh login is its own session. With no terminal (a GUI app, launchd), the eight-hour rule. A shell's session is reused for up to 15 minutes without asking again, so a new session whose shell reuses a process id within them can miss one short briefing ([known issue 124](records/KNOWN-ISSUES-r4.md)) | ssh when the session leader is the ssh server's; a session with no terminal is a service; otherwise not known | The session leader's owner; no automatic briefing |
 | Windows | The logon session's id from `whoami.exe /logonid` (from `System32`, 2-second limit), reused for up to 15 minutes as on macOS | Read only by the full `irontrellis brief` (through the same Windows PowerShell check as `irontrellis windows helper-status`); a short briefing records it as not known | The logon session's account; no automatic briefing when the command runs as another |
 
 
@@ -124,4 +134,4 @@ The test helpers and `scripts/verify-install.mjs` create their sockets under `TM
 
 For the procedures of the profile you choose, use [OPERATOR](OPERATOR.md), [CUSTODY](CUSTODY.md), [WITNESS](WITNESS.md) and [SECURITY](SECURITY.md). To see how your own machine fares, run `pnpm -r test` and `pnpm verify:install` (Linux and macOS only) on it.
 
-*Last reviewed: 30 November 2026. This page is revisited at each release.*
+*Last reviewed: 22 December 2026. This page is revisited at each release.*

@@ -39,17 +39,19 @@ Later engine changes, including later owner-approval-policy work, were not re-me
 
 ## The resident guard
 
+The C client shown in these historical measurements is excluded from 1.0.0-rc.4. Use the ordinary `irontrellis-hook` for host events. This version does not offer the client route. The daemon in 1.0.0-rc.4 keeps no history open and makes no tool decisions. The timings and estimates below for cached decisions do not describe its performance.
+
 The resident guard (`irontrellis-hook daemon`) is experimental and off by default; [how it works](reference/hooks-resident-guard.md). The figures below are measured on an 8-core arm64 Linux VM with Node 24.19. This page does not give the build or the number of runs behind them. The first table is one allowed tool call on a 10,000-event history, as a host runs it, measured on 01 November 2026.
 
 | One allowed tool call | Median |
 |---|---|
-| today's hook (`irontrellis-hook`) | 493 ms |
+| the ordinary hook in the measured build (`irontrellis-hook`) | 493 ms |
 | the daemon, with the Node client (`irontrellis-hook-client`) | 22 ms |
-| the daemon, with the C client (`contrib/irontrellis-hook-client.c`, which you build yourself) | 3.2 ms |
+| the daemon, with the experimental C client in the measured build | 3.2 ms |
 
-On that machine the Node client is about 22 times faster than today's hook, but only the C client meets the 20 ms budget for a hook decision. An empty Node process alone took 15 ms there.
+In that build, the Node client was about 22 times faster than the ordinary hook. Only the C client met the 20 ms budget on that machine. An empty Node process alone took 15 ms there.
 
-Those figures predate the content check of 09 November 2026. Before it reuses the open history, the daemon now reads and hashes the history file and the side files a fresh open trusts. That adds the following to each event, measured on the same kind of VM:
+Those figures predate the content check of 09 November 2026. Before reusing an open history, the daemon with that check read and hashed the history file and the side files a fresh open trusted. That added the following to each event, measured on the same kind of VM:
 
 | History | Added per event (median) |
 |---|---|
@@ -57,7 +59,7 @@ Those figures predate the content check of 09 November 2026. Before it reuses th
 | 100 MiB | about 52 ms |
 | 557 MiB | about 258 ms |
 
-So on a 10,000-event history the Node client takes about 31 ms per call and the C client about 12 ms, which is still inside the 20 ms budget. The cost grows with the history: about 0.5 ms per MiB.
+Adding that cost to the earlier measurements gave an estimate of about 31 ms per call for the Node client and 12 ms for the C client on a 10,000-event history. The measured cost grew by about 0.5 ms per MiB.
 
 ## Three gateway commands on a 557 MiB history
 

@@ -13,6 +13,7 @@ import type { AuthorizationDomain } from "@ramex-labs/irontrellis";
 import { PROTOCOL_IDS, type ProtocolId } from "./protocols/types.ts";
 import { canonicalProject, readRegularFile } from "./paths.ts";
 import { causeToken } from "./cause-token.ts";
+import { reservedHookId } from "./argv.ts";
 
 export const CONFIG_FILE = "irontrellis-hook.json";
 export const CONFIG_ENV = "IRONTRELLIS_HOOK_CONFIG";
@@ -57,7 +58,7 @@ export type HookConfig = Readonly<{
   enforceFromReadOnlyHistory: boolean;
   /** The hook's own connector agent (`hooks:<host>`): its session signs CONNECTOR refusals only (docs/API.md §2). */
   connector: Readonly<{ agentId: string }> | undefined;
-  /** A-19.4: the history this hook enforces from, `recordHash(0)`; a file whose line 0 differs is HISTORY_IDENTITY_MISMATCH. */
+  /** A-19.4: the position-zero history hash (`recordHash(0)` for format 2); a file whose line 0 differs is HISTORY_IDENTITY_MISMATCH. */
   historyId: string | undefined;
   decisions: Decisions;
   policy: Policy;
@@ -68,6 +69,7 @@ const IDENTIFIER = /^(?!.*\p{Cs})[^\u0000-\u001f\u007f]{1,128}$/u;
 const fail = (message: string): never => { throw new HookConfigError(message); };
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const id = (v: unknown, what: string): string => (typeof v === "string" && IDENTIFIER.test(v) ? v : fail(`${what} must be a string of 1–128 printable characters`));
+export { id as configIdentifier };
 
 const rule = (v: unknown, index: number): Rule => {
   if (!isRecord(v)) return fail(`policy.sideEffecting[${index}] must be an object`);
@@ -120,6 +122,9 @@ export function validateConfig(raw: unknown, path: string): HookConfig {
   if (raw.domain !== undefined && !isRecord(raw.domain)) return fail("domain must be the history's genesis domain object");
   if (raw.connector !== undefined && (!isRecord(raw.connector) || Object.keys(raw.connector).some((k) => k !== "agentId"))) return fail("connector must be { agentId }");
   const connector = raw.connector === undefined ? undefined : Object.freeze({ agentId: id((raw.connector as Record<string, unknown>).agentId, "connector.agentId") });
+  if ([owner, controller, agentId, roleId, connector?.agentId].some(v => v !== undefined && reservedHookId(v))) {
+    return fail("reserved identifier prefix in a hook identity");
+  }
   if (raw.historyId !== undefined && !(typeof raw.historyId === "string" && /^0x[0-9a-f]{64}$/.test(raw.historyId))) return fail("historyId must be 0x + 64 lowercase hex (irontrellis-hook init writes it)");
   if (connector !== undefined && connector.agentId === agentId) return fail("connector.agentId must differ from agentId (the connector is the hook's own agent)");
   return Object.freeze({

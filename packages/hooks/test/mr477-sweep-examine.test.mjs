@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url"; import { withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { macProjectSet } from "./support/mac-account.mjs"; const MAC = macProjectSet(); // MR-586 addendum 8 (3): on macOS each project of this file has a private test account, published before its first host event
 const here = fileURLToPath(new URL(".", import.meta.url));
 const setup = await import("../dist/setup.js");
 const route = await import("../dist/route.js");
@@ -153,10 +153,10 @@ const { recordToolRefusal } = await import("../dist/refusals.js");
 const { loadConfigFile } = await import("../dist/config.js");
 const { openHistoryStore } = await import("@ramex-labs/irontrellis");
 const STATE_HOME = tracked(fs.mkdtempSync(join(tmpdir(), "irontrellis-home-")));
-const runHook = (args, cwd, stdin = "") => runBounded(process.execPath, [launcher, ...args], { cwd, env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME } }, { input: stdin, limitMs: 60_000, what: `irontrellis-hook ${args.join(" ")}` });
+const runHook = (args, cwd, stdin = "") => runBounded(process.execPath, [launcher, ...(MAC?.of(cwd)?.args(args) ?? args)], { cwd, env: (MAC?.of(cwd)?.beforeRun(args), MAC?.of(cwd)?.env()) ?? { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME } }, { input: stdin, limitMs: 60_000, what: `irontrellis-hook ${args.join(" ")}` });
 for (const code of ["EPERM", "EACCES"]) {
-  test(`MR-477 refusals.ts recordToolRefusal, ${code}: a pending rotation record that cannot be examined is never "none": the connector refusal is ROTATION_PENDING, the session refusal is refused READ_UNAVAILABLE by the runtime's own look; nothing is appended`, { timeout: 120_000 }, async (t) => {
-    const dir = fs.realpathSync(tracked(fs.mkdtempSync(join(tmpdir(), "irontrellis-mr477-hook-"))));
+  test(`MR-477 refusals.ts recordToolRefusal, ${code}: a pending rotation record that cannot be examined is never "none": the connector refusal is ROTATION_PENDING, the session refusal is refused READ_UNAVAILABLE by the runtime's own look; nothing is appended`, withLinuxAccountSkip({ timeout: 120_000 }), async (t) => {
+    const dir = MAC?.create("irontrellis-mr477-hook-") ?? fs.realpathSync(tracked(fs.mkdtempSync(join(tmpdir(), "irontrellis-mr477-hook-"))));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     assert.equal((await runHook(["init"], dir)).code, 0, "init");
     const start = { session_id: "s-1", transcript_path: `${dir}/t.jsonl`, cwd: dir, permission_mode: "default", hook_event_name: "SessionStart", source: "startup" };

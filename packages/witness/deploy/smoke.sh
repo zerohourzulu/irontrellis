@@ -9,7 +9,8 @@
 # BSD userland), and in CI (.github/workflows/docker-witness.yml).
 #
 # What it checks, in order:
-#   1. the image: --version matches packages/witness/package.json, non-root user, /data volume,
+#   1. the image: --version matches the checkout with and without the test condition,
+#      both manifests follow release policy, non-root user, /data volume,
 #      port 8411, a healthcheck; an uninitialized volume without IRONTRELLIS_WITNESS_NAME is refused
 #   2. first start on an empty volume initializes it (entrypoint), /healthz answers, the container
 #      turns healthy, /v1/witness serves the verifier key that `verifier-key` prints
@@ -174,6 +175,7 @@ check_log_ok() {
 command -v docker >/dev/null || fail "docker is not on PATH"
 command -v node >/dev/null || fail "node is not on PATH"
 command -v curl >/dev/null || fail "curl is not on PATH"
+command -v cmp >/dev/null || fail "cmp is not on PATH"
 [ -f "$CLI_BIN" ] || fail "no host CLI at $CLI_BIN (run pnpm install && pnpm -r build first, or set IRONTRELLIS_CLI_BIN)"
 [ -f "$(dirname "$CLI_BIN")/../dist/cli.js" ] || fail "the host CLI is not built (run pnpm -r build)"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "image $IMAGE is not present locally (build or pull it first)"
@@ -185,9 +187,48 @@ URL=http://127.0.0.1:$PORT
 # ---------------------------------------------------------------- 1. the image
 
 step "image $IMAGE"
-version=$(docker run --rm "$IMAGE" --version | tr -d '\r\n')
+# Keep the exit codes and both streams. Command substitution drops trailing newlines.
+plain_status=0
+docker run --rm --network none "$IMAGE" --version \
+  >"$WORK/version.out" 2>"$WORK/version.err" || plain_status=$?
+condition_status=0
+docker run --rm --network none --env NODE_OPTIONS=--conditions=irontrellis-test "$IMAGE" --version \
+  >"$WORK/condition.out" 2>"$WORK/condition.err" || condition_status=$?
+[ "$plain_status" = "$condition_status" ] || fail "--version exit codes differ ($plain_status vs $condition_status)"
+[ "$plain_status" = 0 ] || fail "--version exited $plain_status"
+cmp -s "$WORK/version.out" "$WORK/condition.out" || fail "--version stdout differs with the test condition"
+cmp -s "$WORK/version.err" "$WORK/condition.err" || fail "--version stderr differs with the test condition"
+version=$(tr -d '\r\n' <"$WORK/version.out")
 [ "$version" = "$EXPECTED_VERSION" ] || fail "the image reports version $version, the checkout is $EXPECTED_VERSION"
 ok "irontrellis-witness $version"
+ok "--version has identical exit code, stdout and stderr with the test condition"
+
+# Read the actual runtime manifests, including the installed Core dependency.
+docker run --rm -i --network none --workdir /opt/irontrellis-witness --entrypoint node "$IMAGE" - <<'NODE'
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const core = "@ramex-labs/irontrellis";
+for (const [name, file] of [
+  [core, "node_modules/" + core + "/package.json"],
+  [core + "-witness", "package.json"],
+]) {
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(manifest.name, name);
+  for (const event of ["prepack", "prepublishOnly"]) {
+    assert.ok(!Object.hasOwn(manifest.scripts ?? {}, event), name + " declares " + event);
+  }
+  for (const key of ["./test-seams", "./internal-format1"]) {
+    assert.ok(!Object.hasOwn(manifest.exports ?? {}, key), name + " exports " + key);
+  }
+  assert.doesNotMatch(JSON.stringify(manifest), /irontrellis-test|seams-live|account-preload|test\/support|require-release-archive/, name);
+  if (name === core) {
+    assert.deepEqual(manifest.imports, {
+      "#test-seams": { types: "./dist/seams-inert.d.ts", default: "./dist/seams-inert.js" },
+    });
+  }
+}
+NODE
+ok "Core and Witness manifests omit checkout hooks, test exports and test conditions"
 uid=$(docker run --rm "$IMAGE" id -u | tr -d '\r\n')
 [ "$uid" != 0 ] || fail "the image runs as root"
 ok "runs as uid $uid"

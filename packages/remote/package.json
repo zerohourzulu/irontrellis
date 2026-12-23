@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-remote",
-  "version": "1.0.0-rc.3.2",
+  "version": "1.0.0-rc.4",
   "description": "IronTrellis remote tools SDK with format-2 history authority",
   "type": "module",
   "license": "Apache-2.0",
@@ -56,6 +56,8 @@
     }
   },
   "scripts": {
+    "prepublishOnly": "node ../../scripts/require-release-archive.cjs",
+    "prepack": "node ../../scripts/require-release-archive.cjs",
     "test": "node ../../scripts/with-tmp-guard.mjs --test test/*.test.mjs"
   },
   "devDependencies": {

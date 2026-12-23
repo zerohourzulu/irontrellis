@@ -1,6 +1,8 @@
 # IronTrellis MCP Gateway
 
-`@ramex-labs/irontrellis-mcp-gateway` **1.0.0-rc.3.2** puts the MCP tools you approve behind IronTrellis (formerly Continuity), which keeps a signed, replayable history of what each AI agent may do. Before a call reaches an upstream tool, the gateway checks the agent's current authority in that history (format 2); for exactly-once jobs and recorded calls, it also keeps the state of the attempt on disk. MCP client and server dependencies are pinned to **2.3.0**.
+`@ramex-labs/irontrellis-mcp-gateway` **1.0.0-rc.4** puts the MCP tools you approve behind IronTrellis (formerly Continuity), which keeps a signed, replayable history of what each AI agent may do. Before a call reaches an upstream tool, the gateway checks the agent's current authority in that history (format 2); for exactly-once jobs and recorded calls, it also keeps the state of the attempt on disk. MCP client and server dependencies are pinned to **2.3.0**.
+
+Some links in the bundled guides point outside the npm package. To follow them, find `version` in `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open the same guide under `packages/mcp-gateway/docs/`.
 
 ## What it is for
 
@@ -14,7 +16,7 @@ An agent that calls its tools directly can act on authority that was taken away 
 
 ## Try it on a synthetic case
 
-A case is one history file plus one private record directory; `setup` makes a disposable one.
+A case consists of a history file and a private record directory. Before running `setup`, choose a location for the disposable case using the [private path requirements](docs/OPERATIONS.md#private-paths-for-inspection-and-snapshots). On macOS, avoid `/tmp` and `/private/tmp` so you can run `inspect` afterward.
 
 Install from npm's `next` tag, or use a verified packed installation.
 

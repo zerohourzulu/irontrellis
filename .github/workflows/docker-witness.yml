@@ -9,8 +9,8 @@ name: Docker (witness)
 # No secrets: GITHUB_TOKEN only. The tag must equal the witness package version, which every
 # publishable package shares (scripts/check-versions.mjs): v<version> <-> "<version>", for example
 # v1.0.0-rc.2 <-> "1.0.0-rc.2". A pre-release is tagged <version> and `next`, a stable release
-# <version>, <major>.<minor> and `latest`, mirroring the npm dist-tags in release.yml. The publish
-# job runs in the `ghcr` environment (CHECKLIST.md, section C).
+# <version>, <major>.<minor> and `latest`. The image tags are independent of the final npm tags.
+# The publish job runs in the `ghcr` environment (CHECKLIST.md, section B).
 
 on:
   push:
@@ -26,6 +26,7 @@ on:
       - "pnpm-workspace.yaml"
       - ".npmrc"
       - "tsconfig.base.json"
+      - "scripts/pack-hooks.cjs"
       - ".github/workflows/docker-witness.yml"
   workflow_dispatch:
 
@@ -58,6 +59,10 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+
+      - name: Check the release notes before building a tagged image
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/release-notes.mjs --check
 
       - name: Lint the Dockerfile and the scripts
         run: |

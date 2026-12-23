@@ -1,0 +1,128 @@
+[
+  {
+    "label": "empty",
+    "reply": {
+      "stdout": "",
+      "stderr": "",
+      "exitCode": 0
+    },
+    "utf8Hex": "7b227374646f7574223a22222c22737464657272223a22222c2265786974436f6465223a307d",
+    "sha256": "dd8c7ec8d628df80899fd581af41a1a62c9a6c9c615eb8777bdff53626258a74",
+    "verdictSha256": {
+      "replyTool": "60f7f1407784ed846738e3f5357ecbebafda08bdac38a38a51536917e888dfdf",
+      "replyError": "f861f249792c4c12f19c1cc70a2e51ef9e0b4247884c467556417d9a13c1ed93"
+    }
+  },
+  {
+    "label": "s43-deny",
+    "reply": {
+      "stdout": "",
+      "stderr": "\nIronTrellis \u00b7 DENY: s43 guard verdict (FAKE_GUARD)\n",
+      "exitCode": 2
+    },
+    "utf8Hex": "7b227374646f7574223a22222c22737464657272223a225c6e49726f6e5472656c6c697320c2b72044454e593a207334332067756172642076657264696374202846414b455f4755415244295c6e222c2265786974436f6465223a327d",
+    "sha256": "ceb78f6e4f66f86b7968c32905c04996d87114c0ad681cacc6598d7ff0787d3b",
+    "verdictSha256": {
+      "replyTool": "27c3c03a48a4a48254e78c018809c1fceb6a41dfa52a56e45ddb28c84adb9b18",
+      "replyError": "5a6c2d37b9e1030e7a575e1ba094b3ca8b3a2c03f51e741fdc0372f9e6a2e7a5"
+    }
+  },
+  {
+    "label": "defer",
+    "reply": {
+      "stdout": "",
+      "stderr": "no decision\n",
+      "exitCode": 0
+    },
+    "utf8Hex": "7b227374646f7574223a22222c22737464657272223a226e6f206465636973696f6e5c6e222c2265786974436f6465223a307d",
+    "sha256": "704bb3f297d588806dd7869aed49db453012e905608cdc199572e650820d8be0",
+    "verdictSha256": {
+      "replyTool": "0d21fad8554e40f59b5563b507a16e9153ba1b42bb8d841ea49d6c2cf9cc9eaa",
+      "replyError": "b8c4fefb193c97fd747eb8e43369ef040e0c1d6083e807d149a1a703a9a5dffa"
+    }
+  },
+  {
+    "label": "structured-deny",
+    "reply": {
+      "stdout": "{\"permission\":\"deny\",\"user_message\":\"review\"}\n",
+      "stderr": "",
+      "exitCode": 0
+    },
+    "utf8Hex": "7b227374646f7574223a227b5c227065726d697373696f6e5c223a5c2264656e795c222c5c22757365725f6d6573736167655c223a5c227265766965775c227d5c6e222c22737464657272223a22222c2265786974436f6465223a307d",
+    "sha256": "407924275f67578adaeda9b742f38b61ed1e06f7f203a163c5444b64bb2f7ab9",
+    "verdictSha256": {
+      "replyTool": "2573079a4ef08d2757a20d13f50a7568021fcd2e1dd9ee844a5b2686c6980caf",
+      "replyError": "2056efbe36b9445b03d69c33f33a85f1e832325c46063c70bc654499f8b5a85c"
+    }
+  },
+  {
+    "label": "quoted",
+    "reply": {
+      "stdout": "{\"key\":\"value\"}\n",
+      "stderr": "path/to/a\\b \"quoted\"\r\n",
+      "exitCode": 1
+    },
+    "utf8Hex": "7b227374646f7574223a227b5c226b65795c223a5c2276616c75655c227d5c6e222c22737464657272223a22706174682f746f2f615c5c62205c2271756f7465645c225c725c6e222c2265786974436f6465223a317d",
+    "sha256": "d99a13d6503fda5d1bb13fd31a3f92369a6c158ab63b6906c7dafe810ff86250",
+    "verdictSha256": {
+      "replyTool": "6d7d2a282c41a097fd358aaab2da4678f4f04aa621e3b84f52491e0bd2ebf946",
+      "replyError": "e960f516249124210afb1254950d6bbb1283e51cc1d80cd6103d5574989a8857"
+    }
+  },
+  {
+    "label": "controls",
+    "reply": {
+      "stdout": "\b\f\n\r\t",
+      "stderr": "\u0000\u0001\u000b\u001b\u001f",
+      "exitCode": 2
+    },
+    "utf8Hex": "7b227374646f7574223a225c625c665c6e5c725c74222c22737464657272223a225c75303030305c75303030315c75303030625c75303031625c7530303166222c2265786974436f6465223a327d",
+    "sha256": "0a8e78b0486d64c6f2461903a9a98373cb2c6a215ca0cd091a61930fe23f2b3b",
+    "verdictSha256": {
+      "replyTool": "7dee18cbcf8dd1a4e6d23497ddaefa1559e2f31ae8639b51ad71579821967285",
+      "replyError": "bee2cc680e1faddf838b8d21cdcb6cbd2e0d9e7cb09afcc0eb486b58d963f331"
+    }
+  },
+  {
+    "label": "unicode",
+    "reply": {
+      "stdout": "\ud83c\udf31 \u00e9 e\u0301",
+      "stderr": "\u2028\u2029 \u4e2d\u6587",
+      "exitCode": 0
+    },
+    "utf8Hex": "7b227374646f7574223a22f09f8cb120c3a92065cc81222c22737464657272223a22e280a8e280a920e4b8ade69687222c2265786974436f6465223a307d",
+    "sha256": "03c8f0a9f30c537010d8d260e24c23a55ac77bd44188c96cd1c721196543ef78",
+    "verdictSha256": {
+      "replyTool": "d72fbaf62b7ed5a4f77d4cae77c29b537d970cdc3ec381c016724352d2585b50",
+      "replyError": "c2ab2cf283691d8dee1a29461b6c86f5a71139101bed8b3d0c57b99d33ab1353"
+    }
+  },
+  {
+    "label": "no-final-lf",
+    "reply": {
+      "stdout": "",
+      "stderr": "diagnostic",
+      "exitCode": 1
+    },
+    "utf8Hex": "7b227374646f7574223a22222c22737464657272223a22646961676e6f73746963222c2265786974436f6465223a317d",
+    "sha256": "886bd62b3348131e4bafcdf8dcb70dbf3fb3a19dbada93f27f5042921a900507",
+    "verdictSha256": {
+      "replyTool": "9b1129ddafced3df9319e08015ca0cc04a6c05ad9538a58f402c678c1961f4bd",
+      "replyError": "f2651a014fbff5ccadbf8b6eea8756571c87fc75c54ea21ad2f0102a14abd647"
+    }
+  },
+  {
+    "label": "final-lf",
+    "reply": {
+      "stdout": "",
+      "stderr": "diagnostic\n",
+      "exitCode": 1
+    },
+    "utf8Hex": "7b227374646f7574223a22222c22737464657272223a22646961676e6f737469635c6e222c2265786974436f6465223a317d",
+    "sha256": "28948818c1992c4c802853b4cd570e1da79898ff992d04d9588b3be2fecf9468",
+    "verdictSha256": {
+      "replyTool": "846a9c3b70ad17c6ec44751e270964a15164a83994ce36ed9e233ada4474136b",
+      "replyError": "7ebb01957b48ceef547e51ebd2cb1f6556e0e7debe1641905db2ba1fec73d83d"
+    }
+  }
+]

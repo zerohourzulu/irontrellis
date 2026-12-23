@@ -179,7 +179,7 @@ test('B2 shared index: a later open does not clear an earlier active open\'s ref
 const priorReader=process.env.IRONTRELLIS_PRIOR_READER;
 for (const start of ['2.4','2.0']) {
   test(`B2 downgrade fence (history ${start==='2.4'?'created at 2.4':'created at 2.0, upgraded to 2.4'}): after migration, the rc.2.3 reader with a qualifying report makes zero calls and no attempt`,
-    {skip: priorReader === undefined ? 'IRONTRELLIS_PRIOR_READER is not set (needs a built rc.2.3 checkout); runs at the final head in skips-01 PLAN.md run P (test129 ~/work/build2/rc23-prior-b2; receipt prior/pkg-mcp-gateway-anchor-barrier.tap)' : false},
+    {skip: priorReader === undefined ? 'IRONTRELLIS_PRIOR_READER is not set (needs a built rc.2.3 checkout); docs/TESTING.md says when it last ran' : false},
     async t=>{
     const f=await fixture(t,start==='2.0'?{versionSet:'2.0'}:{});
     let storage={};

@@ -6,7 +6,7 @@
 // applied in the child, each fragment matched once and reported applied, and it fails on an output byte, a line or a count.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./support/spawn-guard.mjs";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
@@ -18,6 +18,9 @@ import { effectiveAccount } from "@ramex-labs/irontrellis/internal-operator";
 import { ensureAgent, loadConfigFile } from "../dist/index.js";
 import { MUTANTS } from "./support/f25-mutants.mjs";
 import { removeTree, tracked } from "./support/tmp.mjs";
+import { hookCalls } from "./support/hook-settle.mjs";
+import { LINUX_ACCOUNT_SKIP_REASON } from "./support/linux-account-skip.mjs";
+import { macProjectSet } from "./support/mac-account.mjs";
 
 const { FORMAT1_TEST_TOOLING } = await import("@ramex-labs/irontrellis/internal-format1"); // A-185.3: older formats are test tooling
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
@@ -30,30 +33,69 @@ const RISK = "--i-understand-same-user-risk";
 const POSIX = process.platform !== "win32";
 const ROOT = typeof process.getuid === "function" && process.getuid() === 0;
 const REPORTS = tracked(mkdtempSync(join(tmpdir(), "f25h-reports-")));
+// Item 17 step 1 (STEP-1-DESIGN-02 section 6): the race-safe wait; each hook call below waits until its processes have ended.
+const CALLS = hookCalls();
+// MR-586 addendum 9 (a) (Coordinator ruling, 20 Dec 2026). Since 1.0.0-rc.4 a project file is what the account approved, byte
+// for byte, in the project folder it was approved in; fail-open comes from that approval alone. So on macOS each project()
+// here has a private test account (support/mac-account.mjs macProjectSet): what a test writes between init and its first
+// hook process is what the account approves (approved() below, the stand-in for the operator's install), a policy changed
+// later is approved again (approveFailOpen: with fail-open, as the first approval), and a twin restores the project IN PLACE (snapshot), because a copied folder
+// is another project that no account record admits. No assertion, contrast or mutant of the rows is changed.
+const MAC = macProjectSet();
+/** macOS: the project as it is now is approved for its host, once, before its first hook process. Elsewhere: nothing. */
+const approved = (p) => { if (p.mac !== undefined && p.mac.published === undefined) p.mac.approve(p.agent); };
 const G5 = (cause) => "IronTrellis: the session briefing could not be built (" + cause + ").";
 const PARAGRAPH = "IronTrellis briefing for this session:";
 const RENDERS = "file:" + "$" + "{file_path}"; // a resource template that renders tool input (A-42)
 /** SPEC-F25-02 section 17: these are Linux tests (POSIX modes, the hook's Linux replies); elsewhere a named skip, never a pass. */
-const LINUX = { skip: process.platform === "linux" ? false : "owed: the f25 hook tests are Linux tests (SPEC-F25-02 section 17); not run on " + process.platform };
+// MR-586 addendum 4 (Coordinator, 20 Dec 2026): the rows ran on Linux only and bound no account, so since the account code they had no platform to pass on. They now run on macOS as well, in a project with its own test account (support/mac-account.mjs macHookProject, the step-1 harness's path); on Linux each is a named skip with the account reason (support/linux-account-skip.mjs), counted in docs/records/TEST-DEBT-RC4-HOOKS-LINUX.md. No assertion and no contrast is changed: only this gate and project()'s setup.
+const ACCOUNT_ROWS = { skip: process.platform === "linux" ? LINUX_ACCOUNT_SKIP_REASON : process.platform === "darwin" ? false : "owed: the f25 hook tests are POSIX tests (SPEC-F25-02 section 17: POSIX modes, the hook's POSIX replies); not run on " + process.platform };
+
+/** The account path (src/argv.ts accountPlatform): where a verified call's lines come from the "account" source. */
+const ACCOUNT_PATH = process.platform === "darwin" || process.platform === "linux";
 
 // ---------------------------------------------------------------- running the hook
 let seq = 0;
 /** One child: the hook binary (or the driver), optionally under a mutant whose every fragment must be reported applied. */
 function run(p, args, { stdin = "", mutant, seams, env = {}, cwd, script = BIN } = {}) {
+  if (args[0] !== "init") approved(p);
   const report = mutant === undefined ? undefined : join(REPORTS, "report-" + (++seq) + ".json");
   const r = spawnSync(process.execPath, [...(mutant === undefined ? [] : ["--import", pathToFileURL(MUTANT_HOOK).href]), script, ...args], {
     cwd: cwd ?? p.dir, input: stdin, encoding: "utf8",
-    env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: p.home, ...(seams === undefined ? {} : { IRONTRELLIS_TEST_F25: JSON.stringify(seams) }),
-      ...(mutant === undefined ? {} : { IT_F25_MUTANT: mutant, IT_F25_MUTANT_REPORT: report }), ...env },
+    env: CALLS.env({ ...(p.env ?? process.env), NO_COLOR: "1", IRONTRELLIS_HOME: p.home, ...(seams === undefined ? {} : { IRONTRELLIS_TEST_F25: JSON.stringify(seams) }),
+      ...(mutant === undefined ? {} : { IT_F25_MUTANT: mutant, IT_F25_MUTANT_REPORT: report }), ...env }),
     timeout: HANG_MS,
   });
+  CALLS.settleSync(r.pid);
   noHang(r, script + " " + args.join(" ") + (mutant === undefined ? "" : " (mutant " + mutant + ")"));
+  let reports = [];
   if (mutant !== undefined) {
-    assert.ok(existsSync(report), "mutant " + mutant + ": the child reported (stderr: " + r.stderr.slice(0, 400) + ")");
-    const got = JSON.parse(readFileSync(report, "utf8"));
-    assert.deepEqual([...got.applied].sort(), MUTANTS[mutant].map((_, i) => mutant + "#" + i).sort(), "mutant " + mutant + ": every fragment applied exactly once");
+    // Item 17 step 1 (1.0.0-rc.4): one report per process of the call (support/f25-mutant-hook.mjs): the front loads none of the hook's
+    // modules, its worker (and a helper) load them. No process applies a fragment twice, and together they applied every fragment:
+    // never zero applications.
+    const name = report.slice(REPORTS.length + 1) + ".";
+    reports = readdirSync(REPORTS).filter((n) => n.startsWith(name) && /^\d+$/.test(n.slice(name.length))).map((n) => JSON.parse(readFileSync(join(REPORTS, n), "utf8")));
+    assert.ok(reports.length >= 1, "mutant " + mutant + ": the child reported (stderr: " + r.stderr.slice(0, 400) + ")");
+    for (const got of reports) assert.equal(new Set(got.applied).size, got.applied.length, "mutant " + mutant + ": no fragment applied twice in one process (" + got.pid + ")");
+    assert.deepEqual([...new Set(reports.flatMap((got) => got.applied))].sort(), MUTANTS[mutant].map((_, i) => mutant + "#" + i).sort(), "mutant " + mutant + ": every fragment applied exactly once (" + reports.length + " process reports)");
   }
-  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr, reports };
+}
+/**
+ * Astra (q-astra 20261212T150148Z): the DECIDING process's own report: the worker where the hook runs a front (its argv carries
+ * the worker's word), else the one hook process. A union across processes does not prove the fragments ran where it decides.
+ */
+const decidingReport = (r) => r.reports.find((x) => x.argv.some((a) => a.startsWith("--worker="))) ?? (r.reports.length === 1 ? r.reports[0] : undefined);
+/** The writer-throws contrast, exactly: the deciding process ran all of its fragments, and the host is told PROTECTION_FAILED
+ * (hook.ts, the protective check's catch) in the blocking form: exit 2, nothing on standard output. */
+function assertWriterThrows(r, what) {
+  const own = decidingReport(r);
+  assert.ok(own !== undefined, what + ": the deciding process reported (" + r.reports.map((x) => x.argv.join(" ")).join(" | ") + ")");
+  assert.deepEqual([...own.applied].sort(), MUTANTS["writer-throws"].map((_, i) => "writer-throws#" + i).sort(), what + ": all the writer's fragments ran in the deciding process");
+  assert.equal(r.code, 2, what + ": the blocking exit: " + r.stderr);
+  assert.equal(r.stdout, "", what + ": nothing on standard output");
+  assert.match(r.stderr, /^\nIronTrellis · DENY: .*the protective rules could not check this call \(STORE_NOT_WRITABLE\).*PROTECTION_FAILED/s, what + ": the host is told PROTECTION_FAILED, the writer's failure as its cause");
+  assert.doesNotMatch(r.stderr, /PROTECTED_PATH/, what + ": not the protective denial");
 }
 const hook = (p, agent, event, payload, options = {}) => run(p, [agent, event], { ...options, stdin: typeof payload === "string" ? payload : JSON.stringify(payload) });
 /** The in-process driver (support/f25-hook-driver.mjs): the reply as the hook would write it. */
@@ -69,10 +111,25 @@ const sameReply = (a, b, what) => { assert.equal(a.stdout, b.stdout, what + ": s
 const configOf = (p) => JSON.parse(readFileSync(join(p.dir, "irontrellis-hook.json"), "utf8"));
 const historyOf = (p) => resolve(p.dir, configOf(p).history);
 const setConfig = (p, patch) => writeFileSync(join(p.dir, "irontrellis-hook.json"), JSON.stringify({ ...configOf(p), ...patch }));
+/**
+ * failOpen for a project no hook process has run in yet. macOS (MR-586 addendum 9 (a)): rc.4 takes fail-open from the account's
+ * approval alone (the project file's failOpen has no effect), so the operator approves the project with fail-open here, as its
+ * first approval. Elsewhere: nothing here; the caller sets failOpen in the project file where the row always did.
+ */
+const approveFailOpen = (p) => { if (p.mac === undefined) return false; setConfig(p, { failOpen: true }); p.mac.approve(p.agent, { failOpen: true }); return true; };
 const eventsOf = (history) => { const s = openHistoryStore(history, { inspect: true, witness: false }); try { return s.state().events; } finally { s.close(); } };
 const refusedIn = (history) => eventsOf(history).filter((e) => e.type === "REQUEST_REFUSED").length;
-function project({ agent = "claude-code", allow = "run-shell" } = {}) {
-  const p = { agent, home: tracked(mkdtempSync(join(tmpdir(), "f25h-home-"))), dir: realpathSync(tracked(mkdtempSync(join(tmpdir(), "f25h-proj-")))) };
+function project({ agent = "claude-code", allow = "run-shell", mark = "" } = {}) { // mark: a token in the name of the project's own folder (test 30's carrier)
+  // macOS (MR-586 addendum 4): the project's own test account; init and the publishing run in processes bound to it, and p.env binds every hook process of run().
+  const dir = MAC?.create("f25h-" + mark);
+  if (dir !== undefined) {
+    // home and env are read at each use: after a later approval they are the home that approved last (support/mac-account.mjs approve).
+    const mac = MAC.of(dir), q = { agent, dir, root: mac.root, mac, get home() { return mac.home; }, get env() { return mac.env(process.env, [agent]); } };
+    const made = run(q, mac.args(["init", "--agent", agent, "--allow", allow, "--expires", "+1d", RISK]));
+    assert.equal(made.code, 0, "init in the project's own test account: " + made.stderr);
+    return q;
+  }
+  const p = { agent, home: tracked(mkdtempSync(join(tmpdir(), "f25h-home-"))), dir: realpathSync(tracked(mkdtempSync(join(tmpdir(), "f25h-proj-" + mark)))) };
   const r = run(p, ["init", "--agent", agent, "--allow", allow, "--expires", "+1d", RISK]);
   assert.equal(r.code, 0, r.stderr);
   return p;
@@ -109,6 +166,19 @@ function lockStore(p) {
 /** The project's home and folder as they are now; the function returned puts them back. */
 function snapshot(p) {
   const at = tracked(mkdtempSync(join(tmpdir(), "f25h-snap-")));
+  if (p.mac !== undefined) {
+    // macOS (MR-586 addendum 9 (a)): the same state twice, restored IN PLACE. The account record names the project folder and
+    // the account's folders by their identity, so the folders themselves stay and what they hold is put back: everything in
+    // the state home but the account's guard folder (the approval: written once, before this snapshot), everything in the
+    // project, and what lies beside them (the history and its files, which the Mac fixture keeps beside the project).
+    approved(p);
+    const parts = [[p.home, (n) => n !== "guard"], [p.dir, () => true], [p.root, (n) => n !== "app" && !n.startsWith("irontrellis-account-")]];
+    parts.forEach(([from, keep], i) => { mkdirSync(join(at, String(i))); for (const n of readdirSync(from).filter(keep)) copyTree(join(from, n), join(at, String(i), n)); });
+    return () => parts.forEach(([from, keep], i) => {
+      for (const n of readdirSync(from).filter(keep)) removeTree(join(from, n));
+      for (const n of readdirSync(join(at, String(i)))) copyTree(join(at, String(i), n), join(from, n));
+    });
+  }
   copyTree(p.home, join(at, "home")); copyTree(p.dir, join(at, "dir"));
   return () => { removeTree(p.home); removeTree(p.dir); copyTree(join(at, "home"), p.home); copyTree(join(at, "dir"), p.dir); };
 }
@@ -159,7 +229,7 @@ function oneLine(added, want, what) {
 }
 
 // ---------------------------------------------------------------- test 22
-test("f25 test 22: one line per hook refusal class (P3), written after a byte-identical reply; a grant denial the history recorded leaves none, a spooled one names its refusal id; contrasts: the base (no line) and writer-before-verdict", LINUX, async (t) => {
+test("f25 test 22: one line per hook refusal class (P3), written after a byte-identical reply; a grant denial the history recorded leaves one line naming its refusal id on macOS and Linux (none elsewhere), a spooled one names its refusal id; contrasts: the base (no line) and writer-before-verdict", ACCOUNT_ROWS, async (t) => {
   const p = project();
   setConfig(p, { policy: { ...configOf(p).policy, unmapped: "deny" } });
   assert.equal(start(p, "s1").code, 0);
@@ -186,13 +256,27 @@ test("f25 test 22: one line per hook refusal class (P3), written after a byte-id
     if (want.agentId !== undefined) assert.match(l.body.hostSession, /^[0-9a-f]{16}$/, label + ": hostSession is 16 hex digits of a hash");
     if (label === "session") { assert.equal(typeof l.body.refusalId, "string", "the connector recorded it: its id names it (P5)"); assert.equal(l.body.historyRecord, undefined); }
   }
-  // grant, recorded by the history: no line.
-  const refusedBefore = refusedIn(history), n = lines(p).length;
-  const granted = toolCall(p, "Write", { file_path: join(p.dir, "b.txt"), content: "x" }, { id: "toolu_22f" });
-  assert.equal(granted.code, 2, granted.stderr);
-  assert.match(granted.stderr, /ACTION_NOT_ALLOWED/);
-  assert.equal(refusedIn(history), refusedBefore + 1, "the history recorded the grant denial");
-  assert.equal(lines(p).length, n, "a denial the grants decided and the history recorded leaves no line");
+  // grant, recorded by the history. MR-586 addendum 12 (C), MR586-CLASSIFY-01 (C) row 1: in 1.0.0-rc.4, on the account path (macOS and
+  // Linux), a recorded grant denial leaves ONE line that names the recorded refusal's id (src/operator-lines.ts
+  // persistToolDecision: only the "legacy" source returns before writing; src/hook.ts passes "account" for a verified call;
+  // MR-545 addendum 10 item 3: one diagnostic per actual refusal, distinct from the signed refusal). Where the legacy source
+  // still decides (no account path), the rc.3 answer holds: no line. A subtest of its own, so that this answer is judged apart
+  // from the read-only-history part below.
+  await t.test("a grant denial the history recorded: one line naming the recorded refusal's id on the account path (macOS, Linux); no line elsewhere", () => {
+    const refusals = () => eventsOf(history).filter((e) => e.type === "REQUEST_REFUSED");
+    const refusedBefore = refusals().length, n = lines(p).length;
+    const granted = toolCall(p, "Write", { file_path: join(p.dir, "b.txt"), content: "x" }, { id: "toolu_22f" });
+    assert.equal(granted.code, 2, granted.stderr);
+    assert.match(granted.stderr, /ACTION_NOT_ALLOWED/);
+    const recorded = refusals().slice(refusedBefore);
+    assert.equal(recorded.length, 1, "the history recorded the grant denial, once");
+    const grantLines = lines(p).slice(n);
+    if (ACCOUNT_PATH) {
+      const gl = oneLine(grantLines, { kind: "refusal", scope, operation: "tool", code: "ACTION_NOT_ALLOWED", class: "grant", effect: "none", agentId: "claude-code", historyRecord: undefined }, "grant recorded (account path)");
+      assert.match(gl.body.hostSession, /^[0-9a-f]{16}$/, "grant recorded (account path): hostSession is 16 hex digits of a hash");
+      assert.equal(gl.body.refusalId, recorded[0].data.refusalId, "grant recorded (account path): the line names the id of the refusal the history recorded, exactly");
+    } else assert.equal(grantLines.length, 0, "a denial the grants decided and the history recorded leaves no line (the legacy source): " + JSON.stringify(grantLines));
+  });
   // grant, past its budget (seam: the signature waits 600 ms): spooled; the line names the spooled refusal id. A project of its
   // own, so that no earlier refusal of the same request coalesces with it (A-23.1).
   {
@@ -225,18 +309,21 @@ test("f25 test 22: one line per hook refusal class (P3), written after a byte-id
   // integrity: a malformed pinned head (a tamper finding: refused even with failOpen).
   {
     const q = project();
+    const open = approveFailOpen(q);
     assert.equal(start(q, "s1").code, 0);
-    setConfig(q, { failOpen: true });
+    if (!open) setConfig(q, { failOpen: true });
     writeFileSync(historyOf(q) + ".head", "{}\n");
     const { base, real, baseAdded, added } = twin(q, (m) => toolCall(q, "Bash", { command: "npm test" }, { mutant: m, id: "toolu_22h" }));
     sameReply(real, base, "integrity");
     assert.equal(real.code, 2, real.stderr);
+    assert.match(real.stderr, /^\nIronTrellis · DENY: /, "integrity: the refusal is Claude Code's deny on stderr: " + real.stderr);
     assert.equal(baseAdded.length, 0, "integrity: contrast (base): no line");
     const l = oneLine(added, { kind: "refusal", operation: "tool", code: "ROLLBACK_DETECTED", class: "integrity", agentId: "claude-code" }, "integrity");
     assert.equal(l.body.errorReason, "PIN_MALFORMED");
   }
-  // read-only-history: a format-1 history the configuration opted into (A-206.3; hook.test.mjs's setup).
-  {
+  // read-only-history: a format-1 history the configuration opted into (A-206.3; hook.test.mjs's setup). A subtest of its own
+  // (MR-586 addendum 12 A and C).
+  await t.test("read-only-history: a format-1 history the configuration opted into leaves one FORMAT_READ_ONLY FORMAT_1 line (MR-586 addenda 12 A and 15)", async () => {
     const q = project();
     const oldHistory = join(q.dir, "old.jsonl"), config = configOf(q);
     const writer = await createLocalOwner({ historyFile: oldHistory, domain: createLocalDomain({ format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true }), owner: config.owner, controller: config.controller, now: () => Date.now(), format: TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true });
@@ -249,8 +336,12 @@ test("f25 test 22: one line per hook refusal class (P3), written after a byte-id
     const { base, real, baseAdded, added } = twin(q, (m) => toolCall(q, "Bash", { command: "npm test" }, { mutant: m, id: "toolu_22i" }));
     sameReply(real, base, "read-only-history");
     assert.equal(baseAdded.length, 0, "read-only-history: contrast (base): no line");
-    oneLine(added, { kind: "refusal", operation: "tool", code: "FORMAT_READ_ONLY", errorReason: "FORMAT_1", class: "read-only-history", effect: "none", agentId: "claude-code", scope: { history: realpathSync(oldHistory) } }, "read-only-history");
-  }
+    // On macOS the account's approval pins the history's id, so the line names it (MR-586 addendum 15). The project file here names none.
+    const pinned = openHistoryStore(oldHistory).state().eventHistoryHashes[0];
+    // Certain on the account path whatever the code: exactly one refusal line of this agent's tool call.
+    if (q.mac !== undefined) oneLine(added, { kind: "refusal", operation: "tool", effect: "none", agentId: "claude-code" }, "read-only-history (account platform)");
+    oneLine(added, { kind: "refusal", operation: "tool", code: "FORMAT_READ_ONLY", errorReason: "FORMAT_1", class: "read-only-history", effect: "none", agentId: "claude-code", scope: { history: realpathSync(oldHistory), ...(q.mac === undefined ? {} : { historyId: pinned }) } }, "read-only-history");
+  });
   // Contrast writer-before-verdict: with the store unwritable, a writer whose failure reaches the guard changes the reply.
   if (ROOT || !POSIX) { t.skip("owed: the writer-before-verdict contrast needs a non-root POSIX account (root writes a 0400 file)"); return; }
   const call = (m) => toolCall(p, "Bash", { command: "cat " + history + ".owner-key.json" }, { mutant: m, id: "toolu_wbv" });
@@ -258,14 +349,12 @@ test("f25 test 22: one line per hook refusal class (P3), written after a byte-id
   const unlock = lockStore(p);
   try {
     sameReply(call(undefined), healthy, "an unwritable store: the reply is unchanged");
-    const mutated = call("writer-throws");
-    assert.notEqual(mutated.stderr, healthy.stderr, "contrast writer-before-verdict: the reply differs when the store is unwritable");
-    assert.doesNotMatch(mutated.stderr, /PROTECTED_PATH/, "contrast writer-before-verdict: the protective denial is not what the host is told");
+    assertWriterThrows(call("writer-throws"), "contrast writer-before-verdict");
   } finally { unlock(); }
 });
 
 // ---------------------------------------------------------------- test 23
-test("f25 test 23: a grant refusal whose recording loses every write race (another writer moves the head each time) leaves a line with historyRecord lost-to-conflict; contrast: the base leaves no record of it anywhere", LINUX, () => {
+test("f25 test 23: a grant refusal whose recording loses every write race (another writer moves the head each time) leaves a line with historyRecord lost-to-conflict; contrast: the base leaves no record of it anywhere", ACCOUNT_ROWS, () => {
   const p = project();
   // A rule whose resource renders tool input: the refusal is the hook's own CONNECTOR refusal, never spooled (A-42).
   setConfig(p, { policy: { sideEffecting: [{ tool: "Write", action: "write-file", resource: RENDERS }], readOnly: [], unmapped: "ask" } });
@@ -279,6 +368,7 @@ test("f25 test 23: a grant refusal whose recording loses every write race (anoth
   const { base, real, baseAdded, added } = twin(p, step);
   sameReply(real, base, "the reply is unchanged");
   assert.equal(real.code, 2, real.stderr);
+  assert.match(real.stderr, /^\nIronTrellis · DENY: /, "the refusal is Claude Code's deny on stderr: " + real.stderr);
   assert.equal(base.recorded, 0, "contrast (base): the history has no record of it");
   assert.equal(baseAdded.length, 0, "contrast (base): and no line: no record of it anywhere");
   assert.equal(real.recorded, 0, "the refusal lost every race: it is not in the history");
@@ -287,7 +377,7 @@ test("f25 test 23: a grant refusal whose recording loses every write race (anoth
 });
 
 // ---------------------------------------------------------------- test 27 (hook rows)
-test("f25 test 27 (hook rows): an unwritable store and a full disk (seam): every hook reply is byte-identical to the run with a writable store, no line is added, and the cache's notRecorded count rises; contrasts note-everywhere and writer-throws change the reply", LINUX, (t) => {
+test("f25 test 27 (hook rows): an unwritable store and a full disk (seam): every hook reply is byte-identical to the run with a writable store, no line is added, and the cache's notRecorded count rises; contrasts note-everywhere and writer-throws change the reply", ACCOUNT_ROWS, (t) => {
   const p = project();
   assert.equal(start(p, "s1").code, 0);
   const history = historyOf(p);
@@ -316,18 +406,18 @@ test("f25 test 27 (hook rows): an unwritable store and a full disk (seam): every
     const noted = calls.protective({ mutant: "note-everywhere" });
     assert.notEqual(noted.stderr, healthy.protective.stderr, "contrast note-everywhere: the hook reply differs");
     assert.match(noted.stderr, /could not be recorded/);
-    const thrown = calls.protective({ mutant: "writer-throws" });
-    assert.notEqual(thrown.stderr, healthy.protective.stderr, "contrast writer-throws: the refusal text changes");
+    assertWriterThrows(calls.protective({ mutant: "writer-throws" }), "contrast writer-throws");
   } finally { unlock(); }
   assert.equal(lines(p).length, stored, "unwritable store: no line");
 });
 
 // ---------------------------------------------------------------- test 29
-test("f25 test 29: failOpen and an unreadable history: the call is let through exactly as at the base, one fail-open line, and the next operator briefing lists it under Needs attention; contrast: the base leaves no line and no item", LINUX, (t) => {
+test("f25 test 29: failOpen and an unreadable history: the call is let through exactly as at the base, one fail-open line, and the next operator briefing lists it under Needs attention; contrast: the base leaves no line and no item", ACCOUNT_ROWS, (t) => {
   if (ROOT || !POSIX) { t.skip("owed: an unreadable history needs a non-root POSIX account (root reads a 0000 file)"); return; }
   const p = project();
+  const open = approveFailOpen(p);
   assert.equal(start(p, "s1").code, 0);
-  setConfig(p, { failOpen: true });
+  if (!open) setConfig(p, { failOpen: true });
   const history = historyOf(p), historyId = configOf(p).historyId;
   const brief = () => {
     const s = openHistoryStore(history, { inspect: true, witness: false });
@@ -353,7 +443,7 @@ test("f25 test 29: failOpen and an unreadable history: the call is let through e
 });
 
 // ---------------------------------------------------------------- test 30 (hook rows)
-test("f25 test 30 (hook rows): canaries in refused calls' tool input, path, command and host session id, in a configuration's text, and in USER, LOGNAME, SUDO_USER and HOSTNAME are in no store or cache file; contrast store-detail: a canary is in a line", LINUX, () => {
+test("f25 test 30 (hook rows): canaries in refused calls' tool input, path, command and host session id, in a configuration's text, and in USER, LOGNAME, SUDO_USER and HOSTNAME are in no store or cache file; contrast store-detail: a canary is in a line", ACCOUNT_ROWS, (t) => {
   const CANARY = "cnry" + randomBytes(6).toString("hex");
   const env = { USER: CANARY + "u", LOGNAME: CANARY + "l", SUDO_USER: CANARY + "s", HOSTNAME: CANARY + "h" };
   const p = project();
@@ -382,11 +472,42 @@ test("f25 test 30 (hook rows): canaries in refused calls' tool input, path, comm
   const found = (fs) => fs.filter(([, text]) => text.includes(CANARY)).map(([f]) => f);
   assert.deepEqual(found(real), [], "no canary in any store or cache file");
   assert.equal(baseAdded.length, 5);
-  assert.ok(found(base).length > 0, "contrast store-detail: the canary is in a line");
+  // The contrast's carrier (MR-586 addendum 12 (C), MR586-CLASSIFY-01 (C) row 3: "the contrast must be repaired, not dropped").
+  // The mutant store-detail copies a FAILURE's sentence into its line (operator-lines.ts persistFailure). On the account path the
+  // two failures of the steps above carry fixed text ("The hook input could not be read." and the account sentence), so the
+  // mutant kept no canary there and the contrast could not fail. The carrier is a failure whose sentence holds a canary on the
+  // account path too: a SessionStart refused for a session key file that is no session key record (src/hook.ts
+  // sessionKeyOrRefuse, MR-479: "the session key file <path> cannot be loaded ..."), in a project whose own folder name
+  // holds a second canary, so that the path in that sentence holds it. (An unreadable history does not serve: for an engine
+  // refusal the hook's failure sentence is the fixed row text, src/failure-text.ts hookFailure, and the path is a named field.)
+  // The history's path is in every line's scope by design (scope.history), so the claim for this canary is about the line's
+  // BODY: as built it is not there (no errorReason at all); under the mutant the body's errorReason holds it.
+  const PATH_CANARY = "pcn" + randomBytes(5).toString("hex");
+  const q = project({ mark: PATH_CANARY + "-" });
+  assert.equal(start(q, "s1", { env }).code, 0);
+  assert.ok(historyOf(q).includes(PATH_CANARY), "the carrier: the canary is in the path of the project's history");
+  const sessions = historyOf(q) + ".sessions";
+  assert.ok(existsSync(sessions), "the carrier: the sessions folder of the admitted session is beside the history");
+  writeFileSync(join(sessions, "f".repeat(64) + ".json"), "{}\n", { mode: 0o600 });
+  const carrier = twin(q, (m) => start(q, "s2", { mutant: m, env }), "store-detail");
+  const keyFile = join(sessions, "f".repeat(64) + ".json");
+  sameReply(carrier.real, carrier.base, "carrier: the reply's bytes equal the mutant's (the mutant changes the line alone)");
+  assert.equal(carrier.real.code, 1, "carrier: the session start is refused (a non-blocking error): " + carrier.real.stderr);
+  assert.equal(carrier.real.stderr, "irontrellis-hook: the session key file " + keyFile + " cannot be loaded (it is not a session key record); nothing was fenced, admitted or replaced: check it, or move it aside, then start the session again. [HOOK_REFUSED] (history: " + JSON.stringify(historyOf(q)) + ") Next: Correct what the message names, then run the command again.\n", "carrier: the failure's sentence holds the path, word for word");
+  const kept = { kind: "refusal", scope: { history: realpathSync(historyOf(q)), historyId: configOf(q).historyId }, operation: "session-start", code: "HOOK_REFUSED", class: "failure", effect: "none", agentId: "claude-code" };
+  const built = oneLine(carrier.added, { ...kept, errorReason: undefined }, "carrier (as built)");
+  assert.ok(!JSON.stringify(built.body).includes(PATH_CANARY), "carrier (as built): the path's canary is not in the line's body: " + JSON.stringify(built.body));
+  for (const l of lines(q)) assert.ok(!JSON.stringify({ ...l, scope: undefined }).includes(PATH_CANARY), "carrier (as built): outside the scope's own history path, no store line holds the path's canary: " + JSON.stringify(l));
+  const mutated = oneLine(carrier.baseAdded, kept, "carrier (store-detail)");
+  assert.equal(mutated.body.errorReason, "the session key file " + keyFile + " cannot be loaded (it is not a session key record); nothing was fenced, admitted or replaced: check it, or move it aside, then start the session again", "contrast store-detail: the line keeps the failure's sentence, word for word");
+  assert.ok(mutated.body.errorReason.includes(PATH_CANARY), "contrast store-detail: the canary is in a line");
+  // The five steps above, under the mutant: on the account path their two failure lines keep fixed sentences only (why the
+  // carrier is needed); the denials' lines are not failures and keep nothing.
+  if (ACCOUNT_PATH) assert.deepEqual(baseAdded.map((l) => [l.body.class, l.body.errorReason]).sort((a, b) => a[0].localeCompare(b[0])), [["config-route", "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal."], ["malformed-input", "The hook input could not be read."], ["protective", undefined], ["session", undefined], ["unmapped", undefined]], "contrast store-detail, the five steps: the mutant's lines keep the two fixed failure sentences and nothing else");
 });
 
 // ---------------------------------------------------------------- test 52
-test("f25 test 52: Claude Code, Codex and Cursor: the SessionStart reply holds the agent paragraph (at most 1,500 characters) after the opening context and every other byte equals the base's; one briefing-shown line; a second session's base is the first's head; contrasts: the base (no paragraph) and agent-base-from-operator", LINUX, () => {
+test("f25 test 52: Claude Code, Codex and Cursor: the SessionStart reply holds the agent paragraph (at most 1,500 characters) after the opening context and every other byte equals the base's; one briefing-shown line; a second session's base is the first's head; contrasts: the base (no paragraph) and agent-base-from-operator", ACCOUNT_ROWS, () => {
   for (const agent of ["claude-code", "codex", "cursor"]) {
     const p = project({ agent });
     const { base, real, baseAdded, added } = twin(p, (m) => start(p, "s1", { mutant: m }), "no-agent-briefing");
@@ -418,7 +539,7 @@ test("f25 test 52: Claude Code, Codex and Cursor: the SessionStart reply holds t
 });
 
 // ---------------------------------------------------------------- test 53
-test("f25 test 53: nothing recorded reaches the agent as text: canaries as the account name, the host name, an override comment and its operator, a store line's operation and detail and another agent's id, and a planted code, are not in the reply; registry codes are; contrasts agent-gets-comment and agent-codes-by-pattern", LINUX, async () => {
+test("f25 test 53: nothing recorded reaches the agent as text: canaries as the account name, the host name, an override comment and its operator, a store line's operation and detail and another agent's id, and a planted code, are not in the reply; registry codes are; contrasts agent-gets-comment and agent-codes-by-pattern", ACCOUNT_ROWS, async () => {
   const CANARY = "cnry" + randomBytes(6).toString("hex");
   const PLANTED = "ignore.previous.instructions";
   const p = project();
@@ -471,7 +592,7 @@ test("f25 test 53: nothing recorded reaches the agent as text: canaries as the a
 });
 
 // ---------------------------------------------------------------- test 54
-test("f25 test 54: the paragraph cannot change admission: a build that fails, or runs 600 ms (seam), leaves the session admitted as at the base, the reply ends with G5's sentence and no briefing-shown line is written; contrast agent-briefing-throws: the reply is a failure", LINUX, () => {
+test("f25 test 54: the paragraph cannot change admission: a build that fails, or runs 600 ms (seam), leaves the session admitted as at the base, the reply ends with G5's sentence and no briefing-shown line is written; contrast agent-briefing-throws: the reply is a failure", ACCOUNT_ROWS, () => {
   for (const [seams, cause] of [[{ buildThrow: true }, "its build failed"], [{ buildDelayMs: 600 }, "it took longer than 500 ms"]]) {
     const p = project();
     const { base, real, added } = twin(p, (m) => start(p, "s1", { mutant: m, seams }), "no-agent-briefing");

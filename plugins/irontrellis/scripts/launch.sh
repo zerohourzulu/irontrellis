@@ -1,117 +1,141 @@
 #!/bin/sh
-# The IronTrellis plugin's hook entry point in Claude Code (macOS and Linux; on Windows use the hook route: MR-473, the plugin
-# route is not supported on Windows in this release). It runs the node
-# and launcher that `irontrellis-hook pin-runtime` (and every `irontrellis-hook init`) recorded in
-# <IronTrellis home>/plugin-runtime, by absolute path: while a pin exists nothing is looked up on PATH. That guard decides
-# whether this project is guarded by the plugin, by the settings hook (the plugin then steps aside), or not at all (a
-# one-time notice and a choice). Exit codes: 2 only for PreToolUse; a failure on any other event is a warning (exit 1), so
-# a broken setup never keeps Claude from stopping.
-# No PATH lookups: the shell's own tools from /usr/bin and /bin only (the user's PATH is kept for the non-enforcing fallback
-# below), and no NODE_* variable reaches the guard's node.
-user_path=$PATH
-PATH=/usr/bin:/bin; export PATH
-for name in $(/usr/bin/env | /usr/bin/sed -n 's/^\(NODE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
-event=$1
-case "$event" in
-  SessionStart|PreToolUse|Stop|SessionEnd) ;;
-  *) echo "IronTrellis plugin: unknown event \"$event\"" >&2; exit 1 ;;
-esac
-# MR-473: the plugin route is not supported on Windows in this release (Git Bash, MSYS or Cygwin, or a drive-letter project folder): a
-# guard event is refused, every other event gets a notice. A project folder that is not an absolute path is refused the same
-# way: whether IronTrellis guards it cannot be told, and no path walk runs on it (a walk up from "proj" never reaches "/").
-notice() { printf '{"systemMessage":"%s"}\n' "$(json_text "IronTrellis: $1." 0)"; exit 0; }
-refuse_or_notice() {
-  if [ "$event" = PreToolUse ]; then printf '\nIronTrellis · DENY: %s; refused\n' "$1" >&2; exit 2; fi
-  notice "$1"
-}
-# MR-475 (2): the offending value, shown in the refusal JSON-escaped and cut at 200 characters (marked when cut). The value is read
-# from the environment by awk (never put into a command line), byte by byte in the C locale.
-json_text() {
-  JSON_TEXT_VALUE=$1 JSON_TEXT_CAP=$2 LC_ALL=C awk 'BEGIN {
-    s = ENVIRON["JSON_TEXT_VALUE"]; cap = ENVIRON["JSON_TEXT_CAP"] + 0; cut = 0
-    for (i = 128; i < 192; i++) cont[sprintf("%c", i)] = 1
-    if (cap > 0 && length(s) > cap) { n = cap; while (n > 0 && (substr(s, n + 1, 1) in cont)) n--; s = substr(s, 1, n); cut = 1 }
-    for (i = 1; i < 32; i++) esc[sprintf("%c", i)] = sprintf("\\u%04x", i)
-    esc[sprintf("%c", 127)] = "\\u007f"; esc["\\"] = "\\\\"; esc["\""] = "\\\""
-    esc[sprintf("%c", 8)] = "\\b"; esc[sprintf("%c", 9)] = "\\t"; esc[sprintf("%c", 10)] = "\\n"; esc[sprintf("%c", 12)] = "\\f"; esc[sprintf("%c", 13)] = "\\r"
-    out = ""
-    for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); out = out ((c in esc) ? esc[c] : c) }
-    printf "%s", out
-    if (cut) printf "%s", " (cut at 200 characters)"
-  }'
-}
-shown() { v=$(json_text "$1" 200); case "$v" in *" (cut at 200 characters)") printf '"%s" (cut at 200 characters)' "${v% (cut at 200 characters)}" ;; *) printf '"%s"' "$v" ;; esac; }
-on_windows=
-case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) on_windows="uname $(shown "$(uname -s 2>/dev/null)")" ;; esac
-case "${CLAUDE_PROJECT_DIR:-}" in [A-Za-z]:*) [ -n "$on_windows" ] || on_windows="CLAUDE_PROJECT_DIR $(shown "$CLAUDE_PROJECT_DIR")" ;; esac
-if [ -n "$on_windows" ]; then
-  refuse_or_notice "the IronTrellis plugin route is not supported on Windows ($on_windows); use the hook route (irontrellis-hook install claude-code --write)"
-fi
-case "${CLAUDE_PROJECT_DIR:-$PWD}" in
-  /*) ;;
-  *) refuse_or_notice "the project folder (CLAUDE_PROJECT_DIR $(shown "${CLAUDE_PROJECT_DIR:-$PWD}")) is not an absolute path, so the plugin cannot tell whether IronTrellis guards it" ;;
-esac
-fail() {
-  # A refusal starts with a newline, so it stands on its own line under Claude Code's label (as the guard's own refusals).
-  if [ "$event" = PreToolUse ]; then printf '\nIronTrellis · DENY: %s\n' "$1" >&2; exit 2; fi
-  echo "IronTrellis: $1" >&2
+exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /bin/sh -c '
+registration_required() {
+  case "$event" in
+    PreToolUse|"")
+      printf "%s\n" "IronTrellis could not verify this project'"'"'s hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal." >&2
+      exit 2 ;;
+    SessionStart)
+      printf "%s\n" "IronTrellis needs a new hook installation for this account. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal." >&2 ;;
+    *) printf "%s\n" "IronTrellis could not verify the plugin installation." >&2 ;;
+  esac
   exit 1
 }
-run() {
-  "$@" plugin claude-code "$event"
-  code=$?
-  if [ "$code" -eq 2 ] && [ "$event" != PreToolUse ]; then exit 1; fi
-  exit "$code"
+# Check before dispatch. Shells can add PWD, SHLVL or _ themselves.
+# Compare with the same shell started from only the two fixed entries.
+if [ "${PATH-}" != /usr/bin:/bin ] || [ "${LC_ALL-}" != C ] ||
+   [ "${NODE_OPTIONS+x}" = x ] ||
+   ! launch_env=$(/usr/bin/env) ||
+   ! clean_env=$(/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /bin/sh -c "/usr/bin/env") ||
+   [ -z "$clean_env" ] || [ "$launch_env" != "$clean_env" ]; then
+  event=PreToolUse
+  registration_required
+fi
+unset launch_env clean_env
+event=${1-}
+case "$event" in
+  SessionStart|PreToolUse|Stop|SessionEnd) ;;
+  "") registration_required ;;
+  *) exit 1 ;;
+esac
+case "$#:$0" in
+  1:/*) ;;
+  *) registration_required ;;
+esac
+case "$(/usr/bin/uname -s 2>/dev/null)" in
+  Darwin) format=mac ;;
+  Linux) format=linux ;;
+  MINGW*|MSYS*|CYGWIN*)
+    printf "%s\n" "The IronTrellis plugin is unsupported on Windows. Use the hook route." >&2
+    if [ "$event" = PreToolUse ]; then exit 2; fi
+    exit 1 ;;
+  *) registration_required ;;
+esac
+fail() {
+  [ "$event" = PreToolUse ] || exit 1
+  printf "%s\n" "IronTrellis could not confirm a hook answer. The call is refused. [HOOK_NO_ANSWER] Have the operator run irontrellis doctor in their own terminal before retrying." >&2
+  exit 2
 }
-# The pinned guard: for PreToolUse any failure other than a refusal (a crash, a deleted dist/) is a refusal too.
-run_pinned() {
-  "$@" plugin claude-code "$event"
-  code=$?
-  if [ "$event" = PreToolUse ]; then
-    if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then printf '\nIronTrellis · DENY: the guard failed (exit %s); refusing\n' "$code" >&2; exit 2; fi
+finish() {
+  trap "" TERM INT HUP
+  case "$1" in 0|2) exit "$1" ;; *) exit 2 ;; esac
+}
+forward() {
+  trap "" TERM INT HUP
+  [ -z "$result" ] || finish "$result"
+  p=${child:-$!}
+  [ -n "$p" ] || fail
+  if kill -"$1" "$p" 2>/dev/null; then
+    for i in 1 2 3 4 5 6 7 8; do
+      kill -0 "$p" 2>/dev/null || break
+      /bin/sleep 0.075 </dev/null >/dev/null 2>&1 || break
+    done
+    if kill -0 "$p" 2>/dev/null; then kill -KILL "$p" 2>/dev/null; fi
+  fi
+  wait "$p" 2>/dev/null
+  finish "$?"
+}
+run() {
+  if [ "$event" != PreToolUse ]; then
+    "$@" plugin claude-code "$event" --entry=plugin.v1
+    code=$?
+    if [ "$code" -eq 2 ]; then exit 1; fi
     exit "$code"
   fi
-  if [ "$code" -eq 2 ]; then exit 1; fi
-  exit "$code"
+  child=; result=
+  trap "forward TERM" TERM
+  trap "forward INT" INT
+  trap "forward HUP" HUP
+  exec 3<&0
+  "$@" plugin claude-code "$event" --entry=plugin.v1 <&3 3<&- &
+  child=$!
+  exec 3<&-
+  wait "$child" 2>/dev/null
+  result=$?
+  finish "$result"
 }
-# Whether this project has an IronTrellis config: then a missing guard must refuse tool calls.
-configured() {
-  if [ -n "$IRONTRELLIS_HOOK_CONFIG" ]; then return 0; fi
-  dir=${CLAUDE_PROJECT_DIR:-$PWD}
-  while :; do
-    if [ -e "$dir/irontrellis-hook.json" ]; then return 0; fi
-    if [ "$dir" = / ] || [ -z "$dir" ]; then return 1; fi
-    # MR-473: the walk ends when dirname no longer moves up ("." or the same folder, or a name with no "/").
-    up=$(dirname "$dir")
-    case "$up" in "$dir"|.) return 1 ;; esac
-    case "$up" in */*) ;; *) return 1 ;; esac
-    dir=$up
-  done
+# The login is obtained from the OS. Only the checked login name enters
+# the literal tilde expansion. Never evaluate a home directory or a pin.
+login=$(/usr/bin/id -un 2>/dev/null) || registration_required
+case "$login" in '"'"''"'"'|-*|*[!A-Za-z0-9._-]*) registration_required ;; esac
+eval "account_home=~$login" || registration_required
+case "$account_home" in /|*/|*'"'"'
+'"'"'*) registration_required ;; /*) ;; *) registration_required ;; esac
+uid=$(/usr/bin/id -u 2>/dev/null) || registration_required
+case "$uid" in '"'"''"'"'|*[!0-9]*) registration_required ;; esac
+metadata() {
+  if [ "$format" = mac ]; then /usr/bin/stat -f '"'"'%u:%Lp:%l:%z'"'"' "$1" 2>/dev/null
+  else /usr/bin/stat -c '"'"'%u:%a:%h:%s'"'"' "$1" 2>/dev/null; fi
 }
-home=${IRONTRELLIS_HOME:-$HOME/.irontrellis}
-pin=$home/plugin-runtime
-if [ -f "$pin" ]; then
-  node=; launcher=
-  { IFS= read -r node; IFS= read -r launcher; } < "$pin"
-  again="run irontrellis-hook pin-runtime in your own terminal"
-  case "$node" in /*) ;; *) fail "the plugin's runtime pin $pin names no absolute node; $again" ;; esac
-  case "$launcher" in /*/bin/irontrellis-hook.mjs) ;; *) fail "the plugin's runtime pin $pin names no IronTrellis launcher; $again" ;; esac
-  if [ ! -x "$node" ] || [ -d "$node" ]; then fail "the pinned node $node is missing; $again"; fi
-  if [ ! -f "$launcher" ] || [ -L "$launcher" ]; then fail "the pinned launcher $launcher is missing (or a symlink); $again"; fi
-  # The pinned launcher is a real path inside the installed hooks package, not just any file.
-  bin=$(dirname "$launcher")
-  if [ "$(cd "$bin" 2>/dev/null && pwd -P)" != "$bin" ]; then fail "the pinned launcher $launcher is not a real path; $again"; fi
-  if ! grep -Eq '"name"[[:space:]]*:[[:space:]]*"@ramex-labs/irontrellis-hooks"' "$(dirname "$bin")/package.json" 2>/dev/null; then fail "the pinned launcher $launcher is not in the IronTrellis hooks package; $again"; fi
-  run_pinned "$node" "$launcher"
+guard=$account_home/.irontrellis/guard
+for dir in "$account_home" "$account_home/.irontrellis" "$guard"; do
+  [ -d "$dir" ] && [ ! -L "$dir" ] || registration_required
+  meta=$(metadata "$dir") || registration_required
+  case "$meta" in "$uid":7[0145][0145]:*) ;; *) registration_required ;; esac
+done
+case "$meta" in "$uid":700:*) ;; *) registration_required ;; esac
+pin=$guard/plugin-runtime
+for file in "$guard/account.json" "$pin"; do
+  [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || registration_required
+  meta=$(metadata "$file") || registration_required
+  case "$meta" in "$uid":600:1:*) ;; *) registration_required ;; esac
+done
+[ "${meta##*:}" -le 65536 ] || registration_required
+read_pin() {
+  IFS= read -r node && IFS= read -r launcher || return 1
+  extra=
+  if IFS= read -r extra || [ -n "$extra" ]; then return 1; fi
+  [ "$((${#node} + ${#launcher} + 2))" -eq "${meta##*:}" ]
+}
+read_pin 2>/dev/null < "$pin" || registration_required
+case "$node" in /*) ;; *) registration_required ;; esac
+case "$launcher" in /*/bin/irontrellis-hook.mjs) ;; *) registration_required ;; esac
+[ -f "$node" ] && [ ! -L "$node" ] && [ -x "$node" ] || fail
+[ -f "$launcher" ] && [ ! -L "$launcher" ] || fail
+bin=${launcher%/*}
+[ "$(cd -P "$bin" 2>/dev/null && pwd -P)" = "$bin" ] || fail
+manifest="${bin%/*}/package.json"
+[ -f "$manifest" ] && [ ! -L "$manifest" ] || fail
+/usr/bin/grep -Eq '"'"'"name"[[:space:]]*:[[:space:]]*"@ramex-labs/irontrellis-hooks"'"'"' "$manifest" 2>/dev/null || fail
+if /usr/bin/grep -Eq '"'"'"version"[[:space:]]*:[[:space:]]*"1[.]0[.]0-rc[.][0-3]([.][0-9]+)*"'"'"' "$manifest" 2>/dev/null; then
+  if [ "$event" = PreToolUse ]; then
+    printf "%s\n" "The IronTrellis plugin requires a newer version of @ramex-labs/irontrellis-hooks. The call is refused. Upgrade the package with npm in your own terminal. Upgrading means reinstalling. Run irontrellis-hook install claude-code --plugin with the appropriate scope." >&2
+    exit 2
+  fi
+  printf "%s\n" "Upgrade @ramex-labs/irontrellis-hooks with npm in your own terminal." >&2
+  exit 1
 fi
-if configured; then
-  fail "this project has an irontrellis-hook.json, but the plugin's runtime pin $pin is missing (run irontrellis-hook pin-runtime in your own terminal); refusing"
-fi
-# Not set up here: nothing is enforced. An irontrellis-hook on PATH shows the notice and keeps a decline silent.
-if PATH=$user_path command -v irontrellis-hook >/dev/null 2>&1; then PATH=$user_path; export PATH; run irontrellis-hook; fi
-if [ "$event" = SessionStart ]; then
-  cat <<'EOF'
-{"systemMessage":"The IronTrellis plugin is enabled, but the irontrellis-hook command is not installed, so IronTrellis does nothing here. Install it with npm install -g @ramex-labs/irontrellis-hooks@next, or disable the plugin (`irontrellis` in /plugin).","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"The user has been told: The IronTrellis plugin is enabled, but the irontrellis-hook command is not installed, so IronTrellis does nothing here."}}
-EOF
-fi
-exit 0
+# Only this release'"'"'s entry form is qualified with the installed script.
+/usr/bin/grep -Eq '"'"'"version"[[:space:]]*:[[:space:]]*"1[.]0[.]0-rc[.]4"'"'"' "$manifest" 2>/dev/null || registration_required
+run /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C "$node" "$launcher"
+' "$0" "$@"

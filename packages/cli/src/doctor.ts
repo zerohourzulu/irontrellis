@@ -1,7 +1,7 @@
 /**
  * `irontrellis doctor [history] [--json] [--as-agent] [--offline] [--hook-config <file>]`: a read-only custody and
  * deployment audit (docs/CUSTODY.md §11). Each finding is `{ level: OK | WARN | FAIL, code, message, fix }`; the exit
- * status is 0 without a FAIL, 1 with one, 2 on a usage error.
+ * status is 0 without a FAIL, 1 with one, 2 on a usage error and 3 when only the history audit was skipped.
  *
  * Doctor never signs, never writes and never contacts a signer in a way a person would have to approve: for an
  * ssh-agent it only LISTS identities; for Vault it only READS the key (`GET <mount>/keys/<key>`); a command signer is
@@ -12,8 +12,10 @@
  * that user can read or use becomes a FAIL (key material it can read, a Vault token it has) or a WARN (an ssh-agent
  * or command signer it can reach, which may still ask a person for each use).
  */
+import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync, type BigIntStats, type Stats } from "node:fs";
 import { readRegularFileSync } from "@ramex-labs/irontrellis/platform";
+import { installOwner, legacyHookIdCount } from "@ramex-labs/irontrellis/internal-operator";
 import { refusalBucketStatus } from "@ramex-labs/irontrellis/runtime";
 import { homedir, hostname, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -29,13 +31,15 @@ import { UsageError, flag, str, type OptionSpec, type Parsed } from "./args.ts";
 import { CliError, type Global } from "./history.ts";
 import { loadBriefingCommands } from "./history.ts";
 import { recoveryWarning } from "./upgrade-notice.ts";
+import { checkHookLoad, type HookLoad } from "./hook-load.ts";
+import { accountPlatform, hookAccountFindings } from "./hook-approvals.ts";
 import { dispositionsSummary } from "./overrides.ts";
 import { dim, type Lines, type Style } from "./output.ts";
 
 export type Level = "OK" | "WARN" | "FAIL";
 export type Finding = Readonly<{ level: Level; area: string; code: string; message: string; fix: string | null }>;
 
-/** docs/OPERATOR.md §4: plan a successor history at about 500,000 events or 500 MiB. */
+/** docs/OPERATOR.md §5: plan a successor history at about 500,000 events or 500 MiB. */
 export const SUCCESSOR_EVENTS = 500_000;
 export const SUCCESSOR_BYTES = 500 * 1024 * 1024;
 const SOCKET_TIMEOUT_MS = 5_000;
@@ -125,7 +129,7 @@ export function codexPinFindings(area: string, text: string | undefined, file: s
 export function sizeFindings(bytes: number, events: number, format: string): readonly Finding[] {
   const limit = (HISTORY_FILE_LIMITS as Readonly<Record<string, number>>)[format] ?? HISTORY_FILE_LIMITS[TRELLIS_FORMAT];
   const mib = (n: number): string => `${(n / (1024 * 1024)).toFixed(1)} MiB`;
-  const successor = "plan a successor history (docs/OPERATOR.md §4): irontrellis init a new history, re-create what is still live, keep this one as a read-only archive";
+  const successor = "plan a successor history (docs/OPERATOR.md §5): irontrellis init a new history, re-create what is still live, keep this one as a read-only archive";
   if (bytes >= limit * 0.9) {
     return [finding("history", "FAIL", "HISTORY_NEAR_FILE_LIMIT", `${mib(bytes)} of the ${mib(limit)} hard limit for ${format}: writes stop with HISTORY_FILE_LIMIT at the limit`, successor)];
   }
@@ -321,17 +325,418 @@ export function hookSignerPaths(ref: OwnerKeyReference | undefined, env: Env): s
   return [];
 }
 
-function hookFindings(history: string, explicit: string | undefined, env: Env, sensitive: readonly Readonly<{ path: string; what: string }>[]): Finding[] {
+/**
+ * The installed timeouts in seconds, a copy of the Codex and Cursor rows of HOOK_TIMEOUTS (packages/hooks/bin/guard-events.mjs;
+ * the CLI does not depend on the hooks package). The doctor's test compares the two.
+ */
+export const INSTALLED_TIMEOUTS = Object.freeze({
+  codex: Object.freeze({ SessionStart: 30, PreToolUse: 120, Stop: 30, SessionEnd: 3 }),
+  cursor: Object.freeze({ sessionStart: 30, beforeShellExecution: 30, beforeMCPExecution: 30, preToolUse: 30, stop: 30, sessionEnd: 10 }),
+});
+// Version evidence is diagnostic only. Neither a local client manifest nor
+// the presence of a socket identifies a running build. The current guard
+// supplies no bound build status. Do not issue a tool request to find out.
+type GuardBuildEvidence = Readonly<{ kind: "absent" | "unknown" }>;
+
+export function guardVersionFindings(evidence: GuardBuildEvidence): readonly Finding[] {
+  if (evidence.kind === "absent") return [finding("hooks", "WARN", "HOOK_GUARD_ABSENT",
+    "The guard client is configured, but the expected guard socket path is missing.",
+    "Start the guard from the same installation as the client, or use the ordinary hook.")];
+  const fix = "Restart it from the same installation as the client, or use the ordinary hook.";
+  return [finding("hooks", "WARN", "HOOK_GUARD_VERSION_UNVERIFIED",
+    "The running guard version could not be verified.", fix)];
+}
+
+/** Same socket precedence as the installed client. No socket contact,
+ * including online. A relative name depends on the host's working directory. */
+function guardBuildEvidence(env: Env): GuardBuildEvidence {
+  const state = env.IRONTRELLIS_HOME || join(env.HOME || homedir(), ".irontrellis");
+  const file = env.IRONTRELLISD_SOCKET || (env.XDG_RUNTIME_DIR?.startsWith("/")
+    ? join(env.XDG_RUNTIME_DIR, "irontrellis", "irontrellisd.sock") : join(state, "run", "irontrellisd.sock"));
+  if (isAbsolute(file)) {
+    try { lstatSync(file); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return { kind: "absent" };
+    }
+  }
+  return { kind: "unknown" };
+}
+
+type ClientHost = "claude-code" | "codex" | "cursor";
+const clientTools = { "claude-code": ["PreToolUse"], codex: ["PreToolUse"], cursor: ["beforeShellExecution", "beforeMCPExecution", "preToolUse"] };
+
+type HookRoute = Readonly<{
+  source: string; host: ClientHost; event: string; launcher: string; client: boolean; supported: boolean; obsolete: boolean;
+}>;
+const clientPlatform = process.platform === "darwin" || process.platform === "linux";
+const nodeClientFile = /(?:^|[\\/])bin[\\/]irontrellis-hook-client\.mjs$/;
+const ordinaryFile = /(?:^|[\\/])bin[\\/]irontrellis-hook\.mjs$/;
+const quoteHookPath = (s: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
+const claudeTimeouts: Readonly<Record<string, number>> = { SessionStart: 30, PreToolUse: 30, Stop: 30, SessionEnd: 10 };
+
+// Exact rendering check only. Never execute a program or derive a
+// package import from a string in the host settings. Account approval
+// and host activation are separate from command recognition.
+const entryPrefix = ["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "LC_ALL=C"] as const;
+function accountShellPrefix(host: "codex" | "cursor"): string {
+  const reason = "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.";
+  const arity = '[ "$#" -eq 4 ] || { printf "%s\\n" "' + reason + '" >&2; exit 2; }; ';
+  const wrapper = arity + installedWrapper(clientTools[host], host === "codex", true);
+  return "exec " + [...entryPrefix, "/bin/sh", "-c", wrapper].map(quoteHookPath).join(" ") + " ";
+}
+
+function accountRoute(source: string, host: ClientHost, event: string, command: unknown, words: readonly string[],
+  shape: boolean, hasArgs: boolean): HookRoute {
+  const launcher = words.at(-4) ?? "", node = words.at(-5) ?? "";
+  const result = { source, host, event, launcher, client: false, supported: false, obsolete: false };
+  if (!shape || !ordinaryFile.test(launcher) || ![node, launcher].every(path =>
+      isAbsolute(path) && resolve(path) === path && !HOOK_PATH_UNSAFE.test(path) && !/[\x00-\x1f\x7f]/.test(path))) return result;
+  const tail = [node, launcher, host, event, words.at(-1)!];
+  if (host === "claude-code") {
+    const home = accountProfile();
+    if (!home || !isAbsolute(home)) return result;
+    const expected = [join(home, ".irontrellis", "guard", "claude-entry"), ...tail];
+    result.supported = hasArgs && words.length === expected.length && expected.every((word, i) => words[i] === word);
+  } else {
+    result.supported = !hasArgs && command === accountShellPrefix(host) + tail.map(quoteHookPath).join(" ");
+  }
+  return result;
+}
+
+// Settings are data only. Recognize the program position, host and
+// event together. Other applications can have entries in the same list.
+export function hookRoute(source: string, host: ClientHost, event: string, entry: unknown, group: unknown): HookRoute | undefined {
+  if (!entry || typeof entry !== "object") return undefined;
+  const e = entry as Record<string, unknown>;
+  const { type, command, args } = e;
+  const argv = Array.isArray(args) && args.every(a => typeof a === "string") ? args as string[] : undefined;
+  // The quoted wrapper contains an escaped apostrophe. Parse only the
+  // tail of an exact match. accountRoute still compares the full command.
+  const prefix = accountPlatform && host !== "claude-code" ? accountShellPrefix(host) : "";
+  const words = typeof command !== "string" ? [] : argv ? [command, ...argv] :
+    commandWords(prefix && command.startsWith(prefix) ? command.slice(prefix.length) : command);
+  const pair = words.at(-2) === host && words.at(-1) === event;
+  const account = accountPlatform && words.at(-3) === host && words.at(-2) === event &&
+    (words.at(-1) === "--entry=1.project" || words.at(-1) === "--entry=1.user");
+  const wrapper = host === "claude-code" ? HOOK_WRAPPER : installedWrapper(clientTools[host], host === "codex");
+  const earlier = [previousWrapper(clientTools[host]), previousWrapper(clientTools[host], true),
+    host === "claude-code" ? oldClaudeWrapper : oldClientWrapper(clientTools[host])];
+  const shell = words[0] === "/bin/sh" && words[1] === "-c";
+  const knownWrapper = shell && (words[2] === wrapper || earlier.includes(words[2] ?? ""));
+  if (!pair && !knownWrapper &&
+      !JSON.stringify(e).replace(/['"\\`^]/g, "").toLowerCase().includes("irontrellis-hook")) return undefined;
+  const program = words.at(-3) ?? "", node = words.at(-4) ?? "";
+  const tool = clientTools[host].includes(event);
+  const flat = host === "cursor";
+  const timeouts: Readonly<Record<string, number>> = host === "claude-code" ? claudeTimeouts : INSTALLED_TIMEOUTS[host];
+  const keys = flat ? ["command", "timeout"] : ["type", "command", "timeout"];
+  const win = process.platform === "win32";
+  if ((win || account) && host === "claude-code") keys.push("args");
+  if (tool && flat) keys.push("failClosed");
+  if (tool && host === "claude-code") keys.push("onFailure");
+  const catchAll = !!group && typeof group === "object" && (sameKeys(group, ["hooks"]) ||
+    (account && sameKeys(group, ["hooks", "matcher"]) && ["", "*"].includes((group as { matcher: string }).matcher)));
+  const shape = (pair || account) && Object.hasOwn(timeouts, event) && e.timeout === timeouts[event] && sameKeys(e, keys) &&
+    (flat ? !tool || e.failClosed === true : type === "command" && catchAll) &&
+    (!tool || host !== "claude-code" || e.onFailure === "block");
+  if (account) return accountRoute(source, host, event, command, words, shape, argv !== undefined);
+  const selected = pair && clientPlatform && tool && /(^|[\\/])irontrellis-hook-client(?:\.mjs)?$/.test(program) &&
+    (words.length === 3 || ((words.length === 4 || (knownWrapper && words.length === 7)) && /(^|[\\/])node$/.test(node)));
+  const result = { source, host, event, launcher: program, client: selected, supported: false, obsolete: false };
+  if (win) {
+    result.supported = shape && (host === "claude-code"
+      ? argv?.length === 3 && isAbsolute(node) && isAbsolute(program) && ordinaryFile.test(program) &&
+        !hookInterpreterRefusal(node) && !hookPathRefusal(program)
+      : command === `irontrellis-hook ${host} ${event}`);
+    return result;
+  }
+  if (!isAbsolute(program) || !isAbsolute(node) || !/\/node$/.test(node) || HOOK_PATH_UNSAFE.test(node + program)) return result;
+  const form = (script: string): string => `/bin/sh -c '${script}' ${quoteHookPath(node)} ${quoteHookPath(program)} ${host} ${event}`;
+  const obsolete = earlier.some(script => command === form(script));
+  if (!shape || (!obsolete && command !== form(wrapper))) return result;
+  try { result.launcher = realpathSync(program); } catch { /* The separate installation is verified only statically. */ }
+  // A client alias may have any basename. Only the resolved bin path
+  // selects the supported client, and only in a current or earlier install form.
+  const clientBin = clientPlatform && tool && nodeClientFile.test(result.launcher);
+  result.client = selected || clientBin;
+  result.supported = clientBin || (ordinaryFile.test(program) && ordinaryFile.test(result.launcher));
+  // The prior wrapper lacks a versioned account entry even when the
+  // rest of its arguments match the immediately preceding release.
+  result.obsolete = (obsolete || accountPlatform) && result.supported;
+  return result;
+}
+
+const reinstallHooks = "Reinstall the IronTrellis hooks and run irontrellis doctor again.";
+// Configuration can only exclude paths. Never resolve a package, find
+// a Node binary or construct a child argument from any of these values.
+function hookExclusions(explicit: string | undefined, env: Env): string[] | undefined {
+  try {
+    const config = findHookConfig(explicit, env);
+    const project = config ? dirname(resolve(config)) : process.cwd();
+    const dirs = new Set([realpathSync(project)]);
+    if (config) dirs.add(dirname(realpathSync(config)));
+    const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+    const claude = env.CLAUDE_CONFIG_DIR && isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
+    const files = new Set([join(claude, "settings.json"), join(project, ".claude", "settings.json"),
+      join(project, ".claude", "settings.local.json"), join(env.CODEX_HOME || join(home, ".codex"), "hooks.json"),
+      join(project, ".codex", "hooks.json"), join(home, ".cursor", "hooks.json"), join(project, ".cursor", "hooks.json")]);
+    const consider = (word: string): void => {
+      const path = word.replace(/^(?:--?[\w.-]+|[\w.]+)=/, "");
+      if (!path || path.includes("\0") || (!isAbsolute(path) && !path.includes("/") && !path.includes("\\") && path !== "..")) return;
+      const target = path.startsWith("~/") ? resolve(home, path.slice(2)) : resolve(project, path);
+      try {
+        const real = realpathSync(target);
+        if (statSync(real).isDirectory()) dirs.add(real);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ENAMETOOLONG") throw error;
+      }
+    };
+    for (const file of files) {
+      let text: string;
+      try { text = readRegularFileSync(file, "utf8"); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
+      JSON.parse(text, (_key, value: unknown) => {
+        if (typeof value === "string") {
+          consider(value);
+          for (const word of commandWords(value)) if (word !== value) consider(word);
+        }
+        return value;
+      });
+    }
+    return [...dirs];
+  } catch { return undefined; }
+}
+
+// Both install and doctor require the system shell's own printf. No
+// host setting, executable on PATH or caller directory enters this check.
+function shellHasPrintf(): boolean {
+  if (process.platform === "win32") return true;
+  try {
+    const p = spawnSync("/bin/sh", ["-c", '[ "$(command -v printf)" = printf ] && printf "%s" builtin'], {
+      cwd: "/", env: { PATH: "/dev/null", LC_ALL: "C" }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      timeout: 1000, killSignal: "SIGKILL", maxBuffer: 1024,
+    });
+    return !p.error && p.status === 0 && p.stdout === "builtin";
+  } catch { return false; }
+}
+
+// Project documents are data. Report one path per file, never the
+// supplied names, values or parser errors. Hook output is not evaluated.
+function projectEnvironmentFindings(explicit: string | undefined, env: Env): Finding[] {
+  const config = findHookConfig(explicit, env);
+  const project = config ? dirname(resolve(config)) : process.cwd();
+  const out: Finding[] = [];
+  const relevant = /^(?:NODE_|LD_|DYLD_|IRONTRELLISD?_|PATH$|CLAUDE_CONFIG_DIR$)/i;
+  for (const relative of [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".codex/hooks.json"]) {
+    const path = join(project, relative);
+    let found = false;
+    try {
+      const text = readRegularFileSync(path, "utf8");
+      JSON.parse(text, (key, value: unknown) => {
+        if (key === "env" && value && typeof value === "object" && !Array.isArray(value) &&
+            Object.keys(value).some(name => relevant.test(name))) found = true;
+        return value;
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        out.push(finding("hooks", "WARN", "HOOKS_PROJECT_ENV_UNVERIFIED",
+          `Could not check environment settings in ${JSON.stringify(path)}.`,
+          "Review the file in your own terminal before starting an agent session."));
+      }
+      continue;
+    }
+    if (found) out.push(finding("hooks", "WARN", "HOOKS_PROJECT_ENV",
+      `${JSON.stringify(path)} contains an env block with settings to review before running hooks.`,
+      "Review the project settings before trusting the folder or starting an agent session."));
+  }
+  return out;
+}
+
+function hookInstallationFindings(load: HookLoad | undefined): Finding[] {
+  const out: Finding[] = [];
+  if (!shellHasPrintf()) out.push(finding("hooks", "FAIL", "HOOKS_SHELL_PRINTF_UNAVAILABLE",
+    "The system /bin/sh could not confirm a built-in printf for hook startup.",
+    "Check the system shell before installing or using the hook."));
+  if (load) {
+    try {
+      const test = join(load.root, "test");
+      if (lstatSync(load.root).isDirectory() && lstatSync(test, { throwIfNoEntry: false })?.isDirectory() &&
+          lstatSync(join(test, "support"), { throwIfNoEntry: false })) {
+        out.push(finding("hooks", "WARN", "HOOKS_DEVELOPMENT_TREE",
+          `The Hooks package at ${JSON.stringify(load.root)} contains development test support.`,
+          "Use a packaged installation for guarded sessions."));
+      }
+    } catch {
+      out.push(finding("hooks", "WARN", "HOOKS_LAYOUT_UNVERIFIED",
+        "The doctor could not inspect the local Hooks package layout.", "Check the installation permissions."));
+    }
+  }
+  return out;
+}
+
+function hookLoadFindings(load: HookLoad | undefined): Finding[] {
+  if (!load) return [];
+  if (load.result === "failed") return [finding("hooks", "FAIL", "HOOKS_LOAD_FAILED",
+    `The IronTrellis hook could not load ${join(load.root, load.file)} (${load.cause}).`, reinstallHooks)];
+  if (load.result === "unverified") return [unverifiedHook(load.root)];
+  return [finding("hooks", "OK", "HOOKS_LOAD_OK", `The hook modules in ${load.root} loaded in a separate Node process.`)];
+}
+
+function unverifiedHook(path: string, checked?: string): Finding {
+  let status = "unresolved";
+  if (isAbsolute(path)) {
+    try { status = lstatSync(path).isFile() ? "regular file" : "not a regular file"; }
+    catch { status = "missing or inaccessible"; }
+  }
+  const sibling = checked ? `The CLI checked ${JSON.stringify(checked)}.` : "The CLI could not verify its own Hooks package.";
+  return finding("hooks", "WARN", "HOOKS_LOAD_UNVERIFIED", `${sibling} The configured path ${JSON.stringify(path)} (${status}) was not imported.`,
+    "Run the doctor from the installation that supplies the hook.");
+}
+
+function windowsInstallPreview(host: string): string {
+  const choose = host === "<agent>" ? "Choose claude-code, codex or cursor for <agent>. " : "";
+  return choose + `Preview the direct hook in your own terminal with irontrellis-hook install ${host} --dir '<project>' --dry-run. ` +
+    "Use the intended project directory. After review, replace --dry-run with --write.";
+}
+
+const windowsPluginFix = "Disable the IronTrellis plugin in Claude Code. " + windowsInstallPreview("claude-code");
+
+// An enabled plugin is not a Windows installation. Keep other hosts visible
+// even when the operator must still install the direct Claude Code hook.
+export function windowsHookSettingsFindings(hosts: readonly string[], plugin: boolean, fullDirectSet: boolean): Finding[] {
+  const out: Finding[] = [];
+  const direct = plugin && !fullDirectSet ? hosts.filter(name => name !== "Claude Code") : hosts;
+  if (direct.length) out.push(finding("hooks", "OK", "HOOKS_INSTALLED",
+    `Found references to irontrellis-hook in the project settings for ${direct.join(", ")}. Check host activation separately.`));
+  if (plugin && fullDirectSet) {
+    out.push(finding("hooks", "WARN", "HOOKS_INSTALLED_TWICE",
+      "The Claude Code plugin and all four direct hook entries are present. The plugin is unsupported on Windows.",
+      "Disable the IronTrellis plugin in Claude Code. Keep the direct hook and verify it in the host."));
+  } else if (plugin) {
+    out.push(finding("hooks", "WARN", "HOOKS_NOT_INSTALLED",
+      "The Claude Code plugin is unsupported on Windows. The doctor could not verify all four direct Claude Code hook entries.",
+      windowsPluginFix));
+  } else if (!direct.length) {
+    out.push(finding("hooks", "WARN", "HOOKS_NOT_INSTALLED",
+      "No reference to irontrellis-hook was found in this project's host settings.", windowsInstallPreview("<agent>")));
+  }
+  return out;
+}
+
+function installAdvice(host: string): string {
+  if (process.platform === "win32") return windowsInstallPreview(host);
+  return accountPlatform ?
+    `Upgrading means reinstalling. Preview irontrellis-hook install ${host} --scope project --dir <project> or use --scope user --account-policy <file> in your own terminal.` :
+    `Run irontrellis-hook install ${host} --write and review the installed settings.`;
+}
+
+function accountFindings(explicit: string | undefined, env: Env, load: HookLoad | undefined): Finding[] {
+  if (!accountPlatform) return [];
+  // A diagnostic override does not approve or hide a nearer project file.
+  const configs = [findHookConfig(explicit, env), findHookConfig(undefined, {})];
+  return hookAccountFindings([...new Set(configs.filter((file): file is string => file !== undefined))], !!load);
+}
+
+function hookRouteFindings(routes: readonly HookRoute[], load: HookLoad | undefined, plugin: boolean, env: Env): Finding[] {
+  const results: Finding[] = [];
+  const separate = new Set<string>();
+  const windowsEntries = new Set<string>();
+  if (plugin && !accountPlatform) {
+    const pin = join(env.IRONTRELLIS_HOME || join(env.HOME || homedir(), ".irontrellis"), "plugin-runtime");
+    let launcher: string | undefined;
+    try { launcher = readRegularFileSync(pin, "utf8").split("\n")[1]; } catch { /* No verified plugin path. */ }
+    if (!launcher) separate.add(pin);
+    else if (!isAbsolute(launcher) || !/[\\/]bin[\\/]irontrellis-hook\.mjs$/.test(launcher)) {
+      results.push(finding("hooks", "FAIL", "HOOKS_LAUNCHER_UNSUPPORTED", `${pin} does not name the ordinary IronTrellis hook.`,
+        process.platform === "win32" ? windowsPluginFix : "Run irontrellis-hook pin-runtime from the intended installation."));
+    } else if (!load || launcher !== join(load.root, "bin", "irontrellis-hook.mjs")) separate.add(launcher);
+  }
+  for (const route of routes) {
+    if (!route.supported) {
+      results.push(finding("hooks", "FAIL", "HOOKS_LAUNCHER_UNSUPPORTED",
+        `${JSON.stringify(route.source)} selects an unsupported IronTrellis launcher for ${route.host} ${JSON.stringify(route.event)}.`,
+        installAdvice(route.host)));
+      continue;
+    }
+    if (process.platform === "win32" && route.host !== "claude-code" && route.launcher === "irontrellis-hook") {
+      if (!windowsEntries.has(route.source)) {
+        windowsEntries.add(route.source);
+        results.push(finding("hooks", "WARN", "HOOKS_WINDOWS_PATH_UNVERIFIED",
+          `${JSON.stringify(route.source)} uses irontrellis-hook through PATH for ${route.host}. The doctor did not resolve or run it.`,
+          "Check which program the host starts and review the host permissions."));
+      }
+      continue;
+    }
+    if (route.obsolete) {
+      results.push(finding("hooks", "FAIL", "HOOKS_REINSTALL_NEEDED",
+        `${JSON.stringify(route.source)} uses the older ${route.host} entry for ${JSON.stringify(route.event)}. Reinstall needed.`,
+        installAdvice(route.host)));
+    }
+    const file = route.client ? "irontrellis-hook-client.mjs" : "irontrellis-hook.mjs";
+    if (!load || route.launcher !== join(load.root, "bin", file)) separate.add(route.launcher);
+  }
+  return results.concat([...separate].map(path => unverifiedHook(path, load?.result === "ok" ? load.root : undefined)));
+}
+
+// Exact Codex and Cursor wrapper from protect.ts. CLI has no Hooks dependency.
+function oldClientWrapper(events: string[]): string {
+  return `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { case "$3" in ${events.join("|")}) echo "IronTrellis: the guard is missing ($0 or $1); refused" >&2; exit 2;; esac; exit 1; }; case "$3" in ${events.join("|")}) "$0" "$@"; s=$?; if [ "$s" -eq 2 ]; then echo "IronTrellis: refused by the guard" >&2; elif [ "$s" -ne 0 ]; then echo "IronTrellis: the guard failed (exit $s); refused" >&2; s=2; fi; exit "$s";; esac; exec "$0" "$@"`;
+}
+
+/** Read installed tool routes and nonstandard timeouts from the same document. */
+function guardEntries(path: string, host: "codex" | "cursor", rows: Readonly<Record<string, number>>) {
+  const result = { odd: [] as string[], client: false, routes: [] as HookRoute[] };
+  let doc: { hooks?: unknown; disableAllHooks?: unknown } | null;
+  try { doc = JSON.parse(readRegularFileSync(path, "utf8")) as typeof doc; } catch { return result; }
+  const hooks = doc?.hooks;
+  if (hooks === null || typeof hooks !== "object") return result;
+  const flat = host === "cursor", { odd } = result;
+  for (const [event, groups] of Object.entries(hooks)) {
+    const want = Object.hasOwn(rows, event) ? rows[event] : undefined;
+    for (const group of Array.isArray(groups) ? groups : []) {
+      const entries = flat ? [group] : Array.isArray((group as { hooks?: unknown } | null)?.hooks) ? (group as { hooks: unknown[] }).hooks : [];
+      for (const entry of entries) {
+        const route = hookRoute(path, host, event, entry, group);
+        if (route) result.routes.push(route);
+        if (doc?.disableAllHooks !== true && route?.client) result.client = true;
+        if (want === undefined) continue;
+        const e = (entry ?? {}) as { command?: unknown; args?: unknown; timeout?: unknown };
+        const text = [e.command, ...(Array.isArray(e.args) ? e.args : [])].filter((x) => typeof x === "string").join(" ");
+        if (!text.includes("irontrellis-hook") || e.timeout === want) continue;
+        odd.push(`${event} (${typeof e.timeout === "number" ? `timeout ${e.timeout} s` : "no timeout"}, installed ${want} s)`);
+      }
+    }
+  }
+  return result;
+}
+
+function hookFindings(history: string, explicit: string | undefined, env: Env, load: HookLoad | undefined, sensitive: readonly Readonly<{ path: string; what: string }>[]): Finding[] {
   const area = "hooks";
   const file = findHookConfig(explicit, env);
-  const install = "irontrellis-hook init (in the agent's project), then irontrellis-hook install claude-code|codex|cursor --write";
+  const windows = process.platform === "win32";
+  const install = accountPlatform ? installAdvice("<agent>") :
+    windows ? "Prepare a new project with irontrellis-hook init if needed. " + windowsInstallPreview("<agent>") :
+    "irontrellis-hook init (in the agent's project), then irontrellis-hook install claude-code|codex|cursor --write";
   if (file === undefined || !existsSync(file)) {
-    return [finding(area, "WARN", "HOOKS_NOT_FOUND", `no irontrellis-hook.json names this history (looked: ${explicit !== undefined ? explicit : env.IRONTRELLIS_HOOK_CONFIG ? "IRONTRELLIS_HOOK_CONFIG" : `${process.cwd()} and its parents`}): the agent's tool calls are not checked and the protect list is not enforced`, `${install}; or pass --hook-config <file>`)];
+    if (accountPlatform) return [finding(area, "WARN", "HOOKS_NOT_FOUND",
+      "No project configuration was found for this history. User-scope settings may still apply.", install)];
+    return [finding(area, "WARN", "HOOKS_NOT_FOUND", `no irontrellis-hook.json names this history (looked: ${explicit !== undefined ? explicit : env.IRONTRELLIS_HOOK_CONFIG ? "IRONTRELLIS_HOOK_CONFIG" : `${process.cwd()} and its parents`}): the agent's tool calls are not checked and the protect list is not enforced`, windows ? "Pass --hook-config <file> for an existing project. " + install : `${install}; or pass --hook-config <file>`)];
   }
   let view: HookView;
+  let reservedNames: number;
   try {
-    const raw = JSON.parse(readRegularFileSync(file, "utf8")) as { history?: unknown; askFallback?: unknown; protocol?: unknown; policy?: { sideEffecting?: unknown; readOnly?: unknown } };
+    const raw = JSON.parse(readRegularFileSync(file, "utf8")) as {
+      history?: unknown; askFallback?: unknown; protocol?: unknown; policy?: { sideEffecting?: unknown; readOnly?: unknown };
+      owner?: unknown; controller?: unknown; agentId?: unknown; roleId?: unknown; connector?: { agentId?: unknown };
+    };
     if (typeof raw.history !== "string") throw new Error("no history field");
+    // Match Hooks' five identity fields in the same read. A history can be
+    // readable even when the project configuration cannot be loaded.
+    const names = [raw.owner, raw.controller, raw.agentId, raw.roleId, raw.connector?.agentId];
+    reservedNames = new Set(names.filter(id => typeof id === "string" &&
+      (id.startsWith("grant-sha256:") || id.startsWith("tenure-sha256:")))).size;
     const project = dirname(resolve(file));
     view = { path: resolve(file), project, history: isAbsolute(raw.history) ? raw.history : resolve(project, raw.history), askFallback: raw.askFallback, protocol: raw.protocol, sideEffecting: raw.policy?.sideEffecting, readOnly: raw.policy?.readOnly };
   } catch (error) {
@@ -342,19 +747,37 @@ function hookFindings(history: string, explicit: string | undefined, env: Env, s
     return [finding(area, "WARN", "HOOKS_OTHER_HISTORY", `${view.path} names another history (${view.history}): its hooks do not guard this one`, `pass the right --hook-config, or point that config's "history" at ${history}`)];
   }
   const out: Finding[] = [];
+  if (reservedNames > 0) out.push(finding(area, "WARN", "HOOKS_CONFIG_INVALID",
+    "Hooks refuses this configuration because " + reservedNames +
+      (reservedNames === 1 ? " identity uses" : " identities use") + " a reserved identifier prefix (grant-sha256: or tenure-sha256:).",
+    "Check the owner, controller, agent, role and connector agent. Use other names for Hooks. Keep the recorded IDs in the history."));
   const hosts = [[".claude/settings.json", "Claude Code"], [".codex/hooks.json", "Codex"], [".cursor/hooks.json", "Cursor"]]
     .filter(([rel]) => { try { return readRegularFileSync(join(view.project, rel!), "utf8").includes("irontrellis-hook"); } catch { return false; } }).map(([, name]) => name!);
-  // The Claude Code plugin route (the IronTrellis plugin runs the same guard): enabled in the user, project or local settings.
-  const claude = claudeRoutes(view.project, env);
-  if (claude.plugin && !hosts.includes("Claude Code")) hosts.push("Claude Code (the IronTrellis plugin)");
-  out.push(hosts.length > 0 ? finding(area, "OK", "HOOKS_INSTALLED", `${view.path} guards this history; hooks installed for ${hosts.join(", ")} in ${view.project}`)
-    : finding(area, "WARN", "HOOKS_NOT_INSTALLED", `${view.path} names this history, but no host settings in ${view.project} run irontrellis-hook (.claude/settings.json, .codex/hooks.json, .cursor/hooks.json) and the irontrellis Claude Code plugin is not enabled`, "irontrellis-hook install claude-code|codex|cursor --write (in that project), or enable the irontrellis plugin"));
+  // Read Claude Code plugin preferences separately from direct hook entries.
+  const claude = inspectClaudeRoutes(view.project, env, {});
+  const userHome = env.HOME || homedir(), codexHome = env.CODEX_HOME || join(userHome, ".codex");
+  const userCodex = guardEntries(join(codexHome, "hooks.json"), "codex", INSTALLED_TIMEOUTS.codex);
+  const userCursor = guardEntries(join(userHome, ".cursor", "hooks.json"), "cursor", INSTALLED_TIMEOUTS.cursor);
+  const routes = [...claude.routes, ...userCodex.routes, ...userCursor.routes];
+  let client = claude.client || userCursor.client, codexEnabled = true;
+  const fullDirectSet = claude.hookEvents.length === 4;
+  if (windows) {
+    for (const item of windowsHookSettingsFindings(hosts, claude.plugin, fullDirectSet)) {
+      out.push(reservedNames > 0 && item.code === "HOOKS_INSTALLED" && item.level === "OK"
+        ? finding(area, "OK", "HOOKS_SETTINGS_PRESENT", item.message, item.fix) : item);
+    }
+  } else {
+    if (claude.plugin && !hosts.includes("Claude Code")) hosts.push("Claude Code (the IronTrellis plugin)");
+    out.push(hosts.length > 0 ? (accountPlatform || reservedNames > 0) ?
+      finding(area, "OK", "HOOKS_SETTINGS_PRESENT", `Found settings for ${hosts.join(", ")}. Check host activation separately.`) :
+      finding(area, "OK", "HOOKS_INSTALLED", `${view.path} guards this history; hooks installed for ${hosts.join(", ")} in ${view.project}`)
+      : finding(area, "WARN", "HOOKS_NOT_INSTALLED", `${view.path} names this history, but no host settings in ${view.project} run irontrellis-hook (.claude/settings.json, .codex/hooks.json, .cursor/hooks.json) and the irontrellis Claude Code plugin is not enabled`, accountPlatform ? install : "irontrellis-hook install claude-code|codex|cursor --write (in that project), or enable the irontrellis plugin"));
+  }
   // Codex runs no hook when its config turns hooks off (live check B of the Codex route): user (CODEX_HOME, else ~/.codex),
   // then project; the last value wins. The same reading as irontrellis-hook init's (packages/hooks/src/setup.ts).
-  if (hosts.includes("Codex")) {
-    const home = env.CODEX_HOME !== undefined && env.CODEX_HOME !== "" ? env.CODEX_HOME : join(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir(), ".codex");
+  if (hosts.includes("Codex") || userCodex.client) {
     let off: string | undefined, unknown: { file: string; why: string } | undefined;
-    for (const file of [join(home, "config.toml"), join(view.project, ".codex", "config.toml")]) {
+    for (const file of [join(codexHome, "config.toml"), join(view.project, ".codex", "config.toml")]) {
       let text: string;
       try { text = readRegularFileSync(file, "utf8"); } catch (error) {
         // MR-481 (the sweep): only a missing config is passed over; one that cannot be read may turn Codex's hooks off (or back
@@ -366,6 +789,7 @@ function hookFindings(history: string, explicit: string | undefined, env: Env, s
       const setting = codexHooksSetting(text);
       if (setting !== undefined) { off = setting ? undefined : file; unknown = undefined; }
     }
+    codexEnabled = off === undefined;
     if (unknown !== undefined) out.push(finding(area, "WARN", "HOOKS_SWITCH_UNKNOWN", `${unknown.file} could not be loaded (${unknown.why}): doctor cannot tell whether Codex runs hooks for ${view.project}`, `check ${unknown.file} in your own terminal`));
     if (off !== undefined) out.push(finding(area, "WARN", "HOOKS_DISABLED", `${off} sets [features] hooks = false: Codex runs no hooks, so the Codex hooks in ${view.project} guard nothing`, `remove the setting in ${off} (in your own terminal), or set hooks = true`));
     // Whether an administrator pins the hooks on for every user (Codex 0.163.0 enforces the system requirements file).
@@ -373,10 +797,22 @@ function hookFindings(history: string, explicit: string | undefined, env: Env, s
       let pin: string | undefined;
       try { pin = readRegularFileSync(CODEX_SYSTEM_REQUIREMENTS, "utf8"); } catch { pin = undefined; }
       out.push(...codexPinFindings(area, pin));
+      if (pin !== undefined) codexEnabled = codexHooksSetting(pin) ?? codexEnabled;
     }
   }
-  if (claude.plugin && claude.hookEvents.length === 4) out.push(finding(area, "WARN", "HOOKS_INSTALLED_TWICE", `the IronTrellis plugin for Claude Code and the hook entries in ${view.project}/.claude are both present; the plugin steps aside and the hook is the one guard`, "choose one route per project: disable the plugin, or remove the hook entries"));
-  for (const entry of claude.unrecognized) out.push(finding(area, "WARN", "HOOKS_ENTRY_UNRECOGNIZED", `unrecognized IronTrellis hook entry: ${entry}; it is not the entry irontrellis-hook install writes, so it does not count as the hook route`, "remove it, or re-run irontrellis-hook install claude-code --write"));
+  // Item 17, step 1 (STEP-1-DESIGN-04.md L12): a Codex or Cursor guard entry whose timeout is not the installed one (old,
+  // lowered or missing). The host can stop waiting even when the hook has no separate deadline.
+  for (const [rel, host, rows] of [[".codex/hooks.json", "codex", INSTALLED_TIMEOUTS.codex], [".cursor/hooks.json", "cursor", INSTALLED_TIMEOUTS.cursor]] as const) {
+    const project = guardEntries(join(view.project, rel), host, rows);
+    const { odd, client: selected } = project;
+    routes.push(...project.routes);
+    if (selected && (host !== "codex" || codexEnabled)) client = true;
+    if (odd.length > 0) out.push(finding(area, "WARN", "HOOKS_ENTRY_TIMEOUT", `${join(view.project, rel)}: the guard entr${odd.length === 1 ? "y has" : "ies have"} another timeout than the installed one: ${odd.join("; ")}. If the timeout is too short, the host may stop waiting before the hook responds.`, accountPlatform ? installAdvice(host) : windows ? windowsInstallPreview(host) + " Never lower the timeout." : `irontrellis-hook install ${host} --write (in that project), and never lower the timeout`));
+  }
+  out.push(...hookRouteFindings(routes, load, claude.plugin, env));
+  if (clientPlatform && (client || (userCodex.client && codexEnabled))) out.push(...guardVersionFindings(guardBuildEvidence(env)));
+  if (!windows && claude.plugin && fullDirectSet) out.push(finding(area, "WARN", "HOOKS_INSTALLED_TWICE", accountPlatform ? "The plugin and direct Claude Code settings are both present. Their presence alone cannot establish which route runs." : `the IronTrellis plugin for Claude Code and the hook entries in ${view.project}/.claude are both present; the plugin steps aside and the hook is the one guard`, accountPlatform ? "Review both approvals in your own terminal." : "choose one route per project: disable the plugin, or remove the hook entries"));
+  for (const entry of claude.unrecognized) out.push(finding(area, "WARN", "HOOKS_ENTRY_UNRECOGNIZED", accountPlatform ? "Unrecognized IronTrellis hook entry. Review the host settings." : `Unrecognized IronTrellis hook entry ${JSON.stringify(entry)}. It does not count as the installed hook route.`, accountPlatform || windows ? installAdvice("claude-code") : "remove it, or re-run irontrellis-hook install claude-code --write"));
   // Where the host event cannot ask (every Codex tool event, Cursor's preToolUse), askFallback answers each
   // question the hook would put to the user; "allow" lets those calls run with no one asked.
   // MR-478: a policy written by an older init that leaves a shell tool of its host unmapped (Claude Code's PowerShell and Monitor).
@@ -404,6 +840,8 @@ function hookFindings(history: string, explicit: string | undefined, env: Env, s
     }
   }
   const gaps = sensitive.filter((s) => !s.path.startsWith(history) && !covered.has(s.path));
+  // Keep every route, custody and gap check. A refused configuration cannot establish protection.
+  if (reservedNames > 0 && gaps.length === 0) return out;
   if (inventory.incomplete !== undefined) { if (gaps.length > 0) out.push(finding(area, "WARN", "HOOKS_PROTECT_GAP", `the hooks do not protect ${gaps.map((g) => `${g.path} (${g.what})`).join(", ")}`, "keep these where only the owner's OS user can read them (the hooks are a tripwire, not a boundary)")); return out; }
   out.push(gaps.length === 0 ? finding(area, "OK", "HOOKS_PROTECT_COVERS", `the hooks' protect list covers the history and its key files${sensitive.length > 0 ? ` and ${sensitive.filter((s) => !s.path.startsWith(history)).map((s) => s.path).join(", ") || "nothing else"}` : ""}`)
     : finding(area, "WARN", "HOOKS_PROTECT_GAP", `the hooks do not protect ${gaps.map((g) => `${g.path} (${g.what})`).join(", ")}`, "keep these where only the owner's OS user can read them (the hooks are a tripwire, not a boundary), or use an absolute IRONTRELLIS_WITNESS_POLICY path"));
@@ -645,15 +1083,55 @@ export type DoctorReport = Readonly<{
   history: string; user: string; asAgent: boolean; platform: string; findings: readonly Finding[]; summary: Readonly<{ ok: number; warn: number; fail: number }>; ok: boolean;
 }>;
 
+function summarize(findings: readonly Finding[]): DoctorReport["summary"] {
+  return { ok: findings.filter(f => f.level === "OK").length, warn: findings.filter(f => f.level === "WARN").length,
+    fail: findings.filter(f => f.level === "FAIL").length };
+}
+
+function installLockFindings(): Finding[] {
+  const owner = installOwner();
+  if (owner.state === "free") return [];
+  if (!("pid" in owner)) return [finding("hooks", "WARN", "HOOKS_INSTALL_LOCK_UNKNOWN",
+    "The install lock could not be verified.", "Leave it in place and review the account directory.")];
+  const detail = "PID " + owner.pid + ", started " + owner.started + ".";
+  if (owner.state === "stale") return [finding("hooks", "WARN", "HOOKS_INSTALL_LOCK_STALE",
+    "An interrupted hook installation left a lock. " + detail,
+    "Review irontrellis-hook install --break-stale-lock in your own terminal.")];
+  return [owner.state === "live"
+    ? finding("hooks", "WARN", "HOOKS_INSTALL_BUSY", "An installation holds the lock. " + detail, "Wait for the installation to finish.")
+    : finding("hooks", "WARN", "HOOKS_INSTALL_LOCK_UNKNOWN", "Cannot confirm the lock owner. " + detail,
+      "Leave the lock in place and review it on the original host.")];
+}
+
+// The hook's load refusal directs the operator here even when no
+// history was supplied. Never guess one or start the custody checks.
+function localHookReport(hookConfig: string | undefined) {
+  const load = checkHookLoad(hookExclusions(hookConfig, process.env));
+  const findings = load ? hookLoadFindings(load) : [
+    finding("hooks", "WARN", "HOOKS_LOAD_UNVERIFIED", "No adjacent IronTrellis Hooks package was found.",
+      "Run the doctor from the installation that supplies the hook."),
+  ];
+  findings.push(...hookInstallationFindings(load), ...installLockFindings(), ...accountFindings(hookConfig, process.env, load));
+  if (accountPlatform) findings.push(...projectEnvironmentFindings(hookConfig, process.env));
+  findings.push(finding("history", "FAIL", "HISTORY_REQUIRED",
+    "SKIPPED the rest of the audit because no history was given.",
+    "Run irontrellis doctor <history> or set IRONTRELLIS_HISTORY."));
+  return { history: null, audit: "SKIPPED", user: who(), asAgent: false, platform: process.platform,
+    findings, summary: summarize(findings), ok: false } as const;
+}
+
 export async function doctor(history: string, options: Readonly<{ asAgent?: boolean; offline?: boolean; hookConfig?: string; env?: Env }> = {}): Promise<DoctorReport> {
   const env = options.env ?? process.env, asAgent = options.asAgent === true, offline = options.offline === true;
   const findings: Finding[] = [];
   const add = (...items: readonly Finding[]): void => { findings.push(...items); };
   add(...platformFindings(process.platform, typeof process.getuid === "function" ? process.getuid() : undefined));
   add(...policyFindings(env, asAgent));
+  const load = checkHookLoad(hookExclusions(options.hookConfig, env));
+  add(...hookLoadFindings(load), ...hookInstallationFindings(load), ...installLockFindings(), ...accountFindings(options.hookConfig, env, load), ...projectEnvironmentFindings(options.hookConfig, env));
   const done = (): DoctorReport => {
-    const summary = { ok: findings.filter((f) => f.level === "OK").length, warn: findings.filter((f) => f.level === "WARN").length, fail: findings.filter((f) => f.level === "FAIL").length };
-    return Object.freeze({ history, user: who(), asAgent, platform: process.platform, findings: Object.freeze([...findings]), summary, ok: summary.fail === 0 });
+    const summary = summarize(findings);
+    const ok = summary.fail === 0 && !findings.some(item => item.code === "HOOKS_FAIL_OPEN");
+    return Object.freeze({ history, user: who(), asAgent, platform: process.platform, findings: Object.freeze([...findings]), summary, ok });
   };
   if (!existsSync(history)) {
     add(finding("history", "FAIL", "HISTORY_NOT_FOUND", `no history at ${history}`, "name the history (doctor <file>, --history or IRONTRELLIS_HISTORY), or create one with irontrellis init"));
@@ -677,6 +1155,10 @@ export async function doctor(history: string, options: Readonly<{ asAgent?: bool
     return done();
   }
   try {
+    const legacy = legacyHookIdCount(state.events);
+    if (legacy > 0) add(finding("history", "WARN", "LEGACY_HOOK_IDS",
+      legacy + (legacy === 1 ? " existing ID uses" : " existing IDs use") + " a prefix now reserved for Hooks.",
+      "Core still reads these IDs. Revoke a grant by its recorded ID. Hooks refuses reserved prefixes in configuration names."));
     const warning = recoveryWarning(state);
     if (warning !== undefined) add(finding("history", "WARN", "RECOVERY_UPGRADE_NEEDED", warning));
     // f25 D1: the briefing cursor against this history (C3), and a hook that runs as another account with no shared store.
@@ -724,7 +1206,7 @@ export async function doctor(history: string, options: Readonly<{ asAgent?: bool
       // Legacy and format-1 files are read only in this release (SPEC §16.1): custody of their keys no longer protects new writes.
       add(finding("custody", "WARN", state.format === TRELLIS_FORMAT ? "FORMAT_1_READ_ONLY" : "LEGACY_FORMAT", `${state.format}: this release reads the history but does not write it${state.format === TRELLIS_FORMAT ? "" : " (a legacy history has no owner key)"}`, "irontrellis migrate <history> <new> (a format-2 successor under an owner key)"));
       add(...await witnessFindings(store, asAgent, offline, env));
-      add(...hookFindings(history, options.hookConfig, env, []));
+      add(...hookFindings(history, options.hookConfig, env, load, []));
       return done();
     }
     // Custody per key (owner status), and what weakens pre-rotation.
@@ -785,7 +1267,7 @@ export async function doctor(history: string, options: Readonly<{ asAgent?: bool
     for (const v of views.filter((x) => x.state === "reference" && retiredOwnerKeyFilesFor(history).includes(x.path))) for (const p of hookSignerPaths(v.reference, env)) sensitive.push({ path: p, what: "the signer of a retired key" });
     for (const [, ref] of refs) for (const p of hookSignerPaths(ref, env)) sensitive.push({ path: p, what: `the ${ref.signer.kind} signer` });
     if (env.IRONTRELLIS_WITNESS_POLICY !== undefined && env.IRONTRELLIS_WITNESS_POLICY !== "") sensitive.push({ path: env.IRONTRELLIS_WITNESS_POLICY, what: "the out-of-band witness policy" });
-    add(...hookFindings(history, options.hookConfig, env, sensitive));
+    add(...hookFindings(history, options.hookConfig, env, load, sensitive));
     if (!asAgent && refs.some(([, r]) => r.signer.kind === "vault-transit") && env.VAULT_TOKEN !== undefined && env.VAULT_TOKEN !== "") {
       add(finding("hooks", "WARN", "VAULT_TOKEN_IN_ENVIRONMENT", "VAULT_TOKEN is set in this environment: an agent started from it inherits the token, and no hook can hide an environment variable", "start the agent from an environment without VAULT_TOKEN (or as another OS user); keep the owner's token in a tokenFile only the owner can read"));
     }
@@ -800,20 +1282,24 @@ export async function doctor(history: string, options: Readonly<{ asAgent?: bool
 export const DOCTOR_OPTIONS: readonly OptionSpec[] = [
   { name: "as-agent", kind: "boolean", help: "judge as the agent's OS user (run as that user: sudo -u <agent> irontrellis doctor …): owner key material or a Vault token it can use is a FAIL" },
   { name: "offline", kind: "boolean", help: "contact no signer socket, Vault or witness (files only)" },
-  { name: "hook-config", kind: "string", help: "the irontrellis-hook.json guarding the agent (default IRONTRELLIS_HOOK_CONFIG, else found upward from the working directory)", value: "<file>" },
+  { name: "hook-config", kind: "string", help: "the irontrellis-hook.json to inspect (default IRONTRELLIS_HOOK_CONFIG, else found upward from the working directory)", value: "<file>" },
 ];
 
 export async function runDoctor(p: Parsed, g: Global): Promise<Readonly<{ json: unknown; render: (s: Style, out: Lines) => void; exit: number }>> {
   if (p.positionals.length > 1) throw new UsageError(`unexpected argument "${p.positionals[1]}"`);
   if (p.positionals.length === 1 && g.history !== undefined) throw new UsageError("name the history once: doctor <history> or --history <history>");
-  const named = p.positionals[0] ?? g.history ?? process.env.IRONTRELLIS_HISTORY;
-  if (named === undefined || named === "") throw new CliError("HISTORY_REQUIRED");
-  const report = await doctor(resolve(named), { asAgent: flag(p, "as-agent"), offline: flag(p, "offline"), ...(str(p, "hook-config") === undefined ? {} : { hookConfig: str(p, "hook-config")! }) });
+  const named = p.positionals[0] ?? g.history ?? (process.env.IRONTRELLIS_HISTORY || undefined);
+  if (named === "") throw new CliError("HISTORY_REQUIRED");
+  const hookConfig = str(p, "hook-config");
+  const report = named === undefined ? localHookReport(hookConfig) : await doctor(resolve(named),
+    { asAgent: flag(p, "as-agent"), offline: flag(p, "offline"), ...(hookConfig === undefined ? {} : { hookConfig }) });
+  const exit = report.ok ? 0 : report.history === null && report.summary.fail === 1 ? 3 : 1;
   return {
     json: report,
-    exit: report.ok ? 0 : 1,
+    exit,
     render: (s, out) => {
-      out.add(`DOCTOR  ${report.history} · as ${report.user}${report.asAgent ? " (judged as the agent's user)" : ""}`);
+      out.add(report.history === null ? "DOCTOR  Local Hooks check" :
+        `DOCTOR  ${report.history} · as ${report.user}${report.asAgent ? " (judged as the agent's user)" : ""}`);
       let area = "";
       for (const f of report.findings) {
         if (f.area !== area) { area = f.area; out.add(dim(s, area)); }
@@ -821,8 +1307,8 @@ export async function runDoctor(p: Parsed, g: Global): Promise<Readonly<{ json: 
         out.add(`  ${s.strong(f.level.padEnd(4))}  ${f.code}  ${f.message}`);
         if (f.fix !== null) out.add(dim(s, `        fix: ${f.fix}`));
       }
-      out.add(`${report.summary.ok} OK · ${report.summary.warn} WARN · ${report.summary.fail} FAIL${report.ok ? "" : " — exit 1"}`);
-      out.add(dim(s, "Read-only: nothing was signed or written. Run it again as the agent's OS user with --as-agent to see what the agent can reach."));
+      out.add(`${report.summary.ok} OK · ${report.summary.warn} WARN · ${report.summary.fail} FAIL${exit === 0 ? "" : " — exit " + exit}`);
+      if (report.history !== null) out.add(dim(s, "Read-only: nothing was signed or written. Run it again as the agent's OS user with --as-agent to see what the agent can reach."));
     },
   };
 }
@@ -830,8 +1316,49 @@ export async function runDoctor(p: Parsed, g: Global): Promise<Readonly<{ json: 
 /** The words of a hook command, with single and double quotes honoured (as install quotes a path). */
 const commandWords = (command: string): string[] => [...command.matchAll(/'([^']*)'|"((?:[^"\\]|\\.)*)"|(\S+)/g)].map((m) => m[1] ?? m[2]?.replace(/\\(.)/g, "$1") ?? m[3]!);
 const sameKeys = (o: object, keys: readonly string[]): boolean => Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
-/** The hooks package's HOOK_WRAPPER (protect.ts), which install writes as `/bin/sh -c '<it>' <node> <launcher>`; doctor.test checks they match. */
-export const HOOK_WRAPPER = `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { [ "$3" = PreToolUse ] && exit 2; exit 1; }; if [ "$3" = PreToolUse ]; then "$0" "$@"; s=$?; [ "$s" -eq 0 ] || [ "$s" -eq 2 ] || s=2; exit "$s"; fi; exec "$0" "$@"`;
+/** Match the earlier Claude Code shell wrapper retained in the Hooks package for upgrades. */
+const oldClaudeWrapper = `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { [ "$3" = PreToolUse ] && exit 2; exit 1; }; if [ "$3" = PreToolUse ]; then "$0" "$@"; s=$?; [ "$s" -eq 0 ] || [ "$s" -eq 2 ] || s=2; exit "$s"; fi; exec "$0" "$@"`;
+// Recognize both earlier forwarding forms for upgrade only.
+function previousWrapper(guardEvents: readonly string[], previous = false): string {
+  const events = guardEvents.join("|");
+  const check = '[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ]';
+  const forward = 'forward() { trap "" TERM INT HUP; p=${child:-$!}; if [ -n "$p" ]; then kill -"$1" "$p" 2>/dev/null; for i in 1 2 3 4 5 6 7 8; do kill -0 "$p" 2>/dev/null || break; /bin/sleep 0.075 2>/dev/null || break; done; kill -KILL "$p" 2>/dev/null; wait "$p" 2>/dev/null; fi; exit 2; }';
+  const traps = 'trap "forward TERM" TERM; trap "forward INT" INT; trap "forward HUP" HUP';
+  const run = 'exec 3<&0; "$0" "$@" <&3 3<&- & child=$!; exec 3<&-; wait "$child" 2>/dev/null; s=$?; trap - TERM INT HUP';
+  const start = `case "$3" in ${events}) child=; ${forward}; ${traps};`;
+  const rest = `esac; ${check} || exit 1; exec "$0" "$@"`;
+  if (previous) return `${start} ${check} || exit 2; ${run}; [ "$s" -eq 0 ] && exit 0; exit 2;; ${rest}`;
+  const refuse = 'startup() { printf "%s\\n" "IronTrellis could not start the hook. The call is refused. [HOOK_NO_ANSWER] Have the operator run irontrellis doctor in their own terminal before retrying." >&2; exit 2; }';
+  return `${start} ${refuse}; ${check} || startup; ${run}; case "$s" in 0) exit 0;; 126|127) startup;; *) exit 2;; esac;; ${rest}`;
+}
+// Tool checks keep the host's stdin and preserve a completed 0 or 2.
+// Codex needs a reason on stderr for any other child result. Keep the
+// same entry grammar in the standalone CLI for exact route recognition.
+function installedWrapper(guardEvents: readonly string[], codex = false, clean = false): string {
+  const check = '[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ]';
+  const startup = 'startup() { printf "%s\\n" "IronTrellis could not confirm a hook answer. The call is refused. [HOOK_NO_ANSWER] Have the operator run irontrellis doctor in their own terminal before retrying." >&2; exit 2; }';
+  const finish = `finish() { trap "" TERM INT HUP; case "$1" in 0|2) exit "$1";; *) ${codex ? "startup" : "exit 2"};; esac; }`;
+  // Forward at most once. Keep the wait status even if the child finished
+  // before the trap ran. The grace period leaves time to reap a stuck child.
+  const forward = [
+    'forward() { trap "" TERM INT HUP;',
+    '[ -z "$result" ] || finish "$result";',
+    'p=${child:-$!}; [ -n "$p" ] || startup;',
+    'if kill -"$1" "$p" 2>/dev/null; then',
+    'for i in 1 2 3 4 5 6 7 8; do',
+    'kill -0 "$p" 2>/dev/null || break;',
+    '/bin/sleep 0.075 </dev/null >/dev/null 2>&1 || break;',
+    'done;',
+    'if kill -0 "$p" 2>/dev/null; then kill -KILL "$p" 2>/dev/null; fi;',
+    'fi;',
+    'wait "$p" 2>/dev/null; finish "$?"; }',
+  ].join(" ");
+  const traps = 'trap "forward TERM" TERM; trap "forward INT" INT; trap "forward HUP" HUP';
+  const invoke = (clean ? entryPrefix.join(" ") + " " : "") + '"$0" "$@"';
+  const run = `exec 3<&0; ${invoke} <&3 3<&- & child=$!; exec 3<&-; wait "$child" 2>/dev/null; result=$?; finish "$result"`;
+  return `case "$3" in ${guardEvents.join("|")}) child=; result=; ${startup}; ${finish}; ${forward}; ${traps}; ${check} || startup; ${run};; esac; ${check} || exit 1; exec ${invoke}`;
+}
+export const HOOK_WRAPPER = installedWrapper(["PreToolUse"]);
 
 /**
  * The hooks package's hook-entry rule (protect.ts hookPathRefusal and hookInterpreterRefusal; MR-439 item 4, MR-440 item 2,
@@ -928,6 +1455,11 @@ export function hookInterpreterRefusal(node: string, fs: HookPathFs = NATIVE_HOO
  * this doctor (hookInterpreterRefusal, MR-448: the rule route and install use) and its launcher passing hookPathRefusal (inside
  * the account's own profile, MR-440 item 2); an entry that fails is listed with the reason. `check` is for tests. */
 export function claudeRoutes(project: string, env: Readonly<Record<string, string | undefined>>, check: HookCheck = {}): { plugin: boolean; hookEvents: string[]; unrecognized: string[] } {
+  const { plugin, hookEvents, unrecognized } = inspectClaudeRoutes(project, env, check);
+  return { plugin, hookEvents, unrecognized };
+}
+
+function inspectClaudeRoutes(project: string, env: Env, check: HookCheck) {
   const win32 = process.platform === "win32";
   const timeouts: Record<string, number> = { SessionStart: 30, PreToolUse: 30, Stop: 30, SessionEnd: 10 };
   // MR-478 item 2: the user's Claude Code folder is under the home Claude Code itself uses: on win32 USERPROFILE (os.homedir()),
@@ -935,11 +1467,14 @@ export function claudeRoutes(project: string, env: Readonly<Record<string, strin
   const fromEnv = win32 ? env.USERPROFILE : env.HOME;
   const home = fromEnv !== undefined && fromEnv !== "" ? fromEnv : homedir();
   const configDir = env.CLAUDE_CONFIG_DIR !== undefined && env.CLAUDE_CONFIG_DIR !== "" && isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
-  let plugin = false;
+  let plugin = false, client = false, disabled = false;
+  const routes: HookRoute[] = [];
   const hookEvents = new Set<string>(), unrecognized: string[] = [];
   for (const file of [join(configDir, "settings.json"), join(project, ".claude", "settings.json"), join(project, ".claude", "settings.local.json")]) {
-    let doc: { enabledPlugins?: unknown; hooks?: unknown };
+    let doc: { enabledPlugins?: unknown; hooks?: unknown; disableAllHooks?: unknown };
     try { doc = JSON.parse(readRegularFileSync(file, "utf8")) as typeof doc; } catch { continue; }
+    if (!doc || typeof doc !== "object") continue;
+    if (typeof doc.disableAllHooks === "boolean") disabled = doc.disableAllHooks;
     if (doc.enabledPlugins !== null && typeof doc.enabledPlugins === "object") {
       for (const [key, value] of Object.entries(doc.enabledPlugins as Record<string, unknown>)) if (key.split("@")[0] === "irontrellis" && typeof value === "boolean") plugin = value;
     }
@@ -948,6 +1483,9 @@ export function claudeRoutes(project: string, env: Readonly<Record<string, strin
       if (!Array.isArray(groups)) continue;
       for (const group of groups as { matcher?: unknown; hooks?: unknown }[]) {
         for (const handler of Array.isArray(group?.hooks) ? (group.hooks as Record<string, unknown>[]) : []) {
+          const route = hookRoute(file, "claude-code", event, handler, group);
+          if (route) routes.push(route);
+          if (route?.client) client = true;
           const command = typeof handler?.command === "string" ? handler.command.trim() : "";
           if (win32) {
             const catchAllGroup = (group.matcher === undefined || group.matcher === "" || group.matcher === "*") && (sameKeys(group, ["hooks"]) || sameKeys(group, ["matcher", "hooks"]));
@@ -964,11 +1502,16 @@ export function claudeRoutes(project: string, env: Readonly<Record<string, strin
             }
             continue;
           }
+          if (accountPlatform) {
+            if (route?.supported && !route.obsolete) hookEvents.add(event);
+            else if (route && !route.obsolete) unrecognized.push(`${file}: ${event}`);
+            continue;
+          }
           const words = commandWords(command);
           const node = words[3] ?? "", launcher = words[4] ?? "";
           const exact = words.length === 7 && words[0] === "/bin/sh" && words[1] === "-c" && words[2] === HOOK_WRAPPER && words[5] === "claude-code" && words[6] === event &&
             !/[$`"'\\;&|<>(){}*?[\]!#~]/.test(node + launcher) && isAbsolute(node) && /(^|[\\/])node(\.exe)?$/i.test(node) && existsSync(node) &&
-            isAbsolute(launcher) && /[\\/]bin[\\/]irontrellis-hook\.mjs$/.test(launcher) && existsSync(launcher);
+            isAbsolute(launcher) && (/[\\/]bin[\\/]irontrellis-hook\.mjs$/.test(launcher) || (route?.client && route.supported)) && existsSync(launcher);
           const catchAll = (group.matcher === undefined || group.matcher === "" || group.matcher === "*") && (sameKeys(group, ["hooks"]) || sameKeys(group, ["matcher", "hooks"]));
           // MR-440 item 3: install's PreToolUse entry carries "onFailure": "block" (route.ts BLOCK_ON_FAILURE), and only that one.
           const keys = event === "PreToolUse" ? ["type", "command", "timeout", "onFailure"] : ["type", "command", "timeout"];
@@ -978,5 +1521,5 @@ export function claudeRoutes(project: string, env: Readonly<Record<string, strin
       }
     }
   }
-  return { plugin, hookEvents: [...hookEvents], unrecognized };
+  return { plugin, hookEvents: [...hookEvents], unrecognized, client: client && !disabled, routes };
 }

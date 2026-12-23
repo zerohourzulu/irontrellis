@@ -1,7 +1,7 @@
 // BUILD §6 performance budgets, every row measured (medians of ≥ 5 runs) on a format-2 history written through the
 // public API (bench/format2-history.mjs). Prints the machine, the Node version and one line per row.
 //
-//   node --experimental-strip-types packages/core/bench/budgets.mjs [--events 10000] [--runs 7] [--dir <path>] [--keep] [--generate-only]
+//   node scripts/with-test-seams.mjs --experimental-strip-types packages/core/bench/budgets.mjs [--events 10000] [--runs 7] [--dir <path>] [--keep] [--generate-only]
 //
 // --dir reuses (or creates and keeps) the history in <path> instead of a fresh temporary directory: generating 10,000
 // events through the API is itself measured once and reported. The hook row runs the hooks package's own code
@@ -35,9 +35,9 @@ export async function resolve(specifier, context, next) {
 
 const core = await import(new URL("index.ts", SRC));
 const storeModule = await import(new URL("store.ts", SRC));
-// TEST-SEAMS-01: the store counters are test-only; run this benchmark with --conditions=irontrellis-test.
+// TEST-SEAMS-01: the store counters are test-only; use the checkout runner shown above.
 const seams = await import("#test-seams");
-if (seams.SEAMS_LIVE !== true) throw new Error("bench/budgets.mjs reads the store counters: run it with node --conditions=irontrellis-test");
+if (seams.SEAMS_LIVE !== true) throw new Error("bench/budgets.mjs reads the store counters: run it with node scripts/with-test-seams.mjs");
 const { openLocalOwner } = await import(new URL("owner.ts", SRC));
 const { openLocalRuntime } = await import(new URL("runtime.ts", SRC));
 const { openLocalSimulation, commitTerms } = await import(new URL("simulation.ts", SRC));

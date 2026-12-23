@@ -34,7 +34,8 @@ import { controlEffect, hashAlgorithmOf, MAX_EVENT_DATA_BYTES, sessionCredential
 import { RecordChain } from "./hash.ts";
 import { checkpointIdKey, createOrdinaryReplayState as createReplayState, indexDispatchEffect, indexDispatchMatch, indexLatestRefusal, indexObservation, indexOverrideCoverage, recordCounterpartyEnvelope, rememberAdmissionBudgetFacts, setAdmissionFactsRebuilder, reopenShadow, rebuildRelayIndexes, type MutableReplayState } from "./state.ts";
 import { envelopeDigest } from "./session-auth.ts";
-import { leafOf, projectionHeadAfter, projectionRow, reconciliationCursorKey, recordKey, STATE_RECORD_KINDS, type StateRecordKind } from "./state-records.ts";
+import { snapshotCompareEnabled } from "./snapshot-compare.ts";
+import { leafOf, snapshotLeafOf, projectionHeadAfter, projectionRow, reconciliationCursorKey, recordKey, STATE_RECORD_KINDS, type StateRecordKind } from "./state-records.ts";
 import { RecordTree, rootOfHashStream } from "./state-roots.ts";
 import { OrderedRecordKeys } from "./ordered-record-keys.ts";
 import { CONTROL_EVENT_TYPES } from "./types.ts";
@@ -498,13 +499,21 @@ export const rebuildReplayStateForExport = (records: Iterable<RecordInput>, even
 
 /** The §7.1 root and leaf count of a record set (SPEC §7.5 step 3: always recomputed, never read from a stored field); `leaves` lets a rebuild reuse the work. */
 export function recomputeRoot(records: Iterable<RecordInput>): Readonly<{ root: ContentHash; count: number; leaves: ReadonlyMap<string, Uint8Array> }> {
-  const { root, count, leaves } = recomputeRootTree(records);
+  const { root, count, leaves } = recomputeRootTree(records, false);
   return Object.freeze({ root, count, leaves });
 }
 /** `recomputeRoot` plus the aligned-subtree cache it hashed (the resume hands it to `rebuildReplayState`, `tree`). */
-export function recomputeRootTree(records: Iterable<RecordInput>): Readonly<{ root: ContentHash; count: number; leaves: ReadonlyMap<string, Uint8Array>; tree: RecordTree }> {
-  const entries = [...records].map((entry) => ({ k: recordKey(entry.kind, entry.key), leaf: leafOf(entry.kind, entry.key, entry.record) }));
+export function recomputeRootTree(records: Iterable<RecordInput>, compare = snapshotCompareEnabled()): Readonly<{ root: ContentHash; count: number; leaves: ReadonlyMap<string, Uint8Array>; tree: RecordTree; specializedLeaves?: number }> {
+  const work = compare ? Buffer.alloc(256) : undefined;
+  let specializedLeaves = 0;
+  const entries = [...records].map((entry) => {
+    const k = recordKey(entry.kind, entry.key);
+    const fast = work === undefined ? undefined : snapshotLeafOf(entry.kind, k, entry.record, work);
+    if (fast !== undefined) specializedLeaves++;
+    return { k, leaf: fast ?? leafOf(entry.kind, entry.key, entry.record) };
+  });
   entries.sort((a, b) => compareProtocolStrings(a.k, b.k));
   const tree = new RecordTree(entries.map((entry) => entry.leaf));
-  return Object.freeze({ root: tree.root(), count: entries.length, leaves: new Map(entries.map((entry) => [entry.k, entry.leaf])), tree });
+  const result = { root: tree.root(), count: entries.length, leaves: new Map(entries.map((entry) => [entry.k, entry.leaf])), tree };
+  return Object.freeze(compare ? { ...result, specializedLeaves } : result);
 }

@@ -10,6 +10,12 @@ The `irontrellis` command creates, reads, verifies and changes an IronTrellis (f
 | **Who** is responsible for it now? | `irontrellis responsible` |
 | **What** survives an agent that leaves? | `irontrellis survives` |
 
+For guide links, find `version` in this npm package’s `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open `packages/cli/README.md`.
+
+## Upgrade
+
+**Upgrading means reinstalling.** If you use coding-agent hooks on macOS or Linux, reinstall each entry after updating the package. Follow the [hook guide](../../packages/hooks/README.md#upgrade) or [Claude Code plugin guide](../../plugins/irontrellis/README.md#upgrade). A history format upgrade is a separate operation. Windows keeps the earlier hook configuration lookup.
+
 ## 60 seconds
 
 ```sh
@@ -76,11 +82,11 @@ A file whose pin or anchor log shows removed events is refused by every command 
 
 ## Commands
 
-Every command takes `--history <file>` (or `IRONTRELLIS_HISTORY`), `--json`, `--at <time>`, `--owner <id>`, `--controller <id>` and `--help`. Times are milliseconds, an ISO-8601 date, or a duration from now (`+30m`, `+12h`, `+7d`). `irontrellis <command> --help` lists every option.
+Every command takes `--history <file>` (or `IRONTRELLIS_HISTORY`), `--json`, `--at <time>`, `--owner <id>`, `--controller <id>` and `--help`. Times are milliseconds, an ISO-8601 date, or a duration from now (`+30m`, `+12h`, `+7d`). Write dates as `YYYY-MM-DD`, with two digits for the month and day. For an exact time, include the offset or use UTC, as in `2028-02-29T17:00:00Z`. The CLI no longer guesses the order of dates such as `01/02/2028`. `irontrellis <command> --help` lists every option.
 
 Under an owner policy that needs more than one owner signature, an owner write takes `--cosign-dir <dir>` (a private directory the other owners can reach) and `--cosign-timeout <30m|2h|…>` (default 1 h, at most 24 h). The command prints the line each other owner runs, `irontrellis cosign <prepared.json> --key <their owner key file> [--yes]`, and waits for their signatures without locking the history ([docs/OPERATOR.md](../../docs/OPERATOR.md#signing-with-several-owners)).
 
-Every owner write, and every session write above, opens the whole history. When it needs more JavaScript heap than Node allows, the command restarts itself once, in place, with a larger `--max-old-space-size` when it runs on Linux and the machine has the memory, and prints nothing about it; otherwise it is refused with `OWNER_WRITE_HEAP_TOO_SMALL` before anything is written, with the setting to run again with. Your own `--max-old-space-size` (on the command line or in `NODE_OPTIONS`) is kept and turns this off. Sizes and memory: [known issue 111](../../docs/records/KNOWN-ISSUES-r3.md).
+Every owner write, and every session write above, opens the whole history. When it needs more JavaScript heap than Node allows, the command restarts itself once, in place, with a larger `--max-old-space-size` when it runs on Linux and the machine has the memory, and prints nothing about it; otherwise it is refused with `OWNER_WRITE_HEAP_TOO_SMALL` before anything is written, with the setting to run again with. Your own `--max-old-space-size` (on the command line or in `NODE_OPTIONS`) is kept and turns this off. Sizes and memory: [known issue 111](../../docs/records/KNOWN-ISSUES-r4.md).
 
 | group | commands |
 |---|---|
@@ -117,7 +123,8 @@ The printed `historyId` goes into hook and gateway configs, so they refuse any o
 When operators take turns on a history, `irontrellis` tells each one what happened since they last looked ([docs/reference/operator-briefings.md](../../docs/reference/operator-briefings.md)).
 
 - **The first command of a session may print more.** The first `irontrellis` command you run on a history in a new logon session, at a terminal, ends with a short briefing (at most 12 lines) on standard error, after the command's own output. Its standard output and exit code do not change. Without a terminal nothing extra is printed; the briefing is written to `~/.irontrellis/briefings/<history id>.json` instead, at most once every 8 hours for each history, and only when it changed.
-- **`irontrellis brief`** prints the full briefing: what needs attention, what is open, decisions, key rotations, refusals and new known issues. `--ack` marks it as seen, so the next one starts there; `--json` is for scripts; `--no-names` replaces account names with "an operator"; `--known-issues` lists the open known issues of this release (from `known-issues.json` in this package); `--exit-status` exits 0, 10 (open items) or 20 (something needs attention).
+- **`irontrellis brief`** shows what needs attention, open items, decisions, key rotations, refusals and known issue counts. `--ack` marks the briefing as seen. Use `--json` for scripts and `--no-names` to replace account names with “an operator.” `--exit-status` exits 0, 10 (open items) or 20 (something needs attention).
+- **`irontrellis brief --known-issues`** lists open and partly resolved issues from this package’s `known-issues.json`. For changes since acknowledgment, use `irontrellis brief --json` and read `knownIssues.new`. It compares issue numbers and statuses. For hook reinstall instructions, see [the upgrade guide](../../packages/hooks/README.md#upgrade).
 - **Refusals are recorded.** Every refusal except a usage error, `--help` and a confirmation you declined is also written as one line to `~/.irontrellis/operator-records/uid-<n>.jsonl` (0600, in a 0700 folder), so the next briefing shows it. At a terminal, a refusal that could not be written there adds one `note:` line after it; nothing else changes. `~/.irontrellis/operator-state.json` is a small cache you can delete.
 - **`irontrellis operator-store init --shared --group <group>`** (Linux and macOS, as root) makes a store that a group of accounts share; `irontrellis operator-store status` shows what exists.
 
@@ -173,7 +180,13 @@ irontrellis duty inspect duty:incident-42
 
 ### Export
 
-`export` prints the events as a JSON array. `export --view` (or `--from <n> --to <n>`) prints the export view of a range; `--records` adds the state records at both ends, `--attestations` the owner attestations. `export verify <file>` checks a view on its own: every hash, both roots, every event between them. A view that starts after the genesis also needs an owner signature over its starting state, a checkpoint or head attestation (`export --attestations`); without one, that state is consistent only with itself, so the view fails with `START_NOT_AUTHENTICATED`. `--allow-unauthenticated-start` checks the transition alone, and then the history's identity is never confirmed. With `--expect-history-id` it first checks the history id of the genesis the view states; with `--expect-owner-key(s)` it compares the first owner keys once the view has verified (a view that carries no genesis has none).
+`export` prints the events as a JSON array. Use `export --view` for a view of the whole history or `export --from <n> --to <n>` for a range. Save the view to a file and run `export verify <file>` to check the hashes, both state roots and the events between them.
+
+For a range that starts after position 0, include **both** `--records` and `--attestations`. The first includes the records at both ends so the verifier can rebuild the starting state. The second includes available owner signatures. Choose a starting position covered by a head attestation or by a checkpoint at the next position. If the view otherwise verifies but lacks that signature, verification fails with `START_NOT_AUTHENTICATED`.
+
+`--allow-unauthenticated-start` checks the transition alone and never confirms the history's identity when the start is unsigned. It still requires the starting records.
+
+With `--expect-history-id` it first checks the history id of the genesis the view states; with `--expect-owner-key(s)` it compares the first owner keys once the view has verified (a view that carries no genesis has none).
 
 ### migrate
 
@@ -188,13 +201,17 @@ irontrellis migrate --status new.jsonl.migration-plan.json
 
 | exit | meaning |
 |---|---|
-| 0 | success; `authorize`: ALLOW; `verify`: every check passed |
-| 1 | any failure, including a `verify`, `checkpoint verify` or `export verify` that found a problem |
-| 2 | `authorize`: DENY; `doctor`: a usage error |
-| 3 | `authorize`: INDETERMINATE |
-| 4 | `WRITTEN_UNATTESTED`: the event is recorded, but the signer did not attest the new head; run `repin` later, do not retry |
+| 0 | Success, including ALLOW from `authorize` and a clean `verify` report. |
+| 1 | General failure, including a problem found by `verify`, `checkpoint verify` or `export verify`. A full `doctor` audit also returns 1 for any FAIL or a `HOOKS_FAIL_OPEN` warning. |
+| 2 | `authorize` returned DENY or `doctor` reported a usage error. |
+| 3 | `authorize` returned INDETERMINATE or `doctor` reported `HISTORY_REQUIRED` as its only FAIL. |
+| 4 | The event was recorded. Do not repeat the write. Follow the instructions for the reported code below. |
 
-A failure prints `error: <CODE> — <sentence>` on stderr, followed by the engine's own message on a second line when the sentence does not already carry it; with `--json`, `{ "error": { "code", "message", "detail"?, "context"? } }` on stdout, where `detail` is that engine message and `context` its machine-readable details (a lock path, for example). `--json` prints one document in the core's result shapes, bigints as decimal strings. Color appears only on a terminal; `--no-color` or `NO_COLOR` (any value) turns it off, and `FORCE_COLOR` turns it on without a terminal (`FORCE_COLOR=0` turns it off).
+**Doctor reports.** Give the history once, as an argument or with `--history`. If you supply neither, `doctor` uses `IRONTRELLIS_HISTORY` when nonempty. With no history, it checks the local installation and marks the history audit `SKIPPED`. Warnings, including `HOOKS_FAIL_OPEN`, leave exit 3 unchanged in this case. Another FAIL gives exit 1. For a completed `--json` report, check `ok` and `findings`. A full audit can return 1 even when `summary.fail` is zero. See [doctor exit status](../../docs/reference/custody-diagnostics.md#doctor-exit-status).
+
+**Recorded writes.** For `WRITTEN_UNATTESTED`, the signer did not attest the new head. Run `irontrellis repin` once the signer responds. For `COMMITTED_WITH_FINDING`, a later step reported a serious problem. Run `irontrellis verify` and `irontrellis witness status` on the affected history. Treat the finding as a security event and resolve it before proceeding.
+
+A command error prints `error: <CODE> — <sentence>` on stderr, followed by the engine's own message on a second line when the sentence does not already carry it; with `--json`, `{ "error": { "code", "message", "detail"?, "context"? } }` on stdout, where `detail` is that engine message and `context` its machine-readable details (a lock path, for example). `--json` prints one document in the core's result shapes, bigints as decimal strings. Color appears only on a terminal; `--no-color` or `NO_COLOR` (any value) turns it off, and `FORCE_COLOR` turns it on without a terminal (`FORCE_COLOR=0` turns it off).
 
 Write commands read the owner and domain from the file and retry while another writer holds the lock. The controller comes from `--controller`, `IRONTRELLIS_CONTROLLER`, the first `AGENT_CREATED` event, or the owner.
 
@@ -202,7 +219,7 @@ Write commands read the owner and domain from the file and retry while another w
 
 - `--intent` re-checks the recorded runtime signature, which binds the domain at admission. Intents admitted before a migration are answered by the source archive; the migrated copy says so (`MIGRATED_INTENT`).
 - `anchor --kind rekor` writes to a Sigstore Rekor v2 (rekor-tiles) log and `anchor verify` checks the receipts against a pinned log key. It was tested against local rekor-tiles servers, and once against Sigstore's staging and production logs (04 November 2026); the tests check those runs' receipts offline. A Rekor anchor shows that the log accepted the head's signed attestation; it shows no time and nothing about the history's content ([docs/reference/anchoring-rekor.md](../../docs/reference/anchoring-rekor.md)).
-- `verify` checks that the heads this command anchors (`anchor --kind local|rekor`) stay a prefix of the history, and checks the local anchor logs. It also checks Rekor receipts offline against the Sigstore trust this release pins (receipts from other logs are reported as not checked; `--log-key` adds a log, and `anchor verify` takes the full set of options). It does not verify anchors on a public chain ([known issues 54, 56 and 71](../../docs/records/KNOWN-ISSUES-r3.md)); the separate anchoring tools used for the public-chain demonstration records report `TRUSTED_NODE` only, never consensus-verified.
+- `verify` checks that the heads this command anchors (`anchor --kind local|rekor`) stay a prefix of the history, and checks the local anchor logs. It also checks Rekor receipts offline against the Sigstore trust this release pins (receipts from other logs are reported as not checked; `--log-key` adds a log, and `anchor verify` takes the full set of options). It does not verify anchors on a public chain ([known issues 54, 56 and 71](../../docs/records/KNOWN-ISSUES-r4.md)); the separate anchoring tools used for the public-chain demonstration records report `TRUSTED_NODE` only, never consensus-verified.
 - Remote witnesses hold heads, not state roots. A rollback is detected against the head.
 - Without `--expect-history-id` and `--expect-owner-key`, `verify` confirms the file against itself only: the history id and the first owner keys come from the file. The Python verifier has no such option yet; the programming interface takes `expectHistoryId` and `expectOwnerKeys`.
 

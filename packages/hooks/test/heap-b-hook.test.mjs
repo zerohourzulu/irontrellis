@@ -3,7 +3,7 @@
 // unchanged; init on a new project and every hook call never restart and never refuse, ending as without the seams.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./support/spawn-guard.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ import { tracked } from "./support/tmp.mjs";
 // MR-464: the shared Windows arm of the Heap B tests (the cli helper's support): where this Node cannot restart in place.
 import { RESTART, CANNOT_RESTART, assertCannotRestartPremise } from "../../cli/test/support/heap-restart.mjs";
 import { homeEnv } from "./support/home-env.mjs";
+import { ACCOUNT_HOST, CHOICE_2_REFUSED, assertChoiceRefused } from "./support/rc4-account-commands.mjs";
 
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
 /** MR-473 item 2: every hook call here is bounded (120 s, the bound these calls already had: init and choose run under the heap seams and may restart node once with a raised heap); a call that hangs fails its test, named, instead of stalling the run. */
@@ -28,7 +29,8 @@ const restartedOnce = (t) => { const r = t.filter((x) => x.kind === "restart"), 
 function sandbox() {
   const root = realpathSync(tracked(mkdtempSync(join(tmpdir(), "heap-b-hook-")))), home = join(root, "home"), state = join(root, "state"), project = join(root, "project"), cgroups = join(root, "no-cgroups");
   for (const d of [home, state, project, cgroups]) mkdirSync(d, { recursive: true });
-  const env = { ...homeEnv(home), IRONTRELLIS_HOME: state, PATH: dirname(process.execPath) + delimiter + "/usr/bin" + delimiter + "/bin", CLAUDE_PROJECT_DIR: project, NO_COLOR: "1", NODE_OPTIONS: "--conditions=irontrellis-test" };
+  const env = { ...homeEnv(home), IRONTRELLIS_HOME: state, PATH: dirname(process.execPath) + delimiter + "/usr/bin" + delimiter + "/bin", CLAUDE_PROJECT_DIR: project, NO_COLOR: "1", NODE_OPTIONS: "--conditions=irontrellis-test",
+    IRONTRELLIS_TEST_RUN: process.env.IRONTRELLIS_TEST_RUN };
   const run = (args, extra = {}, stdin = "", entry = BIN) => noHang(spawnSync(process.execPath, [entry, ...args], { cwd: project, input: stdin, encoding: "utf8", env: { ...env, ...extra }, timeout: HANG_MS }), entry + " " + args.join(" "));
   const config = join(project, "irontrellis-hook.json");
   const history = () => resolve(project, JSON.parse(readFileSync(config, "utf8")).history);
@@ -105,9 +107,18 @@ test("T21: init on an existing history restarts once and completes; with too lit
 
 test("T21: choose 2 on an existing history restarts once and completes; init on a new project never restarts", () => {
   const s = existing();
+  const before = sha(s.historyPath);
   const plenty = seams(s, s.historyPath);
   const chosen = s.run(["choose", "2"], plenty.env);
-  if (RESTART.can) {
+  if (ACCOUNT_HOST) {
+    // MR-586 A1: rc.3's choose 2 ran init (and so restarted once on an existing history). On Linux and macOS choose 2 writes nothing
+    // now: the refusal word for word, no config file, the history unchanged, and no restart and no heap refusal on the way.
+    assertChoiceRefused(chosen, CHOICE_2_REFUSED, "choose 2 on an existing history");
+    assert.equal(existsSync(s.config), false, "choose 2 wrote no config file");
+    assert.equal(sha(s.historyPath), before, "the history is unchanged");
+    assert.ok(!lines(plenty.trace).some((x) => x.kind === "restart"), "no restart: " + JSON.stringify(lines(plenty.trace)));
+    assert.doesNotMatch(chosen.stdout + chosen.stderr, /OWNER_WRITE_HEAP_TOO_SMALL|JavaScript heap/);
+  } else if (RESTART.can) {
     assert.equal(chosen.status, 0, chosen.stdout + chosen.stderr);
     assert.ok(restartedOnce(lines(plenty.trace)), JSON.stringify(lines(plenty.trace)));
     assert.ok(existsSync(s.config), "choose 2 ran init");
@@ -151,6 +162,7 @@ test("T23: a hook call that admits a session and one that records a refusal neve
     assert.ok(!t.some((x) => x.kind === "check"), limit + ": no refusal check on a hook call");
     const [[sa1, sd1], [pa1, pd1]] = results;
     assert.equal(sd1.status, 2, "the tool call is refused by policy: " + sd1.stdout + sd1.stderr);
+    assert.match(sd1.stderr, /^\nIronTrellis · DENY: /, limit + ": the refusal is Claude Code's deny on stderr: " + sd1.stderr);
     for (const [x, y, what] of [[sa1, pa1, "session start"], [sd1, pd1, "refused tool call"]]) {
       assert.deepEqual([x.status, normalize(x.stdout), normalize(x.stderr)], [y.status, normalize(y.stdout), normalize(y.stderr)], limit + ": " + what + " as without the seams");
       assert.doesNotMatch(x.stdout + x.stderr, /JavaScript heap|OWNER_WRITE_HEAP_TOO_SMALL/);
@@ -167,7 +179,14 @@ const OBSERVER = resolve(fileURLToPath(new URL("../../core/test/support/heap-b-e
 const href = (rel) => pathToFileURL(fileURLToPath(new URL(rel, import.meta.url))).href;
 // MR-465: the launcher imports dist/start.js dynamically (so a missing dist/ can be refused), so its own code starts first, then
 // the start set; still nothing else while the marker is set. (Before MR-465 the static import evaluated the start set first.)
-const HOOK_START_SET = ["hooks/bin/irontrellis-hook.mjs", "core/test/support/seams-live.mjs", "core/dist/seam-read.js", "core/dist/mem-internal/start-reexec.js", "core/dist/mem-internal/heap-start.js",
+// MR-586 A3 (Coordinator, 20 Dec 2026): re-pinned to the launcher's order. bin/irontrellis-hook.mjs now imports the shared
+// launcher (hook-launch.mjs) first, and for a host event the launcher loads its own small set (the fixed refusal's error type,
+// the event table, the account entry forms with the hooks seams) before it imports dist/start.js: it must be able to refuse a
+// call when dist/ cannot load, and it reads the entry form before anything else. None of these is a command module or Core's
+// main module, and a host event never restarts, so no module of that set runs in an image that carries the restart marker.
+// For init (an operator command, the one that restarts) the launcher loads nothing of its own: only hook-launch.mjs itself comes
+// between the entry and the start set, and it holds no command code.
+const HOOK_START_SET = ["hooks/bin/irontrellis-hook.mjs", "hooks/hook-launch.mjs", "core/test/support/seams-live.mjs", "core/dist/seam-read.js", "core/dist/mem-internal/start-reexec.js", "core/dist/mem-internal/heap-start.js",
   "hooks/dist/argv.js", "hooks/dist/state-paths.js", "hooks/dist/start-plan.js", "hooks/dist/start.js"];
 const HOOK_COMMAND_SIDE = ["hooks/dist/cli.js", "hooks/dist/setup.js", "hooks/dist/hook.js", "hooks/dist/paths.js", "core/dist/index.js"];
 function observeInit(entry) {

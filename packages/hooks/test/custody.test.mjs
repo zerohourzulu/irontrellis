@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./support/spawn-guard.mjs";
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { createLocalDomain, createLocalOwner, keyReference, openHistoryStore, verifyHistory } from "@ramex-labs/irontrellis";
 import { custodyCommand, protection, protectedTargets, validateConfig } from "../dist/index.js";
 import { haveOpenSsh, scratchDir, sshKeygen, startSshAgent } from "../../core/test/helpers/ssh-agent.mjs";
-import { tracked } from "./support/tmp.mjs";
+import { tracked } from "./support/tmp.mjs"; import { LINUX_ACCOUNT_SKIP, withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { boundCheckoutAccount, macProjectSet } from "./support/mac-account.mjs"; const MAC = macProjectSet(), CUSTODY_PROJECT = MAC?.create("irontrellis-hook-custody-"); boundCheckoutAccount(); // MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
 
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
 /** MR-473 item 2: every hook call here is bounded (60 s for one call); a call that hangs fails its test, named, instead of stalling the run. */
@@ -24,7 +24,7 @@ const STATE_HOME = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
 const skipNoSsh = haveOpenSsh ? {} : { skip: "OpenSSH is not installed" };
 
 function run(args, { cwd, stdin = "", env = {} } = {}) {
-  const r = noHang(spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, ...env }, timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
+  const mac = MAC?.of(cwd), r = noHang(spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: mac ? mac.env({ ...process.env, ...env }, args) : { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, ...env }, timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
   let json;
   try { json = r.stdout.trim() === "" ? undefined : JSON.parse(r.stdout); } catch { json = undefined; }
   return claudeDeny(args, { code: r.status, stdout: r.stdout, stderr: r.stderr, json });
@@ -41,13 +41,13 @@ function claudeDeny(args, r) {
 const sessionStart = (dir, session = "cc-custody-1") => ({ session_id: session, transcript_path: `${dir}/t.jsonl`, cwd: dir, permission_mode: "default", hook_event_name: "SessionStart", source: "startup" });
 const preToolUse = (dir, tool_name, tool_input, session = "cc-custody-1") => ({ session_id: session, transcript_path: `${dir}/t.jsonl`, cwd: dir, permission_mode: "default", hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: "toolu_1" });
 
-test("the hook with the owner key in a real ssh-agent: init reuses the history, SessionStart admits through the agent, tool calls cannot reach the agent, the references or ssh-add", skipNoSsh, async (t) => {
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-custody-"))));
+test("the hook with the owner key in a real ssh-agent: init reuses the history, SessionStart admits through the agent, tool calls cannot reach the agent, the references or ssh-add", withLinuxAccountSkip(skipNoSsh), async (t) => {
+  const dir = CUSTODY_PROJECT ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-custody-")))), mac = MAC?.of(dir);
   const keys = scratchDir(t, "ihk-");
   const agent = await startSshAgent(t, keys);
   const owner1 = sshKeygen(keys, "owner1"), next1 = sshKeygen(keys, "next1");
   agent.add(owner1.file);
-  const history = join(keys, "h.jsonl");
+  const history = join(mac ? mac.root : keys, "h.jsonl");
   // The reference names no socket: this process (as the hook will) finds the agent through SSH_AUTH_SOCK.
   const saved = process.env.SSH_AUTH_SOCK;
   process.env.SSH_AUTH_SOCK = agent.socket;
@@ -61,7 +61,7 @@ test("the hook with the owner key in a real ssh-agent: init reuses the history, 
   const init = run(["init", "--history", history, "--json"], { cwd: dir, env });
   assert.equal(init.code, 0, init.stderr);
   assert.ok(init.json.warnings.some((w) => /the owner key is held by ssh-agent at \$SSH_AUTH_SOCK/.test(w) && /is only a reference \(no secret\)/.test(w)), init.json.warnings.join("\n"));
-  assert.ok(!init.json.warnings.some((w) => /same-user layout/.test(w)), "no key file to read: the same-user key warning is replaced");
+  assert.ok(!init.json.warnings.some((w) => /same-user layout/.test(w)), "no key file to read: the same-user key warning is replaced"); mac?.approve("claude-code", { captured: { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK }, base: { ...process.env, ...env } }); // MR-586 addendum 9 (a), macOS: the project has a private test account (made before this process bound its own, see the import line) and is approved here; the hook takes the agent's socket from the approval alone (src/guard-account-policy.ts accountResources, capture.SSH_AUTH_SOCK), so the stand-in records the socket the operator's install would capture.
   // SessionStart: the agent (and the role) are created and the session admitted, every control event signed through the agent.
   const before = openHistoryStore(history, { witness: false }).state().events.length;
   const start = run(["claude-code", "SessionStart"], { cwd: dir, stdin: JSON.stringify(sessionStart(dir)), env });
@@ -87,7 +87,7 @@ test("the hook with the owner key in a real ssh-agent: init reuses the history, 
     ["Bash", { command: "echo hi && /usr/bin/ssh-add -L" }, /ssh-add is for the operator/],
     ["Bash", { command: "ssh''-add -d ~/.ssh/id_ed25519" }, /ssh-add is for the operator/],
     ["Bash", { command: "cat ~/keys/owner-2.owner-next-key-ref.json" }, /"\.owner-next-key-ref\."/],
-    ["Write", { file_path: join(keys, "h.jsonl.owner-key.json"), content: "{}" }, /"\.owner-key\.json"/],
+    ["Write", { file_path: history + ".owner-key.json", content: "{}" }, /"\.owner-key\.json"/],
     ["Bash", { command: `irontrellis signer test --key current` }, /control commands are for the operator, not the agent \(irontrellis signer\)/],
   ]) {
     const out = decide(tool, input);
@@ -96,7 +96,7 @@ test("the hook with the owner key in a real ssh-agent: init reuses the history, 
   }
 });
 
-test("protective rules for custody (unit): the command signer's program is protected; ssh-add only when an ssh-agent holds a key; reference names and version literals always", async (t) => {
+test("protective rules for custody (unit): the command signer's program is protected; ssh-add only when an ssh-agent holds a key; reference names and version literals always", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const keys = scratchDir(t, "ihk-");
   const history = join(keys, "h.jsonl");
   const program = join(keys, "kms-sign.mjs");
@@ -113,7 +113,7 @@ test("protective rules for custody (unit): the command signer's program is prote
   }
 });
 
-test("protective rules for a Vault Transit key (unit): the token file (or ~/.vault-token) and the CA file are protected paths; the vault CLI is a custody command only then", async (t) => {
+test("protective rules for a Vault Transit key (unit): the token file (or ~/.vault-token) and the CA file are protected paths; the vault CLI is a custody command only then", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const keys = scratchDir(t, "ihv-");
   const history = join(keys, "h.jsonl");
   const tokenFile = join(keys, "owner.vault-token"), caFile = join(keys, "vault-ca.pem");
@@ -193,7 +193,7 @@ test("custody tripwires added by the block 4 review (L5): variable indirection, 
     } finally { spawnSync(icacls, [file, "/remove:d", user], { encoding: "utf8" }); }
   } else {
     const { custodyOf } = await import("../dist/index.js");
-    const { spawnSync } = await import("node:child_process");
+    const { spawnSync } = await import("./support/spawn-guard.mjs");
     chmodSync(keys, 0o755);
     const probe = `import("${resolve(fileURLToPath(new URL("../dist/index.js", import.meta.url)))}").then((m) => { const c = m.validateConfig({ history: ${JSON.stringify(history)}, owner: "o", controller: "c", agentId: "a", policy: { sideEffecting: [], readOnly: [] } }, ${JSON.stringify(join(keys, "irontrellis-hook.json"))}); const u = m.custodyOf(c, { HOME: "/nonexistent" }); console.log(JSON.stringify(u)); })`;
     const r = spawnSync(process.execPath, ["-e", probe], { uid: 65534, gid: 65534, encoding: "utf8" });

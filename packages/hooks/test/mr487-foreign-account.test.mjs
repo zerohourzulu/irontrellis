@@ -3,7 +3,7 @@
 // started through sudo (SUDO_COMMAND names the shell or the host, not this launcher) is not refused. Red at 4a5722c1: there was no
 // guard (the hook answered from the other account's view).
 import { test } from "node:test";
-import assert from "node:assert/strict";
+import assert from "node:assert/strict"; import { withLinuxAccountSkip } from "./support/linux-account-skip.mjs";
 const hook = await import("../dist/hook.js");
 const { PROTOCOLS } = await import("../dist/protocols/index.js");
 const POSIX = process.platform === "win32" && "POSIX (no sudo launch on Windows)";
@@ -18,12 +18,12 @@ test("MR-487 (3): started by sudo (SUDO_COMMAND names this launcher) as another 
   assert.match(e.message, /started through sudo as another account .*running the hook as another account isn't supported in this build/);
 });
 
-test("MR-487 (3): every event is refused before anything is read, a tool event exit 2 (never failOpen), SessionStart not admitted", { skip: POSIX }, async () => {
+test("MR-487 (3): every event is refused before anything is read, a tool event exit 2 (never failOpen), SessionStart not admitted", withLinuxAccountSkip({ skip: POSIX }), async () => {
   const io = { env: { SUDO_UID: other, SUDO_COMMAND: THIS_LAUNCH, CLAUDE_PROJECT_DIR: "/nonexistent/project" }, cwd: "/nonexistent/project", now: () => Date.now() };
   const base = { session_id: "s-487", transcript_path: "/nonexistent/t.jsonl", cwd: "/nonexistent/project", permission_mode: "default" };
   const tool = await hook.runHook(PROTOCOLS["claude-code"], "PreToolUse", { ...base, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" } }, io);
   assert.equal(tool.exitCode, 2, JSON.stringify(tool));
-  assert.match(tool.stderr + tool.stdout, /\[HOOK_ACCOUNT_UNSUPPORTED\].*Next: Run the hook as the account that runs the agent's host/, "named, with the next step (4a5722c1: another refusal or an answer)");
+  assert.match(tool.stderr + tool.stdout, /\[HOOK_ACCOUNT_UNSUPPORTED\] Nothing was changed\. Next: Run the host and hook under the same operating system account\. Remove sudo from the hook entry\. Review the installation in your own terminal before retrying\./, "named, with the next step as rc.4 words it (MR-586 addendum 9 (a): src/failure-text.ts HOOK_ACCOUNT_UNSUPPORTED; 4a5722c1: another refusal or an answer)");
   const start = await hook.runHook(PROTOCOLS["claude-code"], "SessionStart", { ...base, hook_event_name: "SessionStart", source: "startup" }, io);
   assert.match(start.stderr + start.stdout, /\[HOOK_ACCOUNT_UNSUPPORTED\]/);
   assert.doesNotMatch(start.stdout, /opens with/, "no session admitted");

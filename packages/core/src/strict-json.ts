@@ -11,6 +11,8 @@
  * (`INVALID_INPUT`). Legacy and format-1 store lines use the scanner to refuse a duplicate name (F1C, store.ts), and must
  * also be their writer's exact bytes (store.ts `legacyLineV1`, `format1LineV1`), which judges their numbers and strings.
  */
+import { snapshotCompareEnabled, snapshotEntryEnd } from "./snapshot-compare.ts";
+
 /** Every code a StrictJsonError carries. The store passes one on as parserCode beside UNPARSABLE, except DUPLICATE_KEY, which
  * it refuses with that closed reason itself (history-reader-text.ts lists the others in UNPARSABLE's meaning). */
 export const STRICT_JSON_CODES = Object.freeze(["BOM", "LONE_SURROGATE", "DUPLICATE_KEY", "INVALID_NUMBER", "INVALID_JSON", "DEPTH_EXCEEDED"] as const);
@@ -53,13 +55,15 @@ export function strictJsonProblem(text: string, maxDepth: number = STRICT_JSON_M
 }
 /** `JSON.parse(text)` after the A-34 validation; throws `StrictJsonError`. */
 export function parseStrictJson(text: string, maxDepth: number = STRICT_JSON_MAX_DEPTH): unknown {
-  validate(text, maxDepth);
+  // Limit the optional grammar shortcut to the writer's format-2 snapshot prefix.
+  const snapshot = text.startsWith('{"version":"irontrellis-snapshot/2","position":') && snapshotCompareEnabled();
+  validate(text, maxDepth, false, snapshot);
   return JSON.parse(text) as unknown;
 }
 
 /** RFC 8259 number grammar, for the duplicates-only scan. */
 const JSON_NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
-function validate(source: string, maxDepth: number, duplicatesOnly = false): void {
+function validate(source: string, maxDepth: number, duplicatesOnly = false, snapshot = false): void {
   if (!duplicatesOnly && source.charCodeAt(0) === 0xfeff) throw new StrictJsonError("BOM", "a byte order mark is not allowed");
   let at = 0;
   const stack: Frame[] = [];
@@ -120,7 +124,13 @@ function validate(source: string, maxDepth: number, duplicatesOnly = false): voi
   const value = (): void => {
     space();
     const c = source[at];
-    if (c === "{") { at += 1; stack.push({ kind: "object", state: "keyOrEnd", keys: new Set() }); }
+    if (c === "{") {
+      if (snapshot && stack.length + 2 <= maxDepth) {
+        const end = snapshotEntryEnd(source, at);
+        if (end !== undefined) { at = end; return; }
+      }
+      at += 1; stack.push({ kind: "object", state: "keyOrEnd", keys: new Set() });
+    }
     else if (c === "[") { at += 1; stack.push({ kind: "array", state: "valueOrEnd" }); }
     else if (c === "\"") string();
     else scalar();

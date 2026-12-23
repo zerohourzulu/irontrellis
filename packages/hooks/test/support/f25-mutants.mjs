@@ -6,22 +6,30 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 
 const OL = '/packages/hooks/dist/operator-lines.js', HK = '/packages/hooks/dist/hook.js', BRF = '/packages/core/dist/briefing.js';
+// Item 17 step 1 (1.0.0-rc.4): operator-lines.js has a second recordRefusal({ (persistFrontRefusal, the helper's line for a refusal
+// of the front), so the fragments of write() name the line before it (W) and still match exactly once; hook.ts hands the reply
+// over (handOver) between the reply and its line. The mutants are applied wherever the module loads: in the worker on Linux
+// and macOS, in the one hook process elsewhere (support/f25-mutant-hook.mjs reports per process).
+const W = '        const config = context.config, hostSession = config === undefined ? undefined : hostSessionKey(context.hostSessionId);\n        ';
 
 export const MUTANTS = {
   // The base (2c9f14e7) for tests 22, 23, 27, 29 and 30: no hook refusal leaves a line.
-  'no-hook-lines': [[OL, 'recordRefusal({', 'void ({']],
+  'no-hook-lines': [[OL, W + 'recordRefusal({', W + 'void ({']],
   // Test 22 (writer-before-verdict) and test 27 (writer-throws): the writer's failure reaches the guard; its catch then answers
   // PROTECTION_FAILED instead of the protective denial, so the reply differs when the store is unwritable.
   'writer-throws': [
-    [OL, 'recordRefusal({', 'const __o = recordRefusal({'],
+    [OL, W + 'recordRefusal({', W + 'const __o = recordRefusal({'],
     [OL, '        }, kind);\n    }\n    catch { /* the reply is already final: nothing here may change it */ }', '        }, kind);\n        if (!__o.recorded) throw new Error("STORE_NOT_WRITABLE");\n    }\n    finally { }'],
+    // Item 17 step 1 (1.0.0-rc.4): the worker hands the reply over before the line (design L4), so a writer that is to reach the
+    // verdict must also be moved before the hand-over: the writer before the verdict, as this contrast names it.
+    [HK, 'await handOver(finalize(reply)); // item 17 L4\n                persistDenial(lineContext, { class: "protective", code: guard.code });', 'persistDenial(lineContext, { class: "protective", code: guard.code });\n                await handOver(finalize(reply)); // item 17 L4'],
   ],
   // Test 27 (note-everywhere): a hook reply gains the "could not be recorded" sentence.
   'note-everywhere': [
-    [OL, 'recordRefusal({', 'return recordRefusal({'],
+    [OL, W + 'recordRefusal({', W + 'return recordRefusal({'],
     [OL, '    write(context, { ...facts, effect: "none" }, "refusal");\n}', '    return write(context, { ...facts, effect: "none" }, "refusal");\n}'],
-    [HK, 'const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(guard.reason, guard.code) });\n                persistDenial(lineContext, { class: "protective", code: guard.code });',
-      'const __o = persistDenial(lineContext, { class: "protective", code: guard.code });\n                const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(guard.reason, guard.code) + (__o !== undefined && !__o.recorded ? " note: this refusal could not be recorded for the next operator\'s briefing." : "") });'],
+    [HK, 'const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(guard.reason, guard.code) });\n                await handOver(finalize(reply)); // item 17 L4\n                persistDenial(lineContext, { class: "protective", code: guard.code });',
+      'const __o = persistDenial(lineContext, { class: "protective", code: guard.code });\n                const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(guard.reason, guard.code) + (__o !== undefined && !__o.recorded ? " note: this refusal could not be recorded for the next operator\'s briefing." : "") });\n                await handOver(finalize(reply)); // item 17 L4'],
   ],
   // Test 30 (store-detail): the line keeps the failure's sentence.
   'store-detail': [[OL, 'facts = { code: f.code, ...(f.subreason === undefined ? {} : { errorReason: f.subreason }), effect: f.effect };', 'facts = { code: f.code, errorReason: f.message, effect: f.effect };']],

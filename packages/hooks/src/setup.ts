@@ -4,24 +4,34 @@
  */
 import { rendersToolInput } from "./policy.ts";
 import { HookError } from "./hook-error.ts";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
-import { replaceFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
+import { replaceFileSync, syncDirectorySync, writeAllSync } from "@ramex-labs/irontrellis/platform";
+import { hookInitReceipt } from "@ramex-labs/irontrellis/internal-operator";
+import { readBoundFile } from "./guard-account-reader.ts";
 import { heapRefusal } from "@ramex-labs/irontrellis/internal-memory/heap-start";
 import { initHistoryPath } from "./state-paths.ts";
-import { basename, dirname, join, relative, resolve, isAbsolute } from "node:path";
+import { basename, dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { homedir, hostname } from "node:os";
 import {
   createLocalDomain, createLocalOwner, generateKeyPair, loadOwnerKeyFile, NEXT_KEY_ON_HOST_WARNING, nextOwnerKeyPathFor, openHistoryStore, openLocalOwner, type AuthorizationDomain, type LocalOwner,
 } from "@ramex-labs/irontrellis";
-import { CONFIG_FILE, CONFIG_VERSION, loadConfigFile, validateConfig, type HookConfig } from "./config.ts";
+import { CONFIG_FILE, CONFIG_VERSION, configIdentifier, loadConfigFile, validateConfig, type HookConfig } from "./config.ts";
 
-import { ensureAgent, openOwner, releaseSessionKey, sessionKeys } from "./hook.ts";
+import { ensureAgent, generatedHookId, openOwner, releaseSessionKey, sessionKeys } from "./hook.ts";
 import { CONNECTOR_KEY_VERSION, RUNTIME_PIN_NAME, canonicalProject, readRegularFile, connectorKeyFile, ensurePrivateDir, ownerKeyPath, readPrivateJsonStrict, writePrivateFile, openNewFileAtName } from "./paths.ts";
 import { claudeSettingsFiles, EARLIER_HOOK_WRAPPERS, HOOK_WRAPPERS, hookEntryProgram, hookInterpreterRefusal, hookPathRefusal, onPath, OWN_LAUNCHER, shellQuote, shellWords, type HookCheck } from "./protect.ts";
 import type { InstallEntry, Protocol } from "./protocols/types.ts";
 import { hooksSwitch, pluginEnabled, readSettingsStrict } from "./route.ts";
 import { causeToken } from "./cause-token.ts";
+import { codePointLength, IronTrellisError, isIdentifier, isU53, parseStrictJson } from "@ramex-labs/irontrellis";
+import { ACCOUNT_LIMIT, accountDigest, type AccountEntry } from "./guard-account.ts";
+import { accountPlatform, grantActionCountProblem, reservedHookId } from "./argv.ts";
+import { accountHostProgram } from "./protect.ts";
+import { accountGroup, accountSettingsPath, accountSnippet, canonical, handlersOf, isCatchAll,
+  recordedSettingsMatch, sameProgram, type AccountProposal } from "./guard-account-host.ts";
+export { accountSettingsPath } from "./guard-account-host.ts";
 
 /** The longest resource a grant may name (A-89.2, the core's validation). */
 const MAX_RESOURCE_CHARS = 128;
@@ -113,7 +123,34 @@ const heldBy = (ownerKey: string): string | undefined => {
   try { const signer = loadOwnerKeyFile(ownerKey); return signer.custody?.holder === "reference" ? signer.custody.description : undefined; } catch { return undefined; }
 };
 
-const isInside = (parent: string, child: string): boolean => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
+/** Match the spelling that the installed hook uses for its project resource. */
+export const physicalInstallProject = (directory: string): string => realpathSync.native(resolve(directory));
+
+const isInside = (parent: string, child: string): boolean => {
+  const r = relative(parent, child);
+  if (!accountPlatform) return r === "" || (!r.startsWith("..") && !isAbsolute(r));
+  return !isAbsolute(r) && r !== ".." && !r.startsWith(".." + sep);
+};
+
+/** Use the root as spelled in the history path for local-state warnings
+ * and ignore paths. Leave the selected history and its startup plan alone. */
+export function initStateRoot(project: string, directory: string, state: string): string | undefined {
+  if (isInside(project, state)) return project;
+  if (!accountPlatform) return;
+  if (directory !== project) {
+    const original = canonicalProject(directory);
+    if (isInside(original, state)) return original;
+  }
+  // An absolute history may spell the project differently from both
+  // --dir and the physical path. Its state directory may not exist yet.
+  const root = resolve(state).split(sep).slice(0, project.split(sep).length).join(sep);
+  if (!root || root.normalize("NFC").toLowerCase() !== project.normalize("NFC").toLowerCase()) return;
+  try {
+    // Case folding alone cannot distinguish two directories on a
+    // case-sensitive volume. Require the same physical root without links.
+    if (realpathSync(root) === root && realpathSync.native(root) === project) return root;
+  } catch { /* No additional match. The normal path checks still apply. */ }
+}
 
 /**
  * MR-477: whether something is at `path` (links followed, as existsSync). Only ENOENT means absent (and ENOTDIR: a
@@ -154,15 +191,60 @@ const firstMissingInside = (project: string, dir: string): string | undefined =>
 /** The history init uses (state-paths.ts, where the start step's plan reads it too; AS-2), exported here as before. */
 export { initHistoryPath };
 
+/** Only init records origin. Repeating an identical preparation may
+ * reuse its exact private receipt. Never overwrite an existing file. */
+function notePreparation(config: HookConfig, text: string): boolean {
+  try {
+    const digest = accountDigest(text);
+    const receipt = hookInitReceipt(config.path, digest, config.history, config.historyId ?? null);
+    if (!receipt || readBoundFile(config.path, undefined, 1_048_576) !== text) return false;
+    if (!lstatSync(receipt.path, { throwIfNoEntry: false })) {
+      const fd = openNewFileAtName(receipt.path, 0o600);
+      try { writeAllSync(fd, receipt.text); fsyncSync(fd); } finally { closeSync(fd); }
+      if (!syncDirectorySync(receipt.directory)) return false;
+    }
+    return readBoundFile(receipt.path, receipt.uid, 1024) === receipt.text &&
+      hookInitReceipt(config.path, digest, config.history, config.historyId ?? null)?.path === receipt.path;
+  } catch { return false; }
+}
+
+// Direct library callers do not pass through the command's argument checks.
+// Check both the owner's character bound and the event format's byte bound.
+function checkInitialId(value: string): void {
+  if (!isIdentifier(value) || codePointLength(value, 128) > 128) throw new IronTrellisError("INVALID_INPUT");
+}
+
+function initialGrant(options: InitOptions, resource: string) {
+  const actions = [...new Set(options.allow)];
+  if (actions.length === 0) return undefined;
+  const countProblem = grantActionCountProblem(actions.length);
+  if (countProblem) throw new HookError(countProblem);
+  for (const action of actions) checkInitialId(action);
+  checkInitialId(resource);
+  const expiresAt = options.expiresAt;
+  if (!isU53(expiresAt)) throw new IronTrellisError("INVALID_INPUT");
+  // A valid Core time can exceed Date's range. Format the same value we
+  // will submit before creating a history or committing a grant.
+  return { actions, expiresAt, until: new Date(expiresAt).toISOString() };
+}
+
 /** Create (or reuse) the history, the agent and the role, write the config, and optionally grant the first actions. */
 export async function init(options: InitOptions): Promise<InitResult> {
-  const project = canonicalProject(options.project);
+  // A missing project would fail the config write after a grant, or be
+  // created incidentally by a nested history without a physical project path.
+  const directory = resolve(options.project);
+  if (!presentOrRefuse(directory, "the project") || !statSync(directory).isDirectory()) {
+    throw new HookError("init needs an existing project directory. Create the directory first or select one with --dir.");
+  }
+  // Keep initHistoryPath on the original arguments, just like the startup plan.
+  const project = accountPlatform ? physicalInstallProject(directory) : canonicalProject(directory);
   const configFile = resolve(project, CONFIG_FILE);
   if (presentOrRefuse(configFile, "the config") && !options.force) throw new HookError(`${configFile} exists (use --force to rewrite it)`);
   const shellGrant = options.allow.filter((a) => SHELL_ACTIONS.includes(a));
   const defaultLayout = options.history === undefined;
   const historyPath = initHistoryPath(options);
   const stateDir = dirname(historyPath);
+  const stateRoot = initStateRoot(project, options.project, stateDir);
   const ownerKey = ownerKeyPath(historyPath);
   const held = heldBy(ownerKey);
   const show = options.showPath ?? ((p: string): string => p);
@@ -181,6 +263,7 @@ export async function init(options: InitOptions): Promise<InitResult> {
     throw new HookError(`refusing --allow: the grant's resource ${resource} is ${[...resource].length} characters (${Buffer.byteLength(resource, "utf8")} bytes in UTF-8), more than the ${MAX_RESOURCE_CHARS} characters or ${MAX_RESOURCE_BYTES} bytes a resource may have; ` +
       "run init without --allow and grant on a shorter resource with `irontrellis grant`, or move the project to a shorter path");
   }
+  const grant = initialGrant(options, resource);
   const steps: string[] = [];
   const gitignores: string[] = [];
   let owner: LocalOwner;
@@ -189,6 +272,13 @@ export async function init(options: InitOptions): Promise<InitResult> {
   let ownerId: string;
   let controllerId: string;
   const agentId = options.agentId ?? options.protocol.id;
+  if ([agentId, options.roleId, options.owner, options.controller].some(v => v !== undefined && reservedHookId(v))) {
+    throw new HookError("reserved identifier prefix in a hook identity");
+  }
+  checkInitialId(configIdentifier(agentId, "agentId"));
+  if (options.roleId !== undefined) checkInitialId(configIdentifier(options.roleId, "roleId"));
+  if (options.owner !== undefined) checkInitialId(options.owner);
+  if (options.controller !== undefined) checkInitialId(options.controller);
   if (presentOrRefuse(historyPath, "the history")) {
     // The config must name the owner (and the agent's controller) the history records, or every hook call fails.
     if (!existsSync(ownerKey)) throw new HookError(`the owner key for ${historyPath} is not at ${ownerKey}; the hook needs it to create the agent and admit sessions`);
@@ -224,7 +314,7 @@ export async function init(options: InitOptions): Promise<InitResult> {
   } else {
     ownerId = options.owner ?? "principal:owner";
     controllerId = options.controller ?? "controller:irontrellis-hook";
-    const missing = firstMissingInside(project, stateDir);
+    const missing = stateRoot === undefined ? undefined : firstMissingInside(stateRoot, stateDir);
     if (defaultLayout) {
       ensurePrivateDir(options.stateHome);
       ensurePrivateDir(join(options.stateHome, "projects"));
@@ -247,12 +337,13 @@ export async function init(options: InitOptions): Promise<InitResult> {
     warnings.push(`NOTE: the next owner key ${nextOwnerKeyPathFor(historyPath)} was written beside the owner key: ${NEXT_KEY_ON_HOST_WARNING} (irontrellis owner status; rotate with irontrellis owner rotate-key --next-key <file>).`);
     notes.push("The next owner key is on this machine, beside the owner key: move it offline, or it cannot protect a rotation.");
   }
-  if (isInside(project, historyPath)) {
+  const historyRoot = initStateRoot(project, options.project, historyPath);
+  if (historyRoot !== undefined) {
     const ignored = gitignores.length > 0 || existsSync(join(stateDir, ".gitignore"));
     warnings.push(`NOTE: the history and owner key are inside the project (${historyPath}), where the agent's own file tools can reach them. ` +
       "The protective rules refuse tool calls that name them, but the default layout (no --history) keeps them under ~/.irontrellis/projects/." +
-      (ignored ? "" : ` Add "${relative(project, historyPath)}*" to .gitignore: it holds the owner key, session keys and handovers.`));
-    notes.push(`The history and owner key are inside the project, where the agent's file tools can reach them${ignored ? "" : `; add "${relative(project, historyPath)}*" to .gitignore`}.`);
+      (ignored ? "" : ` Add "${relative(historyRoot, historyPath)}*" to .gitignore: it holds the owner key, session keys and handovers.`));
+    notes.push(`The history and owner key are inside the project, where the agent's file tools can reach them${ignored ? "" : `; add "${relative(historyRoot, historyPath)}*" to .gitignore`}.`);
   }
   const policy = options.protocol.defaultPolicy();
   // A-42.3: a rule whose resource renders tool input is recorded by digest only (CONNECTOR refusal, never the rendered text).
@@ -273,17 +364,21 @@ export async function init(options: InitOptions): Promise<InitResult> {
   steps.push(...(await ensureAgent(owner, config)));
   steps.push(...(await ensureConnector(owner, config, options.now())));
   let grantId: string | undefined;
-  if (options.allow.length > 0) {
-    grantId = `grant:${config.agentId}:${options.now()}`;
-    await owner.grant({ id: grantId, to: config.agentId, actions: [...new Set(options.allow)], resources: [`repo:${project}`], expiresAt: options.expiresAt });
-    steps.push(`granted ${options.allow.join(", ")} on repo:${project} to ${config.agentId} until ${new Date(options.expiresAt).toISOString()} (${grantId})`);
+  if (grant) {
+    const hookGrantAt = options.now();
+    grantId = generatedHookId("grant", config.agentId, hookGrantAt);
+    const permission = { to: config.agentId, actions: grant.actions, resources: [resource], expiresAt: grant.expiresAt };
+    if (reservedHookId(grantId)) await owner.grant({ ...permission, hookGrantAt });
+    else await owner.grant({ ...permission, id: grantId });
+    steps.push(`granted ${options.allow.join(", ")} on ${resource} to ${config.agentId} until ${grant.until} (${grantId})`);
   }
   // Verify before reporting success: the config, read back from disk, opens the history as the hook will.
   verifyConfig(config);
   // Temp + rename: a FIFO or device left at the path (with --force) is replaced, never opened and written into.
   const configTemporary = `${configFile}.irontrellis-${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   const configFd = openNewFileAtName(configTemporary, 0o666); // MR-483: the file at the name, never through a link
-  try { writeAllSync(configFd, `${JSON.stringify(raw, null, 2)}\n`); fsyncSync(configFd); } finally { closeSync(configFd); }
+  const prepared = JSON.stringify(raw, null, 2) + "\n";
+  try { writeAllSync(configFd, prepared); fsyncSync(configFd); } finally { closeSync(configFd); }
   try { replaceFileSync(configTemporary, configFile); } catch (error) { try { unlinkSync(configTemporary); } catch { /* gone */ } throw error; }
   const written = loadConfigFile(configFile);
   const head = verifyConfig(written);
@@ -333,9 +428,21 @@ export async function init(options: InitOptions): Promise<InitResult> {
         notes.push(`${show(file)} gives the hooks ${env.join(", ")}: check that you set ${env.length === 1 ? "it" : "them"} yourself.`);
       }
     }
-    // The plugin's launch.sh runs exactly this node and launcher (rewritten at every init, so a pin planted earlier does not survive).
-    const pin = pinRuntime(options.stateHome);
-    steps.push(`plugin runtime ${pin.file} written (node ${pin.node}, launcher ${pin.launcher})`);
+    if (!accountPlatform) {
+      const pin = pinRuntime(options.stateHome);
+      steps.push(`plugin runtime ${pin.file} written (node ${pin.node}, launcher ${pin.launcher})`);
+    }
+  }
+  if (accountPlatform) {
+    if (notePreparation(config, prepared)) steps.push("Saved a private project origin receipt. Hook approval is separate.");
+    else {
+      const origin = "Project origin unverified. A private preparation receipt outside the project could not be confirmed.";
+      notes.push(origin);
+      warnings.push(origin);
+    }
+    const note = "Project preparation only. Automatic runtime pinning is disabled. Run irontrellis-hook install in your own terminal before using the hooks.";
+    notes.push(note);
+    warnings.push(note);
   }
   return { configFile, history: historyPath, stateDir, ownerKey, created, steps, grant: grantId, config: written, gitignores, warnings, notes };
 }
@@ -371,9 +478,9 @@ export function checkHookPaths(node: string, launcher: string, check: HookCheck 
   throw new HookError(`${entry}: a path with shell characters ($, quotes, ;, |, …); pass --command`);
 }
 /**
- * The command `install <agent> --write` writes by default: `/bin/sh -c '<the host's wrapper>' <node> <this package's launcher>`
- * (no PATH lookup; HOOK_WRAPPERS). Codex and Cursor on Windows keep `irontrellis-hook` (cli.ts): there is no /bin/sh.
- * Claude Code on Windows gets the exec form instead (hookExecArgv).
+ * Build a shell command from the Node and launcher paths and a host wrapper.
+ * On macOS and Linux, `irontrellis-hook install` generates direct entries for the recorded scope.
+ * Windows uses the exec form for Claude Code and `irontrellis-hook` on PATH for Codex and Cursor by default.
  */
 export const hookCommand = (env: Readonly<Record<string, string | undefined>> = process.env, agent = "claude-code"): string => {
   const node = stableNode(env), launcher = realpathSync(OWN_LAUNCHER);
@@ -399,6 +506,7 @@ export const hookExecArgv = (env: Readonly<Record<string, string | undefined>> =
 };
 /** Write the plugin's runtime pin (`<state home>/plugin-runtime`: the node, then the launcher's realpath; 0600). */
 export function pinRuntime(stateHome: string, env: Readonly<Record<string, string | undefined>> = process.env): Readonly<{ file: string; node: string; launcher: string }> {
+  if (accountPlatform) throw new HookError("No pin was written. Use irontrellis-hook install claude-code --plugin with an explicit scope in your own terminal.");
   const node = stableNode(env), launcher = realpathSync(OWN_LAUNCHER), file = join(stateHome, RUNTIME_PIN_NAME);
   if (/[\n\r]/.test(node + launcher)) throw new HookError(`cannot pin a node or launcher path with a line break (${JSON.stringify(node)}, ${JSON.stringify(launcher)})`);
   ensurePrivateDir(stateHome);
@@ -472,7 +580,7 @@ export function listSessions(config: HookConfig, now: number): readonly SessionE
   return sessionKeys(config).map((k) => ({ hostSessionId: k.hostSessionId, sessionId: k.sessionId, keyFile: k.path, current: sessions.some((s) => s.sessionId === k.sessionId && s.current), released: k.released }));
 }
 
-/** Release one host session (or all): its private key is removed, and the next SessionStart fences it. */
+/** Remove the private key for one host session or all of them. Return the affected entries with their current history status. */
 export function releaseSessions(config: HookConfig, hostSessionId: string | undefined, now: number): readonly SessionEntry[] {
   const keys = sessionKeys(config).filter((k) => hostSessionId === undefined || k.hostSessionId === hostSessionId);
   const released = new Set(keys.filter((k) => releaseSessionKey(k, now)).map((k) => k.path));
@@ -494,12 +602,6 @@ export type InstallChange = Readonly<{
 }>;
 export type SettingsPlan = Readonly<{ settings: Record<string, unknown>; changes: readonly InstallChange[]; changed: boolean }>;
 
-/** Canonical JSON (sorted keys) for comparing handlers regardless of key order. */
-const canonical = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (isRecord(value)) return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
-  return JSON.stringify(value);
-};
 const unquote = (token: string): string => token.replace(/^["']+|["']+$/g, "");
 /** A node interpreter by name or path (`node`, `node.exe`). */
 const isNode = (w: string): boolean => /^node(\.exe)?$/i.test(w.split(/[\\/]/).pop() ?? "");
@@ -507,12 +609,6 @@ const isNode = (w: string): boolean => /^node(\.exe)?$/i.test(w.split(/[\\/]/).p
 const isHookProgram = (token: string): boolean => /^irontrellis-hook(\.cmd|\.ps1|\.js|\.mjs|\.exe)?$/i.test(unquote(token).split(/[\\/]/).pop() ?? "");
 /** For the look-alike net: quotes, backslashes, carets and backticks removed, lower case. */
 const normalized = (text: string): string => text.replace(/['"\\`^]/g, "").toLowerCase();
-
-/** The handlers in one event entry: a Claude Code / Codex matcher group (`{ hooks: [...] }`) or a Cursor handler itself. */
-const handlersOf = (entry: unknown): readonly unknown[] =>
-  isRecord(entry) && Array.isArray(entry.hooks) ? entry.hooks : isRecord(entry) && typeof entry.command === "string" ? [entry] : [];
-/** A matcher group that applies to every tool: no matcher, `""` or `"*"`. */
-const isCatchAll = (group: Record<string, unknown>): boolean => group.matcher === undefined || group.matcher === "" || group.matcher === "*";
 
 /**
  * The program part is the hook itself: `irontrellis-hook` (by name or path) as the only token, or after `npx` and its
@@ -595,6 +691,11 @@ export function planSettings(existing: unknown, entry: InstallEntry, file = entr
   if (existing !== undefined && !isRecord(existing)) throw new HookError(`${file} is not a JSON object; refusing to overwrite it (fix or move it aside, then install again)`);
   const identity = entryIdentity(entry), agent = identity.agent;
   const opts: PlanOptions = { command: options.command ?? identity.command, ...(options.replaceCommand === undefined ? {} : { replaceCommand: options.replaceCommand }) };
+  return mergePlan(existing, entry, file, (h, event) => classify(h, agent, event, opts), false);
+}
+
+function mergePlan(existing: Record<string, unknown> | undefined, entry: InstallEntry, file: string,
+  classifyEntry: (handler: unknown, event: string) => Verdict, account: boolean): SettingsPlan {
   const base: Record<string, unknown> = { ...(existing ?? {}) };
   const changes: InstallChange[] = [];
   for (const [key, value] of Object.entries(entry.content)) {
@@ -612,7 +713,7 @@ export function planSettings(existing: unknown, entry: InstallEntry, file = entr
       // Locate our handlers: [entry index, handler index or -1 for a Cursor-style handler entry].
       const found: [number, number][] = [];
       const check = (h: unknown, where: string): boolean => {
-        const verdict = classify(h, agent, event, opts);
+        const verdict = classifyEntry(h, event);
         if (verdict === "ours") return true;
         if (verdict !== "foreign") throw ambiguous(file, `${path}${where}`, h, verdict.ambiguous);
         return false;
@@ -621,6 +722,7 @@ export function planSettings(existing: unknown, entry: InstallEntry, file = entr
         if (isRecord(e) && Array.isArray(e.hooks)) {
           e.hooks.forEach((h, j) => {
             if (!check(h, "")) return;
+            if (account && !accountGroup(e)) throw new HookError("Review the hook group before installing.");
             if (!isCatchAll(e)) {
               throw new HookError(`${file}: ${path} has IronTrellis's hook under matcher ${JSON.stringify(e.matcher)}, so it would run only for those tools; refusing to count it as installed or to change the file (remove that entry or its matcher group by hand, then install again): ${JSON.stringify(h)}`);
             }
@@ -628,6 +730,9 @@ export function planSettings(existing: unknown, entry: InstallEntry, file = entr
           });
         } else if (check(e, "")) found.push([i, -1]);
       });
+      if (account && (found.length > 1 || found.some(([, j]) => (j < 0) !== (ourHandler === ourEntries[0])))) {
+        throw new HookError("Review the duplicate or misplaced hook entries before installing.");
+      }
       if (found.length === 0) {
         current.push(...ourEntries);
         changes.push({ kind: "added", path, after: ourHandler });
@@ -657,6 +762,125 @@ export function planSettings(existing: unknown, entry: InstallEntry, file = entr
     base.hooks = hooks;
   }
   return { settings: base, changes, changed: changes.some((c) => c.kind !== "unchanged") };
+}
+
+/** Memory-only review. Hand the terminal a list of proposed entry changes,
+ * never the full settings document or the contents of unrelated handlers. */
+export function planAccountSettings(protocol: Protocol, home: string, row: AccountProposal, prior: readonly AccountEntry[],
+  original: string | undefined) {
+  const file = accountSettingsPath(home, row);
+  const snippet = accountSnippet(protocol, home, row);
+  const sameKey = (old: AccountEntry) => old.host === row.host && old.scope === row.scope &&
+    old.route === row.route && old.project?.path === row.project?.path;
+  if (prior.some(old => sameKey(old) && old.settings !== file)) {
+    throw new HookError("The settings location changed. Review the earlier installation before continuing.");
+  }
+  const recorded = prior.filter(old => old.host === row.host && old.settings === file && old.route !== "plugin");
+  const identify = (handler: unknown, event: string): Verdict => {
+    if (sameProgram(handler, accountHostProgram(row, event, home))) return "ours";
+    for (const old of recorded) {
+      if (sameProgram(handler, accountHostProgram(old, event, home))) return sameKey(old) ? "ours" : "foreign";
+    }
+    // A plain legacy hook is eligible for a hook upgrade only. Never
+    // adopt a custom wrapper or quietly switch between hook and client.
+    const legacy = classify(handler, row.host, event, {});
+    if (legacy === "ours" && (row.route !== "hook" || !isRecord(handler) || Object.hasOwn(handler, "args"))) {
+      return { ambiguous: "unrecognized earlier installation" };
+    }
+    return legacy;
+  };
+  try {
+    const existing = original === undefined ? undefined : parseStrictJson(original);
+    if (existing !== undefined && (!isRecord(existing) ||
+      (Object.hasOwn(existing, "disableAllHooks") && existing.disableAllHooks !== false) ||
+      (row.host === "cursor" && existing.version !== undefined && existing.version !== 1))) {
+      throw new HookError("Review the host settings.");
+    }
+    const plan = mergePlan(existing, snippet, file, identify, true);
+    if (plan.changed && original !== undefined && lossyNumber(original)) throw new HookError("Review the settings numbers.");
+    const intended = !plan.changed && original !== undefined ? original :
+      JSON.stringify(plan.settings, null, original === undefined ? 2 : indentOf(original)) +
+      (original === undefined || original.endsWith("\n") ? "\n" : "");
+    const entriesDigest = accountDigest(canonical(snippet.content));
+    return Object.freeze({ file, entriesDigest, original, intended, changed: plan.changed, changes: plan.changes });
+  } catch {
+    // classify and the legacy merger can include whole settings in an
+    // error. Do not transport those values into diagnostics.
+    throw new HookError("Cannot safely merge the host settings. Check for duplicate, disabled or unrecognized hook entries.");
+  }
+}
+
+/** Invert an exact recorded installation in memory. Only the file path
+ * and event names belong in a preview. Both documents are private inputs
+ * to the later review and write, never diagnostic text. */
+export function planRecordedHostRemoval(protocol: Protocol, home: string, row: AccountEntry, original: string) {
+  const refuse = () => new HookError("Cannot verify the recorded handlers. Review the host settings before removing this entry.");
+  try {
+    // Verify the derived location, full handler digest, event coverage
+    // and group shape before selecting anything for removal.
+    if (!recordedSettingsMatch(protocol, home, row, original) || lossyNumber(original)) throw refuse();
+    const settings = parseStrictJson(original);
+    const expected = accountSnippet(protocol, home, row).content.hooks;
+    if (!isRecord(settings) || !isRecord(settings.hooks) || !isRecord(expected)) throw refuse();
+    const hooks = settings.hooks, events = Object.keys(expected);
+    for (const event of events) {
+      const groups = hooks[event];
+      if (!Array.isArray(groups)) throw refuse();
+      const program = accountHostProgram(row, event, home);
+      let removed = 0;
+      for (let i = groups.length - 1; i >= 0; i--) {
+        const group: unknown = groups[i];
+        const j = handlersOf(group).findIndex(handler => sameProgram(handler, program));
+        if (j < 0) continue;
+        if (row.host === "cursor") groups.splice(i, 1);
+        else {
+          if (!isRecord(group) || !Array.isArray(group.hooks)) throw refuse();
+          group.hooks.splice(j, 1);
+          if (!group.hooks.length) groups.splice(i, 1);
+        }
+        removed++;
+      }
+      if (removed !== 1) throw refuse();
+      if (!groups.length) delete hooks[event];
+    }
+    const intended = JSON.stringify(settings, null, indentOf(original)) + (original.endsWith("\n") ? "\n" : "");
+    if (!events.length || Buffer.byteLength(intended) > ACCOUNT_LIMIT) throw refuse();
+    return Object.freeze({ file: row.settings, original, intended, events: Object.freeze(events) });
+  } catch { throw refuse(); }
+}
+
+/** A completed host change can precede its account update. Only a
+ * completely absent set is eligible for record cleanup. Any other
+ * recognizable entry requires a separate operator review. */
+export function planHostRemoval(protocol: Protocol, home: string, row: AccountEntry, original: string | undefined) {
+  const refuse = () => new HookError("Review the recorded hook set before removing this installation.");
+  const file = accountSettingsPath(home, row);
+  if (row.settings !== file || row.route === "plugin" || protocol.id !== row.host) throw refuse();
+  const absent = (text: string | undefined) => {
+    if (text === undefined) return true;
+    if (Buffer.byteLength(text) > ACCOUNT_LIMIT) throw refuse();
+    const settings = parseStrictJson(text);
+    if (!isRecord(settings)) throw refuse();
+    if (!Object.hasOwn(settings, "hooks")) return true;
+    if (!isRecord(settings.hooks)) throw refuse();
+    for (const [event, groups] of Object.entries(settings.hooks)) {
+      if (!Array.isArray(groups)) throw refuse();
+      for (const group of groups) {
+        if (!isRecord(group)) throw refuse();
+        const text = normalized(JSON.stringify(group));
+        if (text.includes("irontrellis-hook") || text.includes("--entry=1.")) return false;
+        for (const handler of handlersOf(group)) {
+          if (classify(handler, row.host, event, {}) !== "foreign") return false;
+        }
+      }
+    }
+    return true;
+  };
+  if (absent(original)) return Object.freeze({ file, original, intended: original, events: Object.freeze([]), changed: false as const });
+  if (original === undefined) throw refuse();
+  const plan = planRecordedHostRemoval(protocol, home, row, original);
+  if (!absent(plan.intended)) throw refuse();
+  return Object.freeze({ ...plan, changed: true as const });
 }
 
 const ambiguous = (file: string, path: string, handler: unknown, why: string): Error =>
@@ -776,13 +1000,27 @@ export function writeSettingsAtomically(file: string, text: string, expected: st
   }
 }
 
+// Both install and doctor require the system shell's own printf. No
+// host setting, executable on PATH or caller directory enters this check.
+export function shellHasPrintf(): boolean {
+  if (process.platform === "win32") return true;
+  try {
+    const p = spawnSync("/bin/sh", ["-c", '[ "$(command -v printf)" = printf ] && printf "%s" builtin'], {
+      cwd: "/", env: { PATH: "/dev/null", LC_ALL: "C" }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      timeout: 1000, killSignal: "SIGKILL", maxBuffer: 1024,
+    });
+    return !p.error && p.status === 0 && p.stdout === "builtin";
+  } catch { return false; }
+}
+
 /**
- * Plan (and with `write`, apply) our hook entries in the host's settings file. Malformed JSON, a document that
- * cannot be merged safely, numbers JSON cannot write back exactly, or hooks switched off (`disableAllHooks`, unless
- * `allowDisabled`) are refused with a message and the file is left as it is. A file already up to date is not
- * rewritten (idempotent, byte for byte); a changed one is replaced atomically.
+ * Plan host settings and apply changes when `write` is true. This helper leaves the account record untouched.
+ * On macOS and Linux, use `irontrellis-hook install` to approve a project or user policy.
+ * Refuse malformed JSON, unsafe merges and lossy number conversions. Disabled hooks require `allowDisabled`.
+ * These checks leave the file intact. Skip unchanged files and replace changed files atomically.
  */
 export function install(protocol: Protocol, project: string, command: string, write: boolean, options: InstallOptions = {}): InstallResult {
+  if (!shellHasPrintf()) throw new HookError("The system /bin/sh needs a built-in printf for hook startup. No settings were changed.");
   const snippet = protocol.install(command, options.exec);
   const file = resolve(project, snippet.path);
   let existing: unknown, text: string | undefined;

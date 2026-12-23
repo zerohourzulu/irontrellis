@@ -21,11 +21,14 @@ The runner prints how many cases matched, mismatched, failed with an error or ne
 | `v2` | Frozen format-2 vectors, the record of the r2.3 rules (a verify-only profile: format-2 writes under it are refused) | `frozen-r2.3` |
 | `v2-g3` | The same specification vectors, regenerated under `g3` | `g3` |
 | `v2-regenerated` | Format-2 cases derived from this engine's answers: a provenance distinct from the independent specification vectors | `g3` |
+| [`v2-admin-horizon`](../conformance/v2-admin-horizon/README.md) | Engine-derived supplement for the session time limit on administrative events | `g3` |
 | `v2-owner-policy` | Owner approval policy cases | `g3` |
 | `v2-human-attestation` | PHL, Proof of Human Lineage, attestation cases | `g3` |
+| [`v2-renamed-literals`](../conformance/v2-renamed-literals/MANIFEST.json) | Renamed literals (version set 2.1, engine-derived) | `g3` |
+| [`v2-version-set-2-4`](../conformance/v2-version-set-2-4/MANIFEST.json) | Version set 2.4 (engine-derived) | `g3` |
 | `transparency` | Witness wire-format and proof cases, loaded by the unit tests rather than the runner | — |
 
-Each runner suite's `MANIFEST.json` lists its cases, and the runner prints the counts. Never rename or regenerate frozen evidence to match a new implementation.
+Each `MANIFEST.json` lists the suite’s cases. The runner prints counts. Never rename or regenerate frozen evidence to match a new implementation.
 
 ### Format 2 as released means profile `g3`
 
@@ -37,7 +40,7 @@ A history verifies under one profile; the engine never retries the other. The ru
 
 ## Running the suites
 
-From a built checkout with the selected suites installed:
+From a checkout with the suites installed, run each by name.
 
 ```sh
 pnpm build
@@ -47,11 +50,17 @@ node conformance/run.mjs --suite v2-g3 --adapter conformance/adapters/node.mjs
 node conformance/run.mjs --suite v2-regenerated --adapter conformance/adapters/node.mjs
 node conformance/run.mjs --suite v2-owner-policy --adapter conformance/adapters/node.mjs
 node conformance/run.mjs --suite v2-human-attestation --adapter conformance/adapters/node.mjs
+# Format-2 supplements
+node conformance/run.mjs --suite v2-renamed-literals --adapter conformance/adapters/node.mjs
+node conformance/run.mjs --suite v2-version-set-2-4 --adapter conformance/adapters/node.mjs
+node conformance/run.mjs --suite v2-admin-horizon --adapter conformance/adapters/node.mjs
 ```
 
-`all` selects **legacy and v1 only**; run each format-2 suite by name. `--filter <text>` narrows the cases for diagnosis, and `--json` prints the full report.
+`all` selects **legacy and v1 only**. CI runs five standard format-2 suites. The local command `pnpm test:conformance:format2` adds `v2-renamed-literals` and `v2-version-set-2-4`. Run `v2-admin-horizon` separately.
 
-On 26 October 2026, on macOS, all seven runner suites matched with this repository's Node adapter: no mismatch, no error, no case left unrun.
+`--filter <text>` narrows the cases. `--json` prints the full report.
+
+On 26 October 2026, the Node adapter matched every case across seven standard suites on macOS without errors or skips.
 
 ## Reading a result
 

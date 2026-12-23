@@ -100,6 +100,7 @@ test("the scenario through the CLI: init → structure → grants → decisions 
   assert.equal(deny.code, 2);
   assert.equal(deny.value.decision, "DENY");
   assert.equal(deny.value.evidence.code, "NO_AUTHORITY");
+  assert.match(deny.stdout, /"NO_AUTHORITY"/, "the DENY document on stdout names its reason");
 
   // Delegation and prohibition.
   ok(json(["delegate", "sub", "--parent", "collect", "--from", "bea", "--to", "alex", "--actions", "read", "--resources", "incident:42", "--expires", "+1h"], { env }));
@@ -379,6 +380,7 @@ const revokedHistory = (env) => {
   assert.equal(denied.code, 2);
   assert.equal(denied.value.decision, "DENY");
   assert.equal(denied.value.evidence.code, "REVOKED");
+  assert.match(denied.stdout, /"REVOKED"/, "the DENY document on stdout names its reason");
 };
 const readerCommands = [
   ["authorize", "--actor", "a2", "--action", "read", "--resource", "r:1"],
@@ -694,6 +696,27 @@ test("demo runs with no arguments, leaves a verifiable history and answers WHY /
 });
 
 // ------------------------------------------------------------------ migration of a legacy fixture
+
+// The format of the file and the format in its migratedFrom record are separate.
+for (const [fixture, target, from, label] of [
+  ["v2-regenerated/histories/migrated-legacy-v2.jsonl", "irontrellis-event/2", LEGACY, "format-2"],
+  ["v2-regenerated/histories/migrated-format1-v2.jsonl", "irontrellis-event/2", "irontrellis-event/1", "format-2"],
+  ["v1/histories/migrated-v1.jsonl", "irontrellis-event/1", LEGACY, "format-1"],
+]) {
+  test(`migrate status distinguishes the target from the source in ${fixture}`, (t) => {
+    const history = join(tempDir(t), "target.jsonl");
+    copyFileSync(resolve(here, "../../../conformance", fixture), history);
+    const args = ["migrate", "--status", "--history", history];
+    const report = json(args);
+    ok(report);
+    assert.equal(report.value.kind, "MIGRATION_TARGET");
+    assert.equal(report.value.format, target);
+    assert.equal(report.value.migratedFrom.format, from);
+    const text = run(args);
+    ok(text);
+    assert.ok(text.stdout.includes(`a ${label} history migrated from ${from} (`), text.stdout);
+  });
+}
 
 test("migrate re-records the legacy handover fixture; the archive keeps answering intent questions", async (t) => {
   // No host fallback path (publication hygiene, as S5-27): without the vendored fixture the test skips and says why.

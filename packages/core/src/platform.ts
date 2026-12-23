@@ -420,15 +420,65 @@ function parseSddl(line: string): Acl {
  * with /T one pair for the target and one for each object below it, names relative to the target's parent). Returns the
  * pairs, the note removed.
  */
-function readBack(target: string, note: string, tree: boolean, scratch: WindowsScratch): ReadonlyMap<string, Acl> {
+function savedAclLines(target: string, note: string, tree: boolean, scratch: WindowsScratch): string[] {
   runSystemProgram("icacls.exe", tree ? [target, "/save", note, "/T"] : [target, "/save", note]);
   const lines = readNote(note, "utf16le", tree ? 16 * WINDOWS_ACL_NOTE_MAX_BYTES : WINDOWS_ACL_NOTE_MAX_BYTES, scratch).split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
   if (lines.length < 2 || lines.length % 2 !== 0) throw notPrivate("the read-back note has an unexpected layout");
+  return lines;
+}
+function readBack(target: string, note: string, tree: boolean, scratch: WindowsScratch): ReadonlyMap<string, Acl> {
+  const lines = savedAclLines(target, note, tree, scratch);
   const out = new Map<string, Acl>();
   for (let i = 0; i < lines.length; i += 2) out.set(lines[i]!.toLowerCase(), parseSddl(lines[i + 1]!));
   return out;
 }
+
+/** LA is machine-relative. Accept it as this user only if this system
+ * serializes the full numeric caller SID alone as LA. The empty object
+ * is created inside the newly restricted folder and stays open for the
+ * observation. Its handle owns deletion. Never edit an existing file. */
+function callerWritesAsLA(folder: string, sid: string, scratch: WindowsScratch): boolean {
+  if (process.platform !== "win32" || !WINDOWS_ACCOUNT_SID.test(sid)) return false;
+  const parent = fs.lstatSync(folder, { bigint: true });
+  const root = fs.realpathSync.native(folder);
+  if (!parent.isDirectory() || parent.isSymbolicLink() || !sameFolder(root, parent) || !windowsFinalPathIs(root)) return false;
+  const name = "id", path = joinPath(root, name), note = joinPath(root, ACL_NOTE);
+  const fd = openNewFileAtName(path, 0o600, WINDOWS_O_TEMPORARY);
+  try {
+    const held = fs.fstatSync(fd, { bigint: true });
+    const present = (): boolean => {
+      const named = fs.lstatSync(path, { bigint: true });
+      return sameFolder(folder, parent) && sameFolder(root, parent) && sameFileIdentity(held, named) && named.dev === parent.dev &&
+        named.isFile() && !named.isSymbolicLink() && named.nlink === 1n && named.size === 0n;
+    };
+    if (!present()) return false;
+    runSystemProgram("icacls.exe", [path, "/inheritance:r", "/grant:r", `*${sid}:F`]);
+    if (!present()) return false;
+    // Use the same save operation and parser as the work folder. This
+    // separate read must have exactly one protected, explicit grant.
+    const lines = savedAclLines(path, note, false, scratch);
+    if (lines.length !== 2 || lines[0]!.toLowerCase() !== name || !present()) return false;
+    const probe = parseSddl(lines[1]!);
+    const grant = probe.aces[0];
+    return probe.protectedList && probe.aces.length === 1 && grant?.type === "A" &&
+      grant.flags === "" && grant.rights === "FA" && grant.sid === "LA";
+  } finally { closeSync(fd); }
+}
+
+/** One observation for a single verification, shared by the run and
+ * its parent only. Preserve every entry and every permission. */
+function callerTrustees(folder: string, sid: string, scratch: WindowsScratch) {
+  let confirmed: boolean | undefined;
+  return (acl: Acl | undefined): Acl | undefined => {
+    if (!acl?.aces.some(ace => ace.sid === "LA")) return acl;
+    confirmed ??= callerWritesAsLA(folder, sid, scratch);
+    if (!confirmed) return acl;
+    return { protectedList: acl.protectedList, aces: acl.aces.map(ace =>
+      ace.sid === "LA" ? { ...ace, sid } : ace) };
+  };
+}
+
 /** Exactly the four entries of section 3A (pinned from probe P6): protected, all allow, none inherited, OICI. */
 function exactlyPrivate(acl: Acl | undefined, sid: string): boolean {
   if (acl === undefined) return false;
@@ -482,13 +532,15 @@ export function setWindowsFolderPrivate(folder: string, scratch: WindowsScratch 
   }
 }
 /** Section 3A for a folder made to hold others (a W, E, I or F parent): set, then read back alone and require exactly the
- * four entries. Two icacls runs. */
+ * four entries. Two icacls runs plus two for LA only. */
 export function makeWindowsFolderPrivate(folder: string, scratch: WindowsScratch = unscoped): void {
   setWindowsFolderPrivate(folder, scratch);
   const identity = fs.lstatSync(folder, { bigint: true });
   try {
     const acl = readBack(folder, joinPath(folder, ACL_NOTE), false, scratch).get(win32Path.basename(folder).toLowerCase());
-    if (!exactlyPrivate(acl, windowsUserSid(folder, scratch)) || !sameFolder(folder, identity)) throw notPrivate("the folder's access list is not the four entries");
+    const sid = windowsUserSid(folder, scratch);
+    const normalize = callerTrustees(folder, sid, scratch);
+    if (!exactlyPrivate(normalize(acl), sid) || !sameFolder(folder, identity)) throw notPrivate("the folder's access list is not the four entries");
   } catch (error) {
     forgetUserSid();
     dropFolder(folder, identity);
@@ -517,6 +569,9 @@ export function verifyWindowsRun(parent: string, run: string, parentMade: boolea
       parentAcl = readBack(parent, note, false, scratch).get(parentName);
       runAcl = readBack(run, note, false, scratch).get(runName);
     }
+    const normalize = callerTrustees(run, sid, scratch);
+    parentAcl = normalize(parentAcl);
+    runAcl = normalize(runAcl);
     if (!(parentMade ? exactlyPrivate(parentAcl, sid) : onlyPrivateNames(parentAcl, sid))) throw notPrivate("the parent folder admits another account");
     if (!exactlyPrivate(runAcl, sid)) throw notPrivate("the run folder's access list is not the four entries");
   } catch (error) {

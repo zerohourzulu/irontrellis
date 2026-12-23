@@ -41,7 +41,7 @@ A selection of the Lean proofs is in `verification/SelectLeanProofs/`, with the 
 | A hostile host, with access to the process, files or keys | [Security](SECURITY.md) |
 | A compromised signing key | [Security](SECURITY.md), [Custody](CUSTODY.md) |
 | Incomplete evidence about external outcomes | [Security](SECURITY.md) |
-| Python coverage: legacy and format 1, plus the format-2 owner control plane (version set 2.0) read from an event array, in this repository only ([known issue 20](records/KNOWN-ISSUES-r3.md)) | [Conformance](CONFORMANCE.md) |
+| Python coverage: legacy and format 1, plus the format-2 owner control plane (version set 2.0) read from an event array, in this repository only ([known issue 20](records/KNOWN-ISSUES-r4.md)) | [Conformance](CONFORMANCE.md) |
 | The gap between abstract models and the code's behavior | [Why we check IronTrellis with Lean](FORMAL-VERIFICATION.md) |
 
 Public deployment, an external cryptographic audit and production qualification each need evidence of their own. [Security](SECURITY.md) describes the boundaries, and the [historical reviews](history/README.md) keep their dated findings as they were, without relabeling them as current results.

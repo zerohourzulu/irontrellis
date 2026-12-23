@@ -17,9 +17,8 @@ import { fileURLToPath } from "node:url";
 import { buildScenario, keysAt } from "./scenario.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = dirname(dirname(HERE));
-const core = await import(join(ROOT, "packages/core/dist/index.js"));
-const t = await import(join(ROOT, "packages/core/dist/transparency/index.js"));
+const core = await import("../../packages/core/dist/index.js");
+const t = await import("../../packages/core/dist/transparency/index.js");
 
 const lib = {
   ...t, keyPairFromPrivateKey: core.keyPairFromPrivateKey, signHashWith: core.signHashWith, signControlEvent: core.signControlEvent,

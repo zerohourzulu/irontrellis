@@ -5,8 +5,8 @@
  * <release> or later"), or, for a label missing from this table, that the label is not known to this release and may
  * come from a newer IronTrellis. Only the human message changes: every error code and every verdict stays as it was.
  *
- * The public history starts at 1.0.0-rc.2. Every label below was already read by the first public commit, so each one
- * records "1.0.0-rc.2 (first public release)": it may predate that release, but no earlier release is public.
+ * Labels already read in 1.0.0-rc.2 may predate that first public release. For labels introduced later,
+ * the table names the first public release that reads each one.
  *
  * The literals are spelled out here rather than imported, so this module has no imports and every reader can use it
  * without an import cycle. test/format-releases.test.mjs checks the table against the code and the reference page:
@@ -23,7 +23,7 @@
  */
 
 /** This release (kept equal to packages/core/package.json "version" by test/format-releases.test.mjs). */
-export const IRONTRELLIS_RELEASE = "1.0.0-rc.3.2";
+export const IRONTRELLIS_RELEASE = "1.0.0-rc.4";
 /** The first release in the public history. */
 export const FIRST_PUBLIC_RELEASE = "1.0.0-rc.2";
 
@@ -117,6 +117,7 @@ export const FORMAT_RELEASES: readonly FormatRelease[] = Object.freeze([
   entry("irontrellis-owner-next-key-ref/1", "side-file", "a next-key reference"),
   // Side files of the hook, the witness server, managed agents and remote tools (scanned since edition 02).
   entry("irontrellis-session-key/1", "side-file", "an irontrellis-hook session key file"),
+  entry("irontrellis-guard-account/1", "side-file", "the Hooks account record (account.json), read by Hooks and the CLI", IRONTRELLIS_RELEASE),
   entry("irontrellis-hook-config/1", "side-file", "the irontrellis-hook config (irontrellis-hook.json)"),
   entry("irontrellis-hook-connector-key/1", "side-file", "the irontrellis-hook connector key file"),
   entry("irontrellis-route-choice/1", "side-file", "the irontrellis-hook route-choice file"),
@@ -226,6 +227,11 @@ export const FORMAT_LABELS_NOT_READ: Readonly<Record<string, string>> = Object.f
   "irontrellis-sign-request/1": "written to a signer program; never read back",
   "irontrellis-local-owner/1": "written as a format-1 genesis policyVersion; a reader accepts any policyVersion identifier",
   "continuity-local-owner/0.3-preview.1": "written as a legacy genesis policyVersion; a reader accepts any policyVersion identifier",
+  // The receipt digest includes the label. The same digest appears in the receipt and its file name.
+  "irontrellis-hook-init/1": "part of the project preparation receipt. Hooks and the CLI compare the complete receipt with the expected bytes",
+  "hook-refusal/1": "part of the operation used to derive a refusal ID for a tool call",
+  "remove/1": "included in the review digest for removing a hook installation",
+  "revoke-fail-open/1": "included in the review digest for turning off fail-open for a hook installation",
   "irontrellis-hook-handover/1": "written into the hook's handover file for the next session; no reader compares it",
   "irontrellis-managed-call/2": "hashed into a managed call's key",
   "irontrellis-adapter-route/2": "hashed into a managed adapter route's binding",
@@ -322,7 +328,7 @@ export function formatLabelNote(found: unknown, expected: string | readonly stri
  * The sentence a refusal adds for a label it does not accept. `subject` names what carries it ("history", "file",
  * "view", ...): a known label reads "this history needs IronTrellis 1.0.0-rc.2 (first public release) or later, which
  * reads it as ...; it is not accepted here (expected ...)", an unknown one "not known to this release (IronTrellis
- * 1.0.0-rc.3); it may come from a newer IronTrellis (expected ...)".
+ * <release>); it may come from a newer IronTrellis (expected ...)".
  */
 export function formatLabelSentence(note: FormatLabelNote, subject = "history"): string {
   const expected = note.expected.length === 0 ? "" : ` (expected ${note.expected.map((e) => JSON.stringify(e)).join(" or ")})`;

@@ -66,7 +66,10 @@ def run(row, name, args, inputs=(), pair=False, extra=None):
         cmd.extend(["--tree", "old"])
     for item in (binding, *inputs):
         cmd.extend(["--input", item])
-    outcome = subprocess.run([*cmd, "--", *args], env=env | (extra or {}))
+    child_env = env | (extra or {})
+    if args[:len(direct)] == direct:
+        child_env["IRONTRELLIS_TEST_RUN"] = "with-test-seams-v1"
+    outcome = subprocess.run([*cmd, "--", *args], env=child_env)
     status[row + "/" + name] = outcome.returncode
     (out / "steps.json").write_text(json.dumps(status, indent=2) + "\n")
     print(row, name, outcome.returncode, flush=True)

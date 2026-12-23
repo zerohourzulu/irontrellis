@@ -2,11 +2,8 @@
 // TypeScript engine. Reads {histories, requests} JSON on stdin, writes one JSON array.
 // Not a conformance adapter; the pytest suite spawns it once per session.
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const core = await import(join(here, '..', '..', 'packages', 'core', 'dist', 'index.js'));
+const core = await import('../../packages/core/dist/index.js');
 const encode = (_k, v) => (typeof v === 'bigint' ? { '$continuity.bigint': v.toString() } : v);
 const plain = (v) => JSON.parse(JSON.stringify(v, encode));
 const revive = (v) => core.jsonParseWithBigints(JSON.stringify(v));

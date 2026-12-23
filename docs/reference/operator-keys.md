@@ -33,7 +33,7 @@ This section describes `irontrellis migrate` as earlier releases ran it. To migr
 | `irontrellis init --signer vault-transit --vault-addr https://vault.example:8200 --vault-key <name> --vault-token-file <file>` | Reads the public key and pins its latest version; token is not stored in the reference |
 | `irontrellis signer to-ssh` | Existing-history migration described in [CUSTODY](../CUSTODY.md) |
 | `irontrellis signer test --key current` | Produces and verifies one signature |
-| `irontrellis doctor <history> [--as-agent]` | Read-only audit; exit 1 on any FAIL; evaluate as the actual agent OS user |
+| `irontrellis doctor <history> [--as-agent]` | Run the read-only audit as the actual agent OS user. A FAIL or `HOOKS_FAIL_OPEN` gives [exit 1](custody-diagnostics.md#doctor-exit-status). |
 | `irontrellis owner rotate-key --next-key-ref <file> --new-next-public-key <key after it>` | Reveals the committed reference-backed key and selects the following commitment |
 
 `OWNER_KEY_FILE_ON_HOST`, `NEXT_KEY_ON_HOST` and `NEXT_KEY_SAME_SIGNER` are custody warnings. Vault token lookup is `--vault-token-file`, `VAULT_TOKEN`, then `~/.vault-token`; the reference pins a key version. Cloud command-signer examples use Google `EC_SIGN_ED25519` and AWS `ECC_NIST_EDWARDS25519`, but are not live-service-tested.

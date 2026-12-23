@@ -118,6 +118,15 @@ export type StoreOptions = Readonly<{
      */
     readOnlyFormats?: boolean;
     /**
+     * STEP-1-DESIGN-05-r4 L17 (MR-529): off unless set to `true`. When a read of this store finds the last record unfinished and
+     * Core's own test names a live writer, it gives `STORE_BUSY {reason: INCOMPLETE_TAIL_LIVE_WRITER}` at once (no sleep and no
+     * further read), instead of reading again for up to `READER_SETTLE_MS`. Everything else of the reader race stays: a
+     * complete record is read as always, the one fresh read for a write that has just completed and the second look at the
+     * lock stay, and an unfinished record with no live writer is a torn line at once. Set only for the final end of a Codex
+     * session where the hook itself opens the history; every other caller keeps the wait.
+     */
+    promptBusyOnLiveIncompleteTail?: boolean;
+    /**
      * SPEC §7.5: how a format-2 history is read on open. `FULL_REPLAY` (the default here; `verify`, `migrate` and the
      * conformance adapter) replays every event. `CHECKPOINT_RESUME` (the local owner/runtime API's default) resumes from
      * the engine-private snapshot `<history>.state` (+ `.state.journal`) after rollback detection, recomputes the §7.1

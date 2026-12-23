@@ -148,7 +148,7 @@ test("doctor on a default history (key files): custody, readable key material, n
   // Usage errors: 2.
   assert.equal((await cli(["doctor", history, "extra"])).code, 2);
   assert.equal((await cli(["doctor", history, "--history", history])).code, 2);
-  assert.equal((await cli(["doctor"], { IRONTRELLIS_HISTORY: "" })).code, 2);
+  const unnamed = await cli(["doctor", ""], { IRONTRELLIS_HISTORY: "" }); assert.match(unnamed.stderr, /^error: HISTORY_REQUIRED /); assert.equal(unnamed.code, 2);
   assert.equal((await cli(["doctor", history, "--no-such-flag"])).code, 2);
   const help = await cli(["doctor", "--help"]);
   assert.match(help.stdout, /--as-agent/);
@@ -209,12 +209,12 @@ test("doctor and the hooks: config not found, invalid, for another history, not 
   const notInstalled = await hooks();
   // The remedy names the command as it runs: the agent is a positional argument (there is no --protocol flag).
   const remedy = JSON.stringify(has(notInstalled, "WARN", "HOOKS_NOT_INSTALLED"));
-  assert.match(remedy, /irontrellis-hook install claude-code\|codex\|cursor --write/);
+  assert.match(remedy, WINDOWS ? /irontrellis-hook install <agent> --dir '<project>' --dry-run/ : /irontrellis-hook install <agent> --scope project --dir <project>/);
   assert.doesNotMatch(remedy, /--protocol/);
   assert.match(has(notInstalled, "OK", "HOOKS_PROTECT_COVERS").message, new RegExp(program.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   mkdirSync(join(project, ".claude"));
   writeFileSync(join(project, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "irontrellis-hook pre-tool-use" }] }] } }));
-  assert.match(has(await hooks(), "OK", "HOOKS_INSTALLED").message, /Claude Code/);
+  assert.match(has(await hooks(), "OK", WINDOWS ? "HOOKS_INSTALLED" : "HOOKS_SETTINGS_PRESENT").message, /Claude Code/);
   // askFallback "allow" is a WARN (where the host cannot ask, every referred call runs with no one asked); the default is silent.
   assert.equal((await hooks()).stdout.includes("HOOKS_ASK_FALLBACK_ALLOW"), false, "no askFallback: no warning");
   writeFileSync(config, JSON.stringify({ version: "irontrellis-hook-config/1", history: "../h.jsonl", askFallback: "allow" }));
@@ -273,7 +273,9 @@ test("doctor and the hooks: config not found, invalid, for another history, not 
   const installed = WINDOWS ? hooksPackage.claudeCode.install("", [process.execPath, launcher]) : hooksPackage.claudeCode.install(hooksPackage.hookEntryProgram(process.execPath, launcher));
   assert.equal(installed.content.hooks.PreToolUse[0].hooks[0].onFailure, "block", "install's PreToolUse entry blocks on failure");
   const settingsPath = join(project, ".claude", "settings.json"), original = readFileSync(settingsPath, "utf8");
-  writeFileSync(settingsPath, JSON.stringify({ hooks: installed.content.hooks }));
+  // On macOS and Linux this release's install writes account entries; the /bin/sh form above is what earlier releases wrote.
+  const { plannedClaudeSettings } = await import("./support/account-entry.mjs");
+  writeFileSync(settingsPath, WINDOWS ? JSON.stringify({ hooks: installed.content.hooks }) : plannedClaudeSettings({ home: doctorModule.accountProfile(), project, history, node: process.execPath, launcher }));
   const twice = await hooks(homeEnv(userHome));
   // MR-436 (W-CLI) Windows arm, replaced by F-C (MR-439 item 4): on Windows install writes the exec form, and doctor takes it
   // only for a .exe node and a launcher inside the account's own profile, with no link or UNC path (doctor.ts hookPathRefusal,
@@ -293,13 +295,19 @@ test("doctor and the hooks: config not found, invalid, for another history, not 
   const configHome = join(dir, "claude-config"); mkdirSync(configHome);
   writeFileSync(join(configHome, "settings.json"), JSON.stringify({ enabledPlugins: { "irontrellis@irontrellis": true } }));
   writeFileSync(settingsPath, "{}");
-  assert.match(has(await hooks({ CLAUDE_CONFIG_DIR: configHome }), "OK", "HOOKS_INSTALLED").message, /the IronTrellis plugin/, "CLAUDE_CONFIG_DIR holds the user's settings");
+  // The plugin alone is no installation on Windows (known issue 63): doctor says so and points to the direct hook. Elsewhere it counts as present.
+  const pluginAlone = (out, message) => {
+    if (!WINDOWS) return assert.match(has(out, "OK", "HOOKS_SETTINGS_PRESENT").message, /the IronTrellis plugin/, message);
+    assert.match(has(out, "WARN", "HOOKS_NOT_INSTALLED").message, /^The Claude Code plugin is unsupported on Windows\./, message);
+    assert.equal(out.stdout.includes("HOOKS_INSTALLED"), false, "win32: the plugin alone is never reported as installed");
+  };
+  pluginAlone(await hooks({ CLAUDE_CONFIG_DIR: configHome }), "CLAUDE_CONFIG_DIR holds the user's settings");
   writeFileSync(settingsPath, "{}");
-  assert.match(has(await hooks(homeEnv(userHome)), "OK", "HOOKS_INSTALLED").message, /the IronTrellis plugin/);
+  pluginAlone(await hooks(homeEnv(userHome)), "the user's own settings");
   writeFileSync(settingsPath, original);
   // --hook-config and IRONTRELLIS_HOOK_CONFIG name it from anywhere.
-  has(await doctor(history, ["--offline", "--hook-config", config]), "OK", "HOOKS_INSTALLED");
-  has(await doctor(history, ["--offline"], { IRONTRELLIS_HOOK_CONFIG: config }), "OK", "HOOKS_INSTALLED");
+  has(await doctor(history, ["--offline", "--hook-config", config]), "OK", WINDOWS ? "HOOKS_INSTALLED" : "HOOKS_SETTINGS_PRESENT");
+  has(await doctor(history, ["--offline"], { IRONTRELLIS_HOOK_CONFIG: config }), "OK", WINDOWS ? "HOOKS_INSTALLED" : "HOOKS_SETTINGS_PRESENT");
   // A retired key reference: the hooks derive its signer too (a retired key still signs head statements a witness accepts).
   const oldProgram = join(dir, "old-kms-sign.mjs");
   writeFileSync(`${history}.owner-key.owner-0.retired.json`, JSON.stringify({ version: "irontrellis-owner-key-ref/1", keyId: "owner:0", scheme: "ed25519", publicKey: core.generateKeyPair("ed25519", "x").credential, signer: { kind: "command", argv: [oldProgram] } }), { mode: 0o600 });
@@ -448,7 +456,7 @@ test("doctor and a bound witness: reachable (one GET /v1/witness), down, --offli
 
 // ---------------------------------------------------------------- a real second OS user
 
-test("doctor run as another OS user (the agent's), with --as-agent: it cannot read the owner key material (OK); without read access to the history the hooks could not work (FAIL, with the fix)", { skip: isRoot ? false : "needs root to run a child as another OS user: runs in the root VM job at the final head (skips-01 PLAN.md, run R, receipt root/pkg-cli-doctor-root.tap)" }, async (t) => {
+test("doctor run as another OS user (the agent's), with --as-agent: it cannot read the owner key material (OK); without read access to the history the hooks could not work (FAIL, with the fix)", { skip: isRoot ? false : "needs root to run a child as another OS user; docs/TESTING.md says when it last ran" }, async (t) => {
   const dir = scratchDir(t, "itdoc-");
   chmodSync(dir, 0o755);
   const history = join(dir, "h.jsonl");

@@ -20,6 +20,7 @@ import { declaredKeyFailure, formatOfSchemaVersion, isFormat2, isTrellis, LEGACY
 import { invertTranscription } from "./transcription.ts";
 import { type HistoryHasher, RecordChain } from "./hash.ts";
 import { applyStateRecords, eventRecord, measuredRecord, upperRecordDelta } from "./state-records.ts";
+import { hookWriteFailure } from "./hook-record-ids.ts";
 import { acceptsOverrideDispositions, applyTransition, createReplayState, EMPTY_HEAD, foreignCredentialIds, forkReplayState, forkReplayStatePrivate, forkShadowView, type AdministrativeValidation, type MutableReplayState, type ReplayHooks } from "./state.ts";
 import type { CanonicalEvent, ContentHash, HistoryFormat, HistoryHead, OwnerKey, OwnerPolicy, ReplayCode, ReplayResult, ReplayState, U53 } from "./types.ts";
 
@@ -115,17 +116,23 @@ export function declaredOwnerDataFailure(state: ReplayState, event: CanonicalEve
  * EVENT_ID_DUPLICATE → EVENT_TIME_REGRESSION → control authorization (format 1)
  * → TRANSITION_INVALID. On failure the state is unchanged.
  */
-const applyEventBody = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}): ApplyResult => {
+const applyEventBody = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}, origin?: WriteOrigin): ApplyResult => {
   if (PREFLIGHT_STATES.has(state)) return rejected("TRANSITION_INVALID", "this state took an unsigned preflight event; it is not a replayed history state");
   // Only `deferQuorum` is read from the options: no option skips the control-authorization check (Astra 181224Z).
-  return applyChecked(state, raw, hooks, options.deferQuorum === true, false);
+  return applyChecked(state, raw, hooks, options.deferQuorum === true, false, origin);
 };
-export const applyEvent = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}): ApplyResult => {
+type WriteOrigin = "ordinary" | "generated";
+export const applyEvent = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks = defaultReplayHooks, options: ApplyOptions = {}): ApplyResult =>
+  applyWithOrigin(state, raw, hooks, options);
+// Internal store entry only. No public replay option changes the write rule.
+export const applyForAppend = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks, origin: WriteOrigin): ApplyResult =>
+  applyWithOrigin(state, raw, hooks, {}, origin);
+const applyWithOrigin = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks, options: ApplyOptions, origin?: WriteOrigin): ApplyResult => {
   const runtime = entityRuntime(state);
-  if (runtime === undefined) return applyEventBody(state, raw, hooks, options);
+  if (runtime === undefined) return applyEventBody(state, raw, hooks, options, origin);
   runtime.begin();
   try {
-    const result = applyEventBody(state, raw, hooks, options);
+    const result = applyEventBody(state, raw, hooks, options, origin);
     if (result.ok) {
       if (result.event.type === "STORAGE_GENERATION_ADVANCED")
         runtime.packedItemGenerations.set(result.event.data.generationId as string, String(result.head.position));
@@ -150,7 +157,7 @@ export const applyUnsignedPreflight = (state: MutableReplayState, raw: unknown):
   PREFLIGHT_STATES.add(state);
   return applyChecked(state, raw, defaultReplayHooks, false, true);
 };
-const applyChecked = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks, deferQuorum: boolean, unsignedPreflight: boolean): ApplyResult => {
+const applyChecked = (state: MutableReplayState, raw: unknown, hooks: ReplayHooks, deferQuorum: boolean, unsignedPreflight: boolean, origin?: WriteOrigin): ApplyResult => {
   const position = state.events.length;
   // Inside a migrated prefix the transition sees the source's shadow: source domain, hashing and pre-event head (SPEC §16.2 step 3).
   const shadow = state.shadow !== undefined && position >= 1 && position <= state.shadow.until ? state.shadow : undefined;
@@ -160,6 +167,10 @@ const applyChecked = (state: MutableReplayState, raw: unknown, hooks: ReplayHook
   const validation = validateEvent(raw, state.format, position, shadow === undefined && migratedUntil === undefined && !commentReasons ? undefined : { ...(shadow === undefined ? {} : { shadow: shadow.sourceFormat }), ...(migratedUntil === undefined ? {} : { migratedUntil }), ...(commentReasons ? { commentReasons } : {}) });
   if (!validation.ok) return validation;
   const event = validation.event;
+  if (origin !== undefined) {
+    const failure = hookWriteFailure(state, event, origin === "generated");
+    if (failure !== undefined) return rejected("EVENT_DATA_INVALID", "$.data: " + failure);
+  }
   if (position > 0 && event.type === "DEPLOYMENT_INITIALIZED") return rejected("GENESIS_DUPLICATE", "a second genesis is not allowed");
   if (state.eventPositionsById.has(event.id)) return rejected("EVENT_ID_DUPLICATE", `event id ${event.id} already accepted`);
   if (state.lastTimestamp !== undefined && event.timestamp < state.lastTimestamp) return rejected("EVENT_TIME_REGRESSION", "timestamps must not decrease");

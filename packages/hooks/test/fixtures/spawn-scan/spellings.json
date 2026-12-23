@@ -1,0 +1,164 @@
+{
+  "note": "MR-586 addendum 19 (S6). Source texts, never run: each entry is a spelling of a way to reach a process-starting module (or code that could), with the rule of support/spawn-scan.mjs that must fire on it. Kept as data so that this folder's own scan does not read them.",
+  "spellings": [
+    {
+      "rule": "names-the-module",
+      "what": "static import with the node: prefix",
+      "source": "import cp from \"node:child_process\";"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "the bare name",
+      "source": "import { spawn } from \"child_process\";"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "require of the bare name",
+      "source": "const { spawn } = require(\"child_process\");"
+    },
+    {
+      "rule": "makes-a-require",
+      "what": "createRequire then a call",
+      "source": "import { createRequire } from \"node:module\"; const r = createRequire(import.meta.url); r(name);"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "createRequire with the name",
+      "source": "import { createRequire } from \"node:module\"; createRequire(import.meta.url)(\"node:child_process\");"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "dynamic import, name split by +",
+      "source": "await import(\"node:child_\" + \"process\");"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "dynamic import, name in a template",
+      "source": "await import(`node:child_${\"process\"}`);"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "name joined from an array",
+      "source": "const n = [\"node:child\", \"process\"].join(\"_\"); await import(n);"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "name with a hex escape",
+      "source": "await import(\"node:chi\\x6cd_process\");"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "name with a unicode escape",
+      "source": "await import(\"node:child_pr\\u{6f}cess\");"
+    },
+    {
+      "rule": "names-the-module",
+      "what": "name through concat",
+      "source": "await import(\"node:child_\".concat(\"process\"));"
+    },
+    {
+      "rule": "dynamic-import-not-a-plain-string",
+      "what": "dynamic import of a variable",
+      "source": "const name = pick(); await import(name);"
+    },
+    {
+      "rule": "dynamic-import-not-a-plain-string",
+      "what": "dynamic import of a template with a substitution",
+      "source": "await import(`node:${which}`);"
+    },
+    {
+      "rule": "dynamic-require-not-a-plain-string",
+      "what": "require of a variable",
+      "source": "const m = require(name);"
+    },
+    {
+      "rule": "builtin-by-name-at-run-time",
+      "what": "process.getBuiltinModule",
+      "source": "const m = process.getBuiltinModule(name);"
+    },
+    {
+      "rule": "internal-binding",
+      "what": "process.binding",
+      "source": "const b = process.binding(\"spawn_sync\");"
+    },
+    {
+      "rule": "internal-binding",
+      "what": "the binding name alone",
+      "source": "const x = \"spawn_sync\";"
+    },
+    {
+      "rule": "worker-or-cluster",
+      "what": "worker_threads with eval",
+      "source": "import { Worker } from \"node:worker_threads\"; new Worker(\"1\", { eval: true });"
+    },
+    {
+      "rule": "worker-or-cluster",
+      "what": "cluster",
+      "source": "import cluster from \"node:cluster\";"
+    },
+    {
+      "rule": "code-from-text",
+      "what": "eval",
+      "source": "eval(code);"
+    },
+    {
+      "rule": "code-from-text",
+      "what": "new Function",
+      "source": "new Function(\"return 1\")();"
+    },
+    {
+      "rule": "code-from-text",
+      "what": "node:vm",
+      "source": "import vm from \"node:vm\";"
+    },
+    {
+      "rule": "module-loader-internals",
+      "what": "module.require",
+      "source": "module.require(name);"
+    },
+    {
+      "rule": "module-loader-internals",
+      "what": "Module._load",
+      "source": "Module._load(name);"
+    },
+    {
+      "rule": "name-built-from-codes",
+      "what": "fromCharCode",
+      "source": "const n = String.fromCharCode(...codes);"
+    },
+    {
+      "rule": "name-built-from-codes",
+      "what": "atob",
+      "source": "await import(atob(\"bm9kZTpjaGlsZF9wcm9jZXNz\"));"
+    },
+    {
+      "rule": "python-or-shell-start",
+      "what": "python subprocess",
+      "source": "import subprocess\nsubprocess.run([\"x\"])"
+    }
+  ],
+  "clean": [
+    "import fs from \"node:fs\";\nimport { spawn } from \"./support/spawn-guard.mjs\";\nconst m = await import(\"#test-seams\");\nconst n = await import(\"./support/x.mjs\");",
+    "const text = \"a\" + \"b\" + `c${\"d\"}`;"
+  ],
+  "aliases": [
+    {
+      "what": "re-export of the preload that names the module",
+      "importer": "alias.test.mjs",
+      "source": "export { spawn } from \"./support/step1-process-preload.mjs\";",
+      "target": "support/step1-process-preload.mjs"
+    },
+    {
+      "what": "star re-export from a support folder file",
+      "importer": "support/alias.mjs",
+      "source": "export * from \"./step1-process-preload.mjs\";",
+      "target": "support/step1-process-preload.mjs"
+    },
+    {
+      "what": "import of the test file that holds the default import",
+      "importer": "alias2.test.mjs",
+      "source": "import cp from \"./step1-worker.test.mjs\";",
+      "target": "step1-worker.test.mjs"
+    }
+  ]
+}

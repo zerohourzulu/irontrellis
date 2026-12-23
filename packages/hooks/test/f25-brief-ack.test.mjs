@@ -5,19 +5,22 @@
 // Windows helper commands are classified (approve-helper and revoke-helper write; helper-status reads).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./support/spawn-guard.mjs";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { controlCommand, protection, validateConfig } from "../dist/index.js";
 import { HOOK_REFUSAL_TABLES, HOOK_REPLY_CODES } from "../dist/failure-text.js";
-import { dirLink } from "./support/links.mjs";
+import { dirLink } from "./support/links.mjs"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
 const config = validateConfig({ history: "/s/h.jsonl", owner: "o", agentId: "a", policy: { sideEffecting: [], readOnly: [] } }, "/p/irontrellis-hook.json");
 const INDEX = pathToFileURL(fileURLToPath(new URL("../dist/index.js", import.meta.url))).href;
 
-test("f25 (a): brief --ack by an agent is refused BRIEFING_ACK_BY_AGENT, telling it to ask the operator; brief alone is not", () => {
+test("f25 (a): brief --ack by an agent is refused BRIEFING_ACK_BY_AGENT, telling it to ask the operator; brief alone is not", { skip: LINUX_ACCOUNT_SKIP }, () => {
   for (const command of ["irontrellis brief --ack", "irontrellis brief --history h.jsonl --ack", "irontrellis brief --ack=true --json", "npx irontrellis brief --ack"]) {
     const p = protection(config, "Bash", { command }, "/p");
     assert.equal(p?.code, "BRIEFING_ACK_BY_AGENT", command);
@@ -47,7 +50,7 @@ test("f25 item 8: the Windows helper's commands are classified (approve and revo
   assert.equal(controlCommand("irontrellis windows helper-status --history h.jsonl"), undefined);
 });
 
-test("H4 (MR-237): the operator-record stores are protected paths, and --ack is caught through a variable", () => {
+test("H4 (MR-237): the operator-record stores are protected paths, and --ack is caught through a variable", { skip: LINUX_ACCOUNT_SKIP }, () => {
   for (const command of ["echo x >> /var/lib/irontrellis/operator-records/uid-1000.jsonl", "cat '/Library/Application Support/IronTrellis/operator-records/uid-501.jsonl'",
     "type C:\\ProgramData\\IronTrellis\\operator-records\\S-1-5-21-1-2-3-1001.jsonl", "cp x ~/.irontrellis/operator-state.json"]) {
     assert.equal(protection(config, "Bash", { command }, "/p")?.code, "PROTECTED_PATH", command);
@@ -59,7 +62,7 @@ test("H4 (MR-237): the operator-record stores are protected paths, and --ack is 
   assert.equal(protection(config, "Bash", { command: "irontrellis brief --json" }, "/p"), undefined);
 });
 
-test("MR-244 (1): the operator-record stores are protected targets: a link to them is resolved", (t) => {
+test("MR-244 (1): the operator-record stores are protected targets: a link to them is resolved", { skip: LINUX_ACCOUNT_SKIP }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "f25-link-"));
   try {
     const shared = join(dir, "shared", "operator-records"); mkdirSync(shared, { recursive: true });

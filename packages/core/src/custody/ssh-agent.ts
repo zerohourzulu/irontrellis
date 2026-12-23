@@ -16,6 +16,7 @@
  * constraint), a malformed answer or a timeout → SIGNER_FAILED.
  */
 import { connect as netConnect, type Socket } from "node:net";
+import { hookAccountSettings } from "../hook-account-settings.ts";
 import { EngineError } from "../errors.ts";
 import type { ReferencedKey, SignContext, SignerBackend, SignerSpec } from "./registry.ts";
 import { AGENT_CONNECTOR } from "#test-seams";
@@ -146,8 +147,9 @@ const connector: AgentConnector = (path) => (ownSeam(AGENT_CONNECTOR, "connector
  */
 export function agentSocketPath(spec: Readonly<Record<string, unknown>>, env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = ownSeam(AGENT_CONNECTOR, "platform") ?? process.platform): string | undefined {
   if (typeof spec.socket === "string" && spec.socket !== "") return spec.socket;
-  const fromEnv = env.SSH_AUTH_SOCK;
-  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  const settings = hookAccountSettings();
+  const fromEnv = settings ? settings.agentSocket : env.SSH_AUTH_SOCK;
+  if (fromEnv) return fromEnv;
   return platform === "win32" ? WINDOWS_AGENT_PIPE : undefined;
 }
 

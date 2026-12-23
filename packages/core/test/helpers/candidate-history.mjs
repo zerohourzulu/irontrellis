@@ -7,7 +7,7 @@
  * Used by packages/core/test/candidate-index.test.mjs (with the TypeScript sources) and, run as a script, by
  * python/tests/test_candidate_index.py (with the built dist):
  *
- *   node --conditions=irontrellis-test packages/core/test/helpers/candidate-history.mjs <seed> <operations>
+ *   node scripts/with-test-seams.mjs packages/core/test/helpers/candidate-history.mjs <seed> <operations>
  *                                                                               → the events, JSON with bigint markers
  * The test condition is required: the format-1 mark (FORMAT1_TEST_TOOLING) is live only under it (TEST-SEAMS-01).
  */
@@ -93,7 +93,7 @@ if (runAsScript) {
   // A-206.1: the format-1 mark from the same dist copy as the API (the public index does not export it).
   const { FORMAT1_TEST_TOOLING } = await import(new URL("internal-format1.js", dist).href);
   if (typeof FORMAT1_TEST_TOOLING !== "symbol") {
-    process.stderr.write("candidate-history: the format-1 mark is not live; run node with --conditions=irontrellis-test\n");
+    process.stderr.write("candidate-history: the format-1 mark is not live; use node scripts/with-test-seams.mjs\n");
     process.exit(2);
   }
   const events = await generateCandidateHistory({ ...core, signerFromKeyPair, FORMAT1_TEST_TOOLING },Number(process.argv[2] ?? 1), Number(process.argv[3] ?? 90));

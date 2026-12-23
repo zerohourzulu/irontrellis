@@ -4,13 +4,14 @@
 // real `irontrellis` CLI and `irontrellis-hook` binaries. Every child and server is tracked and killed by `cleanup()`.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BIN, core, packageRoot, t } from "./helpers.mjs";
 import { tracked } from "./support/tmp.mjs";
+import { LINUX_ACCOUNT_SKIP } from "../../hooks/test/support/linux-account-skip.mjs";
 import { FORMAT1_TEST_TOOLING } from "@ramex-labs/irontrellis/internal-format1"; // A-206.1: the dist copy's mark, as `core`
 
 export { core, t, BIN };
@@ -296,6 +297,30 @@ export function cliFor(historyFile, extraEnv = {}) {
 /** `irontrellis-hook <args>` with stdin, in `cwd`, with its own state home. */
 export function hookRunner(stateHome, extraEnv = {}) {
   return (args, { cwd, stdin = "" }) => runChild(HOOK_BIN, args, { cwd, stdin, env: { IRONTRELLIS_HOME: stateHome, ...extraEnv } });
+}
+
+export { LINUX_ACCOUNT_SKIP };
+/**
+ * A project folder and its hook runner. A host event needs an account home that approved the project. A checkout test can bind one on
+ * macOS only (packages/hooks/test/support/mac-account.mjs), so there the project has a private account home, and the first host event
+ * approves the project as it is then. Elsewhere: a plain folder; on Linux a test that runs a host event is a named skip.
+ * approve(policy, env): macOS only, the operator's approval with this witness policy file, before the first host event.
+ */
+export async function hookProject(space) {
+  const mac = process.platform === "darwin" ? (await import("../../hooks/test/support/mac-account.mjs")).macProjectSet({ hosts: ["claude-code"] }) : undefined;
+  const project = mac?.create("it-witness-hook-") ?? space.path("project");
+  if (mac === undefined) mkdirSync(project, { mode: 0o700 });
+  // The hooks package's own removal hook is registered inside the first test that comes here, so it misses the folders of later tests.
+  else space.defer(async () => (await import("../../hooks/test/support/tmp.mjs")).removeTree(dirname(project)));
+  const p = mac?.of(project);
+  const hook = (args, { stdin = "", env = {} } = {}) => {
+    if (p === undefined) return hookRunner(space.path("state-home"), env)(args, { cwd: project, stdin });
+    const base = { ...process.env, ...env };
+    p.beforeRun(args, base);
+    return runChild(HOOK_BIN, p.args(args), { cwd: project, stdin, env: p.env(base, args) });
+  };
+  const approve = (policy, env) => p?.approve("claude-code", { captured: { IRONTRELLIS_WITNESS_POLICY: policy }, base: { ...process.env, ...env } });
+  return { project, hook, approve };
 }
 
 // ---------------------------------------------------------------- history files

@@ -1013,8 +1013,15 @@ _LIMIT_ADAPTER_PROFILE = _R(_ids("profileId", "profileVersion"))
 _LIMIT_DIGEST = _R(_ids("algorithm"))
 _LIMIT_ADAPTER_EVIDENCE = _R({**_ids("schemaVersion", "kind", "intentId"), "adapterProfile": _LIMIT_ADAPTER_PROFILE, "domain": _LIMIT_DOMAIN,
                               "result": _R({"kind": "I", "reportDigest": _LIMIT_DIGEST, "publicationManifestDigest": _LIMIT_DIGEST, "manifestDigest": _LIMIT_DIGEST, "transitionDigest": _LIMIT_DIGEST})})
-_LIMIT_VERSION_SET = _R(_ids(*_LEGACY_VERSION_KEYS, *_TRELLIS_VERSION_KEYS))
-_LIMIT_ACTION_REQUEST = _R({**_ids("actorId", "action", "resource", "counterpartyId"), "amount": "B"})
+# KI 89. In legacy events, the named-limit pass recognizes some nested
+# identifiers from later formats before checking the closed record. A legacy
+# limit node only selects a diagnostic. It never adds a field to the schema.
+_LEGACY_ID = ("legacy", "I")
+_LIMIT_VERSION_SET = _R({
+    **_ids(*_LEGACY_VERSION_KEYS, *_TRELLIS_VERSION_KEYS),
+    "recordChainVersion": _LEGACY_ID, "stateDerivationVersion": _LEGACY_ID, "projectionVersion": _LEGACY_ID,
+})
+_LIMIT_ACTION_REQUEST = _R({**_ids("actorId", "action", "resource", "counterpartyId"), "metric": _LEGACY_ID, "amount": "B"})
 _LIMIT_EVIDENCE_REFERENCE = _T("kind", {
     "EVENT": _R(_ids("eventId")), "AUTHORITY": _R(_ids("authorityId", "grantEventId")), "RUNTIME_CREDENTIAL": _R(_ids("keyId", "sessionId", "admissionEventId")),
     "RECEIPT_COMMITMENT": _R(_ids("eventId")), "EXTERNAL": _R(_ids("evidenceType", "reference", "attesterId")),
@@ -1043,7 +1050,12 @@ _LIMIT_AUTHORIZATION_PROOF = _R({
     "authorityEvidence": _L(_R(_ids("authorityId", "grantEventId")), 1024, "authority-evidence set"),
     "checkedProhibitionIds": _id_set("checked-prohibition set"), **_ids("runtimeSessionId", "credentialKeyId", "roleId", "roleTenureId", "intentId", "nonce"),
 })
-_LIMIT_TRANSACTION_INTENT = _R({"adapterProfile": _LIMIT_ADAPTER_PROFILE, **_ids("intentId", "nonce", "actorId", "action", "resource", "roleId", "roleTenureId", "counterpartyId"), "amount": "B"})
+_LIMIT_TRANSACTION_INTENT = _R({
+    "adapterProfile": _LIMIT_ADAPTER_PROFILE,
+    **_ids("intentId", "nonce", "actorId", "action", "resource", "roleId", "roleTenureId", "counterpartyId"),
+    "amount": "B",
+    "declarationAuthorization": ("legacy", _R(_ids("runtimeSessionId", "credentialKeyId"))),
+})
 _LIMIT_OBLIGATION_RECORD = _R({**_ids("obligationId", "sourceIntentId", "durableRoleId", "creationRoleTenureId", "trigger", "beneficiaryId", "counterpartyId", "performanceAssigneeId", "successionRuleId"),
                                "transitionPolicies": _L(_R({"acceptedAttesterIds": _id_set("accepted-attester set"), "action": "I", "requiredAuthorityIds": _id_set("required-authority set")}))})
 _LIMIT_ADMINISTRATIVE_AUTHORIZATION = _R({
@@ -1107,6 +1119,8 @@ def _preflight(v: V, value: Any, path: str, node: Any) -> bool:
         return (not isinstance(value, BigInt) or (-MAX_PROTOCOL_BIGINT <= value.value <= MAX_PROTOCOL_BIGINT)
                 or _fail_limit(v, path, "exceeds the 256-bit BigInt magnitude bound"))
     kind = node[0]
+    if kind == "legacy":
+        return v.format != LEGACY_FORMAT or _preflight(v, value, path, node[1])
     if kind == "r":
         if not _is_record(value):
             return True

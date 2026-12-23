@@ -27,13 +27,16 @@
  */
 import {
   boundedRefusal, codePointLength, derivedId, hashCanonical, drainRefusalSpool, keyPairFromPrivateKey, openHistoryStore, openLocalRuntime, pendingRotationPathFor, REFUSAL_POLICY_DEFAULTS,
-  countIfRateLimited, rateCountsWaiting, REFUSAL_SPOOL_VERSION, refusalSpoolPathFor, signHashWith, type AuthorizationDomain, type RefusalResult, type SignatureScheme,
+  countIfRateLimited, rateCountsWaiting, REFUSAL_SPOOL_VERSION, refusalSpoolPathFor, signHashWith, type AuthorizationDomain, type LocalOwner, type RefusalResult, type SignatureScheme,
 } from "@ramex-labs/irontrellis";
 import { existsSync, statSync } from "node:fs";
 import { appendSideLogLine } from "@ramex-labs/irontrellis/platform";
+import { accountRefusalOperation, takeRenderedRefusal } from "@ramex-labs/irontrellis/internal-operator";
 import type { HookConfig } from "./config.ts";
-import { sessionKeyFile } from "./hook.ts";
+import { SESSION_KEY_VERSION, sessionKeyFile, type SigningCapture } from "./hook.ts";
 import { CONNECTOR_KEY_VERSION, connectorKeyFile, readPrivateJson } from "./paths.ts";
+import { stopRequested } from "./handover.ts";
+import { trackRuntime, trackWork } from "./recording.ts";
 
 export type ToolRefusal = Readonly<{
   action: string; resource: string; code?: string; template?: string; rendersToolInput?: boolean;
@@ -47,11 +50,11 @@ function connectorRuntime(config: HookConfig, domain: AuthorizationDomain, now: 
   const key = readPrivateJson(connectorKeyFile(config.history)) as Record<string, unknown> | null;
   if (key === null || typeof key !== "object" || key.version !== CONNECTOR_KEY_VERSION || key.agentId !== config.connector.agentId || typeof key.privateKey !== "string" || typeof key.sessionId !== "string") return undefined;
   const pair = keyPairFromPrivateKey(key.scheme as SignatureScheme, key.keyId as string, key.privateKey);
-  const runtime = openLocalRuntime({
+  const runtime = trackRuntime(openLocalRuntime({
     historyFile: config.history, domain, owner: config.owner, controller: config.controller, now,
     session: key.sessionId, signHash: signHashWith(pair), refusalPolicy: { ...REFUSAL_POLICY_DEFAULTS, recordBudgetMs: budgetMs }, witness: false,
     refusalLimiter: "history",
-  });
+  }));
   return { runtime, connectorId: config.connector.agentId };
 }
 /** The store's refusal of a witness-off append while a prepared rotation is outstanding (checked under the writer lock). */
@@ -112,16 +115,31 @@ const withinBudget = (attempt: Promise<RefusalResult>, budgetMs: number): Promis
  * refusal is recorded (a COALESCED, RATE_LIMITED or failed answer appends nothing; a record landing after the budget still
  * gets its line while the process lives), only to a private file (Core's `appendSideLogLine`; refused, the refusal stays
  * recorded by its digest with no local line, and the hook's answer is the same).
+ *
+ * @param decisionFormat Supply only the format read from the verified owner of this same `config.history` for
+ * this decision. Otherwise omit it to inspect the history here. With a configured domain, the format gate uses
+ * the decision-time value even if the format changes before recording. A signer still opens the current history
+ * before writing. If no signer is available, this can return `undefined` without reporting history damage
+ * that a fresh inspection would have thrown on. A connector can likewise return `ROTATION_PENDING` before
+ * opening the history. Both outcomes intentionally leave the denial in force without a history record.
  */
 export async function recordToolRefusal(config: HookConfig, hostSessionId: string, request: ToolRefusal, now: () => number,
   budgetMs: number = REFUSAL_POLICY_DEFAULTS.recordBudgetMs, toolUseId: string | undefined = undefined,
   /** f25 P3: filled in with the refusal id this call records or spools, for the operator-record line of a refusal the history did not record. */
-  ids: { refusalId?: string } = {}): Promise<RefusalResult | undefined> {
-  const store = openHistoryStore(config.history, { inspect: true, witness: false });
-  const format = store.format, state = format === "irontrellis-event/2" ? store.state() : undefined;
-  store.close();
-  if (state === undefined) return undefined;
-  const domain = (config.domain ?? state.genesis.domain) as AuthorizationDomain;
+  ids: { refusalId?: string } = {},
+  /** STEP-1-DESIGN-05-r3 L16: the signing capability kept from the decision's own read of the key file (worker memory only). */
+  capture?: SigningCapture, decisionFormat?: LocalOwner["format"]): Promise<RefusalResult | undefined> {
+  // A configured domain and the decision's format answer both questions of the first inspection.
+  // The signer still opens independently and a drain still reads the recorded ids afresh.
+  if (decisionFormat !== undefined && decisionFormat !== "irontrellis-event/2") return undefined;
+  let domain = config.domain;
+  if (decisionFormat === undefined || domain === undefined) {
+    const store = openHistoryStore(config.history, { inspect: true, witness: false });
+    try {
+      if (store.format !== "irontrellis-event/2") return undefined;
+      domain ??= store.state().genesis.domain;
+    } finally { store.close(); }
+  }
   // These handles write with the witnesses off (they sign with session keys), so they skip the ROTATION_PENDING
   // guard. While a prepared owner key rotation is outstanding (docs/reference/witness-operations.md §7.1), a bound witness may already hold its
   // head, and an append on top of its previous head would fork that witness: nothing is appended until an owner process
@@ -138,7 +156,9 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
   })(pendingRotationPathFor(config.history));
   // One record per denied call: with the host's tool-call id the refusal id is derived from it, so a second copy of the guard
   // deciding the same call (the plugin and the settings hook, or the hook installed twice) finds it recorded (idempotent by id).
-  const refusalIdOf = (actor: string): string => derivedId("refusal", actor, toolUseId === undefined ? undefined : `tool:${hostSessionId}:${toolUseId}`);
+  const operation = toolUseId === undefined ? undefined :
+    accountRefusalOperation(hostSessionId, toolUseId) ?? `tool:${hostSessionId}:${toolUseId}`;
+  const refusalIdOf = (actor: string): string => derivedId("refusal", actor, operation);
   if (request.withoutSession === true || request.rendersToolInput === true) {
     // CONNECTOR refusals are attested, not re-derived by replay: recorded directly (bounded), never spooled for re-derivation.
     if (rotationPending) return Object.freeze({ recorded: false as const, reason: "ROTATION_PENDING" });
@@ -155,12 +175,13 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
     }
     const started = performance.now(), left = (): number => Math.max(0, budgetMs - (performance.now() - started));
     const refusalCode = request.code;
-    const write = retryingConflicts(() => own.runtime.recordRefusal({ refusalId, request: { actorId: config.agentId, action: request.action, resource, claimedAt: attemptedAt },
-      connector: { connectorId: own.connectorId, refusalCode, detailDigest } }), left).catch(notRecordedWhilePending);
+    const write = trackWork(retryingConflicts(() => own.runtime.recordRefusal({ refusalId, request: { actorId: config.agentId, action: request.action, resource, claimedAt: attemptedAt },
+      connector: { connectorId: own.connectorId, refusalCode, detailDigest } }), left).catch(notRecordedWhilePending));
     // A-42: the side line ONLY once the refusal is recorded (the gateway's rule, records.ts connectorRefusal), off the
     // answer's path: a record that lands after the budget still gets its line while this process lives.
     const side = request.rendersToolInput === true
-      ? write.then((r) => ("eventId" in r ? appendSideLogLine(`${config.history}.refusals.rendered.log`, { refusalId, detailDigest, rendered }) : undefined)).then(() => undefined, () => undefined)
+      ? trackWork(write.then((r) => ("eventId" in r && takeRenderedRefusal(refusalId)
+        ? appendSideLogLine(`${config.history}.refusals.rendered.log`, { refusalId, detailDigest, rendered }) : undefined)).then(() => undefined, () => undefined))
       : undefined;
     const result = await withinBudget(write, budgetMs);
     // MR-474: when the side line's wait ran out (its timer won), nothing of the budget is left for the counts, whatever a later
@@ -173,14 +194,27 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
     await flushCounts(config.history, config.agentId, own.runtime, "eventId" in result && !sideLate ? left() : 0);
     return result;
   }
-  const key = readPrivateJson(sessionKeyFile(config, hostSessionId)) as Record<string, unknown> | null;
-  if (key === null || typeof key !== "object" || typeof key.privateKey !== "string" || typeof key.sessionId !== "string" || key.agentId !== config.agentId) return undefined;
+  // STEP-1-DESIGN-05-r3 L16 (Q3). Today's read of the key file. While it still finds the very session the decision checked, with
+  // its key, the pass is today's (the capability is dropped unused). A later session at the same path never signs the old
+  // refusal. Only when that read shows a VERIFIED release of the same session (its tombstone) does the capability captured from
+  // the decision's own read sign this decision's one refusal, and nothing else: no drain, no signed count. A read that cannot be
+  // judged, or that names another session, widens nothing: nothing is recorded, as today.
+  const raw = readPrivateJson(sessionKeyFile(config, hostSessionId)) as Record<string, unknown> | null;
+  let key: { scheme: unknown; keyId: unknown; privateKey: string; sessionId: string };
+  let bridged = false;
+  if (raw !== null && typeof raw === "object" && typeof raw.privateKey === "string" && typeof raw.sessionId === "string" && raw.agentId === config.agentId) {
+    if (capture !== undefined && raw.sessionId !== capture.sessionId) return undefined;
+    key = { scheme: raw.scheme, keyId: raw.keyId, privateKey: raw.privateKey, sessionId: raw.sessionId };
+  } else if (capture !== undefined && verifiedReleaseOf(raw, capture, config.agentId)) {
+    key = { scheme: capture.scheme, keyId: capture.keyId, privateKey: capture.privateKey, sessionId: capture.sessionId };
+    bridged = true;
+  } else return undefined;
   const pair = keyPairFromPrivateKey(key.scheme as SignatureScheme, key.keyId as string, key.privateKey);
-  const runtime = openLocalRuntime({
+  const runtime = trackRuntime(openLocalRuntime({
     historyFile: config.history, domain, owner: config.owner, controller: config.controller, now,
     session: key.sessionId, signHash: signHashWith(pair), refusalPolicy: { ...REFUSAL_POLICY_DEFAULTS, recordBudgetMs: budgetMs }, witness: false,
     refusalLimiter: "history",
-  });
+  }));
   const refusalId = refusalIdOf(config.agentId);
   ids.refusalId = refusalId;
   const attemptedAt = now();
@@ -188,26 +222,35 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
   const entry = Object.freeze({ version: REFUSAL_SPOOL_VERSION, refusalId, attemptedAt, request: body });
   // A budget of 0 with an attempt that never settles: straight to the spool, nothing appended.
   if (rotationPending) return boundedRefusal(config.history, new Promise<RefusalResult>(() => undefined), entry, 0);
-  // One read of the recorded refusals per drain, not one store open per waiting entry.
-  const recorded = existsSync(refusalSpoolPathFor(config.history)) ? openHistoryStore(config.history, { inspect: true, witness: false }).state().refusals : undefined;
+  // Item 17 L6: a worker asked to stop begins no further unit (a drain or an append is a unit; one under way is finished).
+  if (stopRequested()) return undefined;
+  // One read of the recorded refusals per drain, not one store open per waiting entry. A bridged pass drains nothing (STEP-1-DESIGN-05-r3 rule L16).
+  const recorded = !bridged && existsSync(refusalSpoolPathFor(config.history)) ? openHistoryStore(config.history, { inspect: true, witness: false }).state().refusals : undefined;
   // A-38.1: the drain and this refusal share one recordBudgetMs from here; what the drain did not reach stays spooled. The
   // refusal gets what the drain left, and no further wait when the drain reached its deadline: it is spooled at once, though
   // its write may still start alongside a drain write still running. About one budget, not a hard bound (see drainRefusalSpool).
   const recording = performance.now();
   const drained = { deadlineReached: false, writeStillRunning: false }; // filled in by the drain (its DrainReport)
   const left = (): number => drained.deadlineReached ? 0 : Math.max(0, budgetMs - (performance.now() - recording));
+  if (stopRequested()) return undefined;
   const drainedRecorded = recorded === undefined ? false
     : (await drainRefusalSpool(config.history, runtime, config.agentId, now, (id: string) => recorded.has(id), { deadlineMs: left(), report: drained })).some((o) => o.outcome === "RECORDED");
   // The early check above is a fast path; the store's check under the writer lock is the one that decides (a rotation
   // prepared after it): its refusal sends the entry to the spool. The drain keeps an entry it cannot write.
   // This refusal may still be spooled, so it is counted only when the write wins its budget (below).
-  const attempt = retryingConflicts(() => runtime.recordRefusal({ refusalId, request: { ...body, claimedAt: attemptedAt } }, { countRateLimited: false }), left)
-    .catch((error: unknown) => rotationPendingRefusal(error) ? boundedRefusal(config.history, new Promise<RefusalResult>(() => undefined), entry, 0) : Promise.reject(error));
+  const attempt = trackWork(retryingConflicts(() => runtime.recordRefusal({ refusalId, request: { ...body, claimedAt: attemptedAt } }, { countRateLimited: false }), left)
+    .catch((error: unknown) => rotationPendingRefusal(error) ? boundedRefusal(config.history, new Promise<RefusalResult>(() => undefined), entry, 0) : Promise.reject(error)));
   const bound = { deadlineReached: false }; // MR-474: set by boundedRefusal when its own timer decided (the budget is spent)
   const result = await boundedRefusal(config.history, attempt, entry, left(), bound);
   countIfRateLimited(config.history, config.agentId, attemptedAt, result);
   // The rate-limit count of this actor (the drain's and this refusal's), signed by its session in what is left, only
   // beside a refusal recorded here (this one or one the drain recorded); else only made durable (deadline 0).
-  await flushCounts(config.history, config.agentId, runtime, ("eventId" in result || drainedRecorded) && !bound.deadlineReached ? left() : 0);
+  // A bridged pass signs no count (STEP-1-DESIGN-05-r3 rule L16): the counts are only made durable (deadline 0).
+  await flushCounts(config.history, config.agentId, runtime, !bridged && ("eventId" in result || drainedRecorded) && !bound.deadlineReached ? left() : 0);
   return result;
+}
+/** A verified release of the very session a capability was captured for: its tombstone (no key, a release time) naming that session and agent. */
+function verifiedReleaseOf(raw: Record<string, unknown> | null, capture: SigningCapture, agentId: string): boolean {
+  return raw !== null && typeof raw === "object" && raw.version === SESSION_KEY_VERSION && raw.agentId === agentId && capture.agentId === agentId &&
+    raw.sessionId === capture.sessionId && raw.privateKey === undefined && typeof raw.releasedAt === "number";
 }

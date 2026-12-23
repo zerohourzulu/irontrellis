@@ -1,3 +1,4 @@
+import { compactHookId, hookCreationId, reservedHookId, usedHookId } from "./hook-record-ids.ts";
 import {captureOwnedHandleState} from "./owned-public-handle.ts";
 import { registerOwnerState } from "./owner-state.ts";
 import {withOwnedStateRead} from "./owned-state-read.ts";
@@ -898,11 +899,13 @@ export interface LocalOwner {
   readonly format: HistoryFormat;
   createAgent(input: Readonly<{ id: string }>): Promise<WriteResult>;
   createRole(input: Readonly<{ id: string; exclusive?: boolean }>): Promise<WriteResult>;
-  grant(input: Grant): Promise<WriteResult>;
+  /** The ID-free hook form is only for an otherwise overlong root grant. */
+  grant(input: Grant | Readonly<Pick<Grant, "to" | "actions" | "resources" | "expiresAt"> & { hookGrantAt: number }>): Promise<WriteResult>;
   delegate(input: Delegation): Promise<WriteResult>;
   prohibit(input: Prohibition): Promise<WriteResult>;
   revoke(authority: string): Promise<WriteResult>;
-  appoint(input: Appointment): Promise<WriteResult>;
+  /** The ID-free hook form is only for an otherwise overlong appointment. */
+  appoint(input: Appointment | Readonly<Pick<Appointment, "agent" | "role" | "number"> & { hookTenure: true }>): Promise<WriteResult>;
   unappoint(input: Unappointment): Promise<WriteResult>;
   terminate(input: Termination): Promise<WriteResult>;
   declareSuccession(input: Readonly<{ id: string; from: string; to: string; role: string }>): Promise<WriteResult>;
@@ -1759,8 +1762,14 @@ function prospectiveRefusal(state: ReplayState, event: CanonicalEvent, position:
 const retentionInactive = (): IronTrellisError => new IronTrellisError("TRANSITION_REJECTED", false,
   "The retention policy cannot be set in this release. Removing loose files after packing and pruning retained records are planned for a later release. Nothing was signed.", { reason: "RETENTION_INACTIVE" });
 
+const hookWrite = Symbol("Core hook write");
+const generatedWrites = new WeakSet<CanonicalEvent>();
+// The store sees provenance only for the signed object during this write.
+// Public prepare/submit, event imports and direct appends cannot opt in.
+export const isGeneratedHookWrite = (event: CanonicalEvent): boolean => generatedWrites.has(event);
+
 export async function appendEvent(store: HistoryStore, config: Config, state: ReplayState, event: CanonicalEvent, expectedHead: HistoryHead, presigned = false,
-  lockedPrecondition?: () => void, lockedAfterAppend?: (head: HistoryHead) => void): Promise<WriteResult> {
+  lockedPrecondition?: () => void, lockedAfterAppend?: (head: HistoryHead) => void, origin?: typeof hookWrite): Promise<WriteResult> {
   assertWritable(store);
   { const before = witnessBeforeWrite(store, [event.type]); if (before !== undefined) await before; }
   try { withOwnedStateRead(state,()=>assertCapacityTransition(state, [event])); } catch (error) { translate(error, "TRANSITION_REJECTED"); }
@@ -1784,6 +1793,7 @@ export async function appendEvent(store: HistoryStore, config: Config, state: Re
   }
   let result: WriteResult;
   let after: WriteResult["afterAppend"];
+  if (origin === hookWrite) generatedWrites.add(signed);
   try {
     result = Object.freeze({ eventId: signed.id, head: await whenWriterFree(store, () => lockedPrecondition === undefined && lockedAfterAppend === undefined
       ? store.appendAtExpectedHead(signed, expectedHead)
@@ -1825,7 +1835,7 @@ export async function appendEvent(store: HistoryStore, config: Config, state: Re
         })) });
   } catch (error) {
     translate(error, "WRITE_UNCONFIRMED");
-  }
+  } finally { if (origin === hookWrite) generatedWrites.delete(signed); }
   if (after !== undefined) result = Object.freeze({ ...result, afterAppend: after });
   // CHECKPOINT-OUTCOME-01: the event is committed from here; what the rest owes never reports it as failed.
   return withOutcome(result, await settleAfterAppend(store, { eventId: result.eventId, position: result.head.position }));
@@ -2461,6 +2471,16 @@ const constraintsOf = (r: Record<string, unknown>, extra: Partial<AuthorityConst
   maxDelegationDepth: 0, requiredIntersectionIds: [], ...extra,
 }) as AuthorityConstraints;
 
+function unusedHookName(state: ReplayState, id: string): void {
+  if (usedHookId(state, id)) throw new IronTrellisError("TRANSITION_REJECTED", false,
+    "The generated hook identifier already exists in this history. No record was written.");
+}
+
+function ordinaryHookName(value: unknown): string {
+  const id = identifier(value);
+  requireCondition(!reservedHookId(id));
+  return id;
+}
 const permissionGrant = (r: Record<string, unknown>, owner: string, state: ReplayState) => {
   const id = identifier(r.id), parent = Object.hasOwn(r, "parent") ? identifier(r.parent) : undefined;
   const from = Object.hasOwn(r, "from") ? identifier(r.from) : owner;
@@ -2483,7 +2503,7 @@ const GRANT_OPTIONAL = ["notBefore", "maxAmount", "maxCumulativeAmount", "maxTra
 
 const successionSteps = (config: Config, r: Record<string, unknown>) => {
   const id = identifier(r.id), rule = identifier(r.rule), fromAgent = identifier(r.fromAgent), fromTenure = identifier(r.fromTenure);
-  const toAgent = identifier(r.toAgent), toTenure = identifier(r.toTenure), role = identifier(r.role), number = time(r.number);
+  const toAgent = identifier(r.toAgent), toTenure = ordinaryHookName(r.toTenure), role = identifier(r.role), number = time(r.number);
   requireCondition(number > 0);
   return [
     { id: `handover:${id}:retire`, type: "AGENT_TERMINATED" as const,
@@ -3332,7 +3352,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     return rule.required > 1 || !eligibleSigners(event, rule).some(key => key.counts && key.class !== "AGENT" &&
       key.keyId === signer.keyId && key.scheme === signer.scheme && key.credential === signer.credential);
   };
-  const writeOwned = async (type: EventType, data: Readonly<Record<string, unknown>>, id?: string): Promise<WriteResult> => {
+  const writeOwned = async (type: EventType, data: Readonly<Record<string, unknown>>, id?: string, origin?: typeof hookWrite): Promise<WriteResult> => {
     // ROADMAP 1.1(b): a handle opened with `authorize` writes a control event through prepare, one signature, the
     // authorizer (only when more signatures are needed) and submit (known issue 22's path).
     const scopedRegistration = type === "COUNTERPARTY_REGISTERED" && dispositionScope?.dispositions[0]?.path === "counterparty register --allow-key-rebind";
@@ -3348,7 +3368,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
         throw new IronTrellisError("INVALID_INPUT", false, "This override needs an operation-aware SDK authorizer to sign the operation and disposition together. For a supported CLI override, repeat the original command with --cosign-dir <private-directory>. Nothing was written.", { reason: "COSIGNED_DISPOSITION" });
       }
       const prepared = await prepareControl(type, wireAmounts(data), id);
-      return submitControlOnly(prepared, await collectAuthorizations(prepared, config.authorize, type));
+      return submitControlOnly(prepared, await collectAuthorizations(prepared, config.authorize, type), origin);
     }
     { const checked = witnessChecked(); if (checked !== undefined) await checked; }
     const state = current(), head = state.head;
@@ -3374,7 +3394,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       throw rebindCosignersRequired();
     const result = finalOfScope
       ? await appendEventWithDisposition(store, config, state, id === undefined ? event : Object.freeze({ ...event, id }), head, scope.dispositions, [])
-      : await appendEvent(store, config, state, id === undefined ? event : Object.freeze({ ...event, id }), head);
+      : await appendEvent(store, config, state, id === undefined ? event : Object.freeze({ ...event, id }), head, false, undefined, undefined, origin);
     if (scope !== undefined && scope.types.includes(type)) {
       scope.covered.push(result.eventId);
       if (finalOfScope) scope.recorded = (result as WriteResult & { dispositionEventIds: readonly string[] }).dispositionEventIds;
@@ -3394,8 +3414,8 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       ? Object.freeze({ ...settled, message: "Witness confirmation is required before an automatic checkpoint; run checkWitnesses()." }) : settled;
   };
   /** An owner write, followed by the automatic checkpoint the genesis policy asks for (SPEC §7.3, format 2). */
-  const write = async (type: EventType, data: Readonly<Record<string, unknown>>): Promise<WriteResult> => {
-    const result = await writeOwned(type, data);
+  const write = async (type: EventType, data: Readonly<Record<string, unknown>>, id?: string, origin?: typeof hookWrite): Promise<WriteResult> => {
+    const result = await writeOwned(type, data, id, origin);
     // A-46.2 / A-66.2: a failed or suppressed automatic checkpoint never obscures the committed write; it is reported on it.
     const suppressed = await checkpointAfterCommitted(result);
     return suppressed === undefined ? result : Object.freeze({ ...result, checkpoint: suppressed });
@@ -3793,7 +3813,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
   };
   /** A-92.4 submit: the prepared event with its signatures, checked under the writer's view of the head (HISTORY_CONFLICT, then A-92.2), then appended. */
   const submitControlChecked = async (prepared: PreparedControlEvent, authorizations: readonly ControlAuthorizationEntry[], lockedPrecondition?: () => void,
-    lockedAfterAppend?: (head: HistoryHead) => void): Promise<Readonly<{ result: WriteResult; warned: Readonly<{ warning?: string }> }>> => {
+    lockedAfterAppend?: (head: HistoryHead) => void, origin?: typeof hookWrite): Promise<Readonly<{ result: WriteResult; warned: Readonly<{ warning?: string }> }>> => {
     requireCondition(prepared !== null && typeof prepared === "object" && prepared.event !== null && typeof prepared.event === "object" && prepared.previousHead !== null && typeof prepared.previousHead === "object");
     const entries = authorizationEntries(authorizations, 64);
     requireCondition(entries.length >= 1);
@@ -3824,12 +3844,12 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     // A-119.4 writer pre-check: rule T2 (A-172.2: TRANSITION_REJECTED {reason: ATTESTATION_HORIZON, horizon}).
     const time = singleSignerTimeFailure(state, event, next, rule);
     if (time !== undefined) throw horizonRefusal(time);
-    const result = await appendEvent(store, config, state, event, head, true, lockedPrecondition, lockedAfterAppend);
+    const result = await appendEvent(store, config, state, event, head, true, lockedPrecondition, lockedAfterAppend, origin);
     return Object.freeze({ result, warned: recoveryWarningOf(event) });
   };
   /** submitControlChecked without the automatic checkpoint (writeOwned's caller, write(), runs it once). */
-  const submitControlOnly = async (prepared: PreparedControlEvent, authorizations: readonly ControlAuthorizationEntry[]): Promise<WriteResult> => {
-    const { result, warned } = await submitControlChecked(prepared, authorizations);
+  const submitControlOnly = async (prepared: PreparedControlEvent, authorizations: readonly ControlAuthorizationEntry[], origin?: typeof hookWrite): Promise<WriteResult> => {
+    const { result, warned } = await submitControlChecked(prepared, authorizations, undefined, undefined, origin);
     return warned.warning === undefined ? result : Object.freeze({ ...result, ...warned });
   };
   /** The existing explicit checkpoint/co-sign path, optionally bound to ensure's checked head. */
@@ -5245,22 +5265,33 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
   const owner: LocalOwner = {
     format: store.format as HistoryFormat,
     async createAgent(input) {
-      return write("AGENT_CREATED", { agentId: identifier(record(input, ["id"]).id), principalId: config.owner, controllerId: config.controller, initialControlEpoch: 1 });
+      return write("AGENT_CREATED", { agentId: ordinaryHookName(record(input, ["id"]).id), principalId: config.owner, controllerId: config.controller, initialControlEpoch: 1 });
     },
     async createRole(input) {
       const r = record(input, ["id"], ["exclusive"]);
       if (Object.hasOwn(r, "exclusive")) requireCondition(typeof r.exclusive === "boolean");
       // Both event formats require `exclusive === true` (events.ts ROLE_CREATED): refuse a shared role before any clock read or write.
       if (r.exclusive === false) throw new IronTrellisError("INVALID_INPUT", false, "only exclusive roles are supported in this release");
-      return write("ROLE_CREATED", { roleId: identifier(r.id), principalId: config.owner, exclusive: true });
+      return write("ROLE_CREATED", { roleId: ordinaryHookName(r.id), principalId: config.owner, exclusive: true });
     },
     async grant(input) {
-      const r = record(input, GRANT_REQUIRED, GRANT_OPTIONAL);
+      const r = record(input, ["to", "actions", "resources", "expiresAt"], ["id", "hookGrantAt", ...GRANT_OPTIONAL]);
+      if (Object.hasOwn(r, "hookGrantAt")) {
+        requireCondition(!Object.hasOwn(r, "id") && !GRANT_OPTIONAL.some(key => Object.hasOwn(r, key)));
+        const id = compactHookId("grant", identifier(r.to), time(r.hookGrantAt));
+        requireCondition(id !== undefined);
+        { const checked = witnessChecked(); if (checked !== undefined) await checked; }
+        const state = current();
+        unusedHookName(state, id);
+        return write("AUTHORITY_GRANTED", { grant: permissionGrant({ ...r, id }, config.owner, state) }, hookCreationId(id), hookWrite);
+      }
+      ordinaryHookName(r.id);
       { const checked = witnessChecked(); if (checked !== undefined) await checked; }
       return write("AUTHORITY_GRANTED", { grant: permissionGrant(r, config.owner, current()) });
     },
     async delegate(input) {
       const r = record(input, [...GRANT_REQUIRED, "parent", "from"], GRANT_OPTIONAL.filter((key) => key !== "parent" && key !== "from"));
+      ordinaryHookName(r.id);
       { const checked = witnessChecked(); if (checked !== undefined) await checked; }
       return write("AUTHORITY_GRANTED", { grant: permissionGrant(r, config.owner, current()) });
     },
@@ -5268,7 +5299,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       const r = record(input, ["id", "actions", "resources"], ["subject", "root", "anchor", "from", "global", "expiresAt", "notBefore", "maxAmount"]);
       { const checked = witnessChecked(); if (checked !== undefined) await checked; }
       if (Object.hasOwn(r, "global")) requireCondition(typeof r.global === "boolean");
-      const common = { kind: "PROHIBITION" as const, authorityId: identifier(r.id), ...optional(r, "subject", identifier, "subjectActorId"), constraints: constraintsOf(r) };
+      const common = { kind: "PROHIBITION" as const, authorityId: ordinaryHookName(r.id), ...optional(r, "subject", identifier, "subjectActorId"), constraints: constraintsOf(r) };
       if (r.global === true) {
         requireCondition(!Object.hasOwn(r, "root") && !Object.hasOwn(r, "anchor") && !Object.hasOwn(r, "from"));
         return write("AUTHORITY_GRANTED", { grant: { ...common, scope: "GLOBAL", grantorId: current().genesis.globalPolicySourceId } });
@@ -5282,9 +5313,19 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       return write("AUTHORITY_REVOKED", { authorityId: identifier(authority), revokerId: config.owner });
     },
     async appoint(input) {
-      const r = record(input, ["agent", "role", "tenure", "number"], ["succession"]);
+      const r = record(input, ["agent", "role", "number"], ["tenure", "hookTenure", "succession"]);
       const number = time(r.number);
       requireCondition(number > 0);
+      if (Object.hasOwn(r, "hookTenure")) {
+        requireCondition(r.hookTenure === true && !Object.hasOwn(r, "tenure") && !Object.hasOwn(r, "succession"));
+        const roleId = identifier(r.role), roleTenureId = compactHookId("tenure", roleId, number);
+        requireCondition(roleTenureId !== undefined);
+        unusedHookName(current(), roleTenureId);
+        return write("AGENT_APPOINTED", {
+          agentId: identifier(r.agent), roleId, roleTenureId, tenureNumber: number, principalId: config.owner,
+        }, hookCreationId(roleTenureId), hookWrite);
+      }
+      ordinaryHookName(r.tenure);
       return write("AGENT_APPOINTED", {
         agentId: identifier(r.agent), roleId: identifier(r.role), roleTenureId: identifier(r.tenure), tenureNumber: number, principalId: config.owner,
         ...(Object.hasOwn(r, "succession") ? { successionRuleId: identifier(r.succession) } : {}),
@@ -6713,6 +6754,7 @@ function creationNextKey(config: Config, signer: Signer | undefined): { nextSign
 
 async function createLocalOwnerWithPolicy(options: LocalOwnerOptions, adapterPolicyHash: ContentHash): Promise<LocalOwner> {
   const config = configuration(options);
+  requireCondition(!reservedHookId(config.owner) && !reservedHookId(config.controller));
   requireCondition(config.domain.protocol === (isTrellis(config.format) ? "irontrellis" : "continuity"));
   requireCondition(config.format === LEGACY_FORMAT || config.domain.version === (config.format === TRELLIS2_FORMAT ? "2" : "1"));
   requireCondition(!presentOrRefuse(config.historyFile), "HISTORY_EXISTS");
@@ -6985,6 +7027,8 @@ export type HistoryBoundLocalOwnerOptions = Readonly<{
   purpose: "enforce" | "admin";
   enforceFromReadOnlyHistory: boolean;
   onWarning: (warning: string) => void;
+  /** STEP-1-DESIGN-05-r4 L17 (MR-529): handed to the store (StoreOptions.promptBusyOnLiveIncompleteTail); only true turns it on. */
+  promptBusyOnLiveIncompleteTail?: boolean;
 }>;
 /**
  * Trusted-host adapter: obtain an omitted domain from ONE validated ordinary
@@ -6995,9 +7039,10 @@ export type HistoryBoundLocalOwnerOptions = Readonly<{
 export function openHistoryBoundLocalOwner(input: HistoryBoundLocalOwnerOptions): LocalOwner {
   const options = captureSharedOptions(input);
   requireCondition(options !== null && typeof options === "object" && !Array.isArray(options));
-  const keys = ["historyFile", "owner", "controller", "now", "domain", "historyId", "purpose", "enforceFromReadOnlyHistory", "onWarning"];
+  const keys = ["historyFile", "owner", "controller", "now", "domain", "historyId", "purpose", "enforceFromReadOnlyHistory", "onWarning", "promptBusyOnLiveIncompleteTail"];
   requireCondition(Object.keys(options).every(key => keys.includes(key)) &&
-    (options.purpose === "enforce" || options.purpose === "admin") && typeof options.enforceFromReadOnlyHistory === "boolean" && typeof options.onWarning === "function");
+    (options.purpose === "enforce" || options.purpose === "admin") && typeof options.enforceFromReadOnlyHistory === "boolean" && typeof options.onWarning === "function" &&
+    (options.promptBusyOnLiveIncompleteTail === undefined || typeof options.promptBusyOnLiveIncompleteTail === "boolean"));
   const requested = configurationSeed({
     historyFile: options.historyFile, owner: options.owner, controller: options.controller, now: options.now,
     ...(options.domain === undefined ? {} : { domain: options.domain }),
@@ -7016,6 +7061,8 @@ export function openHistoryBoundLocalOwner(input: HistoryBoundLocalOwnerOptions)
     // Keep the ordinary CHECKPOINT_RESUME default; no second store/replay.
     store = openHistoryStore(historyFile, {
       trust: requested.trust, readOnlyFormats: true,
+      // STEP-1-DESIGN-05-r4 L17: local to this open (every read of this store); only a deliberate true.
+      ...(options.promptBusyOnLiveIncompleteTail === true ? { promptBusyOnLiveIncompleteTail: true } : {}),
       ...(requested.historyId === undefined ? {} : { historyId: requested.historyId }),
       ...(signer === undefined ? {} : { signer }),
       expectIdentity(state: ReplayState | undefined) {

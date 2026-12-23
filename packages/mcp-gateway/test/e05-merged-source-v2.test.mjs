@@ -15,7 +15,7 @@ import { recordStorageRecovery } from './support/storage.mjs';
 import { childSource } from './support/relay-paired200-child.mjs';
 import { readGatewayConfig } from '../dist/config.js';
 import { checkStorageGeneration } from '../dist/storage-generation.js';
-import { assertCurrentReaderSource } from './support/logical-node-read-source-oracle-integ05.mjs';
+import { assertCurrentReaderSource } from './support/logical-node-read-source-oracle-integ06.mjs';
 
 const ROOT = new URL('../../../', import.meta.url);
 const OPS = fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url));

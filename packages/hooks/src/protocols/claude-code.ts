@@ -56,8 +56,11 @@ export const DENY_LEAD = "\n";
 
 export const CLAUDE_CODE_EVENTS = Object.freeze(["SessionStart", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"]);
 
+/** The host session id as this protocol reads it (STEP-1-DESIGN-05-r3 section 3.2): the one selector, used by parse, the worker and every look. */
+const sessionIdOf = (payload: Readonly<Record<string, unknown>>): string | undefined => str(payload.session_id);
+
 const parse = (eventName: string, payload: Readonly<Record<string, unknown>>): HookEvent => {
-  const sessionId = str(payload.session_id), cwd = str(payload.cwd);
+  const sessionId = sessionIdOf(payload), cwd = str(payload.cwd);
   switch (eventName) {
     case "SessionStart":
       return sessionId === undefined ? { kind: "ignored", sessionId, note: "SessionStart without session_id" } : { kind: "session-start", sessionId, cwd, source: str(payload.source) };
@@ -87,6 +90,7 @@ export const claudeCode: Protocol = Object.freeze({
   events: CLAUDE_CODE_EVENTS,
   toolEvents: GUARD_EVENTS["claude-code"], // MR-465: the one list (bin/guard-events.mjs)
   parse,
+  sessionIdOf,
   replySessionStart: (context: string, warning?: string): Reply => ({
     stdout: json({ ...(warning === undefined ? {} : { systemMessage: warning }), hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }),
     stderr: warning ?? "", exitCode: 0,

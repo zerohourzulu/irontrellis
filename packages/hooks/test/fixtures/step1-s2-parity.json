@@ -1,0 +1,240 @@
+[
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "agent": "claude-code",
+  "event": "SessionStart",
+  "code": 0,
+  "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"IronTrellis: session s2 (agent claude-code, runtime session:s2, epoch 1) opens with 0 open duties. This session may run-shell on repo:<project>. It may not write-file on repo:<project> (ACTION_NOT_ALLOWED). Only tool calls routed through irontrellis-hook are checked against the grants recorded in <history>. Unmapped tools use \\\"ask\\\". If an event cannot ask, \\\"deny\\\" replaces \\\"ask\\\". Authorized calls use \\\"defer\\\" and read-only calls use \\\"defer\\\". \\\"defer\\\" leaves the decision to the host.\\n\\nIronTrellis briefing for this session: Since now (no earlier session): 8 decisions and 0 key rotations, through position 8.\"}}\n",
+  "stderr": ""
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 0,
+  "stdout": "",
+  "stderr": "IronTrellis · ALLOW: claude-code run-shell on repo:<project> (authority grant:claude-code:<hex>, root grant:claude-code:<hex>, head 8); left to the host's own permission check\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 0,
+  "stdout": "",
+  "stderr": "IronTrellis: Read is read-only under the policy; not checked; left to the host's own permission check\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 0,
+  "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"IronTrellis: no policy rule matches tool \\\"Deploy\\\"; referred to you\"}}\n",
+  "stderr": ""
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 2,
+  "stdout": "",
+  "stderr": "\nIronTrellis · DENY: protected: the tool input references the IronTrellis history, its pin, lock, anchors, witness state and owner key; IronTrellis state is for the operator, not the agent (PROTECTED_PATH)\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 2,
+  "stdout": "",
+  "stderr": "\nIronTrellis · DENY: protected: the tool input references \"irontrellis-hook.json\"; IronTrellis state is for the operator, not the agent (PROTECTED_PATH)\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 2,
+  "stdout": "",
+  "stderr": "\nIronTrellis · DENY: protected: IronTrellis control commands are for the operator, not the agent (irontrellis grant) (PROTECTED_COMMAND)\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 2,
+  "stdout": "",
+  "stderr": "\nIronTrellis · DENY: claude-code may not call MCP tools on the MCP server github (ACTION_NOT_ALLOWED; ACTION_NOT_ALLOWED at grant:claude-code:<hex>; call-mcp on mcp:github; head 8)\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 2,
+  "stdout": "",
+  "stderr": "\nIronTrellis · DENY: no runtime session of claude-code is admitted for host session cc-unknown (SessionStart did not admit it, or it ended or was released); start a new session (SESSION_NOT_FOUND)\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 2,
+  "stdout": "",
+  "stderr": "\nIronTrellis · DENY: The hook input could not be read. [HOOK_INPUT_INVALID] Nothing was changed. Next: Check that the host sends the expected event and runs the hook installed for this agent. Run irontrellis doctor in your own terminal before retrying the call.\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "agent": "claude-code",
+  "event": "PreToolUse",
+  "code": 2,
+  "stdout": "",
+  "stderr": "\nIronTrellis · DENY: The hook input could not be read. [HOOK_INPUT_INVALID] Nothing was changed. Next: Check that the host sends the expected event and runs the hook installed for this agent. Run irontrellis doctor in your own terminal before retrying the call.\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.3.1",
+  "agent": "claude-code",
+  "event": "SessionEnd",
+  "code": 0,
+  "stdout": "",
+  "stderr": "IronTrellis: session s2 ended (prompt_input_exit) with 0 open duties.\nLive grants held: run-shell on repo:<project> (grant:claude-code:<hex>). None of them follows a successor.\nHandover record: <history>.handovers/<hex>.json\nSession key released.\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "agent": "codex",
+  "event": "PreToolUse",
+  "code": 2,
+  "stdout": "",
+  "stderr": "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "agent": "cursor",
+  "event": "beforeShellExecution",
+  "code": 2,
+  "stdout": "{\"permission\":\"deny\",\"user_message\":\"IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\",\"agent_message\":\"IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\"}\n",
+  "stderr": "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "agent": "cursor",
+  "event": "beforeMCPExecution",
+  "code": 2,
+  "stdout": "{\"permission\":\"deny\",\"user_message\":\"IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\",\"agent_message\":\"IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\"}\n",
+  "stderr": "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "agent": "cursor",
+  "event": "preToolUse",
+  "code": 2,
+  "stdout": "{\"permission\":\"deny\",\"user_message\":\"IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\",\"agent_message\":\"IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\"}\n",
+  "stderr": "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "agent": "gemini",
+  "event": "PreToolUse",
+  "code": 1,
+  "stdout": "",
+  "stderr": "irontrellis-hook: usage error: unknown command or agent. No settings were changed. See irontrellis-hook --help.\n"
+ },
+ {
+  "recordedFrom": "1.0.0-rc.4",
+  "writes": {
+   "events": [
+    [
+     "RUNTIME_SESSION_ADMITTED",
+     null,
+     null,
+     null
+    ],
+    [
+     "REQUEST_REFUSED",
+     "call-mcp",
+     "CORE",
+     "ACTION_NOT_ALLOWED"
+    ],
+    [
+     "REQUEST_REFUSED",
+     "run-shell",
+     "CONNECTOR",
+     "CONNECTOR_REFUSED"
+    ]
+   ],
+   "spool": 0,
+   "counts": 0,
+   "sideLog": 0,
+   "operator": [
+    [
+     "briefing-shown",
+     null,
+     null,
+     null
+    ],
+    [
+     "refusal",
+     "PROTECTED_PATH",
+     "protective",
+     "tool"
+    ],
+    [
+     "refusal",
+     "PROTECTED_PATH",
+     "protective",
+     "tool"
+    ],
+    [
+     "refusal",
+     "PROTECTED_COMMAND",
+     "protective",
+     "tool"
+    ],
+    [
+     "refusal",
+     "ACTION_NOT_ALLOWED",
+     "grant",
+     "tool"
+    ],
+    [
+     "refusal",
+     "SESSION_NOT_FOUND",
+     "session",
+     "tool"
+    ],
+    [
+     "refusal",
+     "HOOK_INPUT_INVALID",
+     "malformed-input",
+     "tool"
+    ],
+    [
+     "refusal",
+     "HOOK_INPUT_INVALID",
+     "malformed-input",
+     "tool"
+    ],
+    [
+     "refusal",
+     "CONFIG_INVALID",
+     "config-route",
+     "tool"
+    ],
+    [
+     "refusal",
+     "CONFIG_INVALID",
+     "config-route",
+     "tool"
+    ],
+    [
+     "refusal",
+     "CONFIG_INVALID",
+     "config-route",
+     "tool"
+    ],
+    [
+     "refusal",
+     "CONFIG_INVALID",
+     "config-route",
+     "tool"
+    ]
+   ]
+  }
+ }
+]

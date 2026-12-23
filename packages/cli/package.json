@@ -1,6 +1,6 @@
 {
   "name": "irontrellis",
-  "version": "1.0.0-rc.3.2",
+  "version": "1.0.0-rc.4",
   "description": "The irontrellis command: init, inspect, verify, grant, hand over and anchor an IronTrellis history. Agents change. The structure holds.",
   "license": "Apache-2.0",
   "type": "module",
@@ -17,6 +17,8 @@
   },
   "files": ["dist", "bin", "known-issues.json", "README.md", "LICENSE", "NOTICE"],
   "scripts": {
+    "prepublishOnly": "node ../../scripts/require-release-archive.cjs",
+    "prepack": "node ../../scripts/require-release-archive.cjs",
     "build": "tsc -p tsconfig.json",
     "test": "node ../../scripts/with-test-seams.mjs --test --experimental-strip-types \"test/**/*.test.mjs\"",
     "lint": "tsc -p tsconfig.json --noEmit"

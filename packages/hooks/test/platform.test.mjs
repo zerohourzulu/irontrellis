@@ -2,8 +2,9 @@
 // runs (npm's .cmd and .ps1 shims, backslash paths, any case), `~\` paths, and a config's history path that is
 // rooted but not drive-qualified resolves against the project's drive.
 import { test } from "node:test";
+import { ACCOUNT_HOST, INSTALL_NEEDS_SCOPE, assertInstallUsage } from "./support/rc4-account-commands.mjs";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./support/spawn-guard.mjs";
 import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -109,6 +110,24 @@ test("MR-351 row 76: realpathLoose on win32 is the native resolver: the on-disk 
 });
 
 test("MR-351 row 77: install codex/cursor on win32 writes the bare irontrellis-hook command (no /bin/sh there); on POSIX the /bin/sh entry", async (t) => {
+  if (ACCOUNT_HOST) {
+    // MR-586 A1: on a Linux or macOS host install needs an explicit scope, whatever platform is forced (src/argv.ts accountPlatform is
+    // the host's), so the rc.3 command of this row is a usage error there: stated word for word, forced win32 and not. The rc.3
+    // body below still runs on a Windows host.
+    const { main: cli } = await import("../dist/index.js");
+    const at = scratch(t, "irontrellis-install-win-");
+    const refused = async (agent) => {
+      let out = "", err = "";
+      const code = await cli(["install", agent, "--dir", at, "--json"], { stdin: Readable.from([]), stdout: { write: (s) => { out += s; return true; } }, stderr: { write: (s) => { err += s; return true; } }, env: { ...process.env }, cwd: at });
+      return { code, out, err };
+    };
+    for (const agent of ["codex", "cursor"]) {
+      assertInstallUsage(await onWindows(() => refused(agent)), INSTALL_NEEDS_SCOPE, "forced win32 on an account host: install " + agent + " --dir <project> --json");
+      assertInstallUsage(await refused(agent), INSTALL_NEEDS_SCOPE, "install " + agent + " --dir <project> --json");
+    }
+    assert.equal(existsSync(join(at, ".codex")) || existsSync(join(at, ".cursor")), false, "nothing was written");
+    return;
+  }
   const { main } = await import("../dist/index.js");
   const project = scratch(t, "irontrellis-install-win-");
   const commands = async (agent) => {

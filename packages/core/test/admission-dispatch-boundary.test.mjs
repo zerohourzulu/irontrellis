@@ -653,7 +653,7 @@ test('sequential OTHER closures do not replay admission prefixes',async t=>{
 
 // Opt-in signed-history qualification: deliberately separate from the ordinary suite.
 const new8ScaleCount = Number(process.env.IRONTRELLIS_NEW8_SCALE ?? '0');
-test('NEW8 signed OTHER histories scale without nested prefix replay', {skip:new8ScaleCount < 1000 ? 'opt-in scale run (IRONTRELLIS_NEW8_SCALE=1000 or more, up to an hour): runs at the final head in skips-01 PLAN.md run S (receipt scale/new8-1000.tap)' : false, timeout:3_600_000}, async t => {
+test('NEW8 signed OTHER histories scale without nested prefix replay', {skip:new8ScaleCount < 1000 ? 'opt-in scale run (IRONTRELLIS_NEW8_SCALE=1000 or more, up to an hour): docs/TESTING.md says when it last ran' : false, timeout:3_600_000}, async t => {
   const f=await fixture(t,100000,'2.3',100000), adapter=core.createSimulatedAdapter();
   const subjects={actorIds:['bea'],roleIds:null,actions:['read'],resources:null};
   await f.owner.declareBudget({budgetId:'budget:scale',subjects,metric:null,period:{kind:'NONE'},amountCap:null,countCap:1,perOperationCap:null,notBefore:null,expiresAt:null});

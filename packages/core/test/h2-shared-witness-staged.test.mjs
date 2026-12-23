@@ -1138,6 +1138,20 @@ function entryStalls(t, clock, plan, { hold = true } = {}) {
   s.stop = () => { s.on = false; delete HISTORY_READS.beginEntry; };
   return s;
 }
+/**
+ * NEXT-RELEASE 21 (d): the run's own clock stands still. The witness clocks above are the seam's; the run's 5 s bound
+ * (writer-wait.ts, WRITER_LOCK_WAIT_MS) reads performance.now(), so a loaded machine could spend it before the second planned
+ * stall (rc.3.1 gate, Node 22: the case took 18.6 s, stalls 1, renews 1). Held, only the planned stalls decide the run.
+ * pass(ms) moves it. The bound itself is proven with real time elsewhere (MR-426 M1, the held-lock tests).
+ */
+function holdRunClock(t) {
+  const realNow = performance.now;
+  let at = performance.now();
+  performance.now = () => at;
+  const restore = () => { performance.now = realNow; };
+  t.after(restore);
+  return { pass(ms) { at += ms; }, restore };
+}
 const consumedOf = (f, intentId) => f.owner.exportHistory().filter(event => event.type === 'TRANSACTION_INTENT_CONSUMED' && event.data.intentId === intentId).length;
 
 // The record step (coordinators #recordDisposition): the recovery of :618 (the reconcile answers RETRY with the retained evidence,
@@ -1297,34 +1311,42 @@ for (const [site, plan] of [
 // stop paths run. The host's STOPPING marker (recordVisibleStop) must be cleared by the closure (clearRecordedStop): exactly one
 // closure statement, and the marker cleared.
 const closuresOf = (f, intentId) => f.owner.exportHistory().filter(event => event.type === 'TRANSACTION_OUTCOME_RECORDED' && event.data.intentId === intentId && event.data.status === 'NOT_DISPATCHED_AUTHORITY_LAPSED').length;
-for (const [site, answer, plan] of [
+for (const [site, answer, plan, options] of [
   ['site 2 stopIfVisibleLapse', 'NOT_DISPATCHED', [{ after: 'execution/localExecutionWithHooks/waitBeforeInvoke/coordinator.stopIfVisibleLapse:1', at: 'store/#checkPooledPrefix/entry' }]],
   ['site 2 stopIfVisibleLapse, second expiry', 'NOT_DISPATCHED', [{ after: 'execution/localExecutionWithHooks/waitBeforeInvoke/coordinator.stopIfVisibleLapse:1', at: 'store/#checkPooledPrefix/entry' }, { after: 'witness/renew-read', at: 'store/#checkPooledPrefix/entry' }]],
   ['site 3 recordStopped prepare', 'READY', [{ after: 'coordinators/invoke/this.#recordStopped:1', at: 'store/#checkPooledPrefix/entry' }]],
   ['site 3 recordStopped append', 'READY', [{ after: 'coordinators/#recordStopped/signer.signHash:1', at: 'store/#checkPooledPrefix/entry' }]],
   ['site 3 recordStopped append, second expiry', 'READY', [{ after: 'coordinators/#recordStopped/signer.signHash:1', at: 'store/#checkPooledPrefix/entry' }, { after: 'witness/renew-read', at: 'store/#checkPooledPrefix/entry' }]],
+  // NEXT-RELEASE 21 (d), the recorded red made certain: the run's 5 s bound ends inside the renewal. The same safe answer comes
+  // without the second entry, so only the count of stalls tells the two apart.
+  ['site 3 recordStopped append, the run bound spent in the renewal', 'READY', [{ after: 'coordinators/#recordStopped/signer.signHash:1', at: 'store/#checkPooledPrefix/entry' }, { after: 'witness/renew-read', at: 'store/#checkPooledPrefix/entry' }], { spent: true }],
 ]) {
-  const contrast = plan.length === 2;
+  const contrast = plan.length === 2, spent = options?.spent === true;
   test(`MR-413 ${site}: a witness read that expires inside the stop entry ${contrast ? 'is renewed once; the second expiry records no closure and the marker stays' : 'is renewed once; one closure is recorded and the marker cleared'}`, { timeout: 60000 }, async t => {
     const clock = witnessClock(t);
+    // From the start: under load the view also expired before the host wait (the run NOT_ADMITTED, or the revocation refused).
+    clock.hold();
     const f = await setup(t, { count: 1 }), shared = await openGatewaySharedCore(f.local);
     t.after(() => shared.close().catch(() => {}));
     await shared.prepareWitness();
     const markers = new Set(); let visibleStops = 0, cleared = 0, s;
     const a = adapter(), op = operation('mr413-' + site.replaceAll(/[ ,#]+/g, '-'));
+    const run = holdRunClock(t);
     // Not staged: the admission is durable before the host wait, so a lapse in the wait is a visible stop.
     const r = await shared.run(op, a.value, { ...hooks(), stageFirstAdmission: false,
       async beforeInvoke() {
         await f.owner.revoke('read'); await f.owner.flush();
-        s = entryStalls(t, clock, plan); setH2AwaitHook(name => { s.hook(name); return undefined; });
+        s = entryStalls(t, clock, plan);
+        setH2AwaitHook(name => { s.hook(name); if (spent && s.stalls === 1 && name === 'witness/renew-read') run.pass(WRITER_LOCK_WAIT_MS); return undefined; });
         return answer === 'READY' ? { status: 'READY' } : { status: 'NOT_DISPATCHED', reason: 'DELAYED' };
       },
       recordVisibleStop(record) { visibleStops += 1; markers.add(record.intentId); },
       clearRecordedStop(record) { cleared += 1; markers.delete(record.intentId); } });
-    setH2AwaitHook(undefined); s?.stop();
+    run.restore(); setH2AwaitHook(undefined); s?.stop();
     const closures = closuresOf(f, op.intentId);
     console.log(JSON.stringify({ mr413: site, stalls: s?.stalls, renews: s?.renews, allRenews: s?.allRenews, status: r.invocation?.status ?? r.status, reason: r.invocation?.reason ?? r.reason, calls: a.calls, closures, visibleStops, cleared, markers: [...markers], trace: s?.trace }));
-    assert.equal(s?.stalls, plan.length, 'every planned stall landed');
+    if (spent) assert.equal(s?.stalls, 1, 'no second entry once the run bound is spent');
+    else assert.equal(s?.stalls, plan.length, 'every planned stall landed');
     assert.equal(a.calls, 0, 'nothing dispatched');
     if (!contrast) {
       assert.equal(closures, 1, 'exactly one closure statement');

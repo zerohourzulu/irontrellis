@@ -1,5 +1,5 @@
 // TEST-SEAMS-01: the packed packages hold no live test seam, and the test condition cannot make one live.
-//   node --test scripts/test-seams-pack.test.mjs        (after `pnpm -r build`; needs npm and tar on PATH)
+//   node --test scripts/test-seams-pack.test.mjs        (after `pnpm -r build`; needs npm and tar, plus the pinned pnpm on macOS and Linux)
 // Packs core, mcp-gateway and anchor-outbox (and the workspace packages they depend on) with `npm pack`, installs the tarballs
 // into a temporary node_modules (third-party dependencies are linked from the workspace, so no registry is needed), and then:
 //   - each tarball holds dist/seams-inert.js and nothing under test/ or src/ (no live module, no hook);
@@ -18,6 +18,7 @@
 //     its own property (Astra-Sec 131736Z finding 1).
 // Every child process is started without NODE_OPTIONS, so running this file under scripts/with-test-seams.mjs changes nothing.
 import test from "node:test";
+import { registerAccountPackRows } from "./account-pack-rows.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -27,9 +28,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CONDITION = "irontrellis-test";
-const WITH_SEAMS = ["core", "mcp-gateway", "anchor-outbox", "cli"];
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_OPTIONS"));
-// Every property a production call site reads from a seam object (src/seams-inert.ts of the three packages).
+const WITH_SEAMS = ["core", "mcp-gateway", "anchor-outbox", "cli", "hooks"];
+const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_OPTIONS")), NODE_DISABLE_COMPILE_CACHE: "1" }; // npm would leave its compile cache in TMPDIR
+// Every property a production call site reads from a seam object (src/seams-inert.ts of the five packages).
 const SEAM_NAMES = ["attestation", "witness", "hook", "count", "connector", "platform", "storageGeneration", "registerSyntheticOpener", "register",
   "envValue", "beforeCheckpoint", "skip", "legacy", "beforeLockedAccept", "afterIdentityCheck", "afterIdentity", "beforeRecheck", "afterRead", "listed", "opened", "beforeUnlink",
   "maxFrames", "windowMs", "frameClock",
@@ -39,6 +40,8 @@ const SEAM_NAMES = ["attestation", "witness", "hook", "count", "connector", "pla
   "at", "replaceRefused",
   // HOST_LEASE.place (MR-224 N6): this process's own place, replaced for the tests of the "none" and "unreadable" rules.
   "place",
+  // The remaining HOST_LEASE properties in the TS-PACK-8 inventory.
+  "beforeSync", "exposePlaceMatches", "holder", "volume",
   // EARLY_READER (MR-221 L4): the early reader's unfinished-frame wait and the hook before each server/discover answer.
   "frameTimeoutMs", "beforeAnswer",
   // PACK_STEPS (B2 step 3): the crash point after each durable pack step.
@@ -83,7 +86,9 @@ const SEAM_NAMES = ["attestation", "witness", "hook", "count", "connector", "pla
   "auditStagingPolls", "buffers", "commit", "pass", "budgets",
   // MEMORY_PHASE (the Gateway, FIX-MEMCAPS-01 with w2's observer): the command scope's observer, the Core owner's end and the
   // complete command lists' counts.
-  "scope", "ownerEnd", "lists"];
+  "scope", "ownerEnd", "lists",
+  // TAIL_TIMING (Core, STEP-1 M7 and design r4 section 4, Astra 20261214T151704Z): completeTail's timing record, one per call.
+  "tail"];
 const SEAM_OBJECTS = ["POST_APPEND", "STORE_CUT", "STORE_COUNTERS", "AGENT_CONNECTOR", "RECONCILE_STORAGE", "ANCHOR_OUTBOX", "WITNESS_OBSERVED",
   // WITNESS_CLOCK (MR-212, MR-217): the witness session's clocks, replaced by the load-proof witness tests.
   "WITNESS_CLOCK",
@@ -117,12 +122,17 @@ const SEAM_OBJECTS = ["POST_APPEND", "STORE_CUT", "STORE_COUNTERS", "AGENT_CONNE
   // HOST_LEASE (the Gateway, MR-221 M1 and M2): the host lease's step hook and the forced open-file replace proof.
   "HOST_LEASE",
   // EARLY_READER (the Gateway, MR-221 L4): the early reader's frame wait and answer hook.
-  "EARLY_READER"];
-// Separate inert objects per package: Core 17 (LEDGER and ALLOCATION_ORIGINS since MEM-01, HEAP_START since HEAP-B, WITNESS_CLOCK since MR-217), Gateway 13
+  "EARLY_READER",
+  // TAIL_TIMING (Core, STEP-1 M7, design r4 section 4): completeTail's timing, off unless a test or measurement sets it.
+  "TAIL_TIMING",
+  // HOOK_TIMING (the hooks package, STEP-1 M7 and G7, Astra 20261214T155335Z): the hook's own origins, session-wait decisions and
+  // wakes, and the guard front's entry and delivery, off unless a test or measurement sets it.
+  "HOOK_TIMING"];
+// Separate inert objects per package: Core 18 (LEDGER and ALLOCATION_ORIGINS since MEM-01, HEAP_START since HEAP-B, WITNESS_CLOCK since MR-217, TAIL_TIMING since the rc.3.3 M7 measurement), Gateway 13
 // (MEMORY_PHASE since FIX-MEMCAPS-01, found missing here by the rc3-full-01 Linux pre-run, 27 Nov 2026; HOST_LEASE and EARLY_READER since MR-221),
-// anchor-outbox 1, CLI 3 (OVERRIDE_PLAN since F5; found missing here by the gate1 pre-run gateH4, 23 Nov 2026; HEAP_START found
+// anchor-outbox 1, hooks 1 (HOOK_TIMING, the rc.3.3 M7 measurement), CLI 3 (OVERRIDE_PLAN since F5; found missing here by the gate1 pre-run gateH4, 23 Nov 2026; HEAP_START found
 // missing by HEAP-B's full gate heapb2, 25 Nov 2026).
-const INERT_OBJECTS = 34;
+const INERT_OBJECTS = 36;
 
 const workspace = new Map(); // package name → directory
 for (const dir of readdirSync(join(ROOT, "packages"))) {
@@ -148,6 +158,9 @@ while (pending.length > 0) {
   const dir = workspace.get(name);
   const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", TARBALLS], { cwd: dir, env, encoding: "utf8" }));
   const tgz = join(TARBALLS, packed[0].filename);
+  if (name === "@ramex-labs/irontrellis-hooks" && (process.platform === "darwin" || process.platform === "linux")) {
+    registerAccountPackRows(dir, tgz, env);
+  }
   contents.set(name, execFileSync("tar", ["-tzf", tgz], { encoding: "utf8" }).split("\n").filter(Boolean).map((p) => p.replace(/^package\//, "")));
   const unpack = join(TMP, "unpack", name.replace("/", "__"));
   mkdirSync(unpack, { recursive: true });
@@ -263,6 +276,7 @@ console.log(JSON.stringify(out));
     assert.equal(inert.SEAMS_LIVE, "false", name);
     for (const [k, v] of Object.entries(inert)) if (k !== "SEAMS_LIVE") assert.ok(v === "frozen-empty-null-prototype" || v === "undefined", `${name}.${k}: ${v}`);
   }
+  assert.equal(out["inert:@ramex-labs/irontrellis-hooks"].ACCOUNT_START, "undefined", "no checkout account inputs in the Hooks archive");
   assert.equal(out["inert:@ramex-labs/irontrellis"].FORMAT1_TEST_TOOLING, "undefined", "no format-1 mark in a packed install");
 });
 
@@ -284,7 +298,7 @@ test("TS-PACK-5: no published entry opens a format-1 writer, with no mark or a f
     await owner.createAgent({ id: "a" });
     const events = owner.exportHistory(); owner.close();
     (await import("node:fs")).writeFileSync(${JSON.stringify(join(fixture, "genesis.json"))}, JSON.stringify(events));
-  `], { env, encoding: "utf8" });
+  `], { env: { ...env, IRONTRELLIS_TEST_RUN: "with-test-seams-v1" }, encoding: "utf8" }); // the live seams load only for the checkout runner
   assert.equal(made.status, 0, made.stderr);
     // Every packed .js module, with the writers its text exports (an export declaration or an export list naming one).
   const WRITER = /^(createLocalOwner|openLocalOwner|openHistoryStore|createHistoryStore|openHistoryStoreInternal|createHistoryStoreInternal|createFormat1TestOwner|openFormat1TestOwner)$/;
@@ -437,7 +451,31 @@ test("TS-PACK-8: no packed module reads a seam except through its own property (
   }
   assert.deepEqual(hits, []);
   // Not vacuous: each seam property is read through the own-data-property helper (Core ownSeam / Gateway own).
-  assert.deepEqual([...new Set(reads)].sort(), ["AGENT_CONNECTOR.connector", "AGENT_CONNECTOR.platform",
+  assert.deepEqual([...new Set(reads)].sort(), expectedSeamReads());
+});
+
+test("TS-PACK-8a checks that TS-PACK-3 and TS-PACK-7 cover every audited property", () => {
+  // Different objects can share a property name. Keep the independent inventory exact and duplicate-free.
+  const properties = new Set(expectedSeamReads().map((read) => read.split(".")[1]));
+  assert.deepEqual([...SEAM_NAMES].sort(), [...properties].sort());
+});
+
+test("TS-PACK-8b: the packed account override is undefined and its reads retain the production fallbacks", async () => {
+  const { checkAccountStartReads } = await import("../packages/hooks/test/support/account-start-reads.mjs");
+  const name = "@ramex-labs/irontrellis-hooks";
+  const { scripts } = checkAccountStartReads(join(NM, ...name.split("/")), contents.get(name));
+  assert.ok(scripts > 0);
+});
+
+test("TS-PACK-8c: packed Core uses the OS home for the install owner lookup", async () => {
+  const { checkInstallHomeReads } = await import("../packages/core/test/support/install-home-reads.mjs");
+  const name = "@ramex-labs/irontrellis";
+  const { scripts } = checkInstallHomeReads(join(NM, ...name.split("/")), contents.get(name));
+  assert.ok(scripts > 0);
+});
+
+function expectedSeamReads() {
+  return ["AGENT_CONNECTOR.connector", "AGENT_CONNECTOR.platform",
     // Kept (MEM-01 3A, 7e50206): staging-buffer.ts records each dedicated store (add); owner-memory-ledger.ts and the
     // Gateway's borrow check (through allocationOriginReader) ask whether a store is one (has). Live only in Core's test seams.
     "ALLOCATION_ORIGINS.add", "ALLOCATION_ORIGINS.has",
@@ -450,6 +488,9 @@ test("TS-PACK-8: no packed module reads a seam except through its own property (
     // test seams.
     "HEAP_START.cgroupRoot", "HEAP_START.constrainedMemoryBytes", "HEAP_START.defaultHeapLimitMiB", "HEAP_START.startOptionsVerified", "HEAP_START.totalMemoryBytes", "HEAP_START.trace",
     "HISTORY_READS.beginEntry", "HISTORY_READS.enterHost", "HISTORY_READS.leaveHostContext", "HISTORY_READS.settleEntry", "HISTORY_READS.settleHost",
+    // Kept (the rc.3.3 M7 measurement, 5fecfe1d; Astra 20261214T181029Z): hooks front.ts hookTiming reads HOOK_TIMING.record as
+    // Object.getOwnPropertyDescriptor(HOOK_TIMING, "record"). Live only in the hooks package's test seams.
+    "HOOK_TIMING.record",
     // Kept (MR-221 M1, M2): operations.ts reads the host lease's step hook and forced proof as ownSeam(HOST_LEASE, "..."). Live
     // only in the Gateway's test seams.
     "HOST_LEASE.at",
@@ -490,7 +531,10 @@ test("TS-PACK-8: no packed module reads a seam except through its own property (
     "OVERRIDE_PLAN.afterPlan", "OVERRIDE_PLAN.anchorSigner", "OVERRIDE_PLAN.beforeAuthoritativeOpen", "OVERRIDE_PLAN.beforeDisclosure",
     "OVERRIDE_PLAN.beforeRecoveryOpen", "OVERRIDE_PLAN.beforeSupersede",
     "PACK_STEPS.after", "POST_APPEND.attestation",
-    "POST_APPEND.witness", "RECONCILE_STORAGE.storageGeneration", "RECORD_LOOKUP.between", "RECOVER_STORAGE.afterRead", "STORE_ACCEPT.beforeLockedAccept", "STORE_COUNTERS.count", "STORE_CUT.hook", "TEST_ENV.envValue",
+    "POST_APPEND.witness", "RECONCILE_STORAGE.storageGeneration", "RECORD_LOOKUP.between", "RECOVER_STORAGE.afterRead", "STORE_ACCEPT.beforeLockedAccept", "STORE_COUNTERS.count", "STORE_CUT.hook",
+    // Kept (the rc.3.3 M7 measurement, 525506a4; Astra 20261214T181029Z): core store.ts completeTail reads TAIL_TIMING.tail as
+    // ownSeam(TAIL_TIMING, "tail"). Live only in Core's test seams.
+    "TAIL_TIMING.tail", "TEST_ENV.envValue",
     "TEST_HOOKS.register", "UPSTREAM_RATE.frameClock", "UPSTREAM_RATE.maxFrames", "UPSTREAM_RATE.windowMs", "VERIFY_IDENTITY.afterIdentityCheck", "WALK.ancestry", "WALK.between",
     // Kept (D26, 77ba69c): anchored-walk.ts heldChunks reads it as ownSeam(WALK, "chunks"), the same own-property form as
     // WALK.between; live only in the gateway's test seams, so a test can hand the snapshot copy other bytes.
@@ -498,8 +542,8 @@ test("TS-PACK-8: no packed module reads a seam except through its own property (
     // Kept (MR-212, MR-217): witness-session.ts reads its clocks (mono, wall) and the answer report (learned) as own
     // properties. Live only in Core's test seams.
     "WITNESS_CLOCK.learned", "WITNESS_CLOCK.mono", "WITNESS_CLOCK.wall",
-    "WITNESS_OBSERVED.register", "host.readMinimumPolicy"]);
-});
+    "WITNESS_OBSERVED.register", "host.readMinimumPolicy"];
+}
 
 // TS-PACK-9 is a TARGETED regression check of the generated JS (the export forms tsc emits), not a complete parser of
 // JavaScript aliasing (Astra-Sec 20261110T001724Z). In an export list it checks BOTH names of each entry, the local one and

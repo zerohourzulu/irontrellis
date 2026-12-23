@@ -17,6 +17,8 @@
  * Records here are advisory and unsigned (section 12): an account can change the records it wrote.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { hookAccountSettings } from "./hook-account-settings.ts";
+export { withHookAccountSettings, accountRefusalOperation, takeRenderedRefusal, type HookAccountSettings } from "./hook-account-settings.ts";
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import { constants } from "node:fs";
@@ -28,6 +30,10 @@ import { OPERATOR_RECORD_VERSION } from "./windows-rotation.ts";
 import { openNewFileAtName, windowsInoExact, windowsUserSid } from "./platform.ts";
 import { printable, printableName } from "./printable.ts";
 export { printable, printableName };
+export { installOwner, newInstallOwner } from "./install-owner.ts";
+export { hookInitReceipt } from "./hook-init-receipt.ts";
+export { claudeManagedHookReview, claudePluginReview, claudePluginSelection, pluginUnverified } from "./claude-plugin-settings.ts";
+export { projectPolicyReview, decidingUserPolicies, overlappingHookEntries, type PolicyBaseline, type PolicySource } from "./hook-policy-review.ts";
 
 export { OPERATOR_RECORD_VERSION };
 export const OPERATOR_STATE_VERSION = "irontrellis-operator-state/1";
@@ -370,7 +376,7 @@ export function underSudo(session: SessionFacts, me: EffectiveAccount = effectiv
  * database, never HOME or IRONTRELLIS_HOME. */
 export function operatorHome(sudo: boolean, env: Readonly<Record<string, string | undefined>> = process.env): string {
   if (sudo) { const db = effectiveAccount().databaseHome; return join(db ?? os.homedir(), ".irontrellis"); }
-  const home = env.IRONTRELLIS_HOME;
+  const home = hookAccountSettings()?.stateHome ?? env.IRONTRELLIS_HOME;
   return home !== undefined && home !== "" ? home : join(os.homedir(), ".irontrellis");
 }
 const myUid = (): number | undefined => typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -1092,3 +1098,6 @@ export { historyReaderText, LINE_REFUSALS } from "./history-reader-text.ts";
 export { INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS, LINE_REFUSAL_TEMPLATES } from "./history-reader-text.ts";
 // The checked recovery of the witness side file's lock, for `irontrellis witness recover-lock` (WITNESS-STATE-FIX-DESIGN-02 section 4.3).
 export { recoverWitnessLock, type WitnessRecoveryItem, type WitnessRecoveryReport } from "./witness-lock-recovery.ts";
+
+// Internal diagnostic shared with the CLI. No names leave this function.
+export { legacyHookIdCount } from "./hook-record-ids.ts";

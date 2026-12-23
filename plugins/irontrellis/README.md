@@ -1,66 +1,72 @@
 # The IronTrellis™ plugin for Claude Code
 
-This plugin runs Claude Code under IronTrellis (formerly Continuity). Each session is admitted in a signed history, each tool call that changes something is checked against the grants recorded there, and a handover record is written when the session ends. It is the same guard as the hook route (`irontrellis-hook install claude-code --write`), delivered as a plugin.
+The plugin checks Claude Code tool calls against grants in a signed IronTrellis history. It runs on macOS and Linux. On Windows, use the [direct hook](../../packages/hooks/README.md) and review the Windows limits in [known issue 77](../../docs/records/KNOWN-ISSUES-r4.md).
 
-**Choose one route per project.** If a project has the hook route installed, the plugin sees it and steps aside, so only one copy decides. The hook route says so when a session starts.
+Use one route per project. If you use the direct hook, you do not need to enable the plugin too.
 
-The plugin runs on macOS and Linux. On Windows, use the hook route.
+## Upgrade
+
+**Upgrading means reinstalling.** Update the plugin and the npm package together. Keep the history and project configuration. Skip `init` for an existing project and repeat the preview and confirmation below. The plugin refuses tool calls when it cannot verify its runtime or installation. If it reports an older npm package, upgrade the package in your own terminal before reinstalling.
 
 ## Install
 
-1. Install the guard: `npm install -g @ramex-labs/irontrellis-hooks@next`.
-2. In Claude Code: `/plugin marketplace add zerohourzulu/irontrellis`, then `/plugin install irontrellis@irontrellis`.
-3. In each project you want guarded, set IronTrellis up: `irontrellis-hook init --agent claude-code`. This creates the history outside the project and writes `irontrellis-hook.json`.
+1. Keep unknown folders untrusted. Review the project, its parent folders and any existing hooks. A trusted project can run its own commands as your account before IronTrellis starts.
+2. In your terminal, run `npm install -g @ramex-labs/irontrellis-hooks@next`. To use `irontrellis doctor`, also install the matching CLI with `npm install -g irontrellis@next`.
+3. In Claude Code, run `/plugin marketplace add zerohourzulu/irontrellis` and `/plugin install irontrellis@irontrellis`. Check where Claude Code enabled the plugin. For user scope, follow [Prepare a user policy](../../docs/reference/operator-integrations-platforms.md#prepare-a-user-policy-on-macos-or-linux) with `--plugin` and skip steps 4–6. For one project, choose local or project scope and continue below.
+4. Leave the host session. For a **new** project, prepare its history and configuration in your own terminal with `irontrellis-hook init --agent claude-code --dir /work/app`. Replace `/work/app` throughout with your actual project directory.
+5. Preview the installation. Check the physical project path, policy, history, captured settings, Node executable and launcher. Keep the preview private.
 
-`init` also records which node and which `irontrellis-hook` the plugin runs (`~/.irontrellis/plugin-runtime`), so the plugin never looks either up on PATH. After upgrading node or IronTrellis, run `irontrellis-hook pin-runtime` in your own terminal.
+```sh
+irontrellis-hook install claude-code --plugin --scope project --dir /work/app
+```
 
-If the plugin is enabled in a project when you run `init` there, `init` sees it and says you're on the plugin route, so it doesn't suggest the hook route's install step.
+6. If the preview matches your intent, run the command below and type the requested confirmation. Check the settings, then start a new Claude Code session.
+
+```sh
+irontrellis-hook install claude-code --plugin --scope project --dir /work/app --write
+```
+
+Only a confirmed plugin installation records the runtime and launcher in the OS account's guard directory. Neither `init` nor enabling the plugin in Claude Code approves the installation. The earlier `choose` shortcuts and `pin-runtime` cannot approve it either.
 
 ## Which scope to install at
 
-Claude Code installs a plugin at one of three scopes:
+Claude Code's local settings apply to you in this project. Project settings are shared with other users of the project. User settings can enable the plugin everywhere. Check the scope again after re-enabling a plugin.
 
-- **user**: every project you open;
-- **project**: this project, for everyone who uses it (stored in its `.claude/settings.json`);
-- **local**: this project, for you only (stored in `.claude/settings.local.json`).
+For Claude Code 2.1.x, a project preview checks user, shared project, local and managed settings in that order. A user preview skips the two project files. Later files take precedence for the plugin choice. A project can inherit your user setting. The installer refuses enrollment if the effective setting disables the plugin or if the review finds a project definition of the `irontrellis` marketplace. The installer also checks the installed script and hook definitions against this release in the account’s plugin cache.
 
-To try IronTrellis out, install it at local or project scope, for example `claude plugin install irontrellis@irontrellis --scope local` in the project's folder. At user scope, the plugin shows its setup notice in every project you haven't set up or declined.
+Check `plugin.source` in the [installation preview](../../docs/reference/operator-integrations-platforms.md#review-an-installation-on-macos-or-linux). The installer warns about a source inside the project. If the source is null, `proposed.settings` names the cached `scripts/launch.sh` file. That path alone cannot tell you whether the plugin is enabled.
 
-Re-enabling the plugin from the `/plugin` screen can install it at user scope (Claude Code 2.1.309 did so in our live check in October 2026), so check the scope afterwards. To remove it, uninstall it at the scope it has (`claude plugin uninstall irontrellis@irontrellis --scope user`, or `--scope local` in the project's folder); `/plugin` shows which.
+A readable managed setting of `allowManagedHooksOnly: true` prevents enrollment. The installer cannot read macOS managed preferences. If it detects a preferences file or cannot read a settings source, it warns that it cannot verify enablement. A warning leaves the decision to you. Check with your administrator before relying on the plugin.
 
-## In a project that is not set up
+If you see “plugin enablement unverified for this host version,” review Claude Code's settings and the plugin in a new session. You can confirm the installation after checking them. The installer and `irontrellis doctor` read local files without starting Claude Code. Device management, server policy and session options can affect which hooks actually run. A missing policy cache tells you nothing about the current server policy.
 
-When the plugin is enabled in a project without IronTrellis, it tells you when a session starts (again when you resume or clear it, not after a compaction) and asks you to choose. Type the choice in Claude Code with the `!` prefix (Claude Code then runs it as your own command), or run it in your own terminal:
+IronTrellis records a separate approval for your OS account. A project approval binds the physical directory and configuration file. If the file changes, review the changes and reinstall. A user approval uses one policy for all projects. It requires `--scope user --account-policy <file>` in place of the project options, with a policy you own outside all projects. Only a project installation approves a project configuration. An unapproved configuration causes a refusal. After review, remove the unapproved file if you want to keep the account policy.
 
-1. `! irontrellis-hook choose 1` (or `choose --decline`): proceed without IronTrellis in this project. The plugin then stays silent here.
-2. `! irontrellis-hook choose 2` (or `init --agent claude-code`): set IronTrellis up here, the plugin route. Then start a new session.
-3. `! irontrellis-hook choose 3` (or `choose --use-hook`): use the hook route instead, then `init` and `install claude-code --write`.
+This version allows **one handler per host and physical project**. A direct user installation of the Claude Code hook prevents a separate project installation, including the plugin. The same plugin can have both a user policy and a project policy when the runtime pin and launch command are identical. The project policy takes precedence. Claude Code runs the plugin once.
 
-If you leave without choosing, you'll see the notice again next time.
+Use the [read-only installation report](../../docs/reference/operator-integrations-platforms.md#check-the-claude-code-installation-on-macos-or-linux) to compare the selected record with its files. Run `irontrellis-hook choose --status --dir /work/app` and read the file result even if the command exits 0. A legacy choice has no authority. Verify activation in Claude Code separately.
 
-`irontrellis-hook choose --status` shows the project's setting, and `irontrellis-hook choose --reset` undoes a choice. The choice is stored per user in `~/.irontrellis/route-choices.json`, never in the project. A choice applies only to a project without IronTrellis: once a project is set up, the guard runs whatever was chosen before.
+## Checking the recorded policy
 
-Until you choose, Claude Code's own permission rules apply: nothing is set up, so there is nothing to enforce. The agent still cannot make the choice or set IronTrellis up for you: IronTrellis refuses its `irontrellis-hook choose`, `init` and `pin-runtime`, and it suggests the `!` command to you instead.
-
-## Seeing whether a session is guarded
-
-`irontrellis-hook statusline` prints one line, such as `IronTrellis: guarded (plugin route)`, `IronTrellis: not set up` or `IronTrellis: declined for this project`. Right after you set a project up from inside a session, it says `guarded from the next session`. The guard admits a session when it starts, so it refuses the current session's tool calls until you start a new one. To show it under Claude Code's prompt, add this to your own `~/.claude/settings.json` (IronTrellis never writes your settings, and in a guarded project the agent cannot change them):
+On macOS and Linux, `irontrellis-hook statusline` shows the recorded route and fail-open setting for the current directory. Changing directories can change the selected policy. Use `--dir <path>` to check a specific location. Verify plugin activation, installed files and session separately. To display the hint in Claude Code, add this setting.
 
 ```json
 { "statusLine": { "type": "command", "command": "irontrellis-hook statusline" } }
 ```
 
-If you already have a status line, run `irontrellis-hook statusline` from your own status line script instead.
+In an existing status line script, forward Claude Code's JSON to `irontrellis-hook statusline` on standard input. The command uses the first nonempty path among `workspace.current_dir`, `cwd` and `workspace.project_dir`, in that order. With no path it uses its working directory. If your script already saved the current directory in `current_dir`, run `irontrellis-hook statusline --dir "$current_dir" </dev/null`. The `--dir` option takes precedence and the redirection supplies an empty input stream.
 
 ## What the guard protects in a set-up project
 
-In a guarded project, the agent cannot change Claude Code's own configuration; the user changes it in their own terminal. The agent may read these files but not write, delete, rename or move them:
+On macOS and Linux, the guard uses the environment values IronTrellis recorded when you installed the hook. A settings folder, plugin cache or plugin root named only by the running session is unprotected. Start Claude Code with the same `CLAUDE_CONFIG_DIR` you used at installation. If you change it, reinstall the hook from your own terminal with the new value. Do not rely on the guard to protect this plugin or its cache.
 
-- the Claude Code settings files: yours (`~/.claude/settings.json`, or in `CLAUDE_CONFIG_DIR`), the project's and the local one;
-- `~/.claude.json` and the project's `.mcp.json`;
-- every `.claude/` folder (the project's, nested ones and your `~/.claude/`), with its agents, skills, commands, hooks, plugins and the plugin cache, and any `.claude.json` or `.mcp.json`. Three folders are left out, because Claude Code itself has the agent write there: `projects/` (its memory), `plans/` and `todos/` in your Claude Code folder;
-- this plugin and the installed IronTrellis packages, and the node and launcher the guard runs with. Against package managers this is best effort: `npm`, `pnpm`, `yarn` and `bun` commands that install, remove or link globally or name an IronTrellis package, and `brew` commands that change node (or upgrade everything), are refused;
-- IronTrellis's own files: `irontrellis-hook.json`, the history and its keys, the session keys and `~/.irontrellis`.
+When the guard runs, it allows the agent to read the following files and folders and blocks changes to them. Make changes yourself in your own terminal.
+
+- Your default Claude Code settings in `~/.claude/settings.json` and the project and local settings files
+- `~/.claude.json` and the project’s `.mcp.json`
+- The project’s `.claude/` folder, nested `.claude/` folders, your `~/.claude/` folder and files named `.claude.json` or `.mcp.json`. Claude Code can write to `projects/`, `plans/` and `todos/` in its user folder.
+- The installed IronTrellis packages, Node.js and the launcher the guard uses. The guard tries to block global changes and changes to IronTrellis packages made with `npm`, `pnpm`, `yarn` or `bun`, as well as `brew` commands that change Node.js or upgrade everything.
+- IronTrellis files including `irontrellis-hook.json`, the history and its keys, session keys and `~/.irontrellis`
 
 Names are compared without regard to case on macOS and Windows, where the file system ignores case; on Linux a name in different case is a different file, which Claude Code does not read.
 
@@ -72,7 +78,11 @@ These are tripwires, not a boundary. File tools are checked by the path they wri
 
 ## Refusals as Claude Code shows them
 
-A refused tool call starts "IronTrellis · DENY:", then the plain fact and, in parentheses, the code and detail. Claude Code puts its own label in front ("PreToolUse:Write hook error:", followed by the hook's command in square brackets), and after it a line saying the hook came from the irontrellis plugin. The refusal itself starts on its own line under the label. That is the guard doing its job, not a fault. When the guard times out, Claude Code says "timed out; blocking because onFailure is "block"" instead, and shows the hook's command with `${CLAUDE_PLUGIN_ROOT}` as written. The plugin's own skill, `irontrellis:irontrellis-handover`, which explains a refusal and the handover, runs without asking you; other skills are as your policy says.
+For a policy denial, look for `IronTrellis · DENY:` and the reason. Claude Code may show a label such as `PreToolUse:Write hook error:` followed by the hook command in square brackets, the refusal on its own line and the plugin name. Installation and startup errors can use different wording. Read the message before changing any grants.
+
+If Claude Code reports `timed out; blocking because onFailure is "block"`, the command can appear with `${CLAUDE_PLUGIN_ROOT}` as written. See the version limits below.
+
+The plugin’s `irontrellis:irontrellis-handover` skill explains refusals and handovers. The hook treats this skill as read-only. By default, Claude Code applies its own permission rules. With `decisions.onReadOnly` set to `allow`, don’t rely on a prompt. Other skills follow your policy.
 
 ## Limits
 
@@ -82,7 +92,9 @@ A refused tool call starts "IronTrellis · DENY:", then the plain fact and, in p
 - If the node, the launcher or the guard's built code (`dist/`) is deleted, or the guard crashes, both routes refuse tool calls; the other events only warn.
 - The PreToolUse hook sets `"onFailure": "block"` on both routes, so a guard that times out, cannot start or fails refuses the call. Claude Code 2.1.309 honors it. Claude Code 2.1.100, 2.1.200 and 2.1.250 load the hooks file with it and run its hooks; whether a timed-out hook blocks there was not tested.
 - Claude Code's ConfigChange hook could block settings edits during a session. IronTrellis does not use it yet.
-- `"failOpen": true` in `irontrellis-hook.json` (off by default, and only you can set it) trades safety for availability: when the guard cannot check a tool call, the call goes to Claude Code's own permissions with a warning instead of being refused. A guard that cannot start at all still refuses.
+- A project can use a plugin enabled in your user settings. Project approval still covers only the specified physical project.
+- On macOS and Linux, you can [turn off fail-open without reinstalling](../../docs/reference/operator-integrations-platforms.md#turn-off-fail-open-without-reinstalling-on-macos-or-linux). Use `install claude-code --plugin` with the recorded scope, the exact original absolute path and `--no-fail-open --record-only`. If the preview shows a change, repeat with `--write` in your own terminal. This also works after a project moves.
+- Only the approved account record selects `failOpen`. New entries refuse by default. On macOS and Linux, a reinstall keeps a previous fail-open choice only if the host, route, scope, policy path and digest, history path and history ID all match. Project scope also requires the same directory path and identity. After editing the policy, choose fail-open again only if you still want it. To let Claude Code decide on eligible errors, add `--fail-open` to the plugin installation. To restore refusal, use `--no-fail-open`. Review and confirm the change in your own terminal. A missing or stale installation, invalid input or a failed verification still refuses tool calls.
 - A script, or a `git config` textconv or filter, written earlier and run later is not seen by the shell rules.
 - Extraction into a folder that holds no Claude Code configuration yet is allowed, even if that folder later becomes one.
 - Archives other than tar and zip (7z, cpio, pax) are not recognized.
@@ -95,4 +107,4 @@ The plugin does not start the IronTrellis MCP gateway. To route tools through it
 
 Apache-2.0. See LICENSE.
 
-*Last reviewed: 24 October 2026. This page is revisited at each release.*
+*Last reviewed on 18 December 2026. This page is revisited at each release.*

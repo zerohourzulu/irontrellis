@@ -26,7 +26,9 @@ export const ROWS_DATA = join(ROOT, "packages/core/src/refusal-rows-data.ts");
 const dist = (pkg, file) => import(pathToFileURL(join(ROOT, "packages", pkg, "dist", file)).href);
 
 const EFFECT_WORDS = { none: "Nothing changed", possible: "May have written: check first", recorded: "Recorded" };
-const cell = (text) => String(text ?? "").replaceAll("|", "\\|").replace(/\s+/g, " ").trim();
+// A bare placeholder such as <history> becomes an HTML tag. Include a preceding path separator so it cannot escape the opening backtick.
+const cell = (text) => String(text ?? "").replaceAll("|", "\\|").replace(/\s+/g, " ").trim()
+  .replace(/`[^`]*`|\\*<[A-Za-z][A-Za-z0-9.-]*>/g, (part) => part.startsWith("`") ? part : "`" + part + "`");
 const table = (head, rows) => ["| " + head.join(" | ") + " |", "|" + head.map(() => "---").join("|") + "|", ...rows.map((r) => "| " + r.map(cell).join(" | ") + " |")];
 const sorted = (o) => Object.keys(o).sort();
 
@@ -47,9 +49,9 @@ export function render(t) {
     "A command never prints an internal message, a stack trace or a file path as its only explanation. A path the refusal",
     "names is printed as its own field (`path`, `target` and so on), so you can copy it without parsing a sentence.", "",
     // f25 (SPEC-F25-02 P1, P4, P9): refusals are also kept in the operator-record store for the next operator's briefing.
-    "Every refusal on this page is also written as one line in the operator-record store on this computer, so that the next",
-    "operator's briefing (`irontrellis brief`) shows it. Usage errors, unknown commands, `--help` and a confirmation you",
-    "declined yourself are not. The line holds the code, the subreason, the effect, the command and the history's path,",
+    "For every refusal on this page, the command also tries to write one line in the operator-record store on this computer, so",
+    "that the next operator's briefing (`irontrellis brief`) can show it. Usage errors, unknown commands, `--help` and a confirmation you",
+    "declined yourself are not recorded. The line holds the code, the subreason, the effect, the command and the history's path,",
     "never a sentence or anything you typed. The Effect column speaks of the history and its files; that line is not one of",
     "them. The store is advisory and not signed: see [sign-in briefings](operator-briefings.md).", "");
 
@@ -70,6 +72,7 @@ export function render(t) {
   L.push("Codes from the IronTrellis library, as this command explains them:", "");
   L.push(...table(["Code", "Meaning", "Next step", "Effect"], sorted(t.coreMessageRows).map((c) => [`\`${c}\``, t.coreMessages[c], t.coreMessageRows[c].nextStep, EFFECT_WORDS[t.coreMessageRows[c].effect]])), "");
   // f24 (SPEC-F24-06 section 6): the Windows key-rotation publication refusal, by token and stage (Core's own table).
+  L.push("To check a Windows helper approval, run `irontrellis doctor <history> --offline` with the affected history.", "");
   L.push("A key rotation with signed dispositions on Windows that cannot be published is `READ_UNAVAILABLE` with the subreason",
     "`ROTATION_PUBLICATION_BLOCKED`, a token and a stage (`preparation`: before any witness is asked; `publication`: after the",
     "witnesses accepted it). Every surface (the irontrellis command, its --json, the SDK error) carries the token and the stage:", "");
@@ -82,14 +85,14 @@ export function render(t) {
   // MR-260 A: the EPERM variant that names PowerShell's language mode (the helper's first check; class 20, error 1 to 3).
   if (t.windowsRotation.language !== undefined) {
     L.push("When the helper finds Windows PowerShell outside full language mode (`ConstrainedLanguage`, `RestrictedLanguage` or",
-      "`NoLanguage`; <mode> below), the `EPERM` refusal names the mode and carries it as `languageMode`:", "");
+      "`NoLanguage`; `<mode>` below), the `EPERM` refusal names the mode and carries it as `languageMode`:", "");
     L.push(...table(["Token", "Stage", "Meaning", "Next step", "Effect"], (["preparation", "publication"]).map((stage) =>
       ["`EPERM` (`languageMode`)", stage, t.windowsRotation.language[stage], t.windowsRotation.language.next, t.windowsRotation.effect[stage]])), "");
   }
   L.push("When an interactive run of the irontrellis command (a terminal on standard input and standard error) cannot write that",
     "line, it adds one more line after the refusal: `note: this refusal could not be recorded for the next operator's briefing",
     "(<cause>).` Nothing else changes: a run without a terminal, `--json` output and every other command print exactly what",
-    "they would print without it, and `irontrellis doctor` reports how many refusals could not be recorded.", "");
+    "they would print without it, and `irontrellis doctor <history> --offline` reports how many refusals could not be recorded.", "");
   L.push("Flag values that do not parse are usage refusals (`USAGE`) with one of these subreasons, followed by the parser's",
     "closed cause in brackets:", "");
   L.push(...table(["Subreason", "Sentence"], sorted(t.inputRows).map((r) => [`\`${r}\``, t.inputRows[r]])), "");
@@ -120,10 +123,35 @@ export function render(t) {
   // MR-453: the WORK_SPACE_UNAVAILABLE tokens, under their own heading, after the gateway section (E-M34 pins that section).
   L.push(...renderWorkSpace(t.workSpace));
 
-  L.push("## irontrellis-hook", "", "The hook's own codes:", "");
+  L.push("## irontrellis-hook", "",
+    "**Read the message as well as the code.** The `HOOK_NO_ANSWER` row below describes a tool check that",
+    "returned no usable answer before a write. The same code can appear if the hook could not finish sending",
+    "its reply. For example, Cursor may receive an incomplete reply on standard output and `HOOK_NO_ANSWER`",
+    "on standard error even when the hook had already decided to refuse the call with `HOOK_TIME_LIMIT`.",
+    "",
+    "If the message says work may still finish, check the history with `irontrellis status --history <file>`",
+    "before retrying a tool call. For a session event, check the [session status](operator-integrations-platforms.md#inspect-and-release-session-keys).",
+    "A missing reply does not tell you whether a session key was released.",
+    "",
+    "An experimental client that may have sent a request to a version 2 guard can also report",
+    "`HOOK_NO_ANSWER` with the following warning.",
+    "",
+    "> Some files may have been written; check the history with irontrellis status.",
+    "",
+    "Check before retrying. Any operator line for this guard case records `possible`. A missing answer alone",
+    "does not establish whether the history changed.", "",
+    "Use the ordinary `irontrellis-hook` for host events. This version does not offer the client route.",
+    "If your host uses a local C build, switch to the ordinary hook before upgrading.", "",
+    "The hook's own codes:", "");
   L.push(...table(["Code", "Next step", "Effect"], sorted(t.hook.own).map((c) => [`\`${c}\``, t.hook.own[c].nextStep, EFFECT_WORDS[t.hook.own[c].effect]])), "");
   L.push("Codes from the IronTrellis library, as the hook explains them to you and to the agent:", "");
   L.push(...table(["Code", "Meaning", "Next step", "Effect"], sorted(t.hook.core).map((c) => [`\`${c}\``, t.hook.core[c].sentence, t.hook.core[c].nextStep, EFFECT_WORDS[t.hook.core[c].effect]])), "");
+  // Item 17 step 1 (1.0.0-rc.4), STEP-1-DESIGN-05-r3 L15: the session start's own rendering of STORE_BUSY, before it opens the history.
+  if (t.startBusy !== undefined) {
+    L.push("On Linux and macOS a session start can also answer `STORE_BUSY` before it opens the history, when earlier work of its", "session, or the history's writer lock, could still be in use after its wait. It then changes nothing of the history or of", "the session's admission, and says which of three things it saw:", "");
+    const SEEN = { pending: "A mark of an earlier tool call of the session, which may still be recording", unresolved: "Something it could not judge: a slot, a holder or a lock, or a look it could not finish", writer: "The history's writer lock, busy at its last check" };
+    L.push(...table(["What the start saw", "The line"], Object.keys(t.startBusy).map((o) => [SEEN[o] ?? o, "`" + t.startBusyLine(o) + "`"])), "");
+  }
 
   L.push("## irontrellis-witness", "", "The command's own codes:", "");
   L.push(...table(["Code", "Next step", "Effect"], sorted(t.witnessCommand).map((c) => [`\`${c}\``, t.witnessCommand[c].nextStep, EFFECT_WORDS[t.witnessCommand[c].effect]])), "");
@@ -250,7 +278,7 @@ export async function tables() {
   const registry = JSON.parse(readFileSync(join(ROOT, "scripts/refusal-registry.json"), "utf8"));
   return { cliRows: messages.CLI_MESSAGE_ROWS, coreMessageRows: messages.CORE_MESSAGE_ROWS, coreMessages: messages.CORE_MESSAGES, inputRows: inputRows.INPUT_ROWS,
     gatewayRows: rows.GATEWAY_REFUSAL_ROWS, coreRefusalRows: rows.CORE_REFUSAL_ROWS, coreRefusals: gateway.CORE_REFUSALS, clientSteps: rows.CLIENT_STEPS,
-    hook: hooks.HOOK_REFUSAL_TABLES, hookReplyCodes: [...(hooks.HOOK_REPLY_CODES ?? [])].sort(), witnessCommand: witness.WITNESS_COMMAND_ROWS, witnessHttp: witness.WITNESS_NEXT_STEPS, evidence: evidence.EVIDENCE_REFUSAL_ROWS,
+    hook: hooks.HOOK_REFUSAL_TABLES, hookReplyCodes: [...(hooks.HOOK_REPLY_CODES ?? [])].sort(), startBusy: hooks.START_BUSY_OBSERVATIONS, startBusyLine: hooks.startBusyLine, witnessCommand: witness.WITNESS_COMMAND_ROWS, witnessHttp: witness.WITNESS_NEXT_STEPS, evidence: evidence.EVIDENCE_REFUSAL_ROWS,
     errno: [...shape.refusalShape.FILE_ERRNO], pairs: registry.pairs,
     witnessReadOnly: [...witness.WITNESS_READ_ONLY].sort(), witnessWriteErrno: [...witness.WITNESS_WRITE_ERRNO],
     cliReadOnly: [...cliErrors.READ_ONLY].sort(), opsReadOnly: [...complete.READ_ONLY_OPS].sort(), writeErrno: [...complete.WRITE_ERRNO],

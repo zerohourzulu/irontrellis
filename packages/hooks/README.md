@@ -1,25 +1,48 @@
 # @ramex-labs/irontrellis-hooks
 
-`irontrellis-hook` runs Claude Code, OpenAI Codex CLI and Cursor sessions under IronTrellis (formerly Continuity): each session is admitted in a signed history, each side-effecting tool call routed through the hook is checked against the recorded grants, and a handover record is written at the end.
+`irontrellis-hook` checks Claude Code, Codex and Cursor calls against recorded grants, admits sessions and records handovers in a signed history.
 
 ## Read this first: the same-user limit
 
-On one OS user there is no hard boundary between the agent and the owner key: anything the agent can run can read the key and record grants the owner never made, and the history verifies clean. **Under the default layout, a run-shell grant is equivalent to owner authority**, so `init --allow run-shell` needs `--i-understand-same-user-risk`. For a real boundary, keep the owner key in a signer that asks a person to approve each signature (docs/reference/custody-signers.md §4); on a host with no person to approve, such a signer refuses every request. This package does not set one up; the protective rules (below) are only a tripwire.
+**A run-shell grant can give the agent owner authority.** Code running as your user can read your key and sign grants that verify. Granting shell access at setup requires `--i-understand-same-user-risk`. To require human approval for each signature, configure a [signer](../../docs/reference/custody-signers.md). Without an approver it refuses every request.
 
-The hook needs the single owner key beside the history (`<history>.owner-key.json`: a key file, or a reference to a signer) to admit each new session. It cannot collect co-signatures, so it cannot serve an owner policy that needs two or more signatures, or an owner key kept offline. Under such a policy SessionStart refuses before writing (`CONTROL_AUTHORIZATION_INVALID`), never shutting out (fencing) an earlier session without admitting a new one.
+Session admission needs one owner key or signer reference in `<history>.owner-key.json`. Offline keys and multisignature policies prevent admission. SessionStart refuses before fencing an earlier session (`CONTROL_AUTHORIZATION_INVALID`).
 
-## 60-second quickstart
+For guide links, find `version` in this npm package’s `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open `packages/hooks/README.md`.
+
+## Upgrade
+
+**Upgrading means reinstalling.** Keep the history and configuration. Skip `init` on prepared projects. Repeat installation after changing the runtime or approved configuration.
+
+| Platform | Reinstallation |
+|---|---|
+| macOS and Linux | [Preview each entry](../../docs/reference/operator-integrations-platforms.md#review-an-installation-on-macos-or-linux) in your own terminal outside the host. Check paths, policy, history, previous entries and captured values. Keep the preview private. Add `--write` and type the confirmation after review. Old entries cannot authorize the updated hook. |
+| Windows | Preview with `irontrellis-hook install <agent> --dir <project> --dry-run`. After review, replace `--dry-run` with `--write`. Project settings can still affect startup and policy selection. See [issue 77](../../docs/records/KNOWN-ISSUES-r4.md). |
+
+On macOS and Linux, `init` grants use the project’s on-disk spelling. Match it in `repo:` resources. [Local checks](../../docs/reference/operator-integrations-platforms.md#local-checks-and-host-prompts) report spelling changes. [History selection](../../docs/reference/operator-integrations-platforms.md#project-spelling-and-grants) is unchanged.
+
+## Set up a new project on macOS or Linux
+
+For user scope, [prepare a user policy](../../docs/reference/operator-integrations-platforms.md#prepare-a-user-policy-on-macos-or-linux). For the [Claude Code plugin](../../plugins/irontrellis/README.md#which-scope-to-install-at), verify activation in Claude Code, especially after “plugin enablement unverified for this host version.”
+
+Check the project and its parent folders before granting trust. A trusted project can run its own hooks as your account before IronTrellis starts. Keep unknown folders untrusted.
+
+The preview and `irontrellis doctor` compare project history, history ID and policy fields with the applicable account policy when available. A private receipt beside the history can confirm that this account ran `init`. It grants no permissions. If you see “origin unverified,” inspect the project file before approval.
 
 ```sh
 npm install -g @ramex-labs/irontrellis-hooks@next
+# For irontrellis doctor and manual grants, also install the matching CLI.
+# npm install -g irontrellis@next
 cd /work/app
 irontrellis-hook init --agent claude-code --allow write-file --expires +7d
-irontrellis-hook install claude-code --write          # adds the hooks to .claude/settings.json
+irontrellis-hook install claude-code --scope project --dir /work/app
+# Review the preview before continuing.
+irontrellis-hook install claude-code --scope project --dir /work/app --write
 irontrellis-hook check claude-code Write --input '{"file_path":"/work/app/a.txt"}'   # DEFER … ALLOW
 irontrellis-hook check claude-code Bash --input '{"command":"npm test"}'             # DENY  ACTION_NOT_ALLOWED
 ```
 
-`init` creates, by default outside the project in `~/.irontrellis/projects/<hash>/` (0700), a format-2 history with its owner key, the agent, its role and appointment and the hook's connector session; the project gets `irontrellis-hook.json`. `--allow` records one grant on `repo:<project>`; otherwise grant with the CLI (`init` prints the path):
+Create the project directory first. `init` prepares `irontrellis-hook.json` and creates a format-2 history, owner key, agent, role, appointment and connector session under `~/.irontrellis/projects/<hash>/` (0700). Without `--allow`, [check resource limits](../../docs/reference/operator-integrations-platforms.md#grant-resource-limits) before granting manually.
 
 ```sh
 irontrellis --history ~/.irontrellis/projects/<hash>/history.jsonl grant g1 --to claude-code --actions write-file --resources repo:/work/app --expires +7d
@@ -27,17 +50,19 @@ irontrellis --history ~/.irontrellis/projects/<hash>/history.jsonl grant g1 --to
 
 `init --history <file>` reuses a format-2 history with the same owner and controller; a legacy or format-1 one must be migrated first.
 
+For the enabled [Claude Code plugin](../../plugins/irontrellis/README.md), add `--plugin` to both install commands. For Codex or Cursor, replace `claude-code` with `codex` or `cursor`. For Cursor, also replace `Bash` with `Shell`. Check host settings before starting a session.
+
 ## What happens at each event
 
 | moment | what the hook does | writes |
 |---|---|---|
 | session start | Creates the agent, role and appointment if missing; admits `session:<host session id>` with a fresh key in `<history>.sessions/` (only the public key enters the history). A second session of the agent is **not admitted** until the first ends or is released; one started after that is admitted and fences it. After the opening context, the reply carries a short briefing for the agent (at most 1,500 characters): alarms, open items, counts and its own refused requests since its last session. It holds no account name, no recorded text such as a comment or a witness's name, and only codes this release knows; it never changes the admission. | admission (and epoch advance); a briefing line in the operator-record store |
-| tool call | Protective rules, then the session check (`SESSION_NOT_FOUND`, `SESSION_FENCED`, `SESSION_EXPIRED`), then the policy maps the tool to an action and resource. Read-only tools: no decision. ALLOW → no decision (the host's own check runs); DENY → deny; INDETERMINATE → deny, except the two codes about the request itself (`INVALID_INPUT`, `UNSUPPORTED_VERSION`); those and unmapped tools → ask, or `askFallback` (deny) where the host cannot ask. | a refusal for a deny by the grants, a refused INDETERMINATE, or a call without a session (below); none in the history for a protective-rule deny; for every other deny, a line in the operator-record store (below) |
-| stop / session end | Writes the handover record (open duties, live grants, sessions, tenures); at the end, releases the session key. Revokes nothing. | nothing |
+| tool call | After protective rules and session checks (`SESSION_NOT_FOUND`, `SESSION_FENCED`, `SESSION_EXPIRED`), the policy maps tools to actions and resources. By default, read-only tools and ALLOW defer to the host. DENY refuses. INDETERMINATE refuses except for `INVALID_INPUT` and `UNSUPPORTED_VERSION`, which request a prompt. Unmapped tools default to `ask`. [Events that cannot ask](../../docs/reference/operator-integrations-platforms.md#local-checks-and-host-prompts) use `askFallback` (default `deny`). | a refusal for a deny by the grants, a refused INDETERMINATE, or a call without a session (below); none in the history for a protective-rule deny; for every other deny, a line in the operator-record store (below) |
+| stop / session end | Tries to save a [handover](../../docs/reference/operator-integrations-platforms.md#read-a-handover-file) with open duties, live grants, sessions and tenures. Only session end attempts key release. Check [`session list`](../../docs/reference/operator-integrations-platforms.md#inspect-and-release-session-keys) if unsure. Revokes nothing. | handover file and, on release, an updated key record |
 
-Refusing INDETERMINATE has two costs. A granted action whose proof is too large to emit (`OUTPUT_LIMIT_EXCEEDED`, on a very large grant set) is refused, not asked: narrow or consolidate the grants. And while the history's newest event is dated after this host's clock, side-effecting calls are refused (`CAUSAL_TIME_INVALID`, or `CLOCK_AHEAD_OF_READER` past 300 s), so keep the clocks in step.
+Consolidate grants if proofs exceed the output limit (`OUTPUT_LIMIT_EXCEEDED`). Keep clocks synchronized. A history ahead of this host blocks side effects (`CAUSAL_TIME_INVALID`, or `CLOCK_AHEAD_OF_READER` past 300 seconds).
 
-`"decisions": {"onAllow": "allow"}` lets an ALLOW skip the host's own prompt: the grant is then the only check. Unreadable events, missing histories and replay errors are refused (exit 2); with `"failOpen": true` (off by default) they go to the host's own permissions with a warning (on Cursor they stay refused), but never a protective-rule refusal or a finding against the history: a rollback (`ROLLBACK_DETECTED`), a split view, a substituted history, an attestation of a state the history lacks, or an unreadable anchor log or witness state.
+With `allow`, don't rely on host prompts. On macOS and Linux, `failOpen` applies only to eligible errors after input, installation, policy and signer checks pass. Invalid input, configuration failures, tampering, protective refusals and deadlines still block. Cursor still refuses.
 
 ## Refusal records
 
@@ -49,15 +74,49 @@ Verdict first, then the record:
 | by the grants, otherwise | a CORE (or BUDGET) refusal signed by **the agent's own session**; replay decides it again |
 | of an agent with no current session | a CONNECTOR refusal |
 | by a protective rule (`PROTECTED_PATH`, `UNCHECKABLE_INPUT`, `PROTECTED_COMMAND` or `PROTECTION_FAILED`) | nothing in the history (not even a count): those rules decide before the history is opened |
-| any deny the history did not record (a protective rule, malformed input, a configuration or route failure, a read-only history, a session problem, the reader's clock, an integrity finding, or a grants deny whose record was spooled or lost) | one line in the operator-record store on this computer, written after the reply, which it never changes: the code, subreason and class, which `irontrellis brief` shows the next operator. It is advisory and not signed ([known issue 103](../../docs/records/KNOWN-ISSUES-r3.md)) |
+| a denial outside the history, including a spooled refusal | one unsigned local diagnostic after the reply, on a best-effort basis. For `HOOK_TIME_LIMIT`, `HOOK_STILL_WORKING` and `HOOK_NO_ANSWER`, a short helper makes the attempt. See [known issue 103](../../docs/records/KNOWN-ISSUES-r4.md). |
+
+A verified account hook also attempts one unsigned diagnostic per recorded refusal or actual `failOpen` answer. This leaves the decision and signed history unchanged. `irontrellis brief` skips diagnostics whose refusal IDs appear in the selected history range.
 
 CONNECTOR refusals are signed by the hook's own **connector session** (agent `hooks:<host>`), which signs nothing else: they mean "the hook says so", not that the agent signed. Neither session key is the owner key, so a recorded refusal has no owner attestation or witness statement until the next owner write.
 
-Recording and spool draining share about `recordBudgetMs` (250 ms by default). Slower session writes can be spooled and reconsidered on a later refusal. The decision still stands, but recording can require extra history opens outside that budget. The reply must reach the host before its timeout (30 s for Claude Code, 120 s for Codex with the installed settings).
+With a configured domain, the hook can reuse the format it verified at decision time. Without a signer, it can skip recording without detecting later history damage. Every write still requires opening the history.
+
+Recording and spool draining share about `recordBudgetMs` (250 ms by default). Slower session writes can be spooled and reconsidered on a later refusal. The decision still stands, but recording can require extra history opens outside that budget. On [listed installations](../../CHANGELOG.md#when-a-tool-check-takes-too-long), the hook aims to refuse an undecided tool call at four fifths of the installed timeout (`HOOK_TIME_LIMIT`).
 
 ## Configuration: `irontrellis-hook.json`
 
-Found through `IRONTRELLIS_HOOK_CONFIG` or by walking up from the working directory. No secret, but whoever edits it decides what is checked.
+On macOS and Linux, only `irontrellis-hook install` writes `<account home>/.irontrellis/guard/account.json`. The OS supplies the home. The record alone selects `failOpen` (default false). The hook refuses unrecognized entries, unapproved project files and missing or changed bindings.
+
+| Scope | Policy selection |
+|---|---|
+| Project | Approve the physical directory, configuration path and digest. [Leaving approved projects](../../docs/reference/operator-integrations-platforms.md#project-spelling-and-grants) can block even a return command. |
+| User | [Prepare a user policy](../../docs/reference/operator-integrations-platforms.md#prepare-a-user-policy-on-macos-or-linux) you own outside all projects. An unapproved project configuration blocks use. After review, you can remove that file to keep the account policy. |
+| Resource paths on macOS and Linux | After reinstalling, `${cwd}` and relative inputs use the physical working directory. Check grants that depend on an alias. `${project}` uses the nearest approved project root, or the physical working directory for a user policy alone. |
+| One handler per host and physical project | A user installation covers all projects. For direct hooks, choose user scope or separate project installations. |
+| Two hosts in one project | A host without its own IronTrellis entry is not checked, and the doctor does not tell you. On macOS and Linux, use a user installation for each host, with its own policy file and no project file. Each covers every project for its host. If one host is installed for the project and the other for the user, the one installed for the user refuses every call in that project. See [known issue 152](../../docs/records/KNOWN-ISSUES-r4.md) for the commands. |
+| One plugin with two policies | One Claude Code plugin can use both scopes with the same runtime pin and launch command. Project policy takes precedence. |
+| Existing entries | Each handler answers. A direct hook's policy takes precedence over the plugin's. Within a route, a project entry takes precedence over a user entry. Check `HOOKS_ENTRY_OVERLAP` in the doctor report. |
+| JavaScript helpers | `install` edits host settings, `hookCommand` builds a shell command and `runHook` uses local configuration in your process. These helpers do not provide the account-bound installation or its protections. On macOS and Linux, use `irontrellis-hook install` with `--scope project` or `--scope user` and keep its generated entries intact. |
+| Reinstalling on macOS and Linux | A previous fail-open choice carries over only if the host, route, scope, policy path and digest, history path and history ID all match. Project scope also requires the same directory path and identity. |
+| Windows | Earlier lookup through `IRONTRELLIS_HOOK_CONFIG` or upward search. The project file selects `failOpen`. If the hook refuses to open a migrated history, or a legacy or format-1 history while read-only enforcement is off, `failOpen` can leave the decision to Claude Code or Codex. Leave it off to require a refusal in that case. See [known issue 77](../../docs/records/KNOWN-ISSUES-r4.md). |
+
+Check `errorPolicy` in the preview. To change it, choose an option below.
+
+| Route | Defer eligible errors to the host | Restore refusal |
+|---|---|---|
+| Direct hook | `--fail-open` | `--no-fail-open` |
+| Claude Code plugin | `--plugin --fail-open` | `--plugin --no-fail-open` |
+
+To turn off fail-open without reinstalling on macOS or Linux, use `--no-fail-open --record-only`. Use the same host, route, scope and exact recorded absolute project or policy path, even after a move. Preview a direct hook change with
+
+```sh
+irontrellis-hook install claude-code --scope project --dir /work/app --no-fail-open --record-only
+```
+
+Review the entry, then repeat with `--write` in your own terminal. Type the confirmation to update the account record. This leaves host settings and policy files untouched. Enabling fail-open requires a full installation review.
+
+Start with the file that `irontrellis-hook init` writes. This shortened Claude Code example omits the domain and some rules. Keep your own history path, full `historyId` and connector ID.
 
 ```json
 {
@@ -81,88 +140,100 @@ Found through `IRONTRELLIS_HOOK_CONFIG` or by walking up from the working direct
 }
 ```
 
-* `historyId` (written by `init`): a file whose first record hash differs is refused (`HISTORY_IDENTITY_MISMATCH`).
-* `policy.sideEffecting`: the first matching rule wins; `resource` is a template over `${project}`, `${cwd}`, `${tool}`, `${server}`, `${mcpTool}` and top-level string fields of the tool input.
-* `enforceFromReadOnlyHistory`: set by hand only, to enforce from a never-migrated legacy or format-1 history; every open warns and no session is admitted, so every tool call is denied (`FORMAT_READ_ONLY`). A fenced history is refused regardless.
+| Field | How the hook uses it |
+|---|---|
+| `historyId` | `init` records the first record’s hash as `0x` followed by 64 lowercase hexadecimal digits. The hook refuses a file with a different first record hash (`HISTORY_IDENTITY_MISMATCH`). |
+| `policy.readOnly` | The hook checks these tool names before the action rules. |
+| `policy.sideEffecting` | The first matching rule wins. Its `resource` template can use `${project}`, `${cwd}`, `${tool}`, `${server}`, `${mcpTool}` and top-level string fields of the tool input. For example, `mcp__calendar__list` gives `mcp:calendar` with the rule above. |
+| `enforceFromReadOnlyHistory` | Set this by hand only to enforce from a never-migrated legacy or format-1 history. Each open warns. The hook admits no session and refuses calls at the session check (`FORMAT_READ_ONLY`). The hook cannot open a fenced history for enforcement. |
 
 ## Protective rules
 
-They run first and cannot be configured away. Refused (`PROTECTED_PATH`; paths resolved against the cwd and through symlinks): a tool call naming the history or any file sharing its name (pin, lock, keys, connector key, sessions, handovers), the hook config, key references or the out-of-band witness policy; and a write to a host's own configuration, so an agent cannot switch its hooks off for a later session: Claude Code's (`.claude/`, `.mcp.json`, `~/.claude`, `~/.claude.json`), Codex's (the project's `.codex/`, and `config.toml` and `hooks.json` in `CODEX_HOME` or `~/.codex`) and Cursor's (`.cursor/`, `~/.cursor/hooks.json`).
-
-Refused too (`PROTECTED_COMMAND`): a shell call running `irontrellis`, `irontrellis-hook` or `irontrellis-mcp-ops` with a writing subcommand (`cosign` and `upgrade` included), also through `npx`, `env`, `sudo`, `$(…)` and quoting, and, with the owner key in an ssh-agent or Vault, `ssh-add` and `vault`.
-
-Also refused: a file tool's non-string path (`PROTECTED_PATH`; every path key in the input is checked), a non-file input beyond the inspection depth or string bound (`UNCHECKABLE_INPUT`), and any call whose protective check throws (`PROTECTION_FAILED`).
+They run first and cannot be configured away. What they refuse, path by path and command by command (`PROTECTED_PATH`, `PROTECTED_COMMAND`, `UNCHECKABLE_INPUT`, `PROTECTION_FAILED`): [protective rules](../../docs/reference/hooks-protective-rules.md).
 
 The rules match text, so a variable, an alias or an earlier script gets past them; the boundary is owner-key custody.
 
 ## Hosts
 
-| host | settings file `install --write` edits | notes |
-|---|---|---|
-| Claude Code | `.claude/settings.json` | `SessionStart`, `PreToolUse`, `Stop`, `SessionEnd`; "no decision" is exit 0 with no output |
-| OpenAI Codex CLI | `.codex/hooks.json` | same wire shape; "ask" is not supported, so it becomes `askFallback` |
-| Cursor | `.cursor/hooks.json` | `sessionStart`, `beforeShellExecution`, `beforeMCPExecution`, `preToolUse`, `stop`, `sessionEnd`; installed with `failClosed: true`; "no decision" is sent as `allow` |
+Claude Code and Codex deferrals exit 0 with empty stdout and a reason on stderr.
 
-`install` prints the entries, `--dry-run` the diff, and `--write` merges them atomically, changing only IronTrellis's own. It refuses an unsafe merge, or `"disableAllHooks": true` without `--allow-disabled`.
+| Host | Project file for direct installation | Events | Ordinary tool decisions |
+|---|---|---|---|
+| Claude Code | `.claude/settings.json` | `SessionStart`, `PreToolUse`, `Stop`, `SessionEnd` | For `deny`, the hook writes the reason to standard error and exits 2. For `ask` or `allow`, it returns JSON and exits 0. |
+| OpenAI Codex CLI | `.codex/hooks.json` | `SessionStart`, `PreToolUse`, `Stop`, `SessionEnd` | For `deny` or `allow`, the hook returns JSON and exits 0. It uses `askFallback` for `ask`. |
+| Cursor | `.cursor/hooks.json` | `sessionStart`, `beforeShellExecution`, `beforeMCPExecution`, `preToolUse`, `stop`, `sessionEnd` | Both `defer` and `allow` return `permission: "allow"`. For `Shell` and MCP, `preToolUse` defers to `beforeShellExecution` and `beforeMCPExecution` respectively. These hooks check the session and can ask. For calls it handles itself, `preToolUse` uses `askFallback` for `ask`. The installer sets `failClosed: true` for the three tool events. |
 
-On Linux and macOS each host gets `/bin/sh -c '<wrapper>' <node> <launcher> <agent> <event>` by absolute path; a missing node or launcher refuses guard events.
+On macOS and Linux, a confirmed installation saves the account record before updating host entries. Review both after any interruption. The host shell or Linux loader can act before IronTrellis starts.
 
 On Windows, Claude Code starts node.exe with the launcher, no shell (the [exec form](https://code.claude.com/docs/en/hooks.md)); a failure refuses tool calls. The launcher must be in your profile folder, and neither on a network share or linked. IronTrellis does not check who can change node.exe's folder (in `C:\Program Files`, administrators). Under a Node.js other than install's, doctor and the hook read the entry as unverified: run doctor with install's Node.js, or install again with yours.
 
-Codex and Cursor on Windows get `irontrellis-hook <agent> <event>` through PATH. Use `--command "npx --no-install irontrellis-hook"` for another program.
+On Windows, Codex and Cursor find `irontrellis-hook` through PATH. Verify Cursor honors `failClosed`. To choose another command, use `--command "npx --no-install irontrellis-hook"`.
 
-Codex runs hooks in your login shell (`$SHELL -lc`, POSIX only), which an agent editing its startup files can take over (use the separate-user setup, Security §2); there a hook failing to start does not block.
+Some Codex versions start hooks through a login shell. Review its startup files: a slow profile can use up the host's time limit.
 
 ### Codex: the first run
 
-After `init --agent codex` and `install codex --write`, Codex needs two things once per project, and until then runs no hooks:
+Codex runs no hooks until you trust the folder and all four commands. In `/hooks`, compare commands with the installed entries before pressing `t`.
 
-1. **Trust the folder** when Codex asks.
-2. **Review the hooks:** type `/hooks`, check that the four IronTrellis hooks in `.codex/hooks.json` each run `/bin/sh -c '…' <node> <…/irontrellis-hook.mjs> codex <Event>`, and trust them (`t`).
+Before reopening a project, wait about a minute on Codex 0.179.0. On 0.163.0, [release the session](../../docs/reference/operator-integrations-platforms.md#inspect-and-release-session-keys) (known issue 150).
 
-Two risks remain on Codex.
+### Codex permissions and timeouts
 
-- **Hooks turned off:** `[features] hooks = false` (or the older `codex_hooks`) in `~/.codex/config.toml` or the project's `.codex/config.toml` stops all hooks: nothing is checked or recorded, and nothing warns you. `init --agent codex` and `irontrellis doctor` warn (`HOOKS_DISABLED`): run `doctor` after changing Codex's config. A guarded project's agent cannot change these files; the same OS user still can. An administrator can pin the hooks on for every user with `hooks = true` in a `[features]` table of `/etc/codex/requirements.toml`; `irontrellis doctor` reports it (`CODEX_HOOKS_PINNED`, `CODEX_HOOKS_NOT_PINNED`).
-- **A hook that times out:** Codex 0.163.0 lets the call through when a PreToolUse hook times out, and no Codex setting makes a failed or timed-out hook block; `install codex` gives PreToolUse 120 seconds, which large histories can exceed. **On Codex, do not rely on IronTrellis refusals alone on a large history; keep Codex's own permissions restrictive.**
+**Check Codex activation.** Under `[features]`, `hooks = false` (formerly `codex_hooks`) disables hooks.
+
+| Installation on macOS or Linux | What `irontrellis doctor <history>` checks |
+|---|---|
+| Project | With the matching project configuration and Codex entry, the doctor checks the hooks switch (`HOOKS_DISABLED`) and whether an administrator pins it. |
+| Direct user | The user entry alone triggers neither `HOOKS_DISABLED` nor the check for an administrator’s pin. With an external policy, the doctor looks for project settings beside that policy. See [known issue 153](../../docs/records/KNOWN-ISSUES-r4.md). |
+
+Read `[features]` in `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`) and the project’s `.codex/config.toml`. Check `/etc/codex/requirements.toml`. Confirm activation in `/hooks` in Codex.
+
+- **Keep Codex permissions restrictive.** Codex 0.163.0 and 0.179.0 can allow calls after a timeout. On [listed installations](../../CHANGELOG.md#when-a-tool-check-takes-too-long) on Linux and macOS, the hook aims to refuse at 96 seconds. Codex allows 120 seconds. Elsewhere its timeout applies.
+- **IronTrellis checks a command when Codex starts it, not what Codex types into it later.** Don't allow shells, interpreters or other interactive programs to an agent on Codex. An allowed command that reads input counts as everything it can be told to do. By Codex's source and documentation, `web_search` rules don't reach searches by OpenAI's service (not tested). See known issue 151.
 
 ## Remote witnesses
 
-The hook uses the history's bound witnesses and `<history>.witness.json`. A history rolled back behind a witness is refused (`ROLLBACK_DETECTED`), and `IRONTRELLIS_WITNESS_POLICY` adds an out-of-band minimum (docs/WITNESS.md).
+The hook uses bound witnesses and `<history>.witness.json`. Detected rollback gives `ROLLBACK_DETECTED`. On macOS and Linux, set the [`IRONTRELLIS_WITNESS_POLICY` minimum](../../docs/reference/witness-policy.md#54-an-out-of-band-minimum-policy-irontrellis_witness_policy) before installation. Reinstall after changes.
 
 ## Cost per call
 
-The default hook starts a new process per call. In one Linux benchmark, allowed calls took 1–6 seconds at 10,000 records and 9–54 seconds at 100,000. Refusals can take longer. Keep histories small.
+Each hook call starts a process. We benchmarked 1.0.0-rc.3 on Linux outside the host, excluding first calls. The median allowed call took 1.4 seconds with 10,000 records at session start and 6.1 seconds with 10,000 added during the session. At 100,000 records, the medians were 9.0 and 54 seconds. Refusals can take longer. Keep histories small. See [timeout guidance](../../docs/OPERATOR.md#8-the-hooks-state-and-handover-files).
 
-## Experimental: the resident guard (off by default)
+## Experimental resident guard
 
-`irontrellis-hook daemon` keeps the history open in one process of your own user; the host runs `irontrellis-hook-client <agent> <event>`, which falls back to this hook's own answer. It runs as you: no boundary. Details: docs/reference/hooks-resident-guard.md.
+Use the ordinary hook. Stop any older [resident guard](../../docs/reference/hooks-resident-guard.md) before upgrading. In 1.0.0-rc.4 the daemon closes each client connection without replying or recording a decision. Changing a launcher path by hand invalidates the installed entry.
 
 ## Limitations
 
 * Only calls routed through the hook are checked; a call the host makes without asking, or a token the agent already holds, is outside it.
 * Allowed calls are not recorded; use the gateway or runtime API for receipts. Hook checks never charge a budget.
 * Grants are coarse by default (`repo:<project>`); the hook does not classify shell commands.
-* **One account.** In 1.0.0-rc.3 a hook started as another account is refused (`HOOK_ACCOUNT_UNSUPPORTED`); never start it through sudo by hand ([separate OS users](../../docs/reference/custody-separate-users.md)).
+* **One account.** Run the host and guard as the same OS account. Avoid `sudo`. Linux checks the parent account for each event. macOS cannot detect a launch by another account.
 * [Heap limits](../../docs/OPERATOR.md#54-heap-for-large-histories).
-* One live session per agent; one that ended without a SessionEnd blocks the next until it expires or `session release` frees it.
+* One live session per agent. A session that still holds its key can block the next until expiry or `session release`.
 
 ## Commands
 
+On macOS and Linux, put arguments first and use each option once. [Removal and recovery](../../docs/reference/operator-integrations-platforms.md#remove-a-recorded-installation-on-macos-or-linux). Review an interrupted install with `irontrellis-hook install --break-stale-lock`. Confirm the installer has ended before clearing a stale lock.
+
 ```
-irontrellis-hook <agent> <event>
 irontrellis-hook init [--agent a] [--dir p] [--history p] [--owner id] [--controller id] [--agent-id id] [--role id] [--allow a,b] [--expires t] [--i-understand-same-user-risk] [--force] [--verbose] [--json]
-irontrellis-hook install <agent> [--dir p] [--command cmd] [--replace-command cmd] [--allow-disabled] [--write | --dry-run] [--json]
+irontrellis-hook install <agent> [--plugin] --scope project --dir <project> [--fail-open | --no-fail-open [--record-only]] [--write | --dry-run] [--json]
+irontrellis-hook install <agent> [--plugin] --scope user --account-policy <file> [--fail-open | --no-fail-open [--record-only]] [--write | --dry-run] [--json]
+irontrellis-hook install <agent> --remove [--plugin|--client] --scope project --dir <absolute-path> [--dry-run|--write] [--json]
+irontrellis-hook install <agent> --remove [--plugin|--client] --scope user --account-policy <absolute-file> [--dry-run|--write] [--json]
 irontrellis-hook check <agent> <tool> [--input json] [--dir p] [--json]
 irontrellis-hook session list [--dir p] [--json]
-irontrellis-hook session release <host-session-id> | --all [--dir p]
-irontrellis-hook choose 1 | 2 | 3 | --status | --decline | --use-hook | --reset [--dir p]
+irontrellis-hook session release <host-session-id> [--dir p]
+irontrellis-hook session release --host-id-hex=<hex> [--dir p]
+irontrellis-hook session release --all [--dir p]
+irontrellis-hook choose --status [--json] [--dir p]
 irontrellis-hook statusline [--dir p]
-irontrellis-hook pin-runtime
-irontrellis-hook plugin claude-code <event>
 irontrellis-hook daemon [--socket path]          (experimental)
-irontrellis-hook-client <agent> <event>          (experimental; runs irontrellis-hook when the daemon can't answer)
 ```
 
-`check` evaluates one call without a host or the session check. Depends on `@ramex-labs/irontrellis` only. Apache-2.0.
+`check` uses the local configuration directory and skips the session check. It cannot confirm which policy the host uses.
 
-*Last reviewed: 09 December 2026. This page is revisited at each release.*
+The package depends only on `@ramex-labs/irontrellis`. Apache-2.0.
+
+*Last reviewed on 18 December 2026. This page is revisited at each release.*

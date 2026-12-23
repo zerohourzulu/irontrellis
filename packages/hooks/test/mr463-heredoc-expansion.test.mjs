@@ -10,7 +10,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { protection, validateConfig } from "../dist/index.js";
 import { tracked } from "./support/tmp.mjs";
-import { homeEnv } from "./support/home-env.mjs";
+import { homeEnv } from "./support/home-env.mjs"; import { withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { FORCED_WIN32_ARM, FORCED_WIN32_SKIP } from "./support/forced-win32-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
 const WINDOWS = process.platform === "win32";
 const CONFIG_REASON = /Claude Code('s)? configuration/;
@@ -90,7 +93,7 @@ const CASES = [
 ];
 for (const [label, check] of CASES) {
   for (const platform of ["posix", "win32"]) {
-    test("MR-463 heredoc, " + (platform === "win32" ? "forced win32" : "POSIX reading") + ": " + label, { skip: platform === "posix" && WINDOWS ? "POSIX reading" : false }, async (t) => {
+    test("MR-463 heredoc, " + (platform === "win32" ? "forced win32" : "POSIX reading") + ": " + label, (platform === "win32" ? { skip: FORCED_WIN32_SKIP } : withLinuxAccountSkip({ skip: WINDOWS ? "POSIX reading" : false })), async (t) => {
       const call = world(t);
       if (platform === "win32") await asPlatform("win32", () => check(call)); else check(call);
     });

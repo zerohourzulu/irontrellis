@@ -36,6 +36,12 @@ This page is the exact reference an operator needs while watching a history and 
 | `<history>.refusals.rendered.log` | The rendered requests behind connector refusals recorded by digest: whatever a rule rendered into a resource, such as a path, a command or a secret passed as an argument. Sensitive local data, never replicated. The gateway and the hooks write a line only for a refusal they recorded, and only to a private file: they refuse a symbolic link, a hard-linked file and a file with any group or other permission (on Windows, where the link and mode checks don't apply, the directory's ACL protects it: [Platforms §3](../PLATFORMS.md#3-windows-acls-instead-of-modes-and-full-paths)). A line the gateway can't write is reported on its stderr; the hooks' answer to the agent stays the same, so a hook leaves the refusal recorded by its digest alone. Delete or rotate it like any log that can hold secrets; a refusal whose line is gone keeps its digest but has nothing local to check it against |
 | `<history>.refusals.bucket` | The hooks' shared rate limit (`irontrellis-refusal-bucket/1`), a cache of the history: each agent's tokens, bound to that agent's latest refusal in the history by event id and position, so all hook processes of one history together record at most six refusals a minute per agent. An entry that does not name the latest refusal (a restored, stale or edited file), and a damaged or missing file, is rebuilt from the history: empty from the agent's latest refusal, then one refusal every ten seconds. Private: a link, a second link or any group or other permission makes it refused, never re-permissioned, and every refusal of the hooks is then rate-limited (counted, not recorded) until it is removed; `status` and `doctor` report that state (`REFUSAL_BUCKET_REFUSED`). Written only when a refusal is recorded. Deleting it is safe. A process of the same account that writes a well-formed entry is outside this limit: it can also sign refusals with the session keys beside the history |
 
+### Reader pins
+
+Moved from the [operator guide](../OPERATOR.md#51-format-2-cost-and-caches), word for word.
+
+`<history>.reader-pins` is a cache too: owner-signed pins written by `irontrellis checkpoint cosign` that let an open holding the owner key resume from the snapshot. It is private (no group or other access; written with mode 0600), at most 1 MiB, and safe to delete: an open without it is only slower. An open with the owner key uses only that key's qualified pins; an open with no owner key may use a qualified pin from any owner key, still checked against the keys and policy the history establishes, its signature and the recomputed commitments. The resident hook guard hashes it with the other files an open trusts, so any change to it means a fresh open.
+
 ### Rate-limited refusal counts
 
 By default each recording process records at most six refusals per minute for each agent (a token bucket: a burst of six, then one every ten seconds). The hooks, which start one process per tool call, share one bucket per history (`<history>.refusals.bucket`), so their limit holds across processes: however many calls an agent makes, its hook processes record at most six refusals a minute between them.
@@ -63,6 +69,17 @@ Other bounds:
 - The 2 MiB bound governs new counts. A count that was already safe (one taken back from a process that died, or put back after a failed signed write) is never refused, so the file can briefly exceed 2 MiB.
 - `deadlineMs` bounds how long a flush waits for the signed write. Taking the history's writer lock first can add up to about 2 seconds when another process holds it.
 - The coding-agent hooks (Claude Code, Codex and Cursor) don't report unrecorded refusals.
+
+#### The count files
+
+Moved from the [operator guide](../OPERATOR.md#51-format-2-cost-and-caches), word for word.
+
+**Rate-limit count files.** Refusals past the rate limit are counted, not recorded one by one, and the count is later signed into the history as a `REFUSALS_RATE_LIMITED` event (version set 2.2). Until then, IronTrellis may keep next to a history:
+
+- `<history>.refusals.ratelimited`: counts of rate-limited refusals not yet signed into the history, one JSON line per batch, tagged `"irontrellis-rate-count-pending/1"`;
+- `<history>.refusals.ratelimited.claimed.<host>.<pid>.<8 hex>`: a batch a process is signing right now. A claim left by a process that has exited on this host is picked up again by the next count.
+
+These files are local and unsigned. **Don't delete them by hand:** deleting them loses those counts (`irontrellis doctor` warns while counts are waiting). Copy them along with the history when you move it. The count file never drops or merges one agent's counts into another's. Above 1,024 waiting batches, the oldest batches of the same agent are merged into one. The file is held to 2 MiB: a new count that doesn't fit is kept in memory and tried again after the next flush, and if the process ends first it is recorded as a loss (`doctor`: `RATE_COUNTS_OVERFLOW`). A count is a lower bound; what can be lost is listed in the [monitoring reference](#rate-limited-refusal-counts).
 
 ## Briefing alarms
 

@@ -1,6 +1,6 @@
 # IronTrellis managed-agents adapter
 
-IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. This package, `@ramex-labs/irontrellis-managed-agents` 1.0.0-rc.3.2, runs in your backend, where an agent's tool calls arrive: from a hosted ("managed") agent platform, or from the OpenAI Agents SDK or LangGraph through the [agent shims](../agent-shims/README.md). It checks each call against the agent's authority in a format-2 history, admits it in that history before its handler runs, never re-enters the handler for it automatically, and later records what the provider reports happened.
+IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. This package, `@ramex-labs/irontrellis-managed-agents` 1.0.0-rc.4, runs in your backend, where an agent's tool calls arrive: from a hosted ("managed") agent platform, or from the OpenAI Agents SDK or LangGraph through the [agent shims](../agent-shims/README.md). It checks each call against the agent's authority in a format-2 history, admits it in that history before its handler runs, never re-enters the handler for it automatically, and later records what the provider reports happened.
 
 It is a trusted backend adapter over the format-2 engine, `@ramex-labs/irontrellis` (called Core below). Your authenticated host fixes:
 
@@ -13,6 +13,8 @@ Never derive these from model tool arguments.
 ```sh
 npm install @ramex-labs/irontrellis-managed-agents@next
 ```
+
+For guide links, find `version` in this npm package’s `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open `packages/managed-agents/README.md`.
 
 ## Why it exists
 
@@ -120,7 +122,7 @@ Configure a pinned effective-configuration digest, the selected tools, and `asse
 
 ## Heap and memory
 
-The adapter never changes or checks Node's heap limit and prints nothing about it. `governed` and `createManagedReconciler` open the configured history whole, so on a large history the host program needs a large enough heap: size it by the rule in [known issue 111](../../docs/records/KNOWN-ISSUES-r3.md) and set it for the host program, for example `NODE_OPTIONS=--max-old-space-size=<MiB>` in its environment. A process that runs out of memory part way leaves the history as any crash does: complete records stay valid, and an incomplete last record makes every reader refuse the history until it is repaired by hand.
+The adapter never changes or checks Node's heap limit and prints nothing about it. `governed` and `createManagedReconciler` open the configured history whole, so on a large history the host program needs a large enough heap: size it by the rule in [known issue 111](../../docs/records/KNOWN-ISSUES-r4.md) and set it for the host program, for example `NODE_OPTIONS=--max-old-space-size=<MiB>` in its environment. A process that runs out of memory part way leaves the history as any crash does: complete records stay valid, and an incomplete last record makes every reader refuse the history until it is repaired by hand.
 
 ## What the tests show, and what they do not
 

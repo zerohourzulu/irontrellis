@@ -1,7 +1,8 @@
 # Release assets
 
-The files here are published with a release, next to the npm packages. Each release also carries
-`irontrellis-release-manifest.json`, which lists every release file with its fingerprint.
+The release workflow copies the three public verifier components from this folder. It uses `pins.json` to build
+`irontrellis-release-manifest.json`, which records the release commit and tree, npm tarballs, verifier components,
+container parts and guest source.
 
 ## What is here
 
@@ -25,11 +26,12 @@ The files here are published with a release, next to the npm packages. Each rele
 
 ## Checking a release
 
-A release has two kinds of files:
-- **Files the release workflow attaches:** the npm tarballs, the verifier components, the manifest and `SHA512SUMS`.
-  `SHA512SUMS` lists all of them.
-- **Files uploaded after the workflow:** the container parts, and the guest-source archive when it is published as a
-  release file. `SHA512SUMS` was written before these existed. The manifest names each of them by size and sha256.
+The files arrive in two stages.
+
+- **During publication.** The workflow attaches the npm tarballs, the three verifier components, the manifest and
+  `SHA512SUMS`. The checksum list covers the tarballs, components and manifest. It excludes itself.
+- **After publication.** The publisher attaches the container parts and, when published as a release file, the
+  guest-source archive. The manifest records their sizes and SHA-256 hashes. These later files are outside `SHA512SUMS`.
 
 To check a release:
 1. Check the npm packages' provenance (`npm audit signatures`). It ties each package to this repository, the release
@@ -50,7 +52,17 @@ To check a release:
 
 Equal hashes show that these are the files the release names. They do not bind any source to an executable.
 
-The project runs the same check as the "Release assets check" workflow, after the later files are uploaded. A release
-counts as accepted only when that check passes.
+### For the publisher
+
+Once all files are attached, start [Release assets check](../.github/workflows/release-assets-check.yml) manually
+on `main` and enter the release tag, including the initial `v`. The run and the tag must point to the same commit.
+The workflow downloads every release file and runs the command above.
+
+Before accepting the release, confirm that the run passed. Open `binding.json` in the current attempt’s
+`release-assets-binding-<attempt>` artifact. A failed check can also produce a record. Verify all three items.
+
+1. `runId` and `runAttempt` match the run and its current attempt, and `verdict` is `passed`.
+2. `tag` is the release tag, and both `headSha` and `tagCommit` equal the release commit.
+3. `files` matches the complete set of attached files by name, byte count and SHA-256 hash.
 
 `scripts/release-manifest.mjs` describes every check it makes and every refusal.

@@ -3,32 +3,36 @@
  *
  *   irontrellis-hook <agent> <event>            answer one hook invocation (stdin JSON → stdout JSON, exit code)
  *   irontrellis-hook init [--agent <a>] …       create the history and irontrellis-hook.json
- *   irontrellis-hook install <agent> [--write] [--dry-run] [--replace-command c] [--allow-disabled]  print, merge in, or preview the host's hook settings
+ *   irontrellis-hook install <agent> …          review or install the host's hook settings
  *   irontrellis-hook check <agent> <tool> …     dry-run a tool decision (no host involved)
  *   irontrellis-hook session list|release …     the session keys the hook holds (operator)
  *
  * Hook invocations write only the host's answer to stdout; everything meant for
  * a person goes to stderr. Exit codes follow the host protocol (see src/protocols).
  */
+import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { isAbsolute, relative, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { openHistoryStore, ownerKeysAt } from "@ramex-labs/irontrellis";
-import { runHook, openOwner, decideTool, failOpenForRoute, replyFailure, sessionAdmitted, foreignAccountLaunch, foreignParent, type HookIo } from "./hook.ts";
+import { runAccountHook, runHook, openOwner, decideTool, failOpenForRoute, replyFailure, sessionAdmitted, foreignAccountLaunch, foreignParent, type HookIo, type RouteValue } from "./hook.ts";
+import { accountLaunchForm, ACCOUNT_REFUSAL, unverifiedEntryMessage } from "./guard-entry.ts";
 import { pluginEnabled, pluginEvent, pluginShellWarning, readChoices, routeStatus, statusLine, writeChoice } from "./route.ts";
-import { homeShort, printedWord, shellPath, shellQuote } from "./protect.ts";
+import { homeShort, powershellQuote, printedWord, shellPath, shellQuote } from "./protect.ts";
 import { CONFIG_ENV, loadConfig, loadConfigFile } from "./config.ts";
-import { defaultStateHome } from "./paths.ts";
-import { flag, parse, str } from "./argv.ts";
+import { canonicalProject, defaultStateHome } from "./paths.ts";
+import { accountPlatform, COMMAND_GRAMMAR, configurationProblem, expiryTime, flag, MAX_GRANT_ACTIONS, parse, sessionReleaseArgument, singleGrantResource, str } from "./argv.ts";
 import { protocolFor, PROTOCOL_IDS, type Protocol } from "./protocols/index.ts";
 import { HookError, hookFailureText } from "./failure-text.ts";
 import { eventKindOf, failureClass, persistCommandFailure, persistFailure } from "./operator-lines.ts";
-import { describeChanges, hookCommand, hookExecArgv, init, install, listSessions, pinRuntime, releaseSessions } from "./setup.ts";
+import { handOver } from "./handover.ts";
+import { describeChanges, hookCommand, hookExecArgv, init, initStateRoot, install, listSessions, pinRuntime, releaseSessions } from "./setup.ts";
 
 /** MR-487 (3): the refusal of an event this hook will not answer as another account (never failOpen), and its record line. */
-function refuseForeign(protocol: Protocol, eventName: string, error: HookError): { stdout: string; stderr: string; exitCode: number } {
+async function refuseForeign(protocol: Protocol, eventName: string, error: HookError): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const reply = replyFailure(protocol, hookFailureText(error), protocol.toolEvents.includes(eventName), false);
+  if (protocol.toolEvents.includes(eventName)) await handOver(reply); // item 17 L4: the reply first, the line after "written"
   persistFailure({ operation: eventKindOf(protocol, eventName) }, error, failureClass(error, false), false);
   return reply;
 }
@@ -42,50 +46,93 @@ function refuseForeign(protocol: Protocol, eventName: string, error: HookError):
 export const HOOK_VERIFY_THREADS = 1;
 export const VERSION: string = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 
-export type CliIo = Readonly<{ stdin: Readable; stdout: Writable; stderr: Writable; env: Readonly<Record<string, string | undefined>>; cwd: string; now?: () => number }>;
+export type CliIo = Readonly<{ stdin: Readable; stdout: Writable; stderr: Writable; env: Readonly<Record<string, string | undefined>>; cwd: string; now?: () => number;
+  /** STEP-1-DESIGN-05-r3 B2: the route the launcher worked out (or "off"); a caller of main in its own process may say "direct". */
+  route?: RouteValue }>;
 
 const USAGE = `irontrellis-hook ${VERSION} — run coding agents under IronTrellis (formerly Continuity)
 
 usage:
-  irontrellis-hook <agent> <event>                 hook entry point; reads the host's event JSON from stdin
-  irontrellis-hook init [options]                  create the history (outside the project) and irontrellis-hook.json
-  irontrellis-hook install <agent> [--write|--dry-run]  print, merge into, or preview the host's hook settings
-  irontrellis-hook check <agent> <tool> [--input <json>]   dry-run one tool decision
-  irontrellis-hook session list [--json]           the session keys the hook holds for the agent
-  irontrellis-hook session release <host-session-id> | --all   release a session that ended without SessionEnd
-  irontrellis-hook choose --status | --decline | --use-hook | --reset   this project's Claude Code install route (plugin or hook)
-  irontrellis-hook choose 1 | 2 | 3                the notice's choices: 1 = --decline, 2 = init --agent claude-code (the plugin route), 3 = --use-hook
-  irontrellis-hook statusline                      one line for Claude Code's statusLine setting: whether IronTrellis guards this project
-  irontrellis-hook pin-runtime                     record this node and launcher for the IronTrellis plugin (init does it too)
-  irontrellis-hook plugin claude-code <event>      the IronTrellis plugin's entry point in Claude Code (reads the event JSON from stdin)
-  irontrellis-hook daemon [--socket <path>]        EXPERIMENTAL, off by default: the resident guard; hosts then run
-                                                   irontrellis-hook-client <agent> <event>, which runs this hook when the
-                                                   daemon cannot answer (socket default ~/.irontrellis/run/irontrellisd.sock)
+${accountPlatform ? "  Use install to generate the host's event commands. Keep the generated arguments intact."
+    : "  irontrellis-hook <agent> <event>                 hook entry point; reads the host's event JSON from stdin"}
+  irontrellis-hook init [options]                  prepare the history and irontrellis-hook.json
+${accountPlatform ? `  irontrellis-hook install <agent> [--plugin] --scope project --dir <path> [--write]
+  irontrellis-hook install <agent> [--plugin] --scope user --account-policy <file> [--write]
+  irontrellis-hook install <agent> --remove [--plugin|--client] --scope project --dir <absolute-path> [--dry-run|--write] [--json]
+  irontrellis-hook install <agent> --remove [--plugin|--client] --scope user --account-policy <absolute-file> [--dry-run|--write] [--json]
+  irontrellis-hook install --break-stale-lock [--write]  review an interrupted install`
+    : process.platform === "win32" ? "  irontrellis-hook install <agent> [--dir <path>] [--write|--dry-run]  preview with --dry-run before writing"
+    : "  irontrellis-hook install <agent> [--write|--dry-run]  print, merge into, or preview the host's hook settings"}
+  irontrellis-hook check <agent> <tool> [--input <json>] [--dir <path>] [--json]
+                                                   check one tool locally without a session${accountPlatform ? "\n  check reports the physical project path on stderr if its spelling differs." : ""}
+  check uses the selected policy and reports a different configured host on stderr.
+  irontrellis-hook session list [--dir <path>] [--json]   list session keys for the configured agent
+  irontrellis-hook session release <host-session-id> [--dir <path>]
+  irontrellis-hook session release --host-id-hex=<hex> [--dir <path>]   copy the full argument from session list
+  irontrellis-hook session release --all [--dir <path>]
+                                                   release one session key or all for the configured agent
+${accountPlatform ? "  irontrellis-hook choose --status [--dir <path>] [--json]   inspect Claude Code installation files"
+    : process.platform === "win32" ? `  irontrellis-hook choose --status [--dir <path>] [--json]   inspect the project
+  irontrellis-hook choose (--decline | --use-hook | --reset) [--dir <path>]
+  irontrellis-hook choose (1 | 2 | 3) [--dir <path>]   1 declines, 2 prepares the project, 3 selects the direct hook`
+    : `  irontrellis-hook choose --status | --decline | --use-hook | --reset   this project's Claude Code install route (plugin or hook)
+  irontrellis-hook choose 1 | 2 | 3                the notice's choices: 1 = --decline, 2 = init --agent claude-code (the plugin route), 3 = --use-hook`}
+  irontrellis-hook statusline [--dir <path>]       ${accountPlatform ? "recorded Claude Code route and fail-open setting (--dir, input JSON, then cwd)" : "show the Claude Code status for this project"}
+${accountPlatform ? "  init prepares a project only. Use install to approve the runtime and hook settings."
+    : process.platform === "win32" ? "  irontrellis-hook pin-runtime                     save the plugin runtime pin only"
+    : "  irontrellis-hook pin-runtime                     record this node and launcher for the IronTrellis plugin (init does it too)"}
+${accountPlatform ? "  irontrellis-hook daemon [--socket <path>]        experimental, off by default. Host installation uses the ordinary hook."
+    : process.platform === "win32" ? "  On Windows, use the direct hook. The Claude Code plugin is unsupported, even after choose 2 or pin-runtime."
+    : "  irontrellis-hook plugin claude-code <event>      the IronTrellis plugin's entry point in Claude Code (reads the event JSON from stdin)"}
 
 agents:  ${PROTOCOL_IDS.join(", ")}
-events:  claude-code: SessionStart PreToolUse Stop SessionEnd (PostToolUse, UserPromptSubmit accepted, ignored)
-         codex:       SessionStart PreToolUse Stop SessionEnd (PostToolUse, UserPromptSubmit accepted, ignored)
-         cursor:      sessionStart beforeShellExecution beforeMCPExecution preToolUse stop sessionEnd (afterFileEdit, beforeSubmitPrompt accepted, ignored)
+events:  claude-code: SessionStart PreToolUse Stop SessionEnd
+         codex:       SessionStart PreToolUse Stop SessionEnd
+         cursor:      sessionStart beforeShellExecution beforeMCPExecution preToolUse stop sessionEnd
 
 init options:
   --agent <a>          host (default claude-code); also the agent id unless --agent-id is given
-  --dir <path>         project directory (default the working directory)
-  --history <path>     history file (default ~/.irontrellis/projects/<sha256(project)[0:16]>/history.jsonl,
-                       outside the project; IRONTRELLIS_HOME moves ~/.irontrellis)
+  --dir <path>         existing project directory (default the working directory)
+  --history <path>     history file, absolute or relative to the project
+                       default ~/.irontrellis/projects/<sha256(project)[0:16]>/history.jsonl
+                       IRONTRELLIS_HOME overrides ~/.irontrellis for init
   --owner <id>         principal id (default principal:owner)
   --controller <id>    controller id (default controller:irontrellis-hook)
   --agent-id <id>      the agent as recorded in the history
   --role <id>          role to appoint the agent to (default role:coding-agent)
-  --allow <a,b>        grant these actions on repo:<project> now (e.g. run-shell,write-file); nothing by default
+  --allow <a,b>        grant up to ${MAX_GRANT_ACTIONS} distinct actions on repo:<project> now (none by default)
   --expires <t>        expiry of that grant: ms, ISO-8601 or +7d (default +30d)
   --i-understand-same-user-risk
                        required with --allow run-shell: on one OS user, run-shell can read the owner key,
                        so a run-shell grant is equivalent to owner authority
   --force              rewrite an existing irontrellis-hook.json
-  --verbose            print every step and the full warnings (also for choose 2); by default, a few lines with each
+  --verbose            print every step and the full warnings${accountPlatform ? "" : " (also for choose 2)"}; by default, a few lines with each
                        warning in one sentence (irontrellis doctor explains them)
 install options:
-  --dir <path>         project directory (default the working directory)
+${accountPlatform ? `  --scope project      use --dir to name the prepared project
+  --scope user         use --account-policy to name your policy file outside all projects
+                       one handler per host and physical project, including user installations
+  --plugin             review the Claude Code plugin for the selected scope
+                       both scopes require the same plugin, runtime pin and launch command
+                       check any enablement warning before confirming
+  --fail-open          defer eligible errors only for this installation after verification
+  --no-fail-open       refuse on errors for the selected entry (default on new entries)
+                       to keep fail-open on reinstall, match the host, route and scope,
+                       policy path and digest, history path and history ID
+                       project scope also requires the same directory path and identity
+  --record-only        with --no-fail-open, turn off fail-open for the recorded entry
+                       use the exact recorded absolute path, even if the project moved
+                       use --remove separately to withdraw an installation
+  --remove             use the exact recorded absolute path and route to remove one entry
+                       if the project is missing or its device or inode differs,
+                       remove only the account record and leave project settings alone
+                       the check cannot detect inode reuse on the same device
+                       --client selects an existing client for removal only
+                       disable the plugin in Claude Code before removing its last policy
+  --dry-run            preview the proposed settings and account record (the default)
+  --write              review and type the confirmation in your own terminal outside the host
+                       Upgrading means reinstalling.` :
+`  --dir <path>         project directory (default the working directory)
   --command <cmd>      how the host should invoke the hook (default for claude-code: this node and this package's
                        launcher, by absolute path; for codex and cursor: irontrellis-hook)
   --write              merge into the settings file instead of printing: adds or replaces only IronTrellis's own
@@ -96,29 +143,36 @@ install options:
   --replace-command <cmd>
                        an earlier --command whose entries are IronTrellis's too: replace them (otherwise an entry
                        running "<cmd> <agent> <Event>" that is not the plain hook is refused as ambiguous)
-  --allow-disabled     install although the settings switch every hook off ("disableAllHooks": true); refused otherwise
+  --allow-disabled     install although the settings switch every hook off ("disableAllHooks": true); refused otherwise`}
   --json               machine output
 `;
 
-// ---------------------------------------------------------------- tiny option parser (argv.ts)
-
-const DURATION = /^\+(\d+)(ms|s|m|h|d)$/;
-const UNIT: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-const parseTime = (text: string, now: number): number => {
-  if (/^\d+$/.test(text)) return Number(text);
-  const d = DURATION.exec(text);
-  if (d !== null) return now + Number(d[1]) * UNIT[d[2]!]!;
-  const parsed = Date.parse(text);
-  if (Number.isNaN(parsed)) throw new HookError(`--expires: "${text}" is not milliseconds, an ISO-8601 date or a duration like +7d`);
-  return parsed;
-};
-
-const readAll = (stream: Readable): Promise<string> => new Promise((resolveText, reject) => {
+const readBytes = (stream: Readable): Promise<Buffer> => new Promise((resolveBytes, reject) => {
   const chunks: Buffer[] = [];
   stream.on("data", (chunk: Buffer | string) => chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk));
-  stream.on("end", () => resolveText(Buffer.concat(chunks).toString("utf8")));
+  stream.on("end", () => resolveBytes(Buffer.concat(chunks)));
   stream.on("error", reject);
 });
+const readAll = async (stream: Readable) => (await readBytes(stream)).toString("utf8");
+
+/** Account hooks select a policy from the current working directory.
+ * Claude Code's project_dir is the launch directory, which may differ. */
+export function statusDirectory(input: unknown): string | undefined {
+  if (input === null || typeof input !== "object") return;
+  const { workspace, cwd } = input as Record<string, unknown>;
+  const paths = workspace !== null && typeof workspace === "object" ? workspace as Record<string, unknown> : undefined;
+  const choices = accountPlatform ? [paths?.current_dir, cwd, paths?.project_dir] : [paths?.project_dir, cwd];
+  return choices.find((path): path is string => typeof path === "string" && path !== "");
+}
+
+async function accountPayload(stream: Readable): Promise<Readonly<Record<string, unknown>> | undefined> {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readBytes(stream));
+    const value: unknown = JSON.parse(text);
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  } catch { /* Rendering and recording an input refusal belong to runAccountHook. */ }
+  return;
+}
 
 // ---------------------------------------------------------------- commands
 
@@ -134,13 +188,41 @@ function publishable(history: string): Readonly<{ historyId: string; ownerKeys: 
   } finally { store.close(); }
 }
 
-/**
- * `init`, and `choose 2` (chosen: init for the plugin route). The plugin route leaves the hook route's install out of the
- * next steps; plain `init` is on it too when the IronTrellis plugin is enabled for the project and the hook route was not
- * chosen (founder's live check 02). The default output is a few plain lines: what is set up, the warnings in one
- * sentence each, the next steps and what to publish, with the home directory as ~; `--verbose` prints every step and the
- * full warnings, as before.
- */
+// Installation checks the exact physical path. Preserve the history
+// selected by the startup plan and flag a spelling mismatch to the operator.
+function historySpellingNotice(history: string): string | undefined {
+  try {
+    if (realpathSync.native(history) === history) return undefined;
+  } catch {
+    return "Check the history path in irontrellis-hook.json before installing. Its physical path could not be verified.";
+  }
+  return "Before installing, correct the history path in irontrellis-hook.json to match the absolute path on disk, including capitalization. Keep the same history file and history ID.";
+}
+
+// Keep the selected project in the PowerShell command, including when
+// init ran from another directory. A plugin preference is not activation.
+export function windowsInitGuidance(agent: Protocol["id"], project: string, pluginSelected: boolean) {
+  const preview = `irontrellis-hook install ${agent} --dir ${powershellQuote(project)} --dry-run`;
+  const notice = agent === "claude-code" && pluginSelected
+    ? "The plugin route is not supported on Windows. Disable the plugin in Claude Code before installing the direct hook."
+    : undefined;
+  return { preview, notice };
+}
+
+// Name the project whose choice was saved. The caller may be elsewhere.
+export function windowsChoiceGuidance(choice: "declined" | "use-hook", project: string, file: string): string {
+  const path = powershellQuote(project);
+  if (choice === "declined") {
+    return `IronTrellis was declined for ${project} (recorded in ${file}).\n` +
+      `To reset this choice in PowerShell, run irontrellis-hook choose --reset --dir ${path}\n`;
+  }
+  return `The direct hook was chosen for ${project} (recorded in ${file}).\n` +
+    "Disable the Claude Code plugin if enabled. In PowerShell, prepare the project and preview installation.\n" +
+    `  irontrellis-hook init --agent claude-code --dir ${path}\n` +
+    `  ${windowsInitGuidance("claude-code", project, false).preview}\n` +
+    "After review, replace --dry-run with --write on the install command.\n";
+}
+
 async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => number, chosen: boolean): Promise<number> {
   const out = (text: string): void => { io.stdout.write(text); };
   const err = (text: string): void => { io.stderr.write(text.endsWith("\n") ? text : `${text}\n`); };
@@ -149,45 +231,66 @@ async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => nu
   const allow = (str(o, "allow") ?? "").split(",").map((a) => a.trim()).filter((a) => a.length > 0);
   const home = io.env.HOME !== undefined && io.env.HOME !== "" ? io.env.HOME : homedir();
   const short = (p: string): string => homeShort(p, home), word = (p: string): string => shellPath(p, home);
+  const directory = resolve(io.cwd, str(o, "dir") ?? ".");
   const result = await init({
-    protocol, project: resolve(io.cwd, str(o, "dir") ?? "."), history: str(o, "history"), stateHome: defaultStateHome(io.env), owner: str(o, "owner"), controller: str(o, "controller"),
-    agentId: str(o, "agent-id"), roleId: str(o, "role"), allow, expiresAt: parseTime(str(o, "expires") ?? "+30d", now()), force: flag(o, "force"),
+    protocol, project: directory, history: str(o, "history"), stateHome: defaultStateHome(io.env), owner: str(o, "owner"), controller: str(o, "controller"),
+    agentId: str(o, "agent-id"), roleId: str(o, "role"), allow, expiresAt: expiryTime(str(o, "expires") ?? "+30d", now()), force: flag(o, "force"),
     acceptSameUserRisk: flag(o, "i-understand-same-user-risk"), now, showPath: short,
   });
   const project = result.config.project;
-  const onPlugin = chosen || (protocol.id === "claude-code" && pluginEnabled(project, io.env) && readChoices(io.env).projects[project]?.choice !== "use-hook");
+  const pluginSelected = chosen || (protocol.id === "claude-code" && pluginEnabled(project, io.env) &&
+    (accountPlatform || readChoices(io.env).projects[project]?.choice !== "use-hook"));
+  const windows = process.platform === "win32" ? windowsInitGuidance(protocol.id, project, pluginSelected) : undefined;
+  const onPlugin = pluginSelected && !windows;
+  // choose 2 already reports the Windows warning after a successful init.
+  const notice = accountPlatform ? historySpellingNotice(result.history) : chosen ? undefined : windows?.notice;
+  const warnings = notice ? [...result.warnings, notice] : result.warnings;
+  const notes = notice ? [...result.notes, notice] : result.notes;
+  const installPreview = `irontrellis-hook install ${protocol.id}${onPlugin ? " --plugin" : ""} --scope project --dir ${shellQuote(project)}`;
   const publish = publishable(result.history);
   const verbose = flag(o, "verbose");
   // The warnings go to stderr, so they are seen even with --json.
-  if (flag(o, "json") || verbose) err(`\n${result.warnings.join("\n\n")}\n`);
+  if (flag(o, "json") || verbose) err(`\n${warnings.join("\n\n")}\n`);
   if (flag(o, "json")) {
-    out(`${JSON.stringify({ configFile: result.configFile, history: result.history, stateDir: result.stateDir, ownerKey: result.ownerKey, created: result.created, steps: result.steps, grant: result.grant ?? null, gitignores: result.gitignores, warnings: result.warnings, notes: result.notes, pluginRoute: onPlugin, publish }, null, 2)}\n`);
+    const guidance = accountPlatform ? { installationRequired: true, installPreview } : { pluginRoute: pluginSelected };
+    out(`${JSON.stringify({ configFile: result.configFile, history: result.history, stateDir: result.stateDir, ownerKey: result.ownerKey, created: result.created, steps: result.steps, grant: result.grant ?? null, gitignores: result.gitignores, warnings, notes, ...guidance, publish }, null, 2)}\n`);
     return 0;
   }
-  const fromProject = relative(project, result.stateDir), inside = fromProject === "" || (!fromProject.startsWith("..") && !isAbsolute(fromProject));
+  const inside = initStateRoot(project, directory, result.stateDir) !== undefined;
   const newSession = "Start a new Claude Code session in this project: the guard admits a session when it starts.";
   if (verbose) {
     out(`irontrellis-hook init (${protocol.name})\n${result.steps.map((s) => `  ${s}\n`).join("")}`);
-    out(`state: ${result.stateDir} holds the history, the owner key, session keys and handovers (0700/0600)${inside ? "" : "; it is outside the project and out of version control, so back it up separately"}\n`);
+    out(`state: ${result.stateDir} holds the history, the owner key, session keys and handovers (0700/0600)${inside ? "" : ". It is outside the project. Check that version control excludes it and back it up separately."}\n`);
   } else {
-    out(`${chosen ? `IronTrellis is set up here (the plugin route). ${newSession}`
+    out(`${accountPlatform || windows ? `Prepared ${short(project)} for ${protocol.name}. Run install before using the hooks.`
+      : chosen ? `IronTrellis is set up here (the plugin route). ${newSession}`
       : onPlugin ? `IronTrellis is set up here, and you're on the plugin route: the IronTrellis plugin is enabled, so no hook install is needed. ${newSession}`
       : `IronTrellis is set up for ${short(project)} (${protocol.name}).`}\n`);
     out(`Its history and keys are in ${short(result.stateDir)}${process.platform === "win32" ? "\\" : "/"}${inside ? ", inside the project" : ", outside the project: back that folder up separately"}.\n`);
     // The warnings stay, one sentence each (stderr, as above); doctor explains them.
-    err(`\nWarnings (irontrellis doctor ${word(result.history)} explains them; --verbose shows every note):\n${result.notes.map((n) => `  - ${n}`).join("\n")}\n`);
+    err(`\nWarnings (irontrellis doctor ${word(result.history)} explains them; --verbose shows every note):\n${notes.map((n) => `  - ${n}`).join("\n")}\n`);
   }
-  // The plugin route has no install step (the coordinator, 2026-10-23); the grant names the project's full path (a resource, not a path the shell expands).
+  // On account platforms the enabled plugin is a suggestion only.
   const next = [
-    ...(onPlugin ? [] : [`  irontrellis-hook install ${protocol.id} --write        # add the hooks to ${protocol.install("irontrellis-hook").path}`]),
-    ...(result.grant === undefined ? [`  irontrellis --history ${word(result.history)} grant <id> --to ${printedWord(result.config.agentId)} --actions write-file --resources ${printedWord(`repo:${project}`)} --expires ${printedWord("+7d")}`] : []),
+    ...(accountPlatform ? [`  ${installPreview}`, "  # Review the preview, then repeat with --write in your own terminal."]
+      : windows ? [`  ${windows.preview}`, "  # Review the preview, then replace --dry-run with --write."]
+      : onPlugin ? [] : [`  irontrellis-hook install ${protocol.id} --write        # add the hooks to ${protocol.install("irontrellis-hook").path}`]),
   ];
+  if (result.grant === undefined) {
+    const resource = `repo:${project}`;
+    // Quoting keeps spaces intact, but the CLI still sees a separate --name as an option.
+    const agent = result.config.agentId;
+    const recipient = agent.startsWith("--") ? printedWord(`--to=${agent}`) : `--to ${printedWord(agent)}`;
+    next.push(singleGrantResource(resource)
+      ? `  irontrellis --history ${word(result.history)} grant <id> ${recipient} --actions write-file --resources ${printedWord(resource)} --expires ${printedWord("+7d")}`
+      : "  # No grant command shown. This project path cannot be given as one exact resource with --resources. Choose a distinct resource in the policy and review it before granting access.");
+  }
   // MR-458 (c)4: on Windows the printed commands are quoted for PowerShell, and the heading says so.
   const shellNote = process.platform === "win32" ? " (PowerShell)" : "";
   if (next.length > 0) out(`${verbose ? "" : "\n"}next${shellNote}:\n${next.map((line) => `${line}\n`).join("")}`);
   out(`\nPublish these where readers can check them independently of this file:\n  history id  ${publish.historyId}\n${publish.ownerKeys.map((k) => `  owner key   ${k}\n`).join("")}`);
   out(`A reader checks them with${shellNote}: irontrellis --history ${word(result.history)} verify --expect-history-id ${publish.historyId}${publish.ownerKeys.map((k) => ` --expect-owner-key ${k}`).join("")}\n`);
-  if (verbose && onPlugin) out(`${chosen ? "IronTrellis is set up here (the plugin route)." : "You're on the plugin route: the IronTrellis plugin is enabled here, so no hook install is needed."} ${newSession}\n`);
+  if (!accountPlatform && verbose && onPlugin) out(`${chosen ? "IronTrellis is set up here (the plugin route)." : "You're on the plugin route: the IronTrellis plugin is enabled here, so no hook install is needed."} ${newSession}\n`);
   return 0;
 }
 
@@ -197,13 +300,153 @@ export { hookHeapRaisePlan } from "./start-plan.ts";
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
   const o = parse(argv);
   const now = io.now ?? (() => Date.now());
-  const hookIo: HookIo = { env: io.env, cwd: io.cwd, now };
+  // Q1 (Astra 20261213T074423Z): the route value is passed on as it came. A missing value is never read as "direct" here: the
+  // hook tells a launcher's lost value from an in-process caller (hook.ts sessionWait).
+  const hookIo: HookIo = { env: io.env, cwd: io.cwd, now, ...(io.route === undefined ? {} : { route: io.route }) };
   const [first, second] = o.positionals;
   const out = (text: string): void => { io.stdout.write(text); };
   const err = (text: string): void => { io.stderr.write(text.endsWith("\n") ? text : `${text}\n`); };
+  // A usage error writes no settings or operator record. Never print an
+  // option value here, since it may contain a command or a private path.
+  const usage = (why: string): number => {
+    err(`irontrellis-hook: usage error: ${why}. No settings were changed. See irontrellis-hook --help.`);
+    if (accountPlatform && first === "install") {
+      const options = " [--fail-open|--no-fail-open [--record-only]] [--dry-run|--write] [--json]";
+      err("irontrellis-hook install <agent> [--plugin] --scope project --dir <project>" + options);
+      err("irontrellis-hook install <agent> [--plugin] --scope user --account-policy <file>" + options);
+      err("irontrellis-hook install <agent> --remove [--plugin|--client] --scope project --dir <absolute-path> [--dry-run|--write] [--json]");
+      err("irontrellis-hook install <agent> --remove [--plugin|--client] --scope user --account-policy <absolute-file> [--dry-run|--write] [--json]");
+    }
+    return 1;
+  };
+  // Route host commands before applying the operator option grammar.
+  // No prior installation can fall through to legacy project discovery.
+  if (accountPlatform && (first === "plugin" || protocolFor(first ?? "") !== undefined)) {
+    const plugin = first === "plugin";
+    const protocol = protocolFor((plugin ? second : first) ?? "");
+    const event = plugin ? o.positionals[2] : second;
+    if (!protocol || !event || !protocol.events.includes(event)) {
+      // Leave malformed tool commands to the host writer's usage rule.
+      if (protocol?.toolEvents.some(word => argv.includes(word))) {
+        const reply = protocol.replyError(ACCOUNT_REFUSAL, true);
+        if (reply.stdout) out(reply.stdout);
+        err(reply.stderr);
+        return reply.exitCode;
+      }
+      return usage("expected a supported agent and event");
+    }
+    const emit = (reply: { stdout: string; stderr: string; exitCode: number }): number => {
+      if (reply.stdout) out(reply.stdout);
+      if (reply.stderr) err(reply.stderr);
+      return reply.exitCode;
+    };
+    const form = accountLaunchForm(argv);
+    if (!form || form.host !== protocol.id || form.event !== event) {
+      const tool = protocol.toolEvents.includes(event);
+      return emit(protocol.replyError(unverifiedEntryMessage(argv, tool), tool));
+    }
+    const foreign = foreignParent();
+    if (foreign) return emit(await refuseForeign(protocol, event, foreign));
+    return emit(await runAccountHook(protocol, event, argv, await accountPayload(io.stdin), hookIo));
+  }
+  const problem = configurationProblem(o);
+  if (problem) {
+    // In-process callers must also refuse a malformed tool line. The
+    // launcher handles the same case before loading the command graph.
+    if (argv[0] !== "session" && !COMMAND_GRAMMAR.has(argv[0] ?? "")) {
+      for (const host of PROTOCOL_IDS) {
+        const index = argv.indexOf(host);
+        const protocol = protocolFor(host)!;
+        if (index < 0 || !protocol.toolEvents.some(event => argv.includes(event, index + 1))) continue;
+        const advice = host === "cursor" ? " Run irontrellis doctor before retrying."
+          : " Next: Have the operator run irontrellis doctor in their own terminal, then make the call again.";
+        const reply = protocol.replyError("IronTrellis: the hook ended before an answer. The call is refused. [HOOK_NO_ANSWER] No settings were changed." + advice, true);
+        if (reply.stdout) out(reply.stdout);
+        err(reply.stderr);
+        return 2;
+      }
+    }
+    return usage(problem);
+  }
   // `--version` alone has no positional: check it before the usage fallback, or it prints the usage and exits 1.
   if (!flag(o, "help") && (flag(o, "version") || first === "version")) { out(`${VERSION}\n`); return 0; }
   if (first === undefined || flag(o, "help") || first === "help") { out(USAGE); return first === undefined && !flag(o, "help") ? 1 : 0; }
+  // Keep previews, status and obsolete choices out of the generic error
+  // handler below. Even a command failure record would be a write.
+  if (accountPlatform && (first === "install" || first === "choose" || first === "pin-runtime")) {
+    if (first === "pin-runtime" || (first === "choose" && !flag(o, "status"))) {
+      err("No pin or choice was written. " + (second === "2" ? "Prepare a new project with irontrellis-hook init if needed. " : "") +
+        "Use irontrellis-hook install claude-code --plugin with an explicit scope in your own terminal. " +
+        "Use choose --status to inspect the recorded scope.");
+      return 1;
+    }
+    let message = (_error: unknown) => "Cannot review the installation. Check the installed package and account settings.";
+    try {
+      const operator = await import("./guard-account-publish.ts");
+      message = operator.installMessage;
+      if (first === "choose") {
+        const project = canonicalProject(resolve(io.cwd, str(o, "dir") ?? "."));
+        const choices = readChoices(io.env);
+        const legacyChoice = choices.corrupt ? "unreadable" : choices.projects[project]?.choice ?? "none";
+        const status = operator.claudeInstallStatus(project);
+        const route = status.recorded?.route ?? (pluginEnabled(project, io.env) ? "plugin" : "hook");
+        const scope = status.recorded?.scope ?? "project";
+        const preview = route === "client" ? "Review the client installation with the operator." :
+          "irontrellis-hook install claude-code" + (route === "plugin" ? " --plugin" : "") +
+          (scope === "user" ? " --scope user --account-policy <file>" : " --scope project --dir <project>");
+        const recorded = status.recorded ? `${route} (${scope}), fail-open ${status.recorded.failOpen ? "ENABLED" : "off"}` : "none verified";
+        const warning = "managedHooksWarning" in status ? status.managedHooksWarning + "\n" : "";
+        out(flag(o, "json") ? JSON.stringify({ legacyChoice, ...status, activation: "unchecked", preview }, null, 2) + "\n" :
+          `Legacy preference: ${legacyChoice}\nRecorded route: ${recorded}\nInstallation files: ${status.files}\n` +
+          `${warning}Host activation was not checked.\n${preview}\n`);
+        return 0;
+      }
+      const write = flag(o, "write");
+      if (flag(o, "break-stale-lock")) {
+        out(await operator.breakStaleInstallLock(write) + "\n");
+        return 0;
+      }
+      const protocol = protocolFor(second ?? "");
+      if (!protocol) return usage("install needs an agent");
+      const route = flag(o, "plugin") ? "plugin" : "hook";
+      const writeStep = flag(o, "dry-run") ? "Replace --dry-run with --write" : "Repeat with --write";
+      if (flag(o, "remove")) {
+        const scope = str(o, "scope") === "user" ? "user" : "project";
+        const location = str(o, scope === "user" ? "account-policy" : "dir")!;
+        const result = await operator.removeAccountEntry({ host: protocol.id,
+          route: flag(o, "client") ? "client" : route, scope, location }, write);
+        out(result.text + "\n");
+        if (!flag(o, "json") && !result.written)
+          err(`Preview only. Check the entry and paths, then ${writeStep.toLowerCase()} in your own terminal to remove it.`);
+        return 0;
+      }
+      if (flag(o, "record-only")) {
+        const scope = str(o, "scope") === "user" ? "user" : "project";
+        const location = str(o, scope === "user" ? "account-policy" : "dir")!;
+        const review = await operator.revokeFailOpen({ host: protocol.id, route, scope, location }, write);
+        out(review.text + "\n");
+        if (!flag(o, "json") && review.changed && !review.written)
+          err(`Preview only. ${writeStep} in your own terminal to turn off fail-open for this entry.`);
+        return 0;
+      }
+      const scope = str(o, "scope") === "user" ?
+        { scope: "user" as const, policy: resolve(io.cwd, str(o, "account-policy")!) } :
+        { scope: "project" as const, directory: resolve(io.cwd, str(o, "dir")!) };
+      const approval = flag(o, "fail-open") ? { failOpen: true } :
+        flag(o, "no-fail-open") ? { failOpen: false } : {};
+      const result = await operator.installAccount({ host: protocol.id, route, ...approval, ...scope }, write, flag(o, "json"));
+      if (result.written) {
+        out(flag(o, "json") ? JSON.stringify(result) + "\n" : "Installation saved. Check host activation before relying on the hooks.\n");
+      } else {
+        out(result.preview + "\n");
+        if (!flag(o, "json")) err(`Preview only. Review these settings, then ${writeStep.toLowerCase()} in your own terminal.`);
+      }
+      return 0;
+    } catch (error) {
+      err(message(error));
+      return 1;
+    }
+  }
   try {
     switch (first) {
       case "init": return await initCommand(o, io, now, false);
@@ -214,7 +457,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         out(`irontrellis-hook daemon: EXPERIMENTAL; listening on ${daemon.socketPath} (pid ${process.pid}); same-user mode\n`);
         await new Promise<void>((resolve) => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
         await daemon.close();
-        err(`irontrellis-hook daemon: stopped (${daemon.stats.answered} answered, ${daemon.stats.fallbacks} sent to the hook; ${daemon.cache.stats.opens} opens, ${daemon.cache.stats.hits} warm)`);
+        err(daemon.shutdown());
         return 0;
       }
       case "install": {
@@ -251,11 +494,25 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         const tool = o.positionals[2];
         if (protocol === undefined || tool === undefined) throw new HookError(`check needs an agent (${PROTOCOL_IDS.join(", ")}) and a tool name`);
         const input = str(o, "input");
-        const config = loadConfig(io.env, resolve(io.cwd, str(o, "dir") ?? "."));
+        let toolInput: unknown;
+        try { toolInput = input === undefined ? {} : JSON.parse(input); }
+        catch { return usage("--input needs a JSON object"); }
+        if (!toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) return usage("--input needs a JSON object");
+        const selected = loadConfig(io.env, resolve(io.cwd, str(o, "dir") ?? "."));
+        // Keep the selected configuration and history. Only this diagnostic uses the on-disk project spelling.
+        const project = accountPlatform ? realpathSync.native(selected.project) : selected.project;
+        const config = project === selected.project ? selected : { ...selected, project };
         const owner = openOwner(config, now);
-        // A dry run has no host session, so the session check is skipped; everything else is as the hook decides.
+        if (accountPlatform && project !== dirname(selected.path)) {
+          const display = project.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+          err(`checked as ${display}`);
+        }
+        if (config.protocol !== undefined && config.protocol !== protocol.id) {
+          err(`Local check for ${protocol.id} uses a configuration that names ${config.protocol}. Review --dir and IRONTRELLIS_HOOK_CONFIG.`);
+        }
+        // This local query uses the selected policy without a host session.
         const decision = decideTool(owner, config, {
-          kind: "tool", sessionId: "check", cwd: config.project, toolName: tool, toolInput: input === undefined ? {} : (JSON.parse(input) as Record<string, unknown>),
+          kind: "tool", sessionId: "check", cwd: config.project, toolName: tool, toolInput: toolInput as Record<string, unknown>,
           toolUseId: undefined, canAsk: true, mcpServer: undefined, deferTo: undefined,
         }, now(), { checkSession: false });
         out(flag(o, "json") ? `${JSON.stringify(decision)}\n` : `${decision.verdict.toUpperCase()}  ${decision.reason}\n`);
@@ -266,21 +523,22 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         if (second === "list") {
           const entries = listSessions(config, now());
           if (flag(o, "json")) { out(`${JSON.stringify(entries, null, 2)}\n`); return 0; }
-          out(entries.length === 0 ? `no session keys held for ${config.agentId}\n` : entries.map((e) => `${e.released ? "released" : e.current ? "live    " : "stale   "}  ${e.hostSessionId ?? "?"}  ${e.sessionId}  ${e.keyFile}\n`).join(""));
+          out(entries.length === 0 ? `no session keys held for ${config.agentId}\n` : entries.map((e) => `${e.released ? "released" : e.current ? "live    " : "stale   "}  ${e.hostSessionId ? sessionReleaseArgument(e.hostSessionId) : "?"}  ${e.sessionId}  ${e.keyFile}\n`).join(""));
           return 0;
         }
         if (second === "release") {
           const host = o.positionals[2];
           if (host === undefined && !flag(o, "all")) throw new HookError("session release needs a host session id or --all");
           const released = releaseSessions(config, host, now());
-          out(released.length === 0 ? "nothing released\n" : released.map((e) => `released ${e.hostSessionId ?? "?"} (${e.sessionId}); the next SessionStart fences it\n`).join(""));
+          out(released.length === 0 ? "nothing released\n" : released.map((e) => `released ${e.hostSessionId ?? "?"} (${e.sessionId})\n`).join(""));
           return released.length === 0 ? 1 : 0;
         }
         throw new HookError("session needs list or release");
       }
       case "pin-runtime": {
         const pin = pinRuntime(defaultStateHome(io.env), io.env);
-        out(`plugin runtime ${pin.file} written: the IronTrellis plugin runs ${pin.node} ${pin.launcher}\n`);
+        if (process.platform === "win32") out(`Plugin runtime pin saved to ${pin.file}. The plugin is unsupported on Windows. Use the direct hook.\n`);
+        else out(`plugin runtime ${pin.file} written: the IronTrellis plugin runs ${pin.node} ${pin.launcher}\n`);
         return 0;
       }
       case "choose": {
@@ -293,7 +551,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
           const dir = str(o, "dir");
           const code = await initCommand(parse(["init", "--agent", "claude-code", ...(dir === undefined ? [] : ["--dir", dir]), ...(flag(o, "verbose") ? ["--verbose"] : [])]), io, now, true);
           // MR-473: choose 2 is the plugin route, which is not supported on Windows in this release.
-          const noShell = pluginShellWarning(io.env);
+          const noShell = pluginShellWarning(io.env, dir === undefined ? undefined : resolve(io.cwd, dir));
           if (code === 0 && noShell !== undefined) err(`WARNING: ${noShell}.`);
           return code;
         }
@@ -310,7 +568,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
           // MR-480: a settings file that could switch every hook off cannot be loaded.
           ...(s.hooksSwitch.state === "unknown" ? [`warning: cannot tell whether Claude Code runs hooks here: ${s.hooksSwitch.file} could not be loaded (${s.hooksSwitch.why}); IronTrellis may guard nothing`] : []),
           // MR-473: the plugin route chosen, set up or enabled on Windows, where it is not supported in this release.
-          ...((s.state === "plugin" || s.state === "both" || s.pluginEnabled) && pluginShellWarning(io.env) !== undefined ? [`warning: ${pluginShellWarning(io.env)}`] : []),
+          ...((s.state === "plugin" || s.state === "both" || s.pluginEnabled) && pluginShellWarning(io.env) !== undefined ? [`warning: ${pluginShellWarning(io.env, str(o, "dir") === undefined ? undefined : s.project)}`] : []),
         ].join("\n");
         if (picks[0] === "status") { out(flag(o, "json") ? `${JSON.stringify(status, null, 2)}\n` : `${describeStatus(status)}\n`); return 0; }
         if (picks[0] === "reset") { const file = writeChoice(io.env, status.project, undefined, now()); out(`no route choice for ${status.project} (${file})\n`); return 0; }
@@ -319,25 +577,36 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
           err(`irontrellis-hook choose: ${status.project} is set up (${status.state}); a choice applies only to a project without IronTrellis`);
           return 1;
         }
-        const file = writeChoice(io.env, status.project, picks[0] === "decline" ? "declined" : "use-hook", now());
+        const choice = picks[0] === "decline" ? "declined" : "use-hook";
+        const file = writeChoice(io.env, status.project, choice, now());
+        if (process.platform === "win32") {
+          out(windowsChoiceGuidance(choice, status.project, file));
+          return 0;
+        }
         out(picks[0] === "decline"
           ? `IronTrellis is off for ${status.project} (recorded in ${file}); the plugin stays silent here. Undo: irontrellis-hook choose --reset\n`
           : `the hook route is chosen for ${status.project} (recorded in ${file}); finish it:\n  irontrellis-hook init --agent claude-code\n  irontrellis-hook install claude-code --write\n`);
         return 0;
       }
       case "statusline": {
-        // Claude Code's statusLine command gets the session's JSON on stdin (workspace.project_dir, cwd); run by hand, a terminal.
+        // The operator's explicit directory takes precedence over session metadata.
         let dir = str(o, "dir"), session: string | undefined;
         try {
           const text = (io.stdin as { isTTY?: boolean }).isTTY === true ? "" : await readAll(io.stdin);
           const doc: unknown = text.trim() === "" ? undefined : JSON.parse(text);
-          const workspace = doc !== null && typeof doc === "object" ? (doc as Record<string, unknown>).workspace : undefined;
-          const from = workspace !== null && typeof workspace === "object" ? (workspace as Record<string, unknown>).project_dir : undefined;
-          const cwd = doc !== null && typeof doc === "object" ? (doc as Record<string, unknown>).cwd : undefined;
+          dir ??= statusDirectory(doc);
           const id = doc !== null && typeof doc === "object" ? (doc as Record<string, unknown>).session_id : undefined;
-          if (dir === undefined) dir = typeof from === "string" && from !== "" ? from : typeof cwd === "string" && cwd !== "" ? cwd : undefined;
           if (typeof id === "string" && id !== "") session = id;
         } catch { /* no session JSON: the working directory's project */ }
+        if (accountPlatform) {
+          try {
+            const { readAccount, recordedClaudeEntry } = await import("./guard-account-reader.ts");
+            const row = recordedClaudeEntry(readAccount(), resolve(io.cwd, dir ?? "."));
+            out(row ? `IronTrellis: recorded ${row.route} (${row.scope}), fail-open ${row.selectors.failOpen ? "ENABLED" : "off"}, session unchecked\n` :
+              "IronTrellis: no matching installation\n");
+          } catch { out("IronTrellis: installation unverified\n"); }
+          return 0;
+        }
         try {
           const env = dir === undefined ? io.env : { ...io.env, CLAUDE_PROJECT_DIR: resolve(io.cwd, dir) };
           const status = routeStatus(env, io.cwd);
@@ -355,24 +624,25 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       case "plugin": {
         const protocol = protocolFor("claude-code")!;
         const event = o.positionals[2];
-        if (second !== "claude-code" || event === undefined || !protocol.events.includes(event)) { err(`irontrellis-hook plugin: usage: plugin claude-code <${protocol.events.join("|")}>`); return 1; }
+        if (second !== "claude-code" || event === undefined || !protocol.events.includes(event)) return usage("expected plugin claude-code and a supported event");
         const emit = (reply: { stdout: string; stderr: string; exitCode: number }): number => { if (reply.stdout !== "") out(reply.stdout); if (reply.stderr !== "") err(reply.stderr); return reply.exitCode; };
         const foreignHere = foreignAccountLaunch(io.env) ?? foreignParent();
-        if (foreignHere !== undefined) return emit(refuseForeign(protocol, event, foreignHere));
+        if (foreignHere !== undefined) return emit(await refuseForeign(protocol, event, foreignHere));
         let payload: Record<string, unknown> = {};
         try {
           const text = await readAll(io.stdin), parsed: unknown = text.trim() === "" ? {} : JSON.parse(text);
           if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>;
           else throw new HookError("stdin must be a JSON object");
         } catch (error) {
-          // Unreadable input: the guard refuses it where it enforces (exit 2 for a tool call), and only there.
-          // MR-481: a config that could not be examined is refused like a guarded project's, never let through as unconfigured.
+          // On account platforms unreadable input cannot establish the
+          // event directory. Never let a working-directory lookup waive it.
           let guardedHere: boolean;
-          try { guardedHere = routeStatus(io.env, io.cwd).state === "plugin"; } catch { guardedHere = true; }
+          try { guardedHere = accountPlatform || routeStatus(io.env, io.cwd).state === "plugin"; } catch { guardedHere = true; }
           if (!guardedHere) return 0;
           // f22 step 5 (G9): the reply names its code and next step; the parser's own text is not shown.
           const unread = new HookError(`stdin is not a JSON object (${event})`, "HOOK_INPUT_INVALID"), toolEvent = protocol.toolEvents.includes(event), failOpen = failOpenForRoute(io.env, io.cwd);
           const reply = replyFailure(protocol, hookFailureText(unread), toolEvent, failOpen);
+          if (toolEvent) await handOver(reply); // item 17 L4
           persistFailure({ operation: eventKindOf(protocol, event) }, unread, "malformed-input", toolEvent && failOpen); // f25 P3: after the reply is built
           return emit(reply);
         }
@@ -382,32 +652,33 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       default: {
         const protocol = protocolFor(first);
         if (protocol === undefined) { err(`irontrellis-hook: unknown command or agent "${first}" (agents: ${PROTOCOL_IDS.join(", ")})\n${USAGE}`); return 1; }
-        if (second === undefined || !protocol.events.includes(second)) { err(`irontrellis-hook: ${protocol.name} event must be one of ${protocol.events.join(", ")}`); return 1; }
+        if (second === undefined || !protocol.events.includes(second)) return usage(`${protocol.name} event must be one of ${protocol.events.join(", ")}`);
         const emit = (reply: { stdout: string; stderr: string; exitCode: number }): number => {
           if (reply.stdout !== "") out(reply.stdout);
           if (reply.stderr !== "") err(reply.stderr);
           return reply.exitCode;
         };
-        // A tool event the hook cannot read is refused (exit 2 / deny) unless the config says failOpen.
+        // Only legacy platforms may consult a project error policy here.
         const isToolEvent = protocol.toolEvents.includes(second);
         // MR-487 (3): started as another account: refused before stdin is read (an unreadable event never fails open here).
         const foreignHere = foreignAccountLaunch(io.env) ?? foreignParent();
-        if (foreignHere !== undefined) return emit(refuseForeign(protocol, second, foreignHere));
+        if (foreignHere !== undefined) return emit(await refuseForeign(protocol, second, foreignHere));
         // f22 step 5 (G9): the reply to the agent names its code and next step (hookFailureText).
-        const unreadable = (message: string, error: unknown = new HookError(message, "HOOK_INPUT_INVALID")): number => {
+        const unreadable = async (message: string, error: unknown = new HookError(message, "HOOK_INPUT_INVALID")): Promise<number> => {
           const failOpen = isToolEvent && failOpenForRoute(io.env, io.cwd);
           const reply = replyFailure(protocol, hookFailureText(error), isToolEvent, failOpen);
+          if (isToolEvent) await handOver(reply); // item 17 L4
           persistFailure({ operation: eventKindOf(protocol, second) }, error, failureClass(error, false), failOpen); // f25 P3: after the reply is built
           return emit(reply);
         };
         try {
           const text = await readAll(io.stdin);
           let payload: unknown;
-          try { payload = text.trim() === "" ? {} : JSON.parse(text); } catch { return unreadable(`stdin is not JSON (${second})`); }
-          if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return unreadable(`stdin must be a JSON object (${second})`);
+          try { payload = text.trim() === "" ? {} : JSON.parse(text); } catch { return await unreadable(`stdin is not JSON (${second})`); }
+          if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return await unreadable(`stdin must be a JSON object (${second})`);
           return emit(await runHook(protocol, second, payload as Record<string, unknown>, hookIo));
         } catch (error) {
-          return unreadable("", error);
+          return await unreadable("", error);
         }
       }
     }

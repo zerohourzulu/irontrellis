@@ -1,0 +1,299 @@
+{
+ "note": "What irontrellis-hook install --write of each named release wrote on Linux. Only the two program paths were replaced (NODE_PATH, LAUNCHER_PATH). Never regenerate these from the current code.",
+ "forms": [
+  {
+   "form": "A",
+   "releases": [
+    "1.0.0-rc.2",
+    "1.0.0-rc.2.1",
+    "1.0.0-rc.2.2",
+    "1.0.0-rc.2.3",
+    "1.0.0-rc.3",
+    "1.0.0-rc.3.1",
+    "1.0.0-rc.3.2"
+   ],
+   "host": "claude-code",
+   "file": ".claude/settings.json",
+   "code": "HOOKS_REINSTALL_NEEDED",
+   "settings": {
+    "hooks": {
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { [ \"$3\" = PreToolUse ] && exit 2; exit 1; }; if [ \"$3\" = PreToolUse ]; then \"$0\" \"$@\"; s=$?; [ \"$s\" -eq 0 ] || [ \"$s\" -eq 2 ] || s=2; exit \"$s\"; fi; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH claude-code SessionStart",
+         "timeout": 30
+        }
+       ]
+      }
+     ],
+     "PreToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { [ \"$3\" = PreToolUse ] && exit 2; exit 1; }; if [ \"$3\" = PreToolUse ]; then \"$0\" \"$@\"; s=$?; [ \"$s\" -eq 0 ] || [ \"$s\" -eq 2 ] || s=2; exit \"$s\"; fi; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH claude-code PreToolUse",
+         "timeout": 30,
+         "onFailure": "block"
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { [ \"$3\" = PreToolUse ] && exit 2; exit 1; }; if [ \"$3\" = PreToolUse ]; then \"$0\" \"$@\"; s=$?; [ \"$s\" -eq 0 ] || [ \"$s\" -eq 2 ] || s=2; exit \"$s\"; fi; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH claude-code Stop",
+         "timeout": 30
+        }
+       ]
+      }
+     ],
+     "SessionEnd": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { [ \"$3\" = PreToolUse ] && exit 2; exit 1; }; if [ \"$3\" = PreToolUse ]; then \"$0\" \"$@\"; s=$?; [ \"$s\" -eq 0 ] || [ \"$s\" -eq 2 ] || s=2; exit \"$s\"; fi; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH claude-code SessionEnd",
+         "timeout": 10
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "form": "B",
+   "releases": [
+    "1.0.0-rc.2",
+    "1.0.0-rc.2.1",
+    "1.0.0-rc.2.2",
+    "1.0.0-rc.2.3"
+   ],
+   "host": "codex",
+   "file": ".codex/hooks.json",
+   "code": "HOOKS_LAUNCHER_UNSUPPORTED",
+   "settings": {
+    "hooks": {
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "irontrellis-hook codex SessionStart",
+         "timeout": 30
+        }
+       ]
+      }
+     ],
+     "PreToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "irontrellis-hook codex PreToolUse",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "irontrellis-hook codex Stop",
+         "timeout": 30
+        }
+       ]
+      }
+     ],
+     "SessionEnd": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "irontrellis-hook codex SessionEnd",
+         "timeout": 3
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "form": "C",
+   "releases": [
+    "1.0.0-rc.2",
+    "1.0.0-rc.2.1",
+    "1.0.0-rc.2.2",
+    "1.0.0-rc.2.3"
+   ],
+   "host": "cursor",
+   "file": ".cursor/hooks.json",
+   "code": "HOOKS_LAUNCHER_UNSUPPORTED",
+   "settings": {
+    "version": 1,
+    "hooks": {
+     "sessionStart": [
+      {
+       "command": "irontrellis-hook cursor sessionStart",
+       "timeout": 30
+      }
+     ],
+     "beforeShellExecution": [
+      {
+       "command": "irontrellis-hook cursor beforeShellExecution",
+       "timeout": 30,
+       "failClosed": true
+      }
+     ],
+     "beforeMCPExecution": [
+      {
+       "command": "irontrellis-hook cursor beforeMCPExecution",
+       "timeout": 30,
+       "failClosed": true
+      }
+     ],
+     "preToolUse": [
+      {
+       "command": "irontrellis-hook cursor preToolUse",
+       "timeout": 30,
+       "failClosed": true
+      }
+     ],
+     "stop": [
+      {
+       "command": "irontrellis-hook cursor stop",
+       "timeout": 30
+      }
+     ],
+     "sessionEnd": [
+      {
+       "command": "irontrellis-hook cursor sessionEnd",
+       "timeout": 10
+      }
+     ]
+    }
+   }
+  },
+  {
+   "form": "D",
+   "releases": [
+    "1.0.0-rc.3",
+    "1.0.0-rc.3.1",
+    "1.0.0-rc.3.2"
+   ],
+   "host": "codex",
+   "file": ".codex/hooks.json",
+   "code": "HOOKS_REINSTALL_NEEDED",
+   "settings": {
+    "hooks": {
+     "SessionStart": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in PreToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in PreToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH codex SessionStart",
+         "timeout": 30
+        }
+       ]
+      }
+     ],
+     "PreToolUse": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in PreToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in PreToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH codex PreToolUse",
+         "timeout": 120
+        }
+       ]
+      }
+     ],
+     "Stop": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in PreToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in PreToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH codex Stop",
+         "timeout": 30
+        }
+       ]
+      }
+     ],
+     "SessionEnd": [
+      {
+       "hooks": [
+        {
+         "type": "command",
+         "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in PreToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in PreToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH codex SessionEnd",
+         "timeout": 3
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "form": "E",
+   "releases": [
+    "1.0.0-rc.3",
+    "1.0.0-rc.3.1",
+    "1.0.0-rc.3.2"
+   ],
+   "host": "cursor",
+   "file": ".cursor/hooks.json",
+   "code": "HOOKS_REINSTALL_NEEDED",
+   "settings": {
+    "version": 1,
+    "hooks": {
+     "sessionStart": [
+      {
+       "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH cursor sessionStart",
+       "timeout": 30
+      }
+     ],
+     "beforeShellExecution": [
+      {
+       "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH cursor beforeShellExecution",
+       "timeout": 30,
+       "failClosed": true
+      }
+     ],
+     "beforeMCPExecution": [
+      {
+       "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH cursor beforeMCPExecution",
+       "timeout": 30,
+       "failClosed": true
+      }
+     ],
+     "preToolUse": [
+      {
+       "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH cursor preToolUse",
+       "timeout": 30,
+       "failClosed": true
+      }
+     ],
+     "stop": [
+      {
+       "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH cursor stop",
+       "timeout": 30
+      }
+     ],
+     "sessionEnd": [
+      {
+       "command": "/bin/sh -c '[ -f \"$0\" ] && [ -x \"$0\" ] && [ -f \"$1\" ] || { case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) echo \"IronTrellis: the guard is missing ($0 or $1); refused\" >&2; exit 2;; esac; exit 1; }; case \"$3\" in beforeShellExecution|beforeMCPExecution|preToolUse) \"$0\" \"$@\"; s=$?; if [ \"$s\" -eq 2 ]; then echo \"IronTrellis: refused by the guard\" >&2; elif [ \"$s\" -ne 0 ]; then echo \"IronTrellis: the guard failed (exit $s); refused\" >&2; s=2; fi; exit \"$s\";; esac; exec \"$0\" \"$@\"' NODE_PATH LAUNCHER_PATH cursor sessionEnd",
+       "timeout": 10
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

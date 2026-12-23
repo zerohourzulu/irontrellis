@@ -22,7 +22,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { CONFIG_ENV, CONFIG_FILE, findConfigFile } from "./config.ts";
 import { HookError } from "./hook-error.ts";
 import { canonicalProject, CHOICE_FILE_NAME, choiceFile, ensurePrivateDir, physicalPath, readPrivateJson, readPrivateJsonStrict, realpathLoose, readRegularFile, removePrivateFile, routeSessionFile, runtimePinFile, writePrivateFile, realpathLooseChecked, physicalPathChecked } from "./paths.ts";
-import { claudeSettingsFiles, commandSpellings, controlCommand, FILE_TOOLS, HOOK_PATH_UNSAFE, hookEntryProgram, hookInterpreterRefusal, hookPathRefusal, OWN_LAUNCHER, setupRefusal, SHELL_TOOLS, shellWords, type HookCheck } from "./protect.ts";
+import { claudeSettingsFiles, commandSpellings, controlCommand, FILE_TOOLS, HOOK_PATH_UNSAFE, hookEntryProgram, hookInterpreterRefusal, hookPathRefusal, OWN_LAUNCHER, powershellQuote, setupRefusal, SHELL_TOOLS, shellWords, type HookCheck } from "./protect.ts";
 import { protocolFor } from "./protocols/index.ts";
 import { GUARD_EVENTS } from "../bin/guard-events.mjs";
 import type { Reply } from "./protocols/types.ts";
@@ -50,9 +50,10 @@ export function pluginShell(env: Env): Readonly<{ found: string | undefined; loo
  * MR-473 (supersedes MR-465's "needs Git Bash"): the plugin route is not supported on Windows in this release, whatever sh is present
  * (launch.sh refuses guard events there). The warning when it is chosen, set up or enabled on Windows; undefined elsewhere.
  */
-export function pluginShellWarning(_env: Env): string | undefined {
+export function pluginShellWarning(_env: Env, project?: string): string | undefined {
   if (process.platform !== "win32") return undefined;
-  return "the IronTrellis plugin route is not supported on Windows; use the hook route (irontrellis-hook install claude-code --write)";
+  const dir = project === undefined ? "" : " --dir " + powershellQuote(project);
+  return "the IronTrellis plugin route is not supported on Windows; use the hook route (irontrellis-hook install claude-code --write" + dir + ")";
 }
 export type RouteChoice = "declined" | "use-hook";
 export type RouteState = "undecided" | "declined" | "plugin" | "hook" | "both";
@@ -260,17 +261,24 @@ export function routeStatus(env: Env, cwd: string, ownBin: string = OWN_BIN): Ro
 /**
  * `irontrellis-hook statusline` (founder's live check 01): one line for Claude Code's `statusLine` setting, which the
  * user adds to their own settings (IronTrellis never writes it; in a guarded project the agent cannot change it). Guarded
- * means a route that runs the guard is in place: a verified hook route, or a config with the plugin enabled.
+ * requires a verified hook route or a configured, enabled plugin on a supported platform.
  * `admitted` (founder's live check 02): false when the statusLine input names a session the guard did not admit at
  * SessionStart, such as the session in which `choose 2` set the project up; undefined when no session is named.
  */
-export function statusLine(status: RouteStatus, admitted?: boolean): string {
+export function statusLine(status: RouteStatus, admitted?: boolean, platform: NodeJS.Platform = process.platform): string {
   // Claude Code runs no hook at all: whatever is set up, nothing guards this project (RA-04).
   const runs = status.state === "hook" || status.state === "both" || (status.state === "plugin" && status.pluginEnabled);
   if (status.hooksDisabled && runs) return "IronTrellis: set up, but not guarded (Claude Code's disableAllHooks is on)";
   // MR-480: a settings file that could switch every hook off cannot be loaded: never "guarded".
   const sw = status.hooksSwitch;
   if (sw?.state === "unknown" && runs) return `IronTrellis: set up, but cannot tell whether it is guarded: ${sw.file} could not be loaded (${sw.why})`;
+  // A plugin preference cannot establish Windows coverage. Keep switch
+  // warnings above, and report only what the direct route check found.
+  if (platform === "win32" && status.state === "plugin")
+    return "IronTrellis: direct hook unverified. The Claude Code plugin is unsupported on Windows.";
+  if (platform === "win32" && status.state === "both")
+    return "IronTrellis: direct hook configured. Disable the Claude Code plugin on Windows." +
+      (admitted === false ? " This session is not admitted." : "");
   const later = admitted === false ? "guarded from the next session" : "guarded";
   const notThis = admitted === false ? "; this session is not admitted" : "";
   switch (status.state) {

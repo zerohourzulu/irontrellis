@@ -101,7 +101,7 @@ test("M1, N2: three starts at once: the one holding the takeover guard takes the
   assert.equal(existsSync(join(storage, "gateway-host.lock.json.guard")), false, "no guard is left");
 });
 
-test("M2 (Windows): with replacing an open file proven refused, a lease nobody holds open is taken over; without the proof, none is (MR-224 N4)", { skip: process.platform !== "win32" && "Windows only (the open-lease proof): runs in the Windows gateway suite at the final head (skips-01 PLAN.md, run W-GW, receipt win-gw/pkg-mcp-gateway.tap)" }, async (t) => {
+test("M2 (Windows): with replacing an open file proven refused, a lease nobody holds open is taken over; without the proof, none is (MR-224 N4)", { skip: process.platform !== "win32" && "Windows only (the open-lease proof); docs/TESTING.md says when it last ran" }, async (t) => {
   const { storage, lock } = await storageOf(t);
   const own = ownRecord(storage, lock);
   const live = { ...own, pid: process.pid, nonce: "nonce-m2-live" }, gone = { ...own, pid: gonePid(), nonce: "nonce-m2-gone" };

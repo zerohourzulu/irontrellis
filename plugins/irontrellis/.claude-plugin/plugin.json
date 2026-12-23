@@ -1,7 +1,7 @@
 {
   "name": "irontrellis",
-  "version": "1.0.0-rc.3.2",
-  "description": "Run Claude Code under IronTrellis: each session admitted as a runtime, side-effecting tool calls checked against the recorded grants, a handover record when the session ends. The same guard as irontrellis-hook install claude-code; choose one route per project.",
+  "version": "1.0.0-rc.4",
+  "description": "Use IronTrellis with Claude Code to request session admission, check mapped tool actions against recorded grants and record handovers. Choose either the plugin or the direct hook for each project.",
   "author": {
     "name": "RAmEx Labs"
   },

@@ -22,7 +22,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./support/spawn-guard.mjs";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { randomBytes } from "node:crypto";
@@ -31,7 +31,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { createLocalDomain, createLocalOwner, openHistoryStore, openLocalOwner, pendingRateCounts, rateCountsOf } from "@ramex-labs/irontrellis";
-import { tracked } from "./support/tmp.mjs";
+import { tracked } from "./support/tmp.mjs"; import { withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { macProjectSet } from "./support/mac-account.mjs"; const MAC = macProjectSet(); // MR-586 addendum 8 (3): on macOS each project of this file has a private test account, published before its first host event
 import { storeCounters, resetStoreCountersForTests } from "@ramex-labs/irontrellis/test-seams"; // TEST-SEAMS-01: test-only
 
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
@@ -39,7 +39,7 @@ const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.
 const HANG_MS = 60_000;
 const noHang = (r, what) => { assert.notEqual(r.error?.code, "ETIMEDOUT", `the hook call hung past ${HANG_MS / 1000} s: ${what}`); return r; };
 const STATE_HOME = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
-const run = (args, cwd, stdin = "") => noHang(spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME }, timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
+const run = (args, cwd, stdin = "") => noHang(spawnSync(process.execPath, [BIN, ...(MAC?.of(cwd)?.args(args) ?? args)], { cwd, input: stdin, encoding: "utf8", env: (MAC?.of(cwd)?.beforeRun(args), MAC?.of(cwd)?.env()) ?? { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME }, timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
 const sessionStart = (dir) => JSON.stringify({ session_id: "cc-session-1", transcript_path: `${dir}/.claude/transcript.jsonl`, cwd: dir, permission_mode: "default", hook_event_name: "SessionStart", source: "startup" });
 const WAITING = 600;
 const CASE_A_COST = 1, CASE_B_COST = 20; // virtual ms per fsync
@@ -47,7 +47,7 @@ const CASE_A_COST = 1, CASE_B_COST = 20; // virtual ms per fsync
 /** A 300-event history with the hook set up and 600 refusals of its agent waiting in the spool (attempted 2 min ago). */
 async function waitingSpool() {
   const { loadConfigFile } = await import("../dist/config.js");
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-"))));
+  const dir = MAC?.create("irontrellis-hook-") ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-"))));
   const historyFile = join(dir, "history.jsonl");
   const created = await createLocalOwner({ historyFile, domain: createLocalDomain(), owner: "principal:owner", controller: "controller:irontrellis-hook", now: () => Date.now() });
   created.close();
@@ -126,7 +126,7 @@ function commonAssertions(s, r, left, tally) {
   assert.equal(s.signedCount() + s.pendingCount(), tally.RATE_LIMITED ?? 0, `signed ${s.signedCount()} + pending ${s.pendingCount()}`);
 }
 
-test("A-38.1 (KNOWN-ISSUES 70), slow storage, A-23 cap reached: with 600 refusals waiting on a 300-event history, the deny path opens the history a bounded number of times, the drain records 6 (A-23) and rate-limits more until the shared recordBudgetMs (virtual) is spent, the entries it did not reach stay spooled, and the call's own refusal is SPOOLED at once", { timeout: 300_000 }, async (t) => {
+test("A-38.1 (KNOWN-ISSUES 70), slow storage, A-23 cap reached: with 600 refusals waiting on a 300-event history, the deny path opens the history a bounded number of times, the drain records 6 (A-23) and rate-limits more until the shared recordBudgetMs (virtual) is spent, the entries it did not reach stay spooled, and the call's own refusal is SPOOLED at once", withLinuxAccountSkip({ timeout: 300_000 }), async (t) => {
   const s = await waitingSpool();
   const { clock } = virtualStorage(t, CASE_A_COST);
   const r = await denyOnce(s.config, BUDGET, realNow);
@@ -143,7 +143,7 @@ test("A-38.1 (KNOWN-ISSUES 70), slow storage, A-23 cap reached: with 600 refusal
   assert.ok(r.seconds < 120, `the deny path took ${r.seconds.toFixed(2)} s`);
 });
 
-test("A-38.1 (KNOWN-ISSUES 70), slow storage, budget cuts the drain short: when each write costs so much that the shared recordBudgetMs (virtual) is spent before A-23's cap, the drain stops at the budget with fewer than 6 recorded, opens stay bounded, the unreached entries stay spooled, and every rate-limited entry is counted", { timeout: 300_000 }, async (t) => {
+test("A-38.1 (KNOWN-ISSUES 70), slow storage, budget cuts the drain short: when each write costs so much that the shared recordBudgetMs (virtual) is spent before A-23's cap, the drain stops at the budget with fewer than 6 recorded, opens stay bounded, the unreached entries stay spooled, and every rate-limited entry is counted", withLinuxAccountSkip({ timeout: 300_000 }), async (t) => {
   const s = await waitingSpool();
   const { clock } = virtualStorage(t, CASE_B_COST);
   const r = await denyOnce(s.config, BUDGET, realNow);
@@ -155,7 +155,7 @@ test("A-38.1 (KNOWN-ISSUES 70), slow storage, budget cuts the drain short: when 
   assert.ok(r.seconds < 120, `the deny path took ${r.seconds.toFixed(2)} s`);
 });
 
-test("A-38.1 with A-23, a budget the drain does not use up: the drain records 6 waiting refusals and rate-limits the other 594 (6 per minute per actor), the spool is empty, and the call's own refusal is RATE_LIMITED", { timeout: 300_000 }, async (t) => {
+test("A-38.1 with A-23, a budget the drain does not use up: the drain records 6 waiting refusals and rate-limits the other 594 (6 per minute per actor), the spool is empty, and the call's own refusal is RATE_LIMITED", withLinuxAccountSkip({ timeout: 300_000 }), async (t) => {
   const s = await waitingSpool();
   const r = await denyOnce(s.config, 10_000);
   const left = s.spoolLines(), tally = s.sideLog();

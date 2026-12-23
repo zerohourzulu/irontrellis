@@ -168,11 +168,40 @@ const tickRun=(Store,wait)=>{
 test('EXTERNAL, SAME TICK (MR-236, MR-238): a same-size external write in the clock tick of the store\'s last write leaves its fstat stamp unchanged, and the next root refuses it WORK_FILE_MISMATCH by the unsettled check; contrast: without the unsettled check the in-tick write is returned',async ctx=>{
   let shared=0;for(let i=0;i<100;i++)if(probeStamp().ctimeNs===probeStamp().ctimeNs)shared++;ctx.diagnostic('same-tick probe: two writes in a row to one file shared a ctime in '+shared+' of 100 pairs');if(shared===0){ctx.skip('0 of 100 probe pairs shared a stamp in this run (fine-grained file timestamps here, e.g. APFS): a same-tick external write could not be produced; the coarse-stamp protection is tested on Linux');return;}
   // the writes at the start of a tick, until the flip lands in that tick (the order EXTERNAL had before MR-236).
-  const used=[],sameTick=Store=>{let r,attempts=0;while(r===undefined&&attempts<500){attempts++;const x=tickRun(Store,false);if(x.same)r=x;}used.push(attempts);assert.ok(r,'a same-tick external write was produced in '+attempts+' attempts');return r;};
+  // Twin-2 (Astra 20261212T233022Z): on exhaustion this is a SETUP failure (the precondition was not reached), never a skip and
+  // never read as a failed detection; the message and the diagnostics carry every phase's attempts and completed landings.
+  const used=[],landed={'unsettled check':[],contrast:[]};let phase='unsettled check';
+  const sameTick=Store=>{let r,attempts=0;while(r===undefined&&attempts<500){attempts++;const x=tickRun(Store,false);if(x.same)r=x;}used.push(attempts);
+    if(r===undefined){const report='phase "'+phase+'": no same-tick external write in '+attempts+' attempts; completed landings so far: '+Object.entries(landed).map(([k,v])=>k+' '+v.length+' (attempts '+(v.join(',')||'none')+')').join('; ');ctx.diagnostic('SETUP '+report);assert.fail('SETUP, not a detection result (MR-236): '+report);}
+    landed[phase].push(attempts);return r;};
   // MR-238 (a flip, a finding: at e749b6eb the next root returned and only the final full sweep refused).
   for(let i=0;i<10;i++)assert.deepEqual(sameTick(CompactRecordStore),{same:true,next:WF,bySignal:0,unsettled:1,final:'n/a'},'same tick, run '+i+': refused at the next root by the unsettled check');
   const NoSettle=await faulted({store:[['this.#incrementalRoot(this.#stamp !== undefined && !settled(this.#stamp))','this.#incrementalRoot(false)']]});
-  assert.deepEqual(sameTick(NoSettle),{same:true,next:'OK',bySignal:0,unsettled:0,final:WF},'contrast: without the unsettled check the next root returns, the final full sweep refuses');ctx.diagnostic('same-tick attempts: max '+Math.max(...used)+' over '+used.length+' landings');
+  phase='contrast';
+  assert.deepEqual(sameTick(NoSettle),{same:true,next:'OK',bySignal:0,unsettled:0,final:WF},'contrast: without the unsettled check the next root returns, the final full sweep refuses');ctx.diagnostic('same-tick attempts: max '+Math.max(...used)+' over '+used.length+' landings; per phase: '+Object.entries(landed).map(([k,v])=>k+' '+v.join(',')).join('; '));
+});
+
+// Twin-2 (Astra 20261212T233022Z): the same-tick case on EVERY machine, by a controlled stamp. A test copy of the store (faulted)
+// takes its stamp's value through a seam that, once armed right before the decisive write, returns the value it saw first: an
+// external write after it then leaves the store's stamp unchanged, exactly as a write in the same clock tick does on a coarse
+// clock. No Core source changes; the real coarse-clock run above stays.
+const STAMP_LINE='const takeStamp = (file: WorkFile): Stamp => { const wall = wallNs(), mono = process.hrtime.bigint(); return { file, value: file.changeStamp(), wallNs: wall, monoNs: mono }; };';
+const STAMP_SEAM='const takeStamp = (file: WorkFile): Stamp => { const wall = wallNs(), mono = process.hrtime.bigint(); return { file, value: (globalThis as unknown as { __f17StampValue?: (f: WorkFile) => unknown }).__f17StampValue?.(file) ?? file.changeStamp(), wallNs: wall, monoNs: mono } as Stamp; };';
+const controlledRun=Store=>{
+  const t=open(Store);for(let i=0;i<12;i++)t.s.put('agent',S(i),body(i,40));t.s.verifiedRoot();
+  let frozen;globalThis.__f17StampValue=f=>(frozen??=f.changeStamp());
+  try{
+    t.s.put('agent',S(12),body(12,40));t.s.verifiedRoot();t.flip(S(2));
+    const next=reason(()=>t.s.verifiedRoot()),m=t.metrics();
+    let final='n/a';if(next==='OK'){globalThis.__f17StampValue=undefined;t.s.requireFullSweep();final=reason(()=>t.s.verifiedRoot());}
+    return {next,bySignal:m.fullSweepsBySignal,unsettled:m.unsettledChecks,final};
+  }finally{globalThis.__f17StampValue=undefined;t.close();}
+};
+test('EXTERNAL, SAME TICK, controlled stamp (MR-236, MR-238; every machine): an external write that leaves the store\'s stamp unchanged is refused WORK_FILE_MISMATCH at the next root by the unsettled check; contrast: without the unsettled check the next root returns and only the final full sweep refuses',async()=>{
+  const Controlled=await faulted({store:[[STAMP_LINE,STAMP_SEAM]]});
+  for(let i=0;i<3;i++)assert.deepEqual(controlledRun(Controlled),{next:WF,bySignal:0,unsettled:1,final:'n/a'},'controlled same stamp, run '+i+': refused at the next root by the unsettled check');
+  const ControlledNoSettle=await faulted({store:[[STAMP_LINE,STAMP_SEAM],['this.#incrementalRoot(this.#stamp !== undefined && !settled(this.#stamp))','this.#incrementalRoot(false)']]});
+  assert.deepEqual(controlledRun(ControlledNoSettle),{next:'OK',bySignal:0,unsettled:0,final:WF},'contrast: without the unsettled check the next root returns, the final full sweep refuses');
 });
 
 test('EXTERNAL, AFTER THE TICK (MR-236): a same-size external write after the clock tick of the store\'s last write changes its fstat stamp, and the next root refuses it WORK_FILE_MISMATCH by that signal (every file system: split from SAME TICK, whose probe skips on nanosecond stamps; Astra 20261210T031537Z)',()=>{

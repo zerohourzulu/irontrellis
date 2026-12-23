@@ -12,7 +12,7 @@ export {aclOf, icacls, mySid, rightsBySid, sys32} from './win32-acl.mjs';
 
 export const WIN = process.platform === 'win32';
 /** Off Windows these tests skip with this reason. That skip is not a pass. */
-export const winOnly = {skip: WIN ? false : 'needs Windows and an NTFS disk: runs in the Windows core suite at the final head (skips-01 PLAN.md, run W-CORE, receipt win-core/pkg-core.tap)'};
+export const winOnly = {skip: WIN ? false : 'needs Windows and an NTFS disk; docs/TESTING.md says when it last ran'};
 export const worker = fileURLToPath(new URL('./win32-work-worker.mjs', import.meta.url));
 /** The base head's checkout for the base contrasts (591acc71), when the runner provides one. */
 export const BASE = process.env.IT_F21_BASE;

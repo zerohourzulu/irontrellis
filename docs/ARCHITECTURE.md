@@ -20,7 +20,7 @@ flowchart LR
   end
   witness["Remote witness, in another trust domain"]
   tools["Upstream tools"]
-  agent -->|"asks before each tool call"| hook
+  agent -->|"asks before a tool call, when the host runs the hook"| hook
   hook -->|"DENY, ask, or leave it to the host"| agent
   agent -->|"calls a tool"| gateway
   gateway -->|"only after its checks pass"| tools
@@ -40,7 +40,7 @@ flowchart LR
 | Local API | `@ramex-labs/irontrellis/local` | Owner, runtime, execution, observation and other handles | History paths, signers and clocks are privileged configuration. Never expose these handles to an agent. |
 | Hosts | `packages/cli`, `packages/hooks`, `packages/mcp-gateway`, `packages/mcp-evidence` | The CLI, the coding-agent hook, the MCP gateway and the evidence server, which call the local API and the store | Each sees only the calls routed through it. The gateway runs upstream tools with its own OS privileges, so routing through it is part of the deployment's trust boundary. |
 | Remote witness | `packages/witness` | A separately operated service that keeps a Merkle log (an append-only log whose signed checkpoints commit to every entry) of owner-signed heads | It holds its own checkpoint key, never the owner's key or the complete history. It is worth only as much as the independence of its trust domain. |
-| Public-chain anchoring (optional) | `packages/anchor-outbox`; the gateway's [anchoring barrier](../packages/mcp-gateway/docs/LIVE-ANCHORING.md) | Publishes anchor statements of owner-attested heads to a public chain. The gateway can hold an admitted call until a qualifying anchor report arrives. | This release doesn't verify chain anchors itself (`verify` checks Rekor receipts, from Sigstore's transparency log, offline and local anchor-log entries only): the outbox's anchor check produces no report, and no code in this release checks an anchor against an independently run validating node. The barrier takes the mode an outside producer's report declares on that producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](records/KNOWN-ISSUES-r3.md)). |
+| Public-chain anchoring (optional) | `packages/anchor-outbox`; the gateway's [anchoring barrier](../packages/mcp-gateway/docs/LIVE-ANCHORING.md) | Publishes anchor statements of owner-attested heads to a public chain. The gateway can hold an admitted call until a qualifying anchor report arrives. | This release doesn't verify chain anchors itself (`verify` checks Rekor receipts, from Sigstore's transparency log, offline and local anchor-log entries only): the outbox's anchor check produces no report, and no code in this release checks an anchor against an independently run validating node. The barrier takes the mode an outside producer's report declares on that producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](records/KNOWN-ISSUES-r4.md)). |
 
 The engine, the store and the local API ship in one package, `@ramex-labs/irontrellis`.
 
@@ -68,7 +68,9 @@ flowchart TD
 
 The highlighted path is the one that leads to an effect. The diagram is simplified: the [API guide](API.md) gives the exact order, including the dispatch hooks that can hold an admitted call before it starts and dispatch it once later. The gateway's per-call tools check current authority on every call, and record an admission only with `recordCalls: true` (see the [gateway README](../packages/mcp-gateway/README.md)).
 
-**The coding-agent hook takes a shorter path.** Before each tool call, the agent's host app asks the hook. The hook applies its protective rules first: they refuse a call whose text names the history, its keys or the hook's configuration, or that runs one of IronTrellis's writing commands; a script written earlier still gets past them. Then it checks the session and the grants. DENY refuses the call, and so does INDETERMINATE, unless the request itself couldn't be read. By default, ALLOW leaves the call to the host app's own permission check. A tool the policy doesn't map, or a request that couldn't be read, asks the user or, where the host can't ask, follows `askFallback` (deny by default). An allowed call writes nothing to the history. See the [hooks README](../packages/hooks/README.md).
+**The coding-agent hook takes a shorter path.** For routed tool calls, protective rules check the text. They refuse calls that name the history, its keys or the hook configuration, or that run one of IronTrellis’s writing commands. An earlier script can get past these rules. The hook checks the session and maps the tool. For a mapped action, it checks the grants. By default, ALLOW leaves the decision to the host. An allowed call writes nothing to the history.
+
+DENY and most INDETERMINATE results refuse the call. For `INVALID_INPUT` or `UNSUPPORTED_VERSION` from the engine, the hook requests a prompt. Unmapped tools also request one by default. If the event cannot ask, `askFallback` applies (default `deny`). See the [hook defaults](../packages/hooks/README.md#what-happens-at-each-event) and [local checks](reference/operator-integrations-platforms.md#local-checks-and-host-prompts).
 
 ### What the engine checks
 

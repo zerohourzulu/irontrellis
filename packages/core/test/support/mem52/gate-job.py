@@ -29,7 +29,7 @@ shutil.copyfile(a.input_sums,receipt/'INPUT-SHA256SUMS')
 history=case/'history.jsonl';commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
 driver=Path(__file__).resolve().parent;node=shutil.which(a.node);assert node
 base=[node,'--conditions=irontrellis-test']
-env=dict(os.environ,MEM52_CORE_DIST='1');assert not env.get('NODE_OPTIONS','').strip(),'use fresh processes on the default heap'
+env=dict(os.environ,MEM52_CORE_DIST='1',IRONTRELLIS_TEST_RUN='with-test-seams-v1');assert not env.get('NODE_OPTIONS','').strip(),'use fresh processes on the default heap'
 scratch=receipt/'scratch';scratch.mkdir(mode=0o700);env['TMPDIR']=str(scratch)
 def checkinputs(label):
     with (receipt/(label+'.log')).open('w') as f:
@@ -37,7 +37,7 @@ def checkinputs(label):
 def run(name,args):
     sub=receipt/name;sub.mkdir()
     (sub/'command.json').write_text(json.dumps({'argv':args,'start':utc(),'cwd':os.getcwd(),'commit':commit,
-        'inputManifestSHA256':digest(receipt/'INPUT-SHA256SUMS'),'TMPDIR':env['TMPDIR'],'MEM52_CORE_DIST':'1'})+'\n')
+        'inputManifestSHA256':digest(receipt/'INPUT-SHA256SUMS'),'TMPDIR':env['TMPDIR'],'MEM52_CORE_DIST':'1','IRONTRELLIS_TEST_RUN':env['IRONTRELLIS_TEST_RUN']})+'\n')
     # Stream stdout directly to disk. Large commit traces must never collect in the parent.
     with (sub/'stdout').open('wb') as stdout,(sub/'stderr').open('wb') as stderr:
         child=subprocess.Popen(args,env=env,stdout=stdout,stderr=stderr);_,status,usage=os.wait4(child.pid,0)

@@ -1,18 +1,47 @@
 # Operating IronTrellis for a team
 
-This is the history owner's runbook. An IronTrellis (formerly Continuity) history is the signed record of what your agents may do. As its owner you choose custody and retention, verify evidence, watch capacity and sessions, and recover without hiding an unknown outcome.
+As history owner, choose custody and retention, verify evidence, monitor capacity and sessions, and recover without hiding unknown outcomes. A valid history establishes only what it records. Local signatures alone cannot detect restoration of an older signed copy.
 
-Keep one limit in view throughout. The recorded history establishes facts within its declared format and captured scope. It does not establish that every real-world action was captured, and a local signature alone does not detect the restoration of an older, previously attested copy.
+See [SECURITY](SECURITY.md), [CUSTODY](CUSTODY.md), [WITNESS](WITNESS.md), [API](API.md), [BENCHMARKS](BENCHMARKS.md) and the [refusal reference](reference/REFUSALS.md) for details.
 
-Use [SECURITY](SECURITY.md) for the threat model, [CUSTODY](CUSTODY.md) for signer setup, [WITNESS](WITNESS.md) for witness administration and [API](API.md) for application handles. The complete commands, file tables and error-specific procedures are kept in the references linked below. This guide contains no performance measurements; for measured costs, use [BENCHMARKS](BENCHMARKS.md).
+## Before you trust a project
 
-When a command refuses, it gives a code, a subreason where there is one, a next step and what the refusal did to your files. [The refusal reference](reference/REFUSALS.md) lists every code of every command with its meaning and next step.
+**Keep unknown folders untrusted.** A trusted project can run hooks as your user before IronTrellis starts. IronTrellis cannot protect you from a malicious project you have told the host to trust. [Review the limits](SECURITY.md#project-trust-comes-before-the-guard). Check project and parent settings, hooks and configuration before granting trust.
+
+### Reinstall coding-agent hooks
+
+**Upgrading means reinstalling.** Keep the history and skip `init`. Use your own terminal outside the host. Confirmation prompts cannot isolate same-user processes.
+
+For project scope on macOS or Linux, preview one route. Replace `/work/app` with your project path.
+
+| Host and route | Project preview |
+|---|---|
+| Claude Code, [direct hook](../packages/hooks/README.md#upgrade) | `irontrellis-hook install claude-code --scope project --dir /work/app` |
+| Claude Code, [enabled plugin](../plugins/irontrellis/README.md#upgrade) | `irontrellis-hook install claude-code --plugin --scope project --dir /work/app` |
+| Codex | `irontrellis-hook install codex --scope project --dir /work/app` |
+| Cursor | `irontrellis-hook install cursor --scope project --dir /work/app` |
+
+Review the [preview](reference/operator-integrations-platforms.md#review-an-installation-on-macos-or-linux) privately. To proceed, repeat with `--write` and type the confirmation. Check settings in a new session.
+
+| Installation | Approval to review |
+|---|---|
+| macOS or Linux project | Check the physical project path, policy, history, runtime, launcher and settings. Reinstall if the approved configuration or runtime changes. |
+| macOS or Linux user | [Prepare a user policy](reference/operator-integrations-platforms.md#prepare-a-user-policy-on-macos-or-linux) outside all projects. A direct user installation covers every project for that host and precludes separate project policies. |
+| Two hosts in one project | Install IronTrellis for each. A host without its own entry is not checked, and the doctor does not tell you. On macOS and Linux, each needs a user installation with its own policy file. See [issue 152](records/KNOWN-ISSUES-r4.md). |
+| Claude Code on macOS or Linux | [Compare the record with the files](reference/operator-integrations-platforms.md#check-the-claude-code-installation-on-macos-or-linux). Verify activation in Claude Code separately. |
+| Windows | Follow the [Windows preview and write steps](../packages/hooks/README.md#upgrade) for the direct hook. Review host and project settings before trusting them. The earlier configuration lookup still applies. See [issue 77](records/KNOWN-ISSUES-r4.md). |
+
+On macOS and Linux, use one handler per host and physical project. Only the same Claude Code plugin with one runtime pin and identical launch command can use both scopes. Its project policy takes precedence. Check for overlap with `irontrellis doctor`.
+
+Compare history, history ID and policy fields against the host’s user policy when available. Unapproved project configurations block use. Review before removal. An `init` receipt records preparation only. If the doctor reports “origin unverified,” inspect the file before approval.
+
+After an interrupted installation, inspect the account record and host settings. On macOS or Linux, confirm the installer has ended before using `irontrellis-hook install --break-stale-lock`.
 
 ## 1. Choosing the format and the keys
 
 ### The format
 
-Use format 2 for current writes; [HISTORY-FORMAT §1](HISTORY-FORMAT.md#releasing-format-2) says what releasing it promises.
+Use format 2 for writes; [HISTORY-FORMAT §1](HISTORY-FORMAT.md#releasing-format-2) says what releasing it promises.
 
 | Format | In this release | Notes |
 |---|---|---|
@@ -24,11 +53,11 @@ Current writers refuse legacy and format-1 histories, and fenced migration sourc
 
 ### Owner approval policies
 
-Owner approval policies, including `ATTESTED`, ship in 1.0.0-rc.2. They provide thresholds, per-type thresholds, power reduction by effect (`PR_eff`), credential separation, committed-key recovery, lapse, restoration and the T1/T2 time rules. Read the [owner-policy reference](reference/owner-policy.md) before designing a ceremony or a recovery procedure. A one-key local writer does not acquire the authority of a multi-key quorum merely because it is the owner handle.
+Owner approval policies, including `ATTESTED`, ship in 1.0.0-rc.2. They provide thresholds, per-type thresholds, power reduction by effect (`PR_eff`), credential separation, committed-key recovery, lapse, restoration and the T1/T2 time rules. Read the [owner-policy reference](reference/owner-policy.md) before designing a ceremony or recovery procedure. A one-key local writer does not acquire the authority of a multi-key quorum merely because it is the owner handle.
 
 ### Signing with several owners
 
-Under a policy that needs more than one owner signature for an event, an owner command run alone is refused (`CONTROL_AUTHORIZATION_INVALID`, with `required` and `present`). Add `--cosign-dir <dir>` to the command, and the other owners sign through that directory. When your key alone meets the policy for an event, the directory is not used for it.
+Under a policy that needs more than one owner signature for an event, an owner command run alone is refused (`CONTROL_AUTHORIZATION_INVALID`, with `required` and `present`). Add `--cosign-dir <dir>` to the command, and the other owners sign through that directory. When your key alone meets the policy for an event, the directory is not used.
 
 **The directory** must exist, be yours, not be a symbolic link, and not be writable by your group or by everyone (`mkdir -m 700`). Otherwise the command refuses with `COSIGN_DIR_UNSAFE` (`MISSING`, `SYMLINK`, `NOT_A_DIRECTORY`, `NOT_OWNER`, `WRITABLE_BY_OTHERS`, or `TOO_MANY_FILES` above 4,096 names). Share it with the other owners by your own means, for example a shared host where each owner has access, or a synced folder.
 
@@ -74,6 +103,8 @@ Keep any generated next key offline, with two protected copies. Do not silently 
 ### Witness, budgets and identifiers
 
 Select a witness in another trust domain, and bind it at creation when possible. To cover copies from before a binding, configure the out-of-band minimum policy where the agent cannot change it. Choose event budgets for histories with a known lifecycle, and distinguish them from format-2 state-record limits. Use permanent, meaningful ids without secrets. Every option and format detail is in the [start and backup reference](reference/operator-start-backups.md).
+
+If a history has no agents, choose a controller name that starts with neither `grant-sha256:` nor `tenure-sha256:` before creating the first agent (known issue 144).
 
 **Upgrading:** stop every writer of a history before switching versions; never run 1.0.0-rc.3.1 or earlier beside a later release ([witness operations, section 6.3](reference/witness-operations.md#63-the-witness-state-files-lock)).
 
@@ -144,7 +175,9 @@ A rotation changes the owner-key set for subsequent positions. It does not inval
 
 Lost or stolen owner keys are replaced with a recovery rotation, written by `irontrellis owner recover` when the owner policy allows it ([4.3](#43-recovering-lost-or-stolen-owner-keys)).
 
-Legacy and format-1 histories are read only in the current writer, whatever key custody is restored. Migration creates format 2 from either, with a plan, a source fence and resume: `irontrellis migrate <source> <target>` ([MIGRATION](MIGRATION.md)). An already legacy-migrated format-1 source is refused with `MIGRATION_UNSUPPORTED` (`detail.reason: "SOURCE_ALREADY_MIGRATED"`). The legacy-to-format-1 command in older references is historical.
+Legacy and format-1 histories remain read-only after key recovery. [Migrate to format 2](MIGRATION.md) with `irontrellis migrate <source> <target>`. Migration uses a plan, fences the source and can resume. A format-1 source already migrated from legacy returns `MIGRATION_UNSUPPORTED` (`SOURCE_ALREADY_MIGRATED`). The legacy-to-format-1 command is historical.
+
+Source names starting with `grant-sha256:` or `tenure-sha256:` carry over as legacy names.
 
 ### 4.1 Pre-rotation: committing, storing and using the next key
 
@@ -271,7 +304,7 @@ Event-budget `CONTROL_ONLY` is different from an invalid history: it refuses new
 
 The snapshot and its journal are caches. Corruption can require a full replay and a rebuild; oversized snapshots are discarded under the documented limits.
 
-`<history>.reader-pins` is a cache too: owner-signed pins written by `irontrellis checkpoint cosign` that let an open holding the owner key resume from the snapshot. It is private (no group or other access; written with mode 0600), at most 1 MiB, and safe to delete: an open without it is only slower. An open with the owner key uses only that key's qualified pins; an open with no owner key may use a qualified pin from any owner key, still checked against the keys and policy the history establishes, its signature and the recomputed commitments. The resident hook guard hashes it with the other files an open trusts, so any change to it means a fresh open.
+`<history>.reader-pins` is a cache too: what it holds and when it is safe to delete are in [reader pins](reference/operator-monitoring-incidents.md#reader-pins).
 
 Run `irontrellis checkpoint ensure` regularly so that a usable signed root is never far behind the head: it records a checkpoint only when the newest root this owner key can resume from is more than 128 records behind (`--max-distance`, 1 to 255), or when there is none.
 
@@ -279,12 +312,7 @@ A genesis `maxStateRecords` cannot be raised within the same history. Non-contro
 
 Hooks and gateways can spool refusals that could not be recorded in time. Preserve the distinction between the canonical history, the refusal spool and disposable local rendering logs. Exact bounds and paths are in [format-2 monitoring](reference/operator-monitoring-incidents.md).
 
-**Rate-limit count files.** Refusals past the rate limit are counted, not recorded one by one, and the count is later signed into the history as a `REFUSALS_RATE_LIMITED` event (version set 2.2). Until then, IronTrellis may keep next to a history:
-
-- `<history>.refusals.ratelimited`: counts of rate-limited refusals not yet signed into the history, one JSON line per batch, tagged `"irontrellis-rate-count-pending/1"`;
-- `<history>.refusals.ratelimited.claimed.<host>.<pid>.<8 hex>`: a batch a process is signing right now. A claim left by a process that has exited on this host is picked up again by the next count.
-
-These files are local and unsigned. **Don't delete them by hand:** deleting them loses those counts (`irontrellis doctor` warns while counts are waiting). Copy them along with the history when you move it. The count file never drops or merges one agent's counts into another's. Above 1,024 waiting batches, the oldest batches of the same agent are merged into one. The file is held to 2 MiB: a new count that doesn't fit is kept in memory and tried again after the next flush, and if the process ends first it is recorded as a loss (`doctor`: `RATE_COUNTS_OVERFLOW`). A count is a lower bound; what can be lost is listed in the [monitoring reference](reference/operator-monitoring-incidents.md#rate-limited-refusal-counts).
+**Rate-limit count files.** Don't delete them by hand: what they hold and their limits are in [the count files](reference/operator-monitoring-incidents.md#the-count-files).
 
 ### 5.2 Enforcing from an older file
 
@@ -292,10 +320,10 @@ These files are local and unsigned. **Don't delete them by hand:** deleting them
 
 | Opted in | What happens |
 |---|---|
-| The hook | It admits no session, and therefore denies every tool call. The denial is reported as `FORMAT_READ_ONLY` with the remedy "run `irontrellis migrate` to write", not only as `SESSION_NOT_FOUND`. |
+| The hook | The hook admits no session. It refuses calls at the session check (`FORMAT_READ_ONLY`). On macOS and Linux, install again after you migrate. |
 | The gateway | It serves only calls that need no record. A call that must be recorded is refused with `FORMAT_READ_ONLY` and the same remedy, before anything is dispatched: in exactly-once mode every job, in per-call mode a call it records. A per-call DENY is still answered DENY, and no refusal is recorded. |
 
-Run `irontrellis migrate` to write.
+To write, run `irontrellis migrate` and point the hook or gateway at the new file.
 
 ### 5.3 Session time horizon
 
@@ -312,9 +340,9 @@ Choosing H, and living with it:
 
 ### 5.4 Heap for large histories
 
-Every command that writes a history opens the whole file in memory ([known issue 111](records/KNOWN-ISSUES-r3.md) gives the measured figures and the sizing rule). The `irontrellis` commands that write, `irontrellis-mcp-ops revoke`, `recover-storage` and `reconcile-fenced`, and `irontrellis-hook init` and `choose 2` raise Node's heap limit themselves on Linux when the machine has the memory, and are otherwise refused with `OWNER_WRITE_HEAP_TOO_SMALL` before anything is written. Your own `--max-old-space-size` turns the raise off.
+History writes load the whole file into memory. See [known issue 111](records/KNOWN-ISSUES-r4.md) for measurements and sizing. On Linux, `irontrellis` write commands, `irontrellis-hook init` and the `irontrellis-mcp-ops` commands `revoke`, `recover-storage` and `reconcile-fenced` can raise Node's heap limit when memory permits. Setting `--max-old-space-size` yourself disables this adjustment. If the heap is too small and the command cannot raise the limit, it stops before writing with `OWNER_WRITE_HEAP_TOO_SMALL`.
 
-The long-running processes never raise the limit and are never refused for it: the gateway server (it warns once at start; see the gateway's operations guide), the hook's per-event calls and its resident guard, and programs that use the managed-agents library. On a history too large for their heap they can run out of memory. Size them by the rule in known issue 111 and set the limit where they start, for example `NODE_OPTIONS=--max-old-space-size=<MiB>` in the host's environment, or `Environment=NODE_OPTIONS=--max-old-space-size=<MiB>` in a systemd unit.
+The gateway server, hook events, resident guard and managed-agents library have no automatic increase or refusal for a small heap. They can run out of memory. The gateway warns at startup if the heap looks too small. For a gateway service under systemd, set `Environment=NODE_OPTIONS=--max-old-space-size=<MiB>` using the sizing rule. On macOS and Linux, installed hooks do not inherit the host's `NODE_OPTIONS`. Check that the history fits the available heap before using it with a hook.
 
 A process ended for lack of memory leaves the history as any crash does: every complete record stays valid; an append that had not started leaves no event; one that finished may have recorded its event without printing a result; one cut short may leave an incomplete last record, which every reader refuses until it is repaired by hand ([Torn lines and proof-size answers](#torn-lines-and-proof-size-answers)).
 
@@ -339,7 +367,7 @@ Preserve evidence, and find out whether a write may already be durable before re
 
 ### When an admitted session or agent misbehaves
 
-An agent you admitted can go wrong. It may flood the history with records, write things you did not expect, or sit behind a gateway that will not stop. Every record it signs is valid, so nothing rejects its writes for you. **This release sends no automatic alert and writes no automatic report.** You learn of trouble only when a person, or a job you schedule, runs the commands below. The gateway's per-minute limits guard one host; they do not limit what a session may write to the history (known issue 100 in the [known issues](records/KNOWN-ISSUES-r3.md)).
+An agent you admitted can go wrong. It may flood the history with records, write things you did not expect, or sit behind a gateway that will not stop. Every record it signs is valid, so nothing rejects its writes for you. **This release sends no automatic alert and writes no automatic report.** You learn of trouble only when a person, or a job you schedule, runs the commands below. The gateway's per-minute limits guard one host; they do not limit what a session may write to the history (known issue 100 in the [known issues](records/KNOWN-ISSUES-r4.md)).
 
 **1. Notice it.** Run these on a schedule and compare each result with the last:
 
@@ -466,11 +494,21 @@ What the hook writes to the history:
 | Allowed tool call | Nothing |
 | Tool call refused by the grants, or by an agent without a current session | A refusal (format 2), signed by the agent's session or by the hook's own connector session |
 | Tool call refused by a protective rule | Nothing |
-| Stop or session end | Nothing: the handover record is written to a file under `<history>.handovers/` |
+| Stop or session end | Nothing. The hook can save a separate handover file under `<history>.handovers/`. Even `final: true` does not confirm key release. |
 
-A handover record lists duties, grants, sessions, tenures and the SURVIVES answer. It grants nothing. After a killed session, inspect `irontrellis-hook session list`, and release stale session keys with `irontrellis-hook session release`, so that the next session can be admitted and fence the prior epoch. Keep expired keys private until they are removed under the retention policy.
+A handover record lists duties, grants, sessions, tenures and the SURVIVES answer. It grants nothing. After an abrupt stop, run [`irontrellis-hook session list`](reference/operator-integrations-platforms.md#inspect-and-release-session-keys). A `live` row can outlast the host session. Confirm the session has ended. With the same configuration, run `irontrellis-hook session release <target>`. For `<target>`, copy the first field after the status, including `--host-id-hex=` when shown. Skip `?` and `released` entries. Keep expired keys private until removed under the retention policy.
 
 The [hook layout and session procedures](reference/operator-integrations-platforms.md) keep the exact file names and commands. A signer that asks a person to approve each signature ([signers, §4](reference/custody-signers.md#4-the-ssh-agent-signer): `ssh-add -c`, or a hardware key with a touch policy) is required when the agent must not grant itself authority; on a host with no person to approve, such a signer refuses every request.
+
+**How long a hook call takes.** A hook that needs the history starts a new process and reads it. Larger histories take longer. On 12 December 2026 we measured allowed Claude Code adapter calls outside the host on one Linux VM (Intel Xeon Platinum 8272CL, Node 24.22.3, 1.0.0-rc.3, about 1 KB per record). Excluding each group’s first call, medians were 1.4 seconds at 10,000 records and 9.0 seconds at 100,000 if written before session start, or 6.1 and 54 seconds respectively if written during the session.
+
+On [listed installations](../CHANGELOG.md#when-a-tool-check-takes-too-long), the hook aims to refuse after 24 seconds for Claude Code and 96 seconds for Codex. Slow login profiles, stopped processes or full error streams can delay replies. Cursor and the Claude Code plugin lack live verification. Unlisted installations, including Windows, use host timeouts. Codex can allow calls on timeout. Keep its permissions restrictive.
+
+[`HOOK_STILL_WORKING`](reference/operator-integrations-platforms.md#when-a-tool-call-reports-hook_still_working) means the hook could not reserve a place for this tool call. Wait for any earlier work to finish before retrying.
+
+If timeouts recur, check the installation, system load and history. If the verified history has a long tail since the last owner signature, consider signing the current head with `irontrellis repin` in your own terminal.
+
+**The client route is unavailable in 1.0.0-rc.4.** If an older experimental client reports `HOOK_NO_ANSWER` after sending a request, it cannot establish whether a decision was recorded. “Some files may have been written; check the history with irontrellis status.” Check before retrying, even if no operator line appears. Stop the old daemon, reinstall the ordinary hook and run `irontrellis doctor` from the same installation. The [resident guard guide](reference/hooks-resident-guard.md) explains the version checks and shutdown counts.
 
 ## 9. Upgrades
 
@@ -528,7 +566,9 @@ On Windows `snapshot` flushes each file it writes but not the folders, which Win
 
 ## 12. Briefings at sign-in
 
-When operators take turns on a history, the next one needs to know what happened since they last looked. So the first `irontrellis` command you run on a history in a new logon session ends with a short briefing on standard error: what needs attention, what is open, and what was decided, rotated or refused since you last marked a briefing as seen.
+**At handoff, run `irontrellis brief`.** In tmux or screen, your predecessor may have received the automatic briefing. Operators sharing an account share its last-seen position per history on this computer.
+
+At a terminal, the first eligible command in a logon session can report urgent and open items, decisions, rotations and refusals on standard error.
 
 | Command | What it does |
 |---|---|
@@ -536,8 +576,8 @@ When operators take turns on a history, the next one needs to know what happened
 | `irontrellis brief --ack` | Also marks it as seen, so the next briefing starts there |
 | `irontrellis brief --exit-status` | For monitoring: exits 0 when nothing needs anyone, 10 with open items, 20 when something needs attention |
 
-A command run without a terminal prints nothing extra; it writes a report file, which `irontrellis doctor` lists and your next `irontrellis brief` mentions.
+Without a terminal, a command can save a report when new items are due. `irontrellis doctor` lists it and `irontrellis brief` mentions it.
 
-A briefing is advisory and not signed. Its records stay on this computer, and an account can change the records it wrote. So when a briefing says the history no longer contains what you last saw, either the history changed, or the record of what you saw did: run `irontrellis verify` to tell which. Nothing waits for a briefing: no command is refused or delayed because one was not marked as seen. [Sign-in briefings](reference/operator-briefings.md) has the details.
+A briefing is advisory and not signed. Commands need no acknowledgment. An account can change the records it wrote. If a briefing reports a history mismatch, either the history changed, or the record of what you saw did. Check the history with `irontrellis verify`. See [Sign-in briefings](reference/operator-briefings.md).
 
 *Last reviewed: 09 December 2026. This page is revisited at each release.*

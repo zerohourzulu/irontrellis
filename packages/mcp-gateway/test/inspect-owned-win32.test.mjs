@@ -11,7 +11,7 @@ import {tracked} from './support/tmp.mjs';
 import {mySid, rightsBySid} from '../../core/test/support/win32-acl.mjs';
 
 const WIN = process.platform === 'win32';
-const winOnly = {skip: WIN ? false : 'needs Windows and an NTFS disk: runs in the Windows gateway suite at the final head (skips-01 PLAN.md, run W-GW, receipt win-gw/pkg-mcp-gateway.tap)'};
+const winOnly = {skip: WIN ? false : 'needs Windows and an NTFS disk; docs/TESTING.md says when it last ran'};
 const worker = fileURLToPath(new URL('./support/f21-scratch-worker.mjs', import.meta.url));
 const mkroot = (n) => tracked(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), n + '-'))));
 function run(mode, {temp, scratch, mutant, repo}) {

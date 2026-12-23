@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const GUARD = join(dirname(fileURLToPath(import.meta.url)), "with-tmp-guard.mjs");
@@ -20,7 +21,7 @@ test("the guard's temp folder is 0711 as root and 0700 for any other user", { sk
   assert.equal(r.stdout, isRoot ? "711" : "700");
 });
 
-test("as root, a child running as uid 65534 reads a file in a scratch folder below the guard's temp folder", { skip: isRoot && process.platform === "linux" ? false : "needs root on Linux to run a child as another OS user: runs in the root VM job at the final head (skips-01 PLAN.md, run R, receipt root/scripts-with-tmp-guard.tap)" }, () => {
+test("as root, a child running as uid 65534 reads a file in a scratch folder below the guard's temp folder", { skip: isRoot && process.platform === "linux" ? false : "needs root on Linux to run a child as another OS user; docs/TESTING.md says when it last ran" }, () => {
   const code = `const fs = require("fs"), path = require("path"), cp = require("child_process");
 const d = fs.mkdtempSync(path.join(process.env.TMPDIR, "itg-")); fs.chmodSync(d, 0o755); fs.writeFileSync(path.join(d, "f"), "x", { mode: 0o644 });
 const r = cp.spawnSync(process.execPath, ["-e", "process.stdout.write(require('fs').readFileSync(process.argv[1], 'utf8'))", "--", path.join(d, "f")], { uid: 65534, gid: 65534, cwd: d, encoding: "utf8" });
@@ -65,6 +66,137 @@ test("MR-464: a test that writes only into its own home passes; an absent real I
   const created = absent.run("require('fs').mkdirSync(" + js(join(absent.home, ".irontrellis")) + ")");
   assert.equal(created.status, 1); assert.match(created.stderr, /added \./);
 });
+
+// The receipt (IRONTRELLIS_GUARD_RECEIPT_DIR): one small JSON file per run with, for the before and the after record of the real
+// home, the file count and one combined sha256; no name, path or content. The fake home again, never the account's own.
+{
+  const { IRONTRELLIS_GUARD_RECEIPT_DIR: _outerReceipts, ...noReceiptEnv } = process.env;
+  const setup = (t, { state = true } = {}) => {
+    const { home } = withFakeHome(t, { state });
+    const base = mkdtempSync(join(tmpdir(), "itg-receipt-"));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const dir = join(base, "receipts"); // absent at first: the guard makes it
+    const run = (code, receiptDir = dir) => spawnSync(process.execPath, [GUARD, "-e", code], { encoding: "utf8",
+      env: { ...noReceiptEnv, IRONTRELLIS_TEST_REAL_HOME_FOR_GUARD_SELFTEST: home, ...(receiptDir === null ? {} : { IRONTRELLIS_GUARD_RECEIPT_DIR: receiptDir }) } });
+    /** Runs, and returns the one receipt that run added: its file name, its text and its parsed form. */
+    const receiptOf = (code) => {
+      const had = new Set(existsSync(dir) ? readdirSync(dir) : []);
+      const r = run(code);
+      const fresh = readdirSync(dir).filter((n) => !had.has(n));
+      assert.equal(fresh.length, 1, "one receipt per run: " + JSON.stringify(fresh) + r.stderr);
+      const text = readFileSync(join(dir, fresh[0]), "utf8");
+      return { r, name: fresh[0], text, receipt: JSON.parse(text) };
+    };
+    return { home, base, dir, run, receiptOf };
+  };
+  // The combined hash, worked out here from the documented line format: JSON path, space, size, space, file sha256, newline; path order.
+  const sha = (s) => createHash("sha256").update(s).digest("hex");
+  const combined = (files) => sha(Object.keys(files).sort().map((p) => JSON.stringify(p) + " " + Buffer.byteLength(files[p]) + " " + sha(files[p]) + "\n").join(""));
+
+  test("receipt: a run that changes nothing writes one receipt with the file count and the same combined hash before and after", (t) => {
+    const { receiptOf } = setup(t);
+    const { r, name, receipt } = receiptOf("0");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(name, /^guard-receipt-[0-9]+-[0-9]+-[0-9a-f]{8}\.json$/);
+    const part = { read: true, present: true, files: 1, filesNotHashed: 0, sha256: combined({ "operator-state.json": "{}" }) };
+    assert.deepEqual(receipt.before, part);
+    assert.deepEqual(receipt.after, part);
+    assert.equal(receipt.changeReported, false);
+    assert.equal(receipt.selfTestHome, true);
+    assert.equal(receipt.format, "irontrellis-guard-receipt-1");
+    assert.deepEqual(Object.keys(receipt).sort(), ["after", "at", "before", "changeReported", "format", "selfTestHome"]);
+    // A second unchanged run: another receipt, the same hash.
+    const again = receiptOf("0");
+    assert.notEqual(again.name, name);
+    assert.deepEqual(again.receipt.before, part);
+    assert.deepEqual(again.receipt.after, part);
+  });
+
+  test("receipt: no file name, path or content in it (a home with telling names, a nested file and a marker as content)", (t) => {
+    const { home, base, receiptOf } = setup(t);
+    mkdirSync(join(home, ".irontrellis", "projects", "SECRETDIRNAME"));
+    writeFileSync(join(home, ".irontrellis", "projects", "SECRETDIRNAME", "SECRETFILENAME.json"), "SECRETCONTENT");
+    const { r, name, text, receipt } = receiptOf("require('fs').writeFileSync(" + js(join(home, ".irontrellis", "ADDEDNAME")) + ", 'ADDEDCONTENT')");
+    assert.equal(r.status, 1, "the guard still fails the run that changed the home: " + r.stderr);
+    assert.equal(receipt.before.files, 2);
+    assert.equal(receipt.after.files, 3);
+    for (const telling of ["SECRETDIRNAME", "SECRETFILENAME", "SECRETCONTENT", "ADDEDNAME", "ADDEDCONTENT", "operator-state", "projects", ".irontrellis", home, base, tmpdir(), "/", "\\"])
+      assert.equal((text + name).includes(telling), false, "the receipt or its name holds " + JSON.stringify(telling) + ": " + text);
+    // Every value is a boolean, a count, a 64-hex hash, the format name or the time: nothing else can carry a name.
+    const values = [];
+    JSON.stringify(receipt, (k, v) => { if (v === null || typeof v !== "object") values.push([k, v]); return v; });
+    for (const [k, v] of values) {
+      if (typeof v === "boolean" || (typeof v === "number" && Number.isInteger(v) && v >= 0)) continue;
+      if (k === "sha256") { assert.match(v, /^[0-9a-f]{64}$/); continue; }
+      if (k === "format") { assert.equal(v, "irontrellis-guard-receipt-1"); continue; }
+      if (k === "at") { assert.match(v, /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/); continue; }
+      assert.fail("an unexpected value in the receipt: " + k + " = " + JSON.stringify(v));
+    }
+  });
+
+  test("receipt: the combined hash changes when a file is added, changed (same size) or removed, with the counts; and not otherwise", (t) => {
+    const { home, receiptOf } = setup(t);
+    const state = join(home, ".irontrellis");
+    const h0 = combined({ "operator-state.json": "{}" });
+    const added = receiptOf("require('fs').writeFileSync(" + js(join(state, "projects", "x.json")) + ", 'abc')").receipt;
+    const h1 = combined({ "operator-state.json": "{}", "projects/x.json": "abc" });
+    assert.deepEqual([added.before.files, added.before.sha256, added.after.files, added.after.sha256, added.changeReported], [1, h0, 2, h1, true]);
+    assert.notEqual(h0, h1);
+    const same = receiptOf("0").receipt; // nothing changed since: before and after both the last "after"
+    assert.deepEqual([same.before.files, same.before.sha256, same.after.files, same.after.sha256, same.changeReported], [2, h1, 2, h1, false]);
+    const changed = receiptOf("require('fs').writeFileSync(" + js(join(state, "projects", "x.json")) + ", 'abd')").receipt; // one byte, same size
+    const h2 = combined({ "operator-state.json": "{}", "projects/x.json": "abd" });
+    assert.deepEqual([changed.before.files, changed.before.sha256, changed.after.files, changed.after.sha256, changed.changeReported], [2, h1, 2, h2, true]);
+    assert.notEqual(h1, h2);
+    const removed = receiptOf("require('fs').rmSync(" + js(join(state, "operator-state.json")) + ")").receipt;
+    const h3 = combined({ "projects/x.json": "abd" });
+    assert.deepEqual([removed.before.files, removed.before.sha256, removed.after.files, removed.after.sha256, removed.changeReported], [2, h2, 1, h3, true]);
+    // The run's own temp folder and its own home are not the real home: writing there leaves the hash alone.
+    const own = receiptOf("const fs = require('fs'), p = require('path'); const f = p.join(process.env.TMPDIR, 'own'); fs.writeFileSync(f, 'x'); fs.rmSync(f); fs.writeFileSync(p.join(process.env.IRONTRELLIS_HOME, 'y'), 'x')");
+    assert.equal(own.r.status, 0, own.r.stderr);
+    assert.deepEqual([own.receipt.before.sha256, own.receipt.after.sha256, own.receipt.changeReported], [h3, h3, false]);
+  });
+
+  test("receipt: an absent real home is recorded as absent with no files; one made during the run shows in the after record", (t) => {
+    const { home, receiptOf } = setup(t, { state: false });
+    const none = { read: true, present: false, files: 0, filesNotHashed: 0, sha256: sha("") };
+    const absent = receiptOf("0");
+    assert.equal(absent.r.status, 0, absent.r.stderr);
+    assert.deepEqual([absent.receipt.before, absent.receipt.after, absent.receipt.changeReported], [none, none, false]);
+    // An empty folder holds no file: the same count and hash, but present, and the guard's own verdict reports the change.
+    const made = receiptOf("require('fs').mkdirSync(" + js(join(home, ".irontrellis")) + ")");
+    assert.equal(made.r.status, 1);
+    assert.deepEqual([made.receipt.before, made.receipt.after, made.receipt.changeReported], [none, { ...none, present: true }, true]);
+  });
+
+  test("receipt: without the variable (or with it empty) no receipt is written and the run's output and exit are the same", (t) => {
+    const { home, dir, base, run } = setup(t);
+    writeFileSync(join(home, ".irontrellis", "y"), "0"); // there before, so each of the three runs reports the same line: changed y
+    const change = "require('fs').writeFileSync(" + js(join(home, ".irontrellis", "y")) + ", String(1)); process.stdout.write('out'); process.exit(3)";
+    const withIt = run(change), without = run(change, null), empty = run(change, "");
+    assert.equal(readdirSync(dir).length, 1, "only the run with the variable wrote a receipt");
+    assert.deepEqual(readdirSync(base), ["receipts"]);
+    assert.equal(without.status, 3);
+    assert.match(without.stderr, /^REAL-HOME-CHANGED: .*: changed y$/m);
+    assert.deepEqual([withIt.status, withIt.stdout, withIt.stderr], [without.status, without.stdout, without.stderr], "the receipt adds no output line and keeps the exit");
+    assert.deepEqual([empty.status, empty.stdout, empty.stderr], [without.status, without.stdout, without.stderr]);
+    const clean = run("0", null);
+    assert.deepEqual([clean.status, clean.stdout, clean.stderr], [0, "", ""]);
+    assert.deepEqual([run("0").status, run("0").stdout, run("0").stderr], [0, "", ""]);
+  });
+
+  test("receipt: a receipt that cannot be written fails a passing run (TMP-GUARD-FAILED); a failing run keeps its own exit", (t) => {
+    const { base, run } = setup(t);
+    const blocked = join(base, "a-file");
+    writeFileSync(blocked, "");
+    const ok = run("0", join(blocked, "receipts"));
+    assert.equal(ok.status, 1, ok.stderr);
+    assert.match(ok.stderr, /^TMP-GUARD-FAILED: could not write the guard receipt in .*a-file.receipts: (ENOTDIR|ENOENT|EEXIST) /m);
+    const failing = run("process.exit(3)", join(blocked, "receipts"));
+    assert.equal(failing.status, 3);
+    assert.match(failing.stderr, /^TMP-GUARD-FAILED: could not write the guard receipt in /m);
+  });
+}
 
 // IRONTRELLIS_TEST_TIMEOUT_MS (Coordinator, 10 Dec 2026): the guard gives the runner --test-timeout=<ms> (Node refuses it in
 // NODE_OPTIONS), so a hung test is cut and named; a test's own timeout still wins; without the variable nothing changes. Node 24

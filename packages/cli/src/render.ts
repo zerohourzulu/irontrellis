@@ -463,6 +463,12 @@ export function renderVerify(s: Style, out: Lines, v: VerifyView): void {
   if (v.identity !== undefined) out.add(dim(s, identityCaveat(v.identity)));
 }
 
+// The side file permits arbitrary strings. Use the CLI's short code format for terminal output.
+function rememberedHeadRefusal({ code, position }: Readonly<{ code: string; position: number }>): string {
+  const detail = /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : "see --json for the code";
+  return `HEAD_REFUSED at position ${position} (${detail}). Run irontrellis witness sync for fresh answers.`;
+}
+
 /** `witness status`: the policy, what this process knows, and (unless --no-remote) what each witness says now. */
 export function renderWitnessStatus(s: Style, out: Lines, st: WitnessStatusReport, remote: readonly RemoteWitnessReport[] | undefined, remoteStatus: RemoteWitnessStatus | undefined, notes: readonly string[] = []): void {
   const p = st.policy;
@@ -498,6 +504,7 @@ export function renderWitnessStatus(s: Style, out: Lines, st: WitnessStatusRepor
       ...(now?.supersedes === undefined ? [] : [["supersedes", s.strong(`REMOTE_WITNESS_SUPERSEDED ${now.supersedes}: a pre-rotated rotation overrode heads an owner key signed after the last good head`)] as const]),
       ...(rotationsOf(st) === 0 ? [] : [["rotations", w.pendingRotations === null ? "unknown here (ask the witness: witness status without --no-remote)"
         : w.pendingRotations === 0 ? "recorded (every owner key rotation)" : s.strong(`PENDING: ${w.pendingRotations} of ${rotationsOf(st)} not recorded yet: until it records them this witness still accepts heads signed by the retired key (a leaked key can still fork it); run irontrellis witness sync. The retired key file(s) are still needed`)] as const]),
+      ...(w.headRefused === undefined ? [] : [["remembered", s.strong(rememberedHeadRefusal(w.headRefused))] as const]),
       ...(w.rejected === undefined ? [] : [["rejected", s.strong(`${w.rejected.code}: ${w.rejected.message}`)] as const]),
       ...(w.registrationDenied === undefined ? [] : [["registration", s.strong(`DENIED: ${w.registrationDenied.message}`)] as const]),
       ...(w.bindingWithoutReceipt !== true ? [] : [["binding", s.strong(`WITHOUT RECEIPT: bound while unreachable, so its "not registered" answers are unsigned and count as unreachable; run irontrellis witness add ${w.url} --verifier-key <key> again while it is reachable`)] as const]),

@@ -5,15 +5,17 @@
  * only when the package's `files` field lists them: bin/** (bin shims), server.json (MCP
  * registry metadata), Markdown under docs/ (operator docs), ES modules and their declarations at
  * the package root (`*.mjs`, `*.d.mts`: packages shipped without a build step, which then need no
- * dist/) and the LICENSING.md / THIRD-PARTY-NOTICES.md licence notes. Every `bin` target must be
- * packed. Run after `pnpm -r build`. Exit 1 on any unexpected file, missing required file, empty
+ * dist/), known-issues.json and the LICENSING.md / THIRD-PARTY-NOTICES.md license notes. Hooks lists
+ * its launcher files individually in hooks-release.mjs. Every `bin` target must be packed.
+ * Run after `pnpm -r build`. Exit 1 on any unexpected file, missing required file, empty
  * dist, a test file at the package root, or a `files` entry that matches no packed file (npm skips a missing entry
- * without a word, so a listed licence note could silently be absent).
+ * without a word, so a listed license note could silently be absent).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hooksPackage } from "./hooks-release.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGES = join(ROOT, "packages");
@@ -49,11 +51,12 @@ for (const entry of readdirSync(PACKAGES, { withFileTypes: true })) {
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   if (manifest.private === true) continue;
 
-  let files;
+  let files, packed;
   try {
     // npm is npm.cmd on Windows, which Node runs only through a shell (fixed arguments, nothing to quote).
     const out = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32" });
-    files = JSON.parse(out)[0].files.map((file) => file.path);
+    packed = JSON.parse(out)[0].files;
+    files = packed.map((file) => file.path);
   } catch (error) {
     console.error(`${manifest.name}: npm pack failed: ${error.stderr ?? error.message}`);
     failed = true;
@@ -61,12 +64,22 @@ for (const entry of readdirSync(PACKAGES, { withFileTypes: true })) {
   }
   const listed = new Set((manifest.files ?? []).map(normalizeFilesEntry));
   const allowed = [ALWAYS, ...OPTIONAL.filter(({ entry }) => listed.has(entry)).map(({ pattern }) => pattern)];
-  const unexpected = files.filter((path) => !allowed.some((pattern) => pattern.test(path)));
+  const hooks = manifest.name === "@ramex-labs/irontrellis-hooks";
+  const hookFiles = hooksPackage.files;
+  const unexpected = files.filter((path) => !(hooks && hookFiles.includes(path) && listed.has(path)) &&
+    !allowed.some((pattern) => pattern.test(path)));
   const bins = typeof manifest.bin === "string" ? { [manifest.name]: manifest.bin } : (manifest.bin ?? {});
   const missingBins = Object.entries(bins).filter(([, target]) => !files.includes(target.replace(/^\.\//, "")));
   const missing = REQUIRED.filter((path) => !files.includes(path));
   const dist = files.filter((path) => path.startsWith("dist/"));
   const problems = [];
+  if (hooks) {
+    problems.push(...hooksPackage.manifestProblems(manifest));
+    problems.push(...hooksPackage.memberProblems(new Map(packed.map(file => [file.path, file])), manifest.version, false));
+    for (const file of ["dist/guard-clock.js", "dist/guard-input-frame.js", "dist/worker.js", "dist/front.js", "dist/start.js"]) {
+      if (!files.includes(file)) problems.push(`missing Node hook dependency: ${file}`);
+    }
+  }
   if (unexpected.length) problems.push(`unexpected files: ${unexpected.join(", ")}`);
   if (missing.length) problems.push(`missing: ${missing.join(", ")}`);
   if (missingBins.length) problems.push(`bin targets not packed: ${missingBins.map(([name, target]) => `${name} -> ${target}`).join(", ")}`);
@@ -83,7 +96,10 @@ for (const entry of readdirSync(PACKAGES, { withFileTypes: true })) {
     for (const problem of problems) console.error(`  - ${problem}`);
   } else {
     const extras = OPTIONAL.filter(({ entry }) => listed.has(entry)).map(({ entry }) => entry);
-    console.log(`OK   ${manifest.name}@${manifest.version}: ${files.length} files, all within dist/, README.md, LICENSE, NOTICE, package.json${extras.length ? `, ${extras.join(", ")}` : ""}`);
+    if (hooks) extras.push(...hookFiles);
+    const contents = ["README.md", "LICENSE", "NOTICE", "package.json", ...extras];
+    if (dist.length) contents.unshift("dist/");
+    console.log(`OK   ${manifest.name}@${manifest.version}: ${files.length} files, all within ${contents.join(", ")}`);
   }
 }
 process.exit(failed ? 1 : 0);

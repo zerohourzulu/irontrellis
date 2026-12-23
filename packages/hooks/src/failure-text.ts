@@ -11,6 +11,7 @@ import { EngineError, IronTrellisError } from "@ramex-labs/irontrellis";
 import { refusalShape } from "./refusal-shape.ts";
 import { HookConfigError } from "./config.ts";
 import { HookError } from "./hook-error.ts";
+import { FRONT_NEXT_STEPS } from "./front.ts";
 import { PrivateFileError } from "./paths.ts";
 
 export { HookError } from "./hook-error.ts";
@@ -22,8 +23,8 @@ const row = (effect: Effect, nextStep: string): Row => Object.freeze({ effect, n
 const HOOK_ROWS: Readonly<Record<string, Row>> = Object.freeze({
   USAGE: row("none", "Run irontrellis-hook --help for the commands and their options, then run the command again."),
   HOOK_REFUSED: row("none", "Correct what the message names, then run the command again."),
-  CONFIG_INVALID: row("none", "Fix the hook configuration the message names (irontrellis-hook init writes a new one), then run the command again."),
-  HOOK_INPUT_INVALID: row("none", "Check that the agent's hook entry runs irontrellis-hook for this agent (irontrellis-hook install --agent <agent>), then retry the tool call."),
+  CONFIG_INVALID: row("none", "Check the history and policy in the hook configuration. On macOS or Linux, preview a new installation after changing an approved file. Run irontrellis-hook --help for the install options."),
+  HOOK_INPUT_INVALID: row("none", "Check that the host sends the expected event and runs the hook installed for this agent. Run irontrellis doctor in your own terminal before retrying the call."),
   INPUT_TOO_LARGE: row("none", "Pass a smaller input, or a regular file instead of a pipe, then run the command again."),
   // FABLE-REVIEW-01 M3 (the MR-183 rule): a raw file error proves nothing about the step it stopped, and the hook's steps write
   // (its configuration, keys, session and the decisions it records); no no-write test lists one, so it is "possible", as
@@ -44,7 +45,11 @@ const HOOK_ROWS: Readonly<Record<string, Row>> = Object.freeze({
   HOOK_NODE_OTHER_FILE: row("none", "Run irontrellis-hook install claude-code --write with the Node.js you use, so the entry names that node.exe and no other program (or pass --command)."),
   HOOK_NODE_OTHER_PATH: row("none", "Run irontrellis-hook install claude-code --write with the Node.js you use, so the entry names that node.exe itself, not another copy (or pass --command)."),
   // MR-487 (3): the hook started through sudo as another account (the separate-account layout this build does not support).
-  HOOK_ACCOUNT_UNSUPPORTED: row("none", "Run the hook as the account that runs the agent's host, with no sudo in the hook entry (irontrellis-hook install claude-code --write writes it): running the hook as another account isn't supported in this build; see the release notes."),
+  HOOK_ACCOUNT_UNSUPPORTED: row("none", "Run the host and hook under the same operating system account. Remove sudo from the hook entry. Review the installation in your own terminal before retrying."),
+  // Item 17, step 1 (STEP-1-DESIGN-04.md L2): the front's three refusals, given whatever failOpen says; nothing was changed.
+  HOOK_TIME_LIMIT: row("none", FRONT_NEXT_STEPS.HOOK_TIME_LIMIT),
+  HOOK_STILL_WORKING: row("none", FRONT_NEXT_STEPS.HOOK_STILL_WORKING),
+  HOOK_NO_ANSWER: row("none", FRONT_NEXT_STEPS.HOOK_NO_ANSWER),
 });
 /**
  * MR-190 (the Coordinator's ruling 2026-11-29T18:20:32Z): per-reason rows that carry the remedy Core's own message carried
@@ -70,6 +75,7 @@ const REASON_ROWS: Readonly<Record<string, Readonly<{ sentence: (d: Detail) => s
 const CORE_ROWS: Readonly<Record<string, Readonly<{ sentence: string } & Row>>> = Object.freeze({
   HISTORY_EMPTY: { sentence: "The history file has no events.", ...row("none", "Check that the hook's configuration names the history you meant (irontrellis-hook init creates one), then retry the tool call.") },
   READ_UNAVAILABLE: { sentence: "The history, its key file or its pinned head cannot be read.", ...row("none", "Check that the history and its key files are present and readable by this user, then retry the tool call.") },
+  INVALID_INPUT: { sentence: "A hook argument is invalid.", ...row("none", "Check the identifiers and times you supplied, then try again.") },
   INVALID_HISTORY: { sentence: "The history file is damaged, out of order or fails a signature or hash check.", ...row("none", "Stop the agent and run irontrellis verify on the history; restore it from your last verified copy.") },
   HISTORY_CONFLICT: { sentence: "Another writer changed the history while the hook was running.", ...row("none", "Retry the tool call.") },
   STORE_BUSY: { sentence: "Another process holds the writer lock on the history.", ...row("none", "Retry the tool call once the other writer has finished.") },
@@ -161,3 +167,23 @@ export function hookFailureText(error: unknown, authoredText?: string, fields: R
   const tag = f.subreason === undefined ? f.code : f.code + " " + f.subreason;
   return "irontrellis-hook: " + message + " [" + tag + "]" + (named === "" ? "" : " (" + named + ")") + effect + " Next: " + f.nextStep;
 }
+
+/**
+ * The busy answer of a session start whose wait ended with something still there (STEP-1-DESIGN-05-r3 L15; the Builder's B5;
+ * Astra's Q2 of 20261213T003250Z): a closed rendering of STORE_BUSY for a start, before its history is opened. The hook's
+ * prefix, one of three fixed observations, the tag, an effect and a next step of its own. Only where a writer lock was observed
+ * does the writer observation appear.
+ */
+export const START_BUSY_OBSERVATIONS = Object.freeze({
+  pending: "An earlier tool call of this session may still be recording.",
+  unresolved: "This session start could not verify that earlier work had finished.",
+  writer: "The history's writer lock was busy at the last check.",
+} as const);
+export type StartBusyObservation = keyof typeof START_BUSY_OBSERVATIONS;
+export const startBusyLine = (observation: StartBusyObservation): string =>
+  `irontrellis-hook: ${START_BUSY_OBSERVATIONS[observation]} [STORE_BUSY] This start made no history or admission changes. Next: Start the session again.`;
+/** The one fixed sentence of a stop or a session end that went on with something still there (STEP-1-DESIGN-05-r3 L15). */
+export const EVENT_WAIT_SENTENCES = Object.freeze({
+  pending: "An earlier tool call of this session may still be recording; this event went on.",
+  unresolved: "This event could not verify that earlier work had finished; it went on.",
+} as const);

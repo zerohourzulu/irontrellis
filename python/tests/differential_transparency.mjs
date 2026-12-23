@@ -3,11 +3,8 @@
 // {receipts, notes, checkpoints, statements, entries} JSON on stdin, writes the outcomes as JSON.
 // Not a conformance adapter; the pytest suite spawns it once.
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const t = await import(join(here, '..', '..', 'packages', 'core', 'dist', 'transparency', 'index.js'));
+const t = await import('../../packages/core/dist/transparency/index.js');
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 const keysAt = (epochs, position) => {
   let keys = [];

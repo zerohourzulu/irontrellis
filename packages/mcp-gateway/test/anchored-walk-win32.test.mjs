@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {tracked} from './support/tmp.mjs';
 
 const WIN = process.platform === 'win32';
-const winOnly = {skip: WIN ? false : 'needs Windows and an NTFS disk: runs in the Windows gateway suite at the final head (skips-01 PLAN.md, run W-GW, receipt win-gw/pkg-mcp-gateway.tap)'};
+const winOnly = {skip: WIN ? false : 'needs Windows and an NTFS disk; docs/TESTING.md says when it last ran'};
 const cli = fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url));
 const hooks = new URL('./support/f21-cli-hooks.mjs', import.meta.url).href;
 const real = (p) => WIN ? fs.realpathSync.native(p) : fs.realpathSync(p);

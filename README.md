@@ -9,11 +9,13 @@
 
 Authority, duties and succession for AI agents.
 
-IronTrellis (formerly Continuity) is open-source software that keeps a checkable, append-only record of authority for AI agents. It records grants, revocations and duties; answers whether an action is allowed, denied or cannot be decided, and why; and shows which duties survive when an agent is replaced. It works alongside policy engines such as Cedar and OpenFGA rather than replacing them.
+IronTrellis (formerly Continuity) records grants, revocations and duties for AI agents in a verifiable, append-only history. It explains decisions, tracks duties across agent changes and works alongside Cedar and OpenFGA.
 
-This is **1.0.0-rc.3.2, history format 2**, a release candidate that fixes lost witness-state updates when several processes write one history. Stop every writer before you upgrade ([CHANGELOG](CHANGELOG.md)).
+**1.0.0-rc.4, history format 2.** This release candidate adds a tool deadline for [specific installations](CHANGELOG.md#when-a-tool-check-takes-too-long) and includes the [1.0.0-rc.3.2 witness fix](CHANGELOG.md).
 
-Its first worked example is anchored on Etherlink mainnet: [chapter 1](docs/examples/chapter-1-record.md), an agent-authority scenario told as a storyboard, ten working days of an AI assistant at an invented company, including a refused attempt to copy files out. Finality for that record is reported by nodes we chose. A stronger mode, consensus-verified anchoring, is defined, with some conformance vectors, but is not in this release: the code that confirms finality against independently run Tezos nodes isn't finished yet. Installation checks and passing tests do not establish production readiness, public deployment or certification.
+**Upgrading means reinstalling.** On macOS and Linux, reinstall your [hook](packages/hooks/README.md#upgrade) or [Claude Code plugin](plugins/irontrellis/README.md#upgrade). Use one handler per host and physical project. A direct user installation rules out project policies for that host. Only the same plugin with one runtime pin and identical launch command can use both scopes. See [Windows limits](docs/records/KNOWN-ISSUES-r4.md).
+
+[Chapter 1](docs/examples/chapter-1-record.md) follows an AI assistant at a fictional company through ten working days, including a refused attempt to copy files out. The example is anchored on Etherlink mainnet. Nodes we chose report finality. Consensus-verified anchoring has a specification and some conformance vectors. Verification against independently run Tezos nodes remains unfinished and outside this release. Installation checks and passing tests do not establish production readiness, public deployment or certification.
 
 ## Start here
 
@@ -21,10 +23,10 @@ Its first worked example is anchored on Etherlink mainnet: [chapter 1](docs/exam
 |---|---|
 | Try it with your own coding agent | [The agent hook](packages/hooks/README.md) runs Claude Code, OpenAI Codex CLI or Cursor under IronTrellis. To see it first, run the demo in [See it work](#see-it-work). |
 | Read the model and the format | [The specification](docs/spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md) and the [conformance suites](docs/CONFORMANCE.md) |
-| Check the claims | [How IronTrellis was tested](docs/TESTING.md), the [published Lean proofs](verification/SelectLeanProofs/) and [why we check IronTrellis with Lean](docs/FORMAL-VERIFICATION.md) |
+| Check the claims | [Test results by version](docs/TESTING.md), the [published Lean proofs](verification/SelectLeanProofs/) and [why we check IronTrellis with Lean](docs/FORMAL-VERIFICATION.md) |
 | Read our IETF proposal | [Replayable Authority Histories for Auditing Automated Agents](https://datatracker.ietf.org/doc/draft-rampertab-audit-agent-authority-history/), the model written up as an Internet-Draft: a public proposal to the Internet Engineering Task Force (IETF), offered for discussion in its AUDIT effort (Agent Use of Delegation and Interaction Traceability). See [docs/ietf](docs/ietf/) |
 | Understand how it was built | [How this is built](docs/HOW-THIS-IS-BUILT.md) and the [historical reviews](docs/history/README.md) |
-| Set it up for an organization | The [Commissioning Disclosure](docs/COMMISSIONING-DISCLOSURE.md), read and signed before commissioning, and the [Install Checklist](docs/INSTALL-CHECKLIST.md) |
+| Set it up for an organization | Start with the [operator guide](docs/OPERATOR.md). Before commissioning, check that the [Commissioning Disclosure](docs/COMMISSIONING-DISCLOSURE.md) and [Install Checklist](docs/INSTALL-CHECKLIST.md) both name your release. Read and sign only the matching disclosure. |
 | Know why it exists | [Why IronTrellis, why now](docs/WHY-IRONTRELLIS.md) and [the origin of IronTrellis](docs/ORIGIN.md) |
 | Look up a word | The [glossary](docs/GLOSSARY.md): grants, tenures, duties, heads, anchors and the other terms used here, each with its limits |
 
@@ -69,9 +71,11 @@ On a fresh clone, `pnpm install` prints warnings like this one before the first 
 [WARN] Failed to create bin at …/packages/anchor-outbox/node_modules/.bin/irontrellis-mcp-gateway. ENOENT: no such file or directory, open '…/dist/cli.js'
 ```
 
-They are harmless: pnpm links workspace command files that live in `dist/`, which `pnpm -r build` has not created yet. Nothing in the build, the demo or the tests uses those links; a second `pnpm install` after the build creates them.
+Continue with the build and demo. To link the Gateway commands in Anchor Outbox, run `pnpm install --frozen-lockfile --no-optimistic-repeat-install` from the repository root after building. A plain reinstall can skip the linking step.
 
 The demo ends by printing follow-up commands to ask the history questions yourself. They start as you started the demo (`node packages/cli/bin/irontrellis.mjs …` for a source build, `npx irontrellis@<version> …` from npm), with the history path quoted for the shell, ready to paste.
+
+The last command, `authorize`, returns `DENY` and exits 2. Alex inherited the duty but did not receive permission to read `incident:42`.
 
 The demo plays this story:
 
@@ -116,9 +120,9 @@ The demo creates synthetic state. For a real integration, read [the operator gui
 | Surface | Purpose |
 |---|---|
 | Core and CLI | Signed history, replay, authority, queries, storage and explicit control operations |
-| Hooks | Host integration; the same OS account is not an isolation boundary |
+| [Hooks](packages/hooks/README.md) and [TypeScript adapter example](docs/examples/hooks-typescript.md) | Host integration; the same OS account is not an isolation boundary |
 | MCP gateway | Fixed upstream tools, retained attempts, cooperative execution, HTTP and Tasks subpaths |
-| Witness | Separately operated retention and comparison of authenticated heads |
+| [Witness](docs/WITNESS.md) · [Docker guide](docs/reference/WITNESS-IMAGE.md) | Separately operated retention and comparison of authenticated heads |
 | [Remote SDK](packages/remote/README.md) / [remote tools](packages/remote-tools/README.md) | Format-2 cooperative destination, transfer, recovery and tools |
 | [Managed agents](packages/managed-agents/README.md) / [agent shims](packages/agent-shims/README.md) | Trusted execution adapters and framework approval/resume bindings |
 | [Policy composition](integrations/policy-composition/README.md) | Cedar/OpenFGA examples alongside native authority |
@@ -128,14 +132,14 @@ The Python package answers legacy and format-1 histories, and a pinned subset of
 
 ## Evidence
 
-- **Tests.** At this commit, on Linux, every package and integration test suite passes, and `scripts/verify-install.mjs` reports 0 failed, 0 skipped. The install check also needs `python3` 3.11 or later and its `venv` module (on Ubuntu: `apt install python3 python3-venv`); see [platforms](docs/PLATFORMS.md). These are build checks, not production qualification. [Conformance](docs/CONFORMANCE.md) identifies the suites and their limits; [benchmarks](docs/BENCHMARKS.md) separates historical format-1 measurements from current format-2 claims.
+- **Tests.** Check the [CI results](https://github.com/zerohourzulu/irontrellis/actions/workflows/ci.yml) for the commit and platform you use. The package tests and the fresh-install check run separately. The [local install check](docs/TESTING.md#run-it-yourself) also needs [Python 3.11 or later and `venv`](docs/PLATFORMS.md#1-where-it-runs). See [conformance](docs/CONFORMANCE.md) and [benchmarks](docs/BENCHMARKS.md) for the scope of each result.
 - **Lean.** Selected Lean model properties have been checked; they do not prove the entire implementation, cryptography, host or external effects. [Why we check IronTrellis with Lean](docs/FORMAL-VERIFICATION.md) says what was checked and what was not; a selection of the proof sources is in [verification/SelectLeanProofs](verification/SelectLeanProofs/), with the commands to rebuild them.
 - **Review.** [How this is built](docs/HOW-THIS-IS-BUILT.md) explains the evidence and human review process. [Historical reviews](docs/history/README.md) are preserved as dated evidence.
 
 ## Limits
 
 - **The host.** IronTrellis does not confine a hostile host, undo a dispatched effect, or turn a service report into proof of business success.
-- **Anchoring on a public chain** isn't verified by this release: `verify` checks Rekor and local anchors only, the outbox's anchor check produces no report, and the MCP gateway takes a supplied report's mode on its producer's word ([known issues 54 and 71](docs/records/KNOWN-ISSUES-r3.md)).
+- **Anchoring on a public chain** isn't verified by this release: `verify` checks Rekor and local anchors only, the outbox's anchor check produces no report, and the MCP gateway takes a supplied report's mode on its producer's word ([known issues 54 and 71](docs/records/KNOWN-ISSUES-r4.md)).
 - **Session-signed records** from the hook and the gateway stay unattested and unwitnessed until the owner's next write. The coding-agent hook needs the single owner key beside the history (no multi-signature or offline owner keys yet) and does not record protective-rule refusals ([SECURITY.md](SECURITY.md)).
 
 Read the threat model for the chosen deployment and keep its trust assumptions explicit.

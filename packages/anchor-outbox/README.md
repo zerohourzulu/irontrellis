@@ -8,6 +8,8 @@ It is new in 1.0.0-rc.2, for installers who bring their own signer, chain node a
 npm install @ramex-labs/irontrellis-anchor-outbox@next
 ```
 
+For guide links, find `version` in this npm package’s `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open `packages/anchor-outbox/README.md`.
+
 ## Why an outbox
 
 An anchor statement (`irontrellis-anchor-statement/1`) is a small canonical JSON object. It names a history, an owner-attested head, the head's state root and the digest of the owner's head attestation, and it chains to the previous statement. Anchoring is meant to make a later rollback or fork of that prefix visible to anyone who can read the chain. Publishing a statement means signing a transaction with a publisher key and handing it to a node, and that is where things go wrong:
@@ -25,9 +27,9 @@ These guarantees hold on one installer-controlled host with local POSIX files an
 | | In this release |
 | --- | --- |
 | Replace the fee of a stuck transaction | No |
-| Produce an anchor verification report | No. Both `verifyAnchor` functions return `report: null`, in mode `UNVERIFIED`. A report must come from a separately installed producer ([known issue 54](../../docs/records/KNOWN-ISSUES-r3.md)). |
-| Verify chain anchors in IronTrellis's own `verify` | No ([known issues 54, 56 and 71](../../docs/records/KNOWN-ISSUES-r3.md)) |
-| Check consensus-verified finality | No code in this release checks it, and the gateway's barrier takes a report's declared mode as given ([known issue 71](../../docs/records/KNOWN-ISSUES-r3.md)). The separate anchoring tools used for the demonstration records report `TRUSTED_NODE` only, never consensus-verified. |
+| Produce an anchor verification report | No. Both `verifyAnchor` functions return `report: null`, in mode `UNVERIFIED`. A report must come from a separately installed producer ([known issue 54](../../docs/records/KNOWN-ISSUES-r4.md)). |
+| Verify chain anchors in IronTrellis's own `verify` | No ([known issues 54, 56 and 71](../../docs/records/KNOWN-ISSUES-r4.md)) |
+| Check consensus-verified finality | No code in this release checks it, and the gateway's barrier takes a report's declared mode as given ([known issue 71](../../docs/records/KNOWN-ISSUES-r4.md)). The separate anchoring tools used for the demonstration records report `TRUSTED_NODE` only, never consensus-verified. |
 
 `TRUSTED_NODE` evidence rests on a chain node the operator relies on. `CONSENSUS_VERIFIED` would also need an independently administered, validating node of the settlement chain. This release makes no production-anchoring claim. Anchoring on a public mainnet in consensus-verified mode is defined in the [anchoring profiles specification](../../docs/spec/SPEC-IRONTRELLIS-ANCHORING-PROFILES-r2.md) (§7, §8) and deferred past this release.
 
@@ -132,7 +134,7 @@ A halt stops new work on the publisher account (for conflicting statements, on t
 | `SIGNING_UNCERTAIN` | `RECLAIM_SAME_NONCE_SAME_BYTES` | One re-claim of the nonce for the same statement and the same unsigned transaction, with no fee change. If our own bytes already used the nonce: `CONSUMED_BY_SELF`. |
 | `CONSUMED_BY_OTHER` | `NONCE_FOREIGN_CONSUMED`, with `keyExposure` | `FAILED_NONCE_CONSUMED`. `KNOWN_OWN_USE` allows the next nonce. `COMPROMISE_SUSPECTED` refuses the publisher for good (`PUBLISHER_EXPOSED`), even if a later read disagrees or a crash comes first. |
 | `OUTBOX_CONFLICT` | `CONFLICT_RESOLVED` | Names the surviving statement, the one on chain when that is known; the others become `SUPERSEDED_LOCAL`. An outstanding nonce that was never signed may be reused once, for the survivor; a signed, unconsumed one stays uncertain. |
-| `SIGNER_RESULT_INVALID` | None in this release | The account stays halted. The outbox sent nothing for that attempt; to publish again, load a new trust root with a new publisher (see "A new trust root"; [known issue 80](../../docs/records/KNOWN-ISSUES-r3.md)). |
+| `SIGNER_RESULT_INVALID` | None in this release | The account stays halted. The outbox sent nothing for that attempt; to publish again, load a new trust root with a new publisher (see "A new trust root"; [known issue 80](../../docs/records/KNOWN-ISSUES-r4.md)). |
 
 `clearHalt({ clearanceBytes })` needs the full closed record, every nullable field present (`keyExposure` included). An operator key listed in the trust root must sign the 32-byte hash of the record without its signature; owner, publisher and agent signatures are refused. The record is appended at `clearances/<chainId>/<publisher>/<nonce>-<n>.json` before any read. The outbox's own read-only observation must then agree on the account nonce, the transaction at that nonce, byte equality, the retained statement digest and the L1 level. Otherwise it returns `CLEARANCE_OBSERVATION_MISMATCH`: the record stays as evidence and the halt stands. Without signed custody, the built-in connector cannot tell whether a transaction that used the nonce was ours, so it refuses that read, and the halt stands too.
 

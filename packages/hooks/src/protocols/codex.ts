@@ -48,8 +48,11 @@ import { GUARD_EVENTS } from "../../bin/guard-events.mjs";
 
 export const CODEX_EVENTS = Object.freeze(["SessionStart", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"]);
 
+/** The host session id as this protocol reads it (STEP-1-DESIGN-05-r3 section 3.2): the one selector, used by parse, the worker and every look. */
+const sessionIdOf = (payload: Readonly<Record<string, unknown>>): string | undefined => str(payload.session_id);
+
 const parse = (eventName: string, payload: Readonly<Record<string, unknown>>): HookEvent => {
-  const sessionId = str(payload.session_id), cwd = str(payload.cwd);
+  const sessionId = sessionIdOf(payload), cwd = str(payload.cwd);
   switch (eventName) {
     case "SessionStart":
       return sessionId === undefined ? { kind: "ignored", sessionId, note: "SessionStart without session_id" } : { kind: "session-start", sessionId, cwd, source: str(payload.source) };
@@ -77,6 +80,7 @@ export const codex: Protocol = Object.freeze({
   events: CODEX_EVENTS,
   toolEvents: GUARD_EVENTS.codex, // MR-465: the one list (bin/guard-events.mjs)
   parse,
+  sessionIdOf,
   replySessionStart: (context: string, warning?: string): Reply => ({ stdout: json({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }), stderr: warning ?? "", exitCode: 0 }),
   replyTool: (_event: Extract<HookEvent, { kind: "tool" }>, decision: ToolDecision): Reply => (decision.verdict === "defer"
     ? { stdout: "", stderr: decision.reason, exitCode: 0 }

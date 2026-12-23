@@ -23,7 +23,7 @@ const BIN = resolve(here, "../bin/irontrellis.mjs");
 const core = await import("@ramex-labs/irontrellis");
 const AGENT = 65534;
 const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
-const skip = isRoot && process.platform === "linux" ? false : "needs root on Linux to run a child as another OS user: runs in the root VM job at the final head (skips-01 PLAN.md, run R, receipt root/pkg-cli-doctor-users.tap)";
+const skip = isRoot && process.platform === "linux" ? false : "needs root on Linux to run a child as another OS user; docs/TESTING.md says when it last ran";
 
 // MR-475 item 3: bound to the test (killed with its process group past 120 s; the wait then rejects naming the command).
 const cli = (args, { env = {}, uid, cwd } = {}) => {

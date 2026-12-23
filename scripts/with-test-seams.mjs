@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * TEST-SEAMS-01: runs `node <args>` with `--conditions=irontrellis-test` added to NODE_OPTIONS, so the process and every
- * child it starts (test files, crash workers, spawned CLIs) resolve `#test-seams` to the live, test-only module. Used by
- * the package test scripts; works the same on POSIX and Windows (no shell syntax).
+ * TEST-SEAMS-01: add the import condition and mark this test run for the checkout's test-only modules. Descendants
+ * inherit both through the environment, including test files and spawned CLIs. The marker guards against accidental
+ * use of the condition outside this runner. Anyone who controls the checkout can set it. Both POSIX and Windows use
+ * the same runner without shell syntax.
  *   node scripts/with-test-seams.mjs --test --experimental-strip-types "test/**\/*.test.mjs"
  * A test run (`--test`) goes through with-tmp-guard.mjs: the tests get a fresh temp folder and the run fails if they leave
  * anything in it. Other runs (generators, benchmarks, fuzzing) are started directly, as before.
@@ -21,9 +22,20 @@ import { existsSync, globSync, readFileSync } from "node:fs";
 import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// When changing the runner marker, update both live seam modules, the
+// account helpers and the nine tools that also launch Node directly:
+//   packages/core/test/support/mem52/gate-job.py
+//   scripts/docs-windows-work-file.test.mjs
+//   verification/mem52-d/run-linux.py
+//   verification/mem52-linux-a/{run-linux,inspect-matrix,offline-oracle,read-inventory}.py
+//   verification/mem52-linux-a/{ordinary-pair,live-oracle}.mjs
 const FLAG = "--conditions=irontrellis-test";
 const options = (process.env.NODE_OPTIONS ?? "").split(/\s+/).filter((o) => o !== "");
-const env = { ...process.env, NODE_OPTIONS: (options.includes(FLAG) ? options : [...options, FLAG]).join(" ") };
+const env = {
+  ...process.env,
+  NODE_OPTIONS: (options.includes(FLAG) ? options : [...options, FLAG]).join(" "),
+  IRONTRELLIS_TEST_RUN: "with-test-seams-v1",
+};
 const args = process.argv.slice(2);
 const GUARD = fileURLToPath(new URL("./with-tmp-guard.mjs", import.meta.url));
 const SERIAL_LIST = "test/serial-files.json";

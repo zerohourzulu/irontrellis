@@ -119,15 +119,18 @@ test("T4: the step is called from the three start modules only, each run first b
     const step = text.indexOf(call), firstLoad = text.indexOf("await import(");
     assert.ok(step > 0 && firstLoad > step, e + ": the step runs before the first dynamic import");
   }
-  // MR-465 (the hooks launcher fails closed): the hook's entry has NO static import; inside its one try, its first import is the
-  // start module, loaded dynamically, and the step runs before the next import (core, then the command graph, ../dist/cli.js).
+  // MR-465 (the hooks launcher fails closed): the hook's entry imports only Node's own file module statically, arms its writer,
+  // and loads hook-launch.mjs. That module has no static import. In launch() the step runs before core and the command graph
+  // load; heap-b-hook's AS-2 test shows as the modules evaluate which few load ahead of it.
   const hook = readFileSync(join(PACKAGES, "hooks/bin/irontrellis-hook.mjs"), "utf8");
-  assert.deepEqual([...hook.matchAll(/^\s*import\s.*$/gm)].map((m) => m[0]), [], "hooks/bin/irontrellis-hook.mjs: no static import");
-  const loads = [...hook.matchAll(/await import\(("[^"]+")\)/g)].map((m) => ({ at: m.index, spec: JSON.parse(m[1]) }));
-  assert.equal(loads[0]?.spec, "../dist/start.js", "the hook's first import is its start module: " + JSON.stringify(loads.map((l) => l.spec)));
-  const hookStep = hook.indexOf("startStep(process.argv);");
-  assert.ok(hookStep > loads[0].at && loads.length > 1 && loads[1].at > hookStep, "the hook's step runs before its next import");
-  assert.ok(loads.findIndex((l) => l.spec === "../dist/cli.js") > 0 && loads.findIndex((l) => l.spec === "@ramex-labs/irontrellis") > 0, "core and the command graph load after the start module");
+  assert.deepEqual([...hook.matchAll(/^\s*import\s.*$/gm)].map((m) => m[0]), ['import fs from "node:fs";'], "hooks/bin/irontrellis-hook.mjs: its static imports");
+  assert.deepEqual([...hook.matchAll(/await import\(("[^"]+")\)/g)].map((m) => JSON.parse(m[1])), ["../dist/load-failure.js", "../hook-launch.mjs"], "the entry loads the launcher; the other module is only for a worker whose launcher did not load");
+  const shared = readFileSync(join(PACKAGES, "hooks/hook-launch.mjs"), "utf8"), from = shared.indexOf("export async function launch("), launch = shared.slice(from, shared.indexOf("\n}\n", from));
+  assert.ok(from > 0, "launch() is there");
+  assert.deepEqual([...shared.matchAll(/^\s*import\s.*$/gm)].map((m) => m[0]), [], "hooks/hook-launch.mjs: no static import");
+  const hookStep = launch.indexOf("startStep(process.argv, output.early);"), start = launch.indexOf('await import("./dist/start.js")');
+  assert.ok(start > 0 && hookStep > start, "launch() runs the step it loaded");
+  for (const spec of ["@ramex-labs/irontrellis", "./dist/cli.js"]) { const at = launch.indexOf('await import("' + spec + '")'); assert.ok(at > hookStep, spec + " loads after the step"); }
   assert.doesNotMatch(readFileSync(join(PACKAGES, "mcp-gateway/src/ops-cli-young-generation.ts"), "utf8"), /^(?:await|[A-Za-z_$][\w$]*\()/m, "the ops start module does nothing when imported; startOps() runs it");
   assert.equal((readFileSync(join(PACKAGES, "core/src/mem-internal/heap-start.ts"), "utf8").match(/export function raiseHeapAtStart\(/g) ?? []).length, 1);
 });

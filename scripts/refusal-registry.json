@@ -1622,6 +1622,9 @@
    "FORMAT_READ_ONLY": [
     "(computed)"
    ],
+   "HISTORY_IDENTITY_MISMATCH": [
+    ""
+   ],
    "HOOK_ACCOUNT_UNSUPPORTED": [
     ""
    ],
@@ -1632,6 +1635,9 @@
     ""
    ],
    "HOOK_NODE_OTHER_PATH": [
+    ""
+   ],
+   "HOOK_NO_ANSWER": [
     ""
    ],
    "HOOK_PATH_LINKED": [
@@ -1652,6 +1658,15 @@
    "HOOK_REFUSED": [
     ""
    ],
+   "HOOK_STILL_WORKING": [
+    ""
+   ],
+   "HOOK_TIME_LIMIT": [
+    ""
+   ],
+   "INVALID_INPUT": [
+    ""
+   ],
    "NOT_A_REGULAR_FILE": [
     ""
    ],
@@ -1659,6 +1674,9 @@
     ""
    ],
    "PRIVATE_FILE_REFUSED": [
+    ""
+   ],
+   "STORE_BUSY": [
     ""
    ],
    "TOO_LARGE": [

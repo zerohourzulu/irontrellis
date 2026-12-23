@@ -170,7 +170,7 @@ function directoryBytes(directory) {
 }
 
 test('AT-087 full9200 opt-in: 5000 real waits close then 4200 stay open on one native cache', {
-  skip: ENABLED ? false : `opt-in full run (IRONTRELLIS_AT087_FULL9200=${OPT_IN}, up to 150 minutes): runs at the final head in skips-01 PLAN.md run S (receipt scale/at087-full9200/)`,
+  skip: ENABLED ? false : `opt-in full run (IRONTRELLIS_AT087_FULL9200=${OPT_IN}, up to 150 minutes): docs/TESTING.md says when it last ran`,
   timeout: WALL_MS,
 }, async t => {
   const artifactDirectory = process.env.RELAY_WAIT087_EVIDENCE;

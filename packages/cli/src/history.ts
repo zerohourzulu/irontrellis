@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { heapRefusal } from "@ramex-labs/irontrellis/internal-memory/heap-start";
 import { OVERRIDE_PLAN, TEST_ENV } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
-import { withFields } from "./refusal-text.ts";
+import { ownToken, withFields } from "./refusal-text.ts";
 import { closeSync as f25Close, constants as f25Constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync as f25Open, readlinkSync, realpathSync, rmSync, writeFileSync, writeSync as f25Write, type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -120,6 +120,13 @@ export const overridePlanned = (): boolean => plannedOverrideHead.getStore() !==
 /** The code, engine message and engine `detail` (as `context`) of any failure the command can meet. */
 export function codeOf(error: unknown): { code: string; detail: string; context?: unknown } {
   if (error instanceof IronTrellisError || error instanceof EngineError) {
+    // Core can stop a directory operation before the authorizer sees a
+    // prepared request. Only its explicit deadline reason is a timeout.
+    if (error instanceof IronTrellisError && error.code === "INVALID_INPUT" && ownToken(error.detail, "reason") === "COSIGN_TIMEOUT") {
+      // The renderer treats COSIGN_* text as CLI-authored. Never pass through the Core message.
+      return { code: "COSIGN_TIMEOUT", detail: "The co-signing deadline passed before the operation could finish.",
+        context: { ...(error.detail as object), refusal: error.code, timeoutReason: "DEADLINE_PASSED" } };
+    }
     // ROADMAP 1.1(b): a co-signing failure inside a multi-step write (SIGNER_FAILED with the authorizer's own code) keeps that code.
     const own = (error.detail as { authorizerCode?: unknown } | undefined)?.authorizerCode;
     const code = typeof own === "string" && /^COSIGN_[A-Z_]+$/.test(own) ? own : error.code;
@@ -586,6 +593,11 @@ export async function submitQueued(owner: LocalOwner): Promise<void> {
 const DURATION = /^\+(\d+)(ms|s|m|h|d)$/;
 const UNIT_MS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
+// Date.parse also guesses field order and rolls dates in locale-specific forms.
+// Admit year-first ISO dates, including reduced precision and expanded years.
+// Keep the space separator for timestamps already accepted by the CLI.
+const ISO_TIME = /^(?:\d{4}|(?!-000000)[+-]\d{6})(?:-\d{2}(?:-\d{2})?)?(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/;
+
 /** Milliseconds, an ISO-8601 date, or a duration from now (`+30m`, `+7d`). */
 export function parseTime(text: string, name: string): number {
   if (/^\d+$/.test(text)) {
@@ -597,6 +609,14 @@ export function parseTime(text: string, name: string): number {
   if (duration !== null) return Date.now() + Number(duration[1]) * UNIT_MS[duration[2]!]!;
   const parsed = Date.parse(text);
   if (Number.isNaN(parsed)) throw new UsageError(`--${name}: "${text}" is not milliseconds, an ISO-8601 date or a duration like +30m`);
+  const option = name === "notBefore" ? "not-before" : name === "expiresAt" ? "expires" : name;
+  if (!ISO_TIME.test(text)) throw new UsageError(`--${option} needs milliseconds, an ISO-8601 date such as YYYY-MM-DD or a duration like +30m`);
+  // Date.parse can move a nonexistent day into the next month. Check the date
+  // alone so that a valid offset or 24:00 can still cross a UTC day boundary.
+  const date = /^((?:\d{4}|[+-]\d{6})-\d\d-(\d\d))(?!\d)/.exec(text.trimStart());
+  if (date && new Date(date[1]! + "T00:00:00Z").getUTCDate() !== Number(date[2])) {
+    throw new UsageError(`--${option} needs a valid calendar date`);
+  }
   return parsed;
 }
 

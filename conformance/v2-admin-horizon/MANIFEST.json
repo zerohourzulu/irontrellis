@@ -1,0 +1,36 @@
+{
+ "schemaVersion": "irontrellis-conformance/2",
+ "suite": "v2-admin-horizon",
+ "challengeProfile": "g3",
+ "protocol": "irontrellis",
+ "format": "irontrellis-event/2",
+ "engineDerived": true,
+ "vectorsSha256": "51e74ebae61e446384303d9016ecd927ee99ab69e70893e3a5436b8095ca698b",
+ "counts": {
+  "replay": 3,
+  "total": 3
+ },
+ "vectors": [
+  {
+   "id": "replay/v2r/session-time-horizon/accepts-administrative-at-the-bound",
+   "kind": "replay",
+   "topic": "session-time-horizon",
+   "purpose": "An obligation at 103 equals owner time 100 plus 3 ms.",
+   "sha256": "4be44c8a06ebbd6d4750536e7caa3a0934576d6636adca674d2cde8aa14595f6"
+  },
+  {
+   "id": "replay/v2r/session-time-horizon/rejects-administrative-past-the-bound",
+   "kind": "replay",
+   "topic": "session-time-horizon",
+   "purpose": "T3 refuses the same obligation at 104, one millisecond past the horizon.",
+   "sha256": "dc8b00602a5ab7e041bc79ba3a102e2e5c47177656a930cb8623f32b60c5c80a"
+  },
+  {
+   "id": "replay/v2r/session-time-horizon/accepts-administrative-at-the-wider-bound",
+   "kind": "replay",
+   "topic": "session-time-horizon",
+   "purpose": "With a 4 ms horizon the writer and replay accept the obligation at 104.",
+   "sha256": "a924c331fa8a6e620365188593c86274c08923f89dfc548933c054c3c74a7735"
+  }
+ ]
+}

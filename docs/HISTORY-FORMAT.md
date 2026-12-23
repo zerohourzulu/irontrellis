@@ -34,7 +34,7 @@ Format 2 adds the features below, and a projection and export view. They are dis
 | Checkpoints and snapshot resume | Resume recomputes the root; a saved root field is not trusted. A snapshot whose records do not reproduce its root is not used: the store replays the full history, `verify()` reports a `SNAPSHOT_STALE` note, and the snapshot is rebuilt. No error is thrown, and no answer comes from the stale snapshot. |
 | `usage` counters and nonce records | The format-2 `usage` counters are distinct from the older capped authority-usage accounting. Nonce records arise at declaration, rather than at admission. |
 | Native budgets | Budgets are evaluated after the authority result, with their documented group, role, period and charging rules. An authority path alone is not the complete format-2 admission decision. |
-| Signed intent declarations, refusal and effect records, counterparty receipts | Each carries its own bindings. Recording them does not prove the outside effect happened, or that all provider events were captured. Not every refusal is recorded: in this release the coding-agent hook's protective rules refuse a call before the history is opened, so those refusals leave no record, and refusals past the rate limit are only counted (`REFUSALS_RATE_LIMITED`). |
+| Signed intent declarations, refusal and effect records, counterparty receipts | Each carries its own bindings. Recording them does not prove the outside effect happened, or that all provider events were captured. Not every refusal is recorded: in this release the coding-agent hook's protective rules and, on macOS and Linux, its check of the installation refuse a call before the history is opened, so those refusals leave no record, and refusals past the rate limit are only counted (`REFUSALS_RATE_LIMITED`). |
 | Attestation v2 | Includes the domain. Pins, anchors, witness statements and snapshot and export checks must use the corresponding versioned rules, never an older challenge with a renamed literal. |
 
 ### Version sets, signed refusal counts and override dispositions
@@ -63,9 +63,19 @@ Owner approval policies and the PHL attestation policy ship in 1.0.0-rc.2: thres
 
 Migration targets format 2, with a plan, a fence and resumable phases; see [§11](#11-migration-and-read-only-sources) and [MIGRATION](MIGRATION.md). Upgrading a reader does not convert a historical file in place or authorize an old-format writer.
 
+### IDs generated for Hooks
+
+| Operation | Rule |
+|---|---|
+| Create a name | Core reserves `grant-sha256:` and `tenure-sha256:` for [compact grants and appointments](reference/api-owner.md#ids-generated-for-hooks). This covers owners, controllers, agents, roles, authorities and tenures, including a successor’s tenure. |
+| Reference an existing name | Use the recorded ID, including for revocation. A new agent can reuse a controller recorded for the same principal. |
+| Read, replay or verify | Names already recorded in the history remain valid. |
+| Migrate | `migrateHistory` preserves the names in the verified source history. |
+| Import or append | Direct imports and new events after migration follow the current naming rules. |
+
 ### Read-only compatibility catalog
 
-This table identifies the historical formats for reading and verification. Their source export described older writing workflows; those commands and byte examples are **historical**, not current write recipes.
+Use these historical formats for reading and verification only. Their original write commands and byte examples are obsolete.
 
 | Property | Legacy | Format 1 |
 |---|---|---|
@@ -190,7 +200,7 @@ An anchor gives an owner-signed head attestation to a target and records the rec
 
 The local anchor log is an append-only sequence of attestations. Verification checks signatures, prefix membership, missing recorded logs and unreadable logs. A newer or non-prefix head is rollback evidence; an invalid signature is a different finding. Accepting a local rollback does not erase a log's contrary evidence. Rekor receipts are checked by `anchor verify` against pinned log keys ([the Rekor anchoring reference](reference/anchoring-rekor.md)).
 
-Chain anchoring is a separate path that does not write `ANCHOR_RECORDED`: the anchor outbox sends anchor statements to a chain, and the gateway's pre-dispatch barrier checks anchor reports before an admitted call is dispatched. This release doesn't verify chain anchors itself (its `verify` checks the `ANCHOR_RECORDED` receipts: Rekor offline, and local anchor-log entries): the outbox's anchor check produces no report, and the barrier takes the mode a supplied report declares on its producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified ([known issues 54 and 71](records/KNOWN-ISSUES-r3.md)). The [anchoring profiles](spec/SPEC-IRONTRELLIS-ANCHORING-PROFILES-r2.md) define the modes.
+Chain anchoring is a separate path that does not write `ANCHOR_RECORDED`: the anchor outbox sends anchor statements to a chain, and the gateway's pre-dispatch barrier checks anchor reports before an admitted call is dispatched. This release doesn't verify chain anchors itself (its `verify` checks the `ANCHOR_RECORDED` receipts: Rekor offline, and local anchor-log entries): the outbox's anchor check produces no report, and the barrier takes the mode a supplied report declares on its producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified ([known issues 54 and 71](records/KNOWN-ISSUES-r4.md)). The [anchoring profiles](spec/SPEC-IRONTRELLIS-ANCHORING-PROFILES-r2.md) define the modes.
 
 ### 10.1 Binding remote witnesses
 

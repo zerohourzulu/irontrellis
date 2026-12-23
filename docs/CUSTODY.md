@@ -125,20 +125,20 @@ On POSIX, keep key and reference files at mode 0600. On Windows, set explicit AC
 
 ## 9. Hooks and gateways
 
-**The coding-agent hook needs the owner key beside the history.** At each new session it signs control events (the agent if needed, the session, a fence of an earlier one) with `<history>.owner-key.json`: the key itself, or a reference to its signer. It cannot collect co-signatures, and `irontrellis-hook init` refuses an existing history whose owner key is not there.
+**The coding-agent hook needs the owner key beside the history.** At each new session it signs control events (the agent if needed, the session, a fence of an earlier one) with `<history>.owner-key.json`: the key itself, or a reference to its signer. It cannot collect co-signatures, and `irontrellis-hook init` refuses an existing history whose owner key is missing.
 
-Unlike the command line and the programming interface, the hook cannot be used with:
+Unlike the command line and API, the hook cannot use:
 
-- **a multi-signature owner policy:** under an owner approval policy that needs two or more signatures, its session starts are refused;
-- **offline owner keys:** without a usable key beside the history, it cannot admit a session.
+- **a multi-signature owner policy** (two or more signatures);
+- **offline owner keys.**
 
-Either way no session is admitted: every tool call is denied (`SESSION_NOT_FOUND`). A signer holding the key is asked at each new session start: plan for its approvals then (§4).
+No session is admitted, so the hook refuses the calls it decides, usually with `SESSION_NOT_FOUND`. On macOS and Linux, the installation check refuses an unreadable or invalid key file or changed reference. Plan for signer approvals at each session start (§4).
 
 Tool decisions request no owner signature. The protective rules catch named key and reference paths, reference and version literals, signer commands, sockets, token paths and some aliases. They miss computed strings and programs that open sockets without naming them, and do not stop a program from using a reachable signer. Never rely on a hook to hide a token.
 
-The MCP gateway does not share this limit. The gateway serves calls with session keys and needs no owner key: keep it out of the case (its history file and private record directory) and bring it back only for owner writes such as revoke. Tested on Linux with real accounts. In 1.0.0-rc.3 the case belongs to one account; an owner write from a separate account needs an administrator to hand the case over, which this release does not automate or document.
+The MCP gateway serves calls with session keys and needs no owner key. Keep that key out of the case (its history file and private record directory) and bring it back only for owner writes such as revoke. Tested on Linux with real accounts. In 1.0.0-rc.3 the case belongs to one account; an owner write from a separate account needs an administrator to hand the case over, which this release does not automate or document.
 
-No value from a key file or key reference is shown in a refusal, except a key's id or public key, which name a key and are not secret: don't put secret text in a key id. The owner-run diagnostics (doctor, signer test) show signer paths and the signer's own output on purpose. In the single-account setup, the hook refuses them to the agent.
+No value from a key file or key reference is shown in a refusal, except a key's id or public key, which are not secret: don't put secret text in a key id. The owner-run diagnostics (doctor, signer test) show signer paths and the signer's own output on purpose. In the single-account setup, the hook refuses them to the agent.
 
 ## 10. Recover according to what was written
 
@@ -171,7 +171,7 @@ The second command must run as the agent's user, in its environment. `doctor` is
 | Read Vault key metadata | Requests a signature |
 | Contact a bound witness | Writes to the history or a cache |
 
-`--offline` contacts nothing. An unreadable reference prevents an all-clear claim about its signer. The [finding table](reference/custody-diagnostics.md#11-irontrellis-doctor) keeps every code and exit status.
+`--offline` contacts nothing. An unreadable reference prevents an all-clear claim about its signer. The [finding table](reference/custody-diagnostics.md#11-irontrellis-doctor) explains the exit statuses and the fail-open warning.
 
 ## 12. Move an existing key carefully
 

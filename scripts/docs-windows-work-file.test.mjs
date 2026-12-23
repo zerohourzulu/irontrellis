@@ -1,5 +1,5 @@
 // f21 test 29 (SPEC-F21-02 section 7.5), test file G, any platform: the operator documents say what the code does.
-//   node --conditions=irontrellis-test --test scripts/docs-windows-work-file.test.mjs
+//   node scripts/with-test-seams.mjs --test scripts/docs-windows-work-file.test.mjs
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -25,10 +25,10 @@ test('f21 test 29: the operator documents say what the code does', () => {
   assert.ok(platforms.includes('`snapshot`, `verify` and `inspect` need Windows 10 version 1709 or later, or Windows Server 2019 or later, and `TEMP` on an NTFS disk.'), 'PLATFORMS section 1: the minimum version');
   assert.ok(platforms.includes("| A command's work file (`snapshot`, `verify`, `inspect`) | Mode 0600 in a 0700 folder of this user; no name while it holds data | In a folder IronTrellis restricts to you, administrators and the system with `icacls.exe`, and checks; no name while it holds data |"), 'PLATFORMS section 3: the work-file row');
   assert.ok(platforms.includes("| Flushing a snapshot's folders to disk | Done | Not done; NTFS journals folder changes |"), 'PLATFORMS section 3: the flush row');
-  const changelog = read('CHANGELOG.md'), known = read('docs/records/KNOWN-ISSUES-r3.2.md');
+  const changelog = read('CHANGELOG.md'), known = read('docs/records/KNOWN-ISSUES-r4.md');
   assert.ok(changelog.includes('private temporary files under `TMPDIR` (`TEMP` on Windows)') && changelog.includes('set `TMPDIR` (`TEMP` on Windows) to a private directory on another disk'), 'CHANGELOG line 133');
   assert.ok(changelog.includes('- **`snapshot`, `verify` and `inspect` now run on Windows.** Before this release they stopped on Windows before reading the case.'), 'CHANGELOG: the new entry');
-  assert.ok(known.includes('private temporary files under `TMPDIR` (`TEMP` on Windows)'), 'KNOWN-ISSUES-r3.2 line 26');
+  assert.ok(known.includes('private temporary files under `TMPDIR` (`TEMP` on Windows)'), 'KNOWN-ISSUES-r4 work-file note');
   for (const doc of OPERATOR_DOCS) {
     if (!fs.existsSync(path.join(repo, doc))) continue;
     const text = read(doc);
@@ -39,7 +39,8 @@ test('f21 test 29: the operator documents say what the code does', () => {
   // standing in as done) all match the G3 pattern. The names come from core's worker (core/test/support/win32-work-worker.mjs).
   assert.match('W2f4-winAb12Cd', G3);
   const worker = path.join(repo, 'packages/core/test/support/win32-work-worker.mjs');
-  const env = {...process.env}; delete env.NODE_TEST_CONTEXT;
+  const env = { ...process.env, IRONTRELLIS_TEST_RUN: "with-test-seams-v1" };
+  delete env.NODE_TEST_CONTEXT;
   const r = spawnSync(process.execPath, ['--conditions=irontrellis-test', worker, 'names', JSON.stringify({kinds: ['work', 'work', 'work', 'work', 'work']})], {encoding: 'utf8', env});
   const names = JSON.parse(r.stdout.trim().split('\n').at(-1)).names;
   assert.equal(names.length, 5, r.stderr);

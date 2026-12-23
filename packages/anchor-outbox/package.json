@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-anchor-outbox",
-  "version": "1.0.0-rc.3.2",
+  "version": "1.0.0-rc.4",
   "description": "Durable local anchor outbox with replay-bound statements and single-callback fences.",
   "license": "Apache-2.0",
   "type": "module",
@@ -26,6 +26,8 @@
     "NOTICE"
   ],
   "scripts": {
+    "prepublishOnly": "node ../../scripts/require-release-archive.cjs",
+    "prepack": "node ../../scripts/require-release-archive.cjs",
     "build": "tsc -p tsconfig.json",
     "lint": "tsc -p tsconfig.json --noEmit",
     "test": "node ../../scripts/with-test-seams.mjs --test --experimental-strip-types \"test/**/*.test.mjs\""

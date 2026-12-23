@@ -11,7 +11,10 @@ import { protection, validateConfig } from "../dist/index.js";
 import * as protect from "../dist/protect.js";
 import { tracked } from "./support/tmp.mjs";
 import { dirLink, fileLinkOrPremise } from "./support/links.mjs";
-import { homeEnv } from "./support/home-env.mjs";
+import { homeEnv } from "./support/home-env.mjs"; import { LINUX_ACCOUNT_SKIP, withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { FORCED_WIN32_ARM, FORCED_WIN32_SKIP } from "./support/forced-win32-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
 const WINDOWS = process.platform === "win32";
 const HOOKS_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -43,7 +46,7 @@ test("MR-461 (i): the content keys, the heredoc data commands and the heredoc sh
   assert.deepEqual([...protect.HEREDOC_DATA_SINKS].sort(), ["base64", "cat", "cut", "egrep", "fgrep", "grep", "head", "jq", "sort", "tail", "tee", "tr", "uniq", "wc"]);
   assert.deepEqual([...protect.HEREDOC_SHELLS].sort(), [".", "bash", "cmd", "dash", "fish", "ksh", "powershell", "pwsh", "sh", "source", "zsh"]);
 });
-test("MR-461 (i): a long value under a content key is content (allowed), under any other key it is refused; the path beside it is checked", (t) => {
+test("MR-461 (i): a long value under a content key is content (allowed), under any other key it is refused; the path beside it is checked", { skip: LINUX_ACCOUNT_SKIP }, (t) => {
   const w = world(t), long = "z".repeat(CAP() + 10), path = join(w.project, "notes.txt");
   for (const key of protect.CONTENT_KEYS) assert.equal(w.call("mcp__fs__write_file", { path, [key]: long }), undefined, key);
   for (const key of ["note", "path2", "args", "query"]) assert.equal(w.call("mcp__fs__write_file", { path, [key]: long })?.code, "UNCHECKABLE_INPUT", key);
@@ -51,7 +54,7 @@ test("MR-461 (i): a long value under a content key is content (allowed), under a
 });
 
 // ---- (ii) the Windows realpath failure: fail closed (the seam makes realpath throw)
-test("MR-461 (ii) forced win32: a path whose existing part cannot be resolved (realpath throws) is refused UNCHECKABLE_INPUT", async (t) => {
+test("MR-461 (ii) forced win32: a path whose existing part cannot be resolved (realpath throws) is refused UNCHECKABLE_INPUT", { skip: FORCED_WIN32_SKIP }, async (t) => {
   const w = world(t);
   const throwing = { realpath: () => { throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }); } };
   await asPlatform("win32", () => {
@@ -63,13 +66,15 @@ test("MR-461 (ii) forced win32: a path whose existing part cannot be resolved (r
     assert.equal(w.call("Write", { file_path: join(w.project, "notes.txt"), content: "x" }), undefined, "the real realpath resolves it: allowed");
   });
 });
-test("MR-461 (ii) POSIX contrast: the realpath seam is not used on POSIX (a path the OS cannot resolve fails the operation itself)", { skip: WINDOWS ? "POSIX contrast" : false }, (t) => {
+test("MR-461 (ii) POSIX contrast: the realpath seam is not used on POSIX (a path the OS cannot resolve fails the operation itself)", withLinuxAccountSkip({ skip: WINDOWS ? "POSIX contrast" : false }), (t) => {
   const w = world(t);
   assert.equal(w.call("Write", { file_path: join(w.project, "notes.txt"), content: "x" }, { realpath: () => { throw new Error("never called"); } }), undefined);
 });
 
 // ---- (iii) heredocs
-const BODY_NAMING = (w) => `see .claude/settings.json and ${DIST_CLI}`;
+// MR-586 addendum 8: the six UNCHECKABLE_INPUT rows run on every host, as before (a test that passed is not turned into a skip). Their own rule is reached only where the account lookup answers: the POSIX arm on macOS (a test account is bound above) and on Windows; the forced-win32 arm on a Windows host. Elsewhere the product refuses earlier, for the account, with the same code: the row then states THAT reason word for word in a check whose name says the rule is not reached (addendum 9 (c)).
+const REACHES_RULE = (platform) => WINDOWS || (platform === "posix" && process.platform === "darwin"), NO_ACCOUNT = "protected: the account guard directory cannot be determined, so IronTrellis cannot check all of what the call touches";
+const READ_BY = (who) => `protected: a heredoc is read by ${who}, which may run it as code IronTrellis cannot check, so IronTrellis cannot check all of what the call touches`; const BODY_NAMING = (w) => `see .claude/settings.json and ${DIST_CLI}`;
 const HEREDOC = [
   // [label, command(w), expected: "allowed" | RegExp for the reason | "UNCHECKABLE_INPUT"]
   ["a long heredoc (past the limit) to an ordinary file is allowed", (w) => `cat <<'EOF' > ${join(w.project, "notes.txt")}\n${"z".repeat(CAP() + 100)}\nEOF`, "allowed"],
@@ -83,24 +88,34 @@ const HEREDOC = [
   ["bash <<'EOF' with rm -rf .claude is refused (a shell's body is commands)", (w) => "bash <<'EOF'\nrm -rf .claude\nEOF", /Claude Code('s)? configuration/],
   ["sudo sh <<EOF writing the guard's dist/cli.js is refused", (w) => `sudo sh <<EOF\necho x > ${DIST_CLI}\nEOF`, /the installed IronTrellis guard/],
   ["cat <<EOF | bash: the body reaches a shell, inspected as commands", (w) => "cat <<'EOF' | bash\nrm -rf .claude\nEOF", /Claude Code('s)? configuration/],
-  ["python <<EOF is UNCHECKABLE_INPUT", (w) => "python <<EOF\nprint(1)\nEOF", "UNCHECKABLE_INPUT"],
-  ["node <<EOF is UNCHECKABLE_INPUT", (w) => "node <<'EOF'\nconsole.log(1)\nEOF", "UNCHECKABLE_INPUT"],
-  ["an unknown program reading a heredoc is treated as an interpreter (UNCHECKABLE_INPUT)", (w) => "frobnicate --apply <<EOF\nanything\nEOF", "UNCHECKABLE_INPUT"],
-  ["cat <<EOF | python3: the body reaches an interpreter (UNCHECKABLE_INPUT)", (w) => "cat <<'EOF' | python3\nprint(1)\nEOF", "UNCHECKABLE_INPUT"],
-  ["a heredoc captured by an unquoted $(...) goes to a program not seen (UNCHECKABLE_INPUT)", (w) => "x=$(cat <<EOF\nrm -rf .claude\nEOF\n)", "UNCHECKABLE_INPUT"],
-  ["an unterminated heredoc is not delimited exactly: past the limit it is refused", (w) => `cat <<EOF > notes.txt\n${"z".repeat(CAP() + 100)}`, "UNCHECKABLE_INPUT"],
+  ["python <<EOF is UNCHECKABLE_INPUT", (w) => "python <<EOF\nprint(1)\nEOF", "UNCHECKABLE_INPUT", () => READ_BY("python")],
+  ["node <<EOF is UNCHECKABLE_INPUT", (w) => "node <<'EOF'\nconsole.log(1)\nEOF", "UNCHECKABLE_INPUT", () => READ_BY("node")],
+  ["an unknown program reading a heredoc is treated as an interpreter (UNCHECKABLE_INPUT)", (w) => "frobnicate --apply <<EOF\nanything\nEOF", "UNCHECKABLE_INPUT", () => READ_BY("frobnicate")],
+  ["cat <<EOF | python3: the body reaches an interpreter (UNCHECKABLE_INPUT)", (w) => "cat <<'EOF' | python3\nprint(1)\nEOF", "UNCHECKABLE_INPUT", () => READ_BY("python3")],
+  ["a heredoc captured by an unquoted $(...) goes to a program not seen (UNCHECKABLE_INPUT)", (w) => "x=$(cat <<EOF\nrm -rf .claude\nEOF\n)", "UNCHECKABLE_INPUT", () => READ_BY("a program IronTrellis cannot name")],
+  ["an unterminated heredoc is not delimited exactly: past the limit it is refused", (w) => `cat <<EOF > notes.txt\n${"z".repeat(CAP() + 100)}`, "UNCHECKABLE_INPUT", () => `protected: a value in the tool input is longer than ${fmt(CAP())} characters, so IronTrellis cannot check all of what the call touches`],
 ];
-for (const [label, command, expected] of HEREDOC) {
+for (const [label, command, expected, rule] of HEREDOC) {
   for (const platform of ["posix", "win32"]) {
-    test(`MR-461 (iii) heredoc, ${platform === "win32" ? "forced win32" : "POSIX reading"}: ${label}`, { skip: platform === "posix" && WINDOWS ? "POSIX reading" : false }, async (t) => {
+    test(`MR-461 (iii) heredoc, ${platform === "win32" ? "forced win32" : "POSIX reading"}: ${label}`, (platform === "win32" ? { skip: FORCED_WIN32_SKIP } : expected === "UNCHECKABLE_INPUT" ? { skip: WINDOWS ? "POSIX reading" : false } : withLinuxAccountSkip({ skip: WINDOWS ? "POSIX reading" : false })), async (t) => {
       const w = world(t);
-      const check = () => {
-        const p = bash(w, command(w));
-        if (expected === "allowed") assert.equal(p, undefined, JSON.stringify(p)?.slice(0, 300));
-        else if (expected === "UNCHECKABLE_INPUT") { assert.equal(p?.code, "UNCHECKABLE_INPUT", JSON.stringify(p)?.slice(0, 300)); assert.match(p.reason, UNCHECKABLE); }
-        else { assert.equal(p?.code, "PROTECTED_PATH", JSON.stringify(p)?.slice(0, 300)); assert.match(p.reason, expected); }
-      };
-      if (platform === "win32") await asPlatform("win32", check); else check();
+      let p;
+      const call = () => { p = bash(w, command(w)); };
+      if (platform === "win32") await asPlatform("win32", call); else call();
+      if (expected === "allowed") assert.equal(p, undefined, JSON.stringify(p)?.slice(0, 300));
+      else if (expected === "UNCHECKABLE_INPUT") {
+        // MR-586 addendum 9 (c): what the call reached is the NAME of the check, so a report never reads an account refusal as
+        // this row's rule. The rule is reached where the account lookup answers (REACHES_RULE). On Linux (no test account can
+        // be bound) and in a forced-win32 arm off Windows, the product refuses earlier, for the account, with the same code:
+        // the check then asserts THAT refusal word for word and says in its name that the rule is not reached. MR-586 addendum 11 (5): the forced-win32 arm is no longer run off Windows at all (a named Windows-only skip above, counted as Windows debt by ID), so the only "not reached" check left is the Linux one.
+        const reaches = REACHES_RULE(platform);
+        const name = reaches ? "reaches this row's own rule" : (platform === "win32" ? "forced win32 off Windows" : "Linux") + ": the account refusal only; this row's rule is NOT reached here (MR-586 addendum 9 (c))";
+        await t.test(name, () => {
+          assert.equal(p?.code, "UNCHECKABLE_INPUT", JSON.stringify(p)?.slice(0, 300));
+          assert.match(p.reason, UNCHECKABLE);
+          assert.equal(p.reason, reaches ? rule() : NO_ACCOUNT, reaches ? "the reason is this row's own rule" : "the call stops at the account refusal, which is UNCHECKABLE_INPUT too");
+        });
+      } else { assert.equal(p?.code, "PROTECTED_PATH", JSON.stringify(p)?.slice(0, 300)); assert.match(p.reason, expected); }
     });
   }
 }
@@ -111,7 +126,7 @@ test("MR-461 guards: the limit is pinned: 65,536 on POSIX and on Windows (one li
   assert.equal(protect.INSPECT_MAX_VALUE_WINDOWS, 65_536);
 });
 for (const platform of ["posix", "win32"]) {
-  test(`MR-461 guards, ${platform === "win32" ? "forced win32" : "POSIX"}: the limit's boundary (the limit inspected, one more refused)`, { skip: platform === "posix" && WINDOWS ? "POSIX" : false }, async (t) => {
+  test(`MR-461 guards, ${platform === "win32" ? "forced win32" : "POSIX"}: the limit's boundary (the limit inspected, one more refused)`, (platform === "win32" ? { skip: FORCED_WIN32_SKIP } : withLinuxAccountSkip({ skip: WINDOWS ? "POSIX" : false })), async (t) => {
     const w = world(t);
     const limit = platform === "win32" ? protect.INSPECT_MAX_VALUE_WINDOWS : protect.INSPECT_MAX_VALUE_POSIX;
     const check = () => {
@@ -123,7 +138,7 @@ for (const platform of ["posix", "win32"]) {
     if (platform === "win32") await asPlatform("win32", check); else check();
   });
 }
-test("MR-461 (iii): the limit: a command of exactly the limit is read word by word; one more character is refused", (t) => {
+test("MR-461 (iii): the limit: a command of exactly the limit is read word by word; one more character is refused", { skip: LINUX_ACCOUNT_SKIP }, (t) => {
   const w = world(t);
   const at = `echo ${"y".repeat(CAP() - 5)}`, over = `echo ${"y".repeat(CAP() - 4)}`;
   assert.equal(at.length, CAP()); assert.equal(over.length, CAP() + 1);
@@ -132,7 +147,7 @@ test("MR-461 (iii): the limit: a command of exactly the limit is read word by wo
   assert.equal(bash(w, over)?.code, "UNCHECKABLE_INPUT");
   assert.equal(bash(w, over).reason, `protected: a value in the tool input is longer than ${fmt(CAP())} characters, so IronTrellis cannot check all of what the call touches`);
 });
-test("MR-461 (iii): the limit is per call: values read word by word count together (keys and content do not)", (t) => {
+test("MR-461 (iii): the limit is per call: values read word by word count together (keys and content do not)", { skip: LINUX_ACCOUNT_SKIP }, (t) => {
   const w = world(t);
   const part = (n) => "q".repeat(n);
   const third = Math.floor(CAP() / 3);

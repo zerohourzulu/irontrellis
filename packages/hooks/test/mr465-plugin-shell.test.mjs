@@ -5,7 +5,7 @@
 // environment's ProgramFiles, LOCALAPPDATA, PATH with ";", sh.exe) is the forced platform's, never the host's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,12 @@ const route = await import("../dist/route.js");
 const pluginShell = route.pluginShell ?? (() => ({ found: undefined, looked: undefined }));
 import { tracked } from "./support/tmp.mjs";
 import { homeEnv } from "./support/home-env.mjs";
+// MR-586 A1: on a Linux or macOS host the rc.3 choose commands these rows drive are gone, whatever platform a row forces
+// (src/argv.ts accountPlatform is the host's): choose --status prints the account state and choose 2 writes nothing. Each row
+// states that answer word for word there and keeps its rc.3 body for a Windows host. This test process binds no account home,
+// so the account cannot be read: "Installation files: unverified".
+import { ACCOUNT_HOST, CHOICE_2_REFUSED, assertChoiceRefused, chooseStatus } from "./support/rc4-account-commands.mjs";
+const assertAccountStatus = (s, plugin, what) => { assert.equal(s.code, 0, s.err); assert.equal(s.out, chooseStatus({ files: "unverified", plugin }), what); assert.equal(s.err, "", what); assert.doesNotMatch(s.out, NOT_SUPPORTED, what + ": no Windows warning on this host"); };
 
 const WARNING = "the IronTrellis plugin route is not supported on Windows; use the hook route (irontrellis-hook install claude-code --write)";
 const NOT_SUPPORTED = /plugin route is not supported on Windows/;
@@ -45,9 +51,12 @@ test("MR-473 forced win32: choose --status warns on the plugin route with no POS
   writeFileSync(join(w.project, "irontrellis-hook.json"), "{}"); // set up: the plugin route
   await asPlatform("win32", async () => {
     const s = await w.run(["choose", "--status"]);
-    assert.equal(s.code, 0, s.err);
-    assert.match(s.out, /route:\s+plugin/);
-    assert.ok(s.out.split("\n").includes("warning: " + WARNING), s.out);
+    if (ACCOUNT_HOST) assertAccountStatus(s, false, "forced win32 on an account host, a project config present");
+    else {
+      assert.equal(s.code, 0, s.err);
+      assert.match(s.out, /route:\s+plugin/);
+      assert.ok(s.out.split("\n").includes("warning: " + WARNING), s.out);
+    }
     assert.deepEqual(pluginShell(w.env()).looked, [join(w.pf, "Git", "bin", "sh.exe"), join(w.pf, "Git", "usr", "bin", "sh.exe"), join(w.pf86, "Git", "bin", "sh.exe"), join(w.pf86, "Git", "usr", "bin", "sh.exe"),
       join(w.local, "Programs", "Git", "bin", "sh.exe"), join(w.local, "Programs", "Git", "usr", "bin", "sh.exe"), join(w.bin1, "sh.exe"), join(w.bin2, "sh.exe")]);
   });
@@ -57,13 +66,18 @@ test("MR-473 forced win32: an sh in Git for Windows' place or on PATH still warn
   const w = world(t);
   await asPlatform("win32", async () => {
     const undecided = await w.run(["choose", "--status"]);
-    assert.match(undecided.out, /route:\s+undecided/); assert.doesNotMatch(undecided.out, NOT_SUPPORTED, "nothing chosen or enabled: no warning");
+    if (ACCOUNT_HOST) assertAccountStatus(undecided, false, "forced win32 on an account host, nothing set up");
+    else { assert.match(undecided.out, /route:\s+undecided/); assert.doesNotMatch(undecided.out, NOT_SUPPORTED, "nothing chosen or enabled: no warning"); }
     writeFileSync(join(w.project, "irontrellis-hook.json"), "{}");
     w.sh(join(w.bin2, "sh.exe"));
-    assert.ok((await w.run(["choose", "--status"])).out.split("\n").includes("warning: " + WARNING), "sh.exe on PATH: still not supported");
+    const onPath = await w.run(["choose", "--status"]);
+    if (ACCOUNT_HOST) assertAccountStatus(onPath, false, "forced win32 on an account host, sh.exe on PATH");
+    else assert.ok(onPath.out.split("\n").includes("warning: " + WARNING), "sh.exe on PATH: still not supported");
     rmSync(join(w.bin2, "sh.exe"));
     w.sh(join(w.local, "Programs", "Git", "usr", "bin", "sh.exe"));
-    assert.ok((await w.run(["choose", "--status"])).out.split("\n").includes("warning: " + WARNING), "Git for Windows per-user: still not supported");
+    const perUser = await w.run(["choose", "--status"]);
+    if (ACCOUNT_HOST) assertAccountStatus(perUser, false, "forced win32 on an account host, Git for Windows per-user");
+    else assert.ok(perUser.out.split("\n").includes("warning: " + WARNING), "Git for Windows per-user: still not supported");
     assert.equal(pluginShell(w.env()).found, join(w.local, "Programs", "Git", "usr", "bin", "sh.exe"));
   });
 });
@@ -74,6 +88,7 @@ test("MR-473 forced win32: the plugin enabled in the settings (not set up) warns
   writeFileSync(join(w.project, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { "irontrellis@irontrellis": true } }));
   await asPlatform("win32", async () => {
     const s = await w.run(["choose", "--status"]);
+    if (ACCOUNT_HOST) { assertAccountStatus(s, true, "forced win32 on an account host, the plugin enabled: the install line names --plugin"); return; }
     assert.match(s.out, /plugin:\s+enabled/);
     assert.ok(s.out.split("\n").includes("warning: " + WARNING), s.out);
   });
@@ -83,7 +98,9 @@ test("MR-473 POSIX contrast: /bin/sh, never warned about", { skip: process.platf
   const w = world(t);
   writeFileSync(join(w.project, "irontrellis-hook.json"), "{}");
   const s = await w.run(["choose", "--status"]);
-  assert.match(s.out, /route:\s+plugin/); assert.doesNotMatch(s.out, NOT_SUPPORTED);
+  if (ACCOUNT_HOST) assertAccountStatus(s, false, "POSIX, a project config present");
+  else assert.match(s.out, /route:\s+plugin/);
+  assert.doesNotMatch(s.out, NOT_SUPPORTED);
   assert.deepEqual(pluginShell(w.env()), { found: "/bin/sh", looked: [] });
 });
 
@@ -91,6 +108,7 @@ test("MR-473 forced win32: choose 2 (the plugin route) warns after init, with or
   const w = world(t);
   await asPlatform("win32", async () => {
     const r = await w.run(["choose", "2"]);
+    if (ACCOUNT_HOST) { assertChoiceRefused(r, CHOICE_2_REFUSED, "forced win32 on an account host: choose 2"); assert.equal(existsSync(join(w.project, "irontrellis-hook.json")), false, "no project config was written"); return; }
     assert.equal(r.code, 0, r.err);
     assert.ok(r.err.includes("WARNING: " + WARNING + ".\n"), r.err);
   });
@@ -98,6 +116,7 @@ test("MR-473 forced win32: choose 2 (the plugin route) warns after init, with or
   v.sh(join(v.pf, "Git", "bin", "sh.exe"));
   await asPlatform("win32", async () => {
     const r = await v.run(["choose", "2"]);
+    if (ACCOUNT_HOST) { assertChoiceRefused(r, CHOICE_2_REFUSED, "forced win32 on an account host, Git Bash present: choose 2"); assert.equal(existsSync(join(v.project, "irontrellis-hook.json")), false, "no project config was written"); return; }
     assert.equal(r.code, 0, r.err); assert.ok(r.err.includes("WARNING: " + WARNING + ".\n"), "Git Bash present: still not supported: " + r.err);
   });
 });

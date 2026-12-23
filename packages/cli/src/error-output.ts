@@ -30,7 +30,7 @@ export type CliErrorContext = Readonly<{
 }>;
 
 /** MR-436 U2: the step for operator-store on Windows (the code's row names the Linux and macOS set-up). */
-const WINDOWS_STORE_STEP = "Run irontrellis doctor, which says whether the record folder %ProgramData%\\IronTrellis\\operator-records exists; if it does not, an administrator runs, in a terminal opened as administrator: irontrellis windows approve-helper --history <path> --once.";
+const WINDOWS_STORE_STEP = "Run irontrellis doctor <history> --offline with an existing history to check the record folder %ProgramData%\\IronTrellis\\operator-records in Windows. If the folder is missing, an administrator runs irontrellis windows approve-helper --history <path> --once in an elevated terminal.";
 /** The co-signer's step when the request it was asked to approve has expired (MR-194): the requester's row step is not theirs. */
 const COSIGN_REQUEST_EXPIRED_STEP = "Ask the owner who prepared the request to prepare it again with a new deadline: this request can no longer be approved.";
 /** An error whose message is only a closed code token ("INVALID_INPUT"), or undefined. */
@@ -182,7 +182,7 @@ export function writeCliError(error: unknown, context: CliErrorContext): number 
   // when it could not be (every other output is unchanged, M3).
   const notRecorded = loadedBriefingCommands()?.persistCliRefusal({ command, code, ...(subreason === undefined ? {} : { errorReason: subreason }), effect, json });
   if (notRecorded !== undefined) io.stderr(notRecorded + "\n");
-  // doctor: 0 without a FAIL, 1 with one, 2 on a usage error (a missing history name included).
+  // Doctor usage errors exit 2. runDoctor handles completed reports, including a local check with no history.
   if ((code === "USAGE" || code === "HISTORY_REQUIRED") && command === "doctor") return 2;
   // The event is recorded, and only a step after it failed (the pin attestation, or a finding after the commit): exit 4,
   // never the "nothing written" exit 1.

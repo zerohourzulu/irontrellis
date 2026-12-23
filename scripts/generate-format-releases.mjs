@@ -24,7 +24,9 @@ const SECTIONS = [
   ["operation", "Operation versions a call names"],
 ];
 
-const cell = (text) => String(text).replaceAll("|", "\\|");
+const cell = (text) => String(text).replaceAll("|", "\\|")
+  // Keep the complete side-file path visible when Markdown treats <history> as a tag.
+  .replace(/<history>\.[A-Za-z0-9.<>-]+/g, (path) => "`" + path + "`");
 
 /** The page, from the module's table. */
 export function render(m) {
@@ -32,7 +34,7 @@ export function render(m) {
     "# Format and version labels: which release reads them",
     "",
     "The format and version labels IronTrellis readers check, and the first IronTrellis release that reads each. When a",
-    "reader refuses a label, its message names the label and this release (\"this history needs IronTrellis <release> or",
+    "reader refuses a label, its message names the label and this release (\"this history needs IronTrellis `<release>` or",
     "later\"), or, for a label not in this table, says that the label is not known to this release and may come from a",
     "newer IronTrellis. The error code and the verdict do not change; where the error carries a detail record, the",
     "refused label is also in `detail.formatLabel` (`label`, `expected`, `known`, and for a known label `firstRelease`,",

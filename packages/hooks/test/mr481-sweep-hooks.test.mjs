@@ -8,7 +8,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 const setup = await import("../dist/setup.js");
 const { custodyOf, protection } = await import("../dist/protect.js");
 const { PROTOCOLS } = await import("../dist/protocols/index.js");
@@ -115,7 +118,7 @@ test("MR-481 protect.ts custodyOf, contrast: key files that are genuinely missin
 
 const tar = (p, into) => protection(p.config, "Bash", { command: `tar -xf ${join(p.root, "a.tar")} -C ${into}` }, p.dir, p.env);
 for (const code of ["EPERM", "EACCES"]) {
-  test(`MR-481 protect.ts extraction target, ${code}: a configuration name that cannot be examined refuses the call, named`, async (t) => {
+  test(`MR-481 protect.ts extraction target, ${code}: a configuration name that cannot be examined refuses the call, named`, { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
     const p = await project(t);
     const into = join(p.root, "elsewhere"), name = join(into, ".claude");
     fs.mkdirSync(name, { recursive: true });
@@ -130,7 +133,7 @@ for (const code of ["EPERM", "EACCES"]) {
     assert.ok(verdict.reason.includes(`a folder whose .claude cannot be examined (${name}: ${code})`), verdict.reason);
   });
 }
-test("MR-481 protect.ts extraction target, contrast: a folder with no configuration name in it is not refused for that", async (t) => {
+test("MR-481 protect.ts extraction target, contrast: a folder with no configuration name in it is not refused for that", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const p = await project(t);
   const into = join(p.root, "plain");
   fs.mkdirSync(into, { recursive: true });

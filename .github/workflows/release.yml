@@ -3,8 +3,8 @@ name: Release
 # Publishes every publishable workspace package to npm with provenance when a `v*` tag is
 # pushed. The verify job packs every package once, installs and checks exactly those tarballs
 # (scripts/verify-install.mjs --tarballs) and uploads them; the publish job downloads them and
-# publishes those files (npm publish <file>.tgz --provenance): it never builds or repacks. The tag must equal the shared package version (v1.0.0-rc.2 ↔ "1.0.0-rc.2"); a
-# pre-release version is published under the `next` dist-tag, a stable one under `latest`.
+# publishes the same files with provenance. The tag must match the shared package version.
+# The initial npm tag is `next` for a pre-release or `latest` for a stable version. After verification both tags move.
 #
 # No stored npm token: the publish job uses npm trusted publishing (OIDC) for `npm publish` and `npm dist-tag`
 # (npm >= 11.21.0; the job installs npm 11.21.1). Every package's trusted publisher on npmjs.com names owner
@@ -69,6 +69,9 @@ jobs:
 
       - name: CHANGELOG has an entry for this version
         run: grep -q "^## \[${{ steps.version.outputs.version }}\]" CHANGELOG.md
+
+      - name: Check the release notes before packing
+        run: node scripts/release-notes.mjs --check
 
       - run: pnpm -r build
       - run: pnpm -r lint
@@ -229,9 +232,34 @@ jobs:
         run: |
           set -euo pipefail
           npm --version
-          core="$(find . -maxdepth 1 -name 'ramex-labs-irontrellis-[0-9]*.tgz' -printf '%f\n')"
-          others="$(find . -maxdepth 1 -name '*.tgz' ! -name 'ramex-labs-irontrellis-[0-9]*.tgz' -printf '%f\n' | sort)"
-          for file in $core $others; do
+          # Determine the whole order before publishing. Read metadata only from the verified tarballs.
+          order="$(node --input-type=commonjs - *.tgz <<'NODE'
+          const { execFileSync } = require("node:child_process");
+          const packages = new Map();
+          for (const file of process.argv.slice(2)) {
+            const text = execFileSync("tar", ["-xOzf", file, "package/package.json"], { encoding: "utf8" });
+            const { name, dependencies, optionalDependencies, peerDependencies } = JSON.parse(text);
+            if (packages.has(name)) throw new Error("Duplicate package: " + name);
+            packages.set(name, { file, needs: Object.keys({ ...dependencies, ...optionalDependencies, ...peerDependencies }) });
+          }
+          const ordered = new Set();
+          const visiting = new Set();
+          function add(name) {
+            if (ordered.has(name)) return;
+            if (visiting.has(name)) throw new Error("Dependency cycle at " + name);
+            if (!packages.has(name)) throw new Error("Missing package: " + name);
+            visiting.add(name);
+            for (const dep of packages.get(name).needs.sort()) if (packages.has(dep)) add(dep);
+            visiting.delete(name);
+            ordered.add(name);
+          }
+          add("@ramex-labs/irontrellis");
+          for (const name of [...packages.keys()].sort()) add(name);
+          console.log([...ordered].map(name => packages.get(name).file).join(" "));
+          NODE
+          )"
+          read -r -a files <<< "$order"
+          for file in "${files[@]}"; do
             manifest="$(tar -xOzf "$file" package/package.json)"
             name="$(node -p 'JSON.parse(process.argv[1]).name' "$manifest")"
             version="$(node -p 'JSON.parse(process.argv[1]).version' "$manifest")"
@@ -287,7 +315,7 @@ jobs:
             tags="$(npm dist-tag ls "$name")"
             echo "$tags"
             for tag in latest next; do
-              grep -qx "$tag: $VERSION" <<<"$tags" || { echo "$name: $tag does not point at $VERSION" >&2; exit 1; }
+              grep -Fqx -- "$tag: $VERSION" <<<"$tags" || { echo "$name: $tag does not point at $VERSION" >&2; exit 1; }
             done
           done
 
@@ -303,11 +331,7 @@ jobs:
       - name: Extract the CHANGELOG section
         run: |
           set -euo pipefail
-          awk -v v="${{ needs.verify.outputs.version }}" '
-            $0 ~ "^## \\[" v "\\]" { on=1; next }
-            on && /^## \[/ { exit }
-            on { print }
-          ' CHANGELOG.md > release-notes.md
+          node scripts/release-notes.mjs --print > release-notes.md
           test -s release-notes.md
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

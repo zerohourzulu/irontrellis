@@ -59,11 +59,13 @@ irontrellis-witness token create --data ./witness-data
 irontrellis-witness serve --data ./witness-data
 ```
 
+For Docker, see [Run the IronTrellis witness with Docker](reference/WITNESS-IMAGE.md).
+
 - **Pin the printed verifier key** in clients. They pin the signing key independently of TLS; TLS still protects tokens and traffic.
 - **Protect the registration token.** It is displayed once.
 - **Serve behind TLS,** normally with the service on loopback, and configure proxy trust so that rate limits use the intended client address.
 
-The [service reference](reference/witness-service.md) has the config fields, log formats, CLI reload behavior, health and metrics fields, and limits. Systemd and Docker deployment templates are under `packages/witness/deploy/`; they are not protocol requirements. An amd64 smoke test of the witness image is on record (26 September 2026); it does not establish an arm64 runtime test, or a completed publish and signing run.
+The [service reference](reference/witness-service.md) has the config fields, log formats, CLI reload behavior, health and metrics fields, and limits. Systemd and Docker deployment templates are under `packages/witness/deploy/`; they are not protocol requirements. On 15 December 2026, the release workflow published and signed the `1.0.0-rc.3.1` image for Linux amd64 and arm64. It smoke-tested the published image on amd64 only.
 
 **Backups.** Back up the entire data directory. Copy `checkpoints.jsonl` before `log.jsonl`, then run `irontrellis-witness check-log --data <copy>` on the copy. Restoring an older witness backup is itself a rollback: clients may hold later checkpoints. Never edit malformed log entries to make startup pass. Keep the checkpoint key out of images and repositories. A storage failure stops writes until it is repaired and the service restarted. The log is the source of truth; the in-memory tree is rebuilt from it at every start.
 
@@ -100,14 +102,14 @@ If the witness confirms the current history, the change can proceed directly. Or
 | `quorum` | How many witnesses must hold a head for it to count as witnessed. Rollback checks need `n − quorum + 1` answers, independently for the bound set, the out-of-band minimum and the whole policy. Any verified rollback or split-view finding is fatal regardless of quorum, and a side-file-only witness cannot answer in place of a bound one. |
 | `requireOnOpen` | Adds a gate for readers. Owner-keyed writers already check before their first write in a process. |
 | `maxUnwitnessedEvents` | Limits queued exposure. |
-| `cacheMs` | The reader freshness window. |
+| `cacheMs` | The reader freshness window. The signed binding leaves this setting out. To limit it independently of local settings, set `cacheMs` in the policy file named by `IRONTRELLIS_WITNESS_POLICY`. |
 | `mode`: `sync` or `async` | `sync` attempts submission before returning, after the local append; `async` uses a background worker. |
 
 Effective requirements combine the signed minimum, the external minimum and other policy sources as specified; host files cannot weaken the signed minimum.
 
 Don't infer that a failed witness round unwrites an event. In sync mode an unreachable witness does not fail the write: its statement stays queued. Rollback or split-view evidence does throw, after the local append. Check the reported head, queue and verification result before deciding whether to retry.
 
-For histories bound later, set `IRONTRELLIS_WITNESS_POLICY` to an absolute path of a policy file the agent cannot edit. Every open of the history applies that minimum, with two exceptions: an explicit inspection, and the coding-agent hook's refusal recorder, which writes a refused call's record with the witnesses switched off (the hook's own open, just before, applies the minimum and checks the witnesses when the policy requires it). An unusable policy file fails closed. The exact fields, defaults and exceptions are in the [policy reference](reference/witness-policy.md#54-an-out-of-band-minimum-policy-irontrellis_witness_policy).
+For histories bound later, set `IRONTRELLIS_WITNESS_POLICY` to an absolute path of a policy file the agent cannot edit. For macOS and Linux hooks, set it before preview and confirmation. Reinstall after changing the path or contents. The hook applies the minimum when it opens the history for a decision. Explicit witness-disabled inspections and separate refusal recording skip this check. An unusable policy file fails closed. The exact fields, defaults and exceptions are in the [policy reference](reference/witness-policy.md#54-an-out-of-band-minimum-policy-irontrellis_witness_policy).
 
 ## 6. Respond to findings
 

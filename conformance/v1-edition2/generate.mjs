@@ -53,10 +53,10 @@ if (OUT !== undefined) {
   if (existsSync(OUT) && (!lstatSync(OUT).isDirectory() || readdirSync(OUT).length > 0)) throw new Error(`--out ${OUT} must be a new or empty directory (a symlink or a non-empty directory is refused: nothing in it is deleted or overwritten)`);
 }
 const HERE = resolve(OUT ?? option('--against') ?? join(ROOT, 'conformance/v1'));
-const core = await import(join(ROOT, 'packages/core/dist/index.js'));
-const signer = await import(join(ROOT, 'packages/core/dist/signer.js'));
-const transparency = await import(join(ROOT, 'packages/core/dist/transparency/index.js'));
-const internal = await import(join(ROOT, 'packages/core/dist/internal-format1.js')); // A-185.3 / A-194: the format-1 writer is test tooling
+const core = await import('../../packages/core/dist/index.js');
+const signer = await import('../../packages/core/dist/signer.js');
+const transparency = await import('../../packages/core/dist/transparency/index.js');
+const internal = await import('../../packages/core/dist/internal-format1.js'); // A-185.3 / A-194: the format-1 writer is test tooling
 const { createLocalOwner, openLocalSimulation, openLocalRuntime, commitTerms, keyPairFromPrivateKey, signHashWith, migrateHistory, openHistoryStore, replay, authorizePortable, survivesPortable, publicQueryDisclosure, TRELLIS_FORMAT } = core;
 
 // [edition 2, E2] The scratch directory is in the OS temp directory, never in the repository: a temp directory (TMPDIR)

@@ -18,7 +18,7 @@ import { randomBytes } from "node:crypto";
 import { HookError } from "./hook-error.ts";
 /** The refusal's path as its field (MR-185, the form failure-text.ts withFields reads), never part of its sentence. */
 const pathField = <E extends Error>(error: E, path: string): E => Object.defineProperty(error, "refusalFields", { value: Object.freeze({ path }), enumerable: false });
-import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, readdirSync, readlinkSync, openSync, readFileSync, renameSync, unlinkSync, realpathSync, statSync, type BigIntStats, type Stats } from "node:fs";
+import { readSync as readSyncOf, closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, readdirSync, readlinkSync, openSync, readFileSync, renameSync, unlinkSync, realpathSync, statSync, type BigIntStats, type Stats } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readRegularFileSync, replaceFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
@@ -41,6 +41,9 @@ export const runtimePinFile = (env: Readonly<Record<string, string | undefined>>
 export function readRuntimePin(env: Readonly<Record<string, string | undefined>> = {}): Readonly<{ node: string; launcher: string }> | undefined {
   let text: string;
   try { text = readRegularFileSync(runtimePinFile(env), "utf8"); } catch { return undefined; }
+  return parseRuntimePin(text);
+}
+export function parseRuntimePin(text: string): Readonly<{ node: string; launcher: string }> | undefined {
   const [node, launcher] = text.split("\n");
   return node !== undefined && launcher !== undefined && isAbsolute(node) && isAbsolute(launcher) ? { node, launcher } : undefined;
 }
@@ -280,9 +283,12 @@ const ownerIsDead = (token: string | undefined): boolean => {
  * session's admission, one handover file) that finish well inside `staleMs`, so any lock older than that is taken over
  * whoever holds it, by design (docs/reference/operator-monitoring-incidents.md, writer locks, has the same note).
  */
-export async function withLockFile<T, H>(lockPath: string, run: () => Promise<T> | T, options: Readonly<{ waitMs: number; staleMs?: number; held?: () => H }>): Promise<T | H> {
+export async function withLockFile<T, H>(lockPath: string, run: () => Promise<T> | T, options: Readonly<{ waitMs: number; staleMs?: number; held?: () => H;
+  /** STEP-1-DESIGN-05-r3 section 3.1: the caller's live remaining time (both clocks), asked at every retry, after every wake and before the work; never more than waitMs. */
+  left?: () => number }>): Promise<T | H> {
   ensurePrivateDir(dirname(lockPath));
   const deadline = Date.now() + options.waitMs, staleMs = options.staleMs ?? 30_000;
+  const timedOut = (): boolean => Date.now() >= deadline || (options.left !== undefined && options.left() <= 0);
   const token = `${JSON.stringify({ pid: process.pid, nonce: randomBytes(8).toString("hex"), hostname: hostname(), pidNamespace: PID_NAMESPACE })}\n`;
   const readToken = (file: string): string | undefined => { try { return readRegularFileSync(file, "utf8"); } catch { return undefined; } };
   for (;;) {
@@ -308,12 +314,18 @@ export async function withLockFile<T, H>(lockPath: string, run: () => Promise<T>
         try { unlinkSync(aside); } catch { /* best effort */ }
         continue;
       }
-      if (Date.now() >= deadline) {
+      if (timedOut()) {
         if (options.held !== undefined) return options.held();
         throw new PrivateFileError("timed out waiting for a lock file (another copy of the hook holds it)", lockPath);
       }
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, Math.max(1, Math.min(20, options.left === undefined ? 20 : options.left()))));
     }
+  }
+  // Work that is already out of time is not begun (section 3.1): the lock is let go and the wait fails as it would have.
+  if (options.left !== undefined && options.left() <= 0) {
+    if (readToken(lockPath) === token) { try { unlinkSync(lockPath); } catch { /* best effort */ } }
+    if (options.held !== undefined) return options.held();
+    throw new PrivateFileError("timed out waiting for a lock file (another copy of the hook holds it)", lockPath);
   }
   try { return await run(); } finally { if (readToken(lockPath) === token) { try { unlinkSync(lockPath); } catch { /* best effort */ } } }
 }
@@ -566,3 +578,55 @@ export function realpathLooseChecked(p: string, realpath: (path: string) => stri
     head = parent;
   }
 }
+
+/** Core's age at which a lock that names no process can be taken as a crashed writer's (store.ts LOCK_STALE_MS). */
+export const CORE_LOCK_STALE_MS = 60_000;
+/**
+ * The history's writer lock, OBSERVED as Core judges it (STEP-1-DESIGN-05-r3 L14 (a), Astra's P1): at the path Core uses (the
+ * history's real path, or while the file is not there its folder's real path with the file's name, then ".writer-lock"), read
+ * without blocking and without following a link. The hook removes no lock, takes none and holds none.
+ * - "free": no lock; or a lock that names a valid process id of this host and this (judgeable) PID namespace whose process is gone
+ *   (Core removes such a lock at once); or a lock that names no valid process id and is at least Core's 60 s old (by the lesser of
+ *   its modification time's age and its createdAt's, from one observation and one clock).
+ * - "busy": a lock that names a valid process id, in every other case (alive, may not be asked, another host, another, unknown
+ *   or unrecorded namespace), whatever its age.
+ * - "unresolved": a lock that names no valid process id and is younger than 60 s; one that cannot be opened or read, is too
+ *   large, is no regular file, or cannot be judged; a path that cannot be told.
+ */
+export function observeWriterLock(history: string, now: number = Date.now()): "free" | "busy" | "unresolved" {
+  let lock: string;
+  try {
+    const absolute = resolve(history);
+    let real: string;
+    try { real = realpathSync(absolute); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return "unresolved";
+      real = join(realpathSync(dirname(absolute)), basename(absolute));
+    }
+    lock = `${real}.writer-lock`;
+  } catch { return "unresolved"; }
+  let fd: number;
+  try { fd = openSync(lock, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0)); } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "free" : "unresolved";
+  }
+  let text: string, mtimeMs: number;
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > 65_536) return "unresolved";
+    mtimeMs = st.mtimeMs;
+    const buffer = Buffer.alloc(65_537);
+    let n = 0;
+    for (let got = 1; got > 0 && n <= 65_536;) { got = readFileSyncAt(fd, buffer, n); n += got; }
+    if (n > 65_536) return "unresolved";
+    text = buffer.subarray(0, n).toString("utf8");
+  } catch { return "unresolved"; } finally { try { closeSync(fd); } catch { /* closed */ } }
+  let owner: Record<string, unknown> | undefined;
+  try { const parsed: unknown = JSON.parse(text); owner = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined; } catch { owner = undefined; }
+  if (owner === undefined || typeof owner.pid !== "number" || !Number.isSafeInteger(owner.pid) || owner.pid <= 0) {
+    let age = now - mtimeMs;
+    if (typeof owner?.createdAt === "number") age = Math.min(age, now - owner.createdAt);
+    return age >= CORE_LOCK_STALE_MS ? "free" : "unresolved";
+  }
+  if (owner.hostname !== hostname() || !Object.hasOwn(owner, "pidNamespace") || !pidNamespaceJudgeable(owner.pidNamespace)) return "busy";
+  try { process.kill(owner.pid, 0); return "busy"; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH" ? "free" : "busy"; }
+}
+const readFileSyncAt = (fd: number, buffer: Buffer, at: number): number => readSyncOf(fd, buffer, at, buffer.length - at, null);

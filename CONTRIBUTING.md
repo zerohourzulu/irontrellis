@@ -24,6 +24,8 @@ pnpm -r build                      # tsc → dist/ for each package that builds
 pnpm -r test                       # node --test per package (core is the longest: differential tests)
 ```
 
+On a clean checkout, pnpm may warn that it cannot create the `irontrellis-mcp-gateway` and `irontrellis-mcp-ops` commands in `packages/anchor-outbox/node_modules/.bin`. The Gateway build creates the files those commands need. If you need the commands in that directory, finish the build, then run `pnpm install --frozen-lockfile --no-optimistic-repeat-install` at the workspace root. Otherwise pnpm can skip the linking step when the dependencies are already up to date.
+
 Tests run against the TypeScript sources with `--experimental-strip-types`, so a `pnpm build` is not needed before `pnpm test` inside a package; packages that depend on `@ramex-labs/irontrellis` do need core's `dist/` and get it from `pnpm -r build`.
 
 Before a pull request, run the other checks too:

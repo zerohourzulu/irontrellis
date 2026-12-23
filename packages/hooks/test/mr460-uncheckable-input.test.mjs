@@ -11,7 +11,10 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { protection, validateConfig } from "../dist/index.js";
 import { tracked } from "./support/tmp.mjs";
-import { homeEnv } from "./support/home-env.mjs";
+import { homeEnv } from "./support/home-env.mjs"; import { LINUX_ACCOUNT_SKIP, withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { FORCED_WIN32_ARM, FORCED_WIN32_SKIP } from "./support/forced-win32-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
 const WINDOWS = process.platform === "win32";
 const HOOKS_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -55,13 +58,13 @@ const NAMED = [
 ];
 
 for (const [label, tool, input, why] of DECLINED) {
-  test(`MR-460 (3) POSIX reading: ${label} is refused UNCHECKABLE_INPUT`, { skip: WINDOWS ? "POSIX reading (the Windows arm is below)" : false }, (t) => {
+  test(`MR-460 (3) POSIX reading: ${label} is refused UNCHECKABLE_INPUT`, (why !== NOT_TEXT ? withLinuxAccountSkip({ skip: WINDOWS ? "POSIX reading (the Windows arm is below)" : false }) : { skip: WINDOWS ? "POSIX reading (the Windows arm is below)" : false }), (t) => {
     const w = world(t);
     const p = w.call(tool, input(w, (x) => x));
     assert.equal(p?.code, "UNCHECKABLE_INPUT", `${label}: ${JSON.stringify(p)?.slice(0, 300)}`);
     assert.match(p.reason, why);
   });
-  test(`MR-460 (3) forced win32: ${label}, Windows spelling, is refused UNCHECKABLE_INPUT`, async (t) => {
+  test(`MR-460 (3) forced win32: ${label}, Windows spelling, is refused UNCHECKABLE_INPUT`, { skip: why !== NOT_TEXT && FORCED_WIN32_SKIP }, async (t) => {
     const w = world(t);
     await asPlatform("win32", () => {
       const p = w.call(tool, input(w, back));
@@ -72,14 +75,14 @@ for (const [label, tool, input, why] of DECLINED) {
 }
 
 for (const [label, tool, input, why] of NAMED) {
-  test(`MR-460 (3): ${label} is refused by name (POSIX and forced win32)`, async (t) => {
+  test(`MR-460 (3): ${label} is refused by name (POSIX and forced win32)`, { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
     const w = world(t);
     if (!WINDOWS) { const p = w.call(tool, input(w, (x) => x)); assert.equal(p?.code, "PROTECTED_PATH", JSON.stringify(p)?.slice(0, 300)); assert.match(p.reason, why); }
-    await asPlatform("win32", () => { const p = w.call(tool, input(w, back)); assert.equal(p?.code, "PROTECTED_PATH", JSON.stringify(p)?.slice(0, 300)); assert.match(p.reason, why); });
+    await t.test(FORCED_WIN32_ARM, { skip: FORCED_WIN32_SKIP }, () => asPlatform("win32", () => { const p = w.call(tool, input(w, back)); assert.equal(p?.code, "PROTECTED_PATH", JSON.stringify(p)?.slice(0, 300)); assert.match(p.reason, why); }));
   });
 }
 
-test("MR-460 (3) contrasts: a long value that is content is not refused for its length; the path beside it is still checked", async (t) => {
+test("MR-460 (3) contrasts: a long value that is content is not refused for its length; the path beside it is still checked", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const w = world(t);
   for (const spell of [(x) => x, back]) {
     const run = () => {
@@ -88,23 +91,23 @@ test("MR-460 (3) contrasts: a long value that is content is not refused for its 
       assert.equal(w.call("apply_patch", { command: `*** Begin Patch\n*** Add File: ${spell(join(w.project, "big.txt"))}\n+${PAD}\n*** End Patch` }), undefined, "a long patch adding an ordinary file");
       assert.equal(w.call("mcp__fs__write_file", { path: spell(join(w.project, "notes.txt")), note: PAD })?.code, "UNCHECKABLE_INPUT", "a long value under any other key is still refused");
     };
-    if (spell === back) await asPlatform("win32", run); else if (!WINDOWS) run();
+    if (spell === back) await t.test(FORCED_WIN32_ARM, { skip: FORCED_WIN32_SKIP }, () => asPlatform("win32", run)); else if (!WINDOWS) run();
   }
 });
 
-test("MR-460 (3): a shell tool with no command at all has its other strings checked (Monitor naming .claude/settings.json)", async (t) => {
+test("MR-460 (3): a shell tool with no command at all has its other strings checked (Monitor naming .claude/settings.json)", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const w = world(t);
   const input = { url: "wss://example.invalid/feed", file: join(w.project, ".claude", "settings.json") };
   const posix = w.call("Monitor", input);
   assert.equal(posix?.code, "PROTECTED_PATH", JSON.stringify(posix));
   assert.match(posix.reason, /^protected: Claude Code's configuration \(\.claude\//);
-  await asPlatform("win32", () => {
+  await t.test(FORCED_WIN32_ARM, { skip: FORCED_WIN32_SKIP }, () => asPlatform("win32", () => {
     const win = w.call("Monitor", { ...input, file: back(input.file) });
     assert.equal(win?.code, "PROTECTED_PATH", JSON.stringify(win));
-  });
+  }));
 });
 
-test("MR-460 (3) forced win32: a path word between 4,097 and 32,767 characters is checked (a Windows long path reaches the guard's dist/cli.js)", async (t) => {
+test("MR-460 (3) forced win32: a path word between 4,097 and 32,767 characters is checked (a Windows long path reaches the guard's dist/cli.js)", { skip: FORCED_WIN32_SKIP }, async (t) => {
   const w = world(t);
   const dir = back(join(HOOKS_ROOT, "dist"));
   const long = `${dir}${"\\.".repeat(2600)}\\cli.js`; // 5,200+ characters; Windows reads each \. as "this folder"
@@ -116,14 +119,14 @@ test("MR-460 (3) forced win32: a path word between 4,097 and 32,767 characters i
   });
 });
 
-test("MR-460 (3) POSIX contrast: a word longer than 4,096 characters names no file (ENAMETOOLONG), so it is not a path to check", { skip: WINDOWS ? "POSIX contrast" : false }, (t) => {
+test("MR-460 (3) POSIX contrast: a word longer than 4,096 characters names no file (ENAMETOOLONG), so it is not a path to check", withLinuxAccountSkip({ skip: WINDOWS ? "POSIX contrast" : false }), (t) => {
   const w = world(t);
   const long = `${w.root}${"/.".repeat(2100)}/probe.txt`;
   assert.throws(() => writeFileSync(long, "x"), (e) => e.code === "ENAMETOOLONG", "the OS refuses the path itself");
   assert.equal(w.call("Bash", { command: `echo x > ${long}` }), undefined, "nothing to refuse: no file can be written through it");
 });
 
-test("MR-460 (3) contrasts: inspected calls stay as before (a long value under the cap; a long value for a tool that names no file)", async (t) => {
+test("MR-460 (3) contrasts: inspected calls stay as before (a long value under the cap; a long value for a tool that names no file)", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const w = world(t);
   const under = "y".repeat(16_000);
   assert.equal(w.call("Bash", { command: `printf '%s' '${under}' > ${join(w.project, "notes.txt")}` }), undefined, "16,000 characters: read word by word, nothing protected");
@@ -131,9 +134,9 @@ test("MR-460 (3) contrasts: inspected calls stay as before (a long value under t
   assert.equal(w.call("Agent", { prompt: PAD + " see notes.txt" }), undefined, "a long subagent prompt names no file the tool acts on (NO_PATH_TOOLS): checked as written, not refused");
   assert.equal(w.call("TodoWrite", { todos: [{ content: PAD, status: "pending" }] }), undefined);
   assert.equal(w.call("Bash", { command: ["ls", "-la"] }), undefined, "a list of strings is a command");
-  await asPlatform("win32", () => {
+  await t.test(FORCED_WIN32_ARM, { skip: FORCED_WIN32_SKIP }, () => asPlatform("win32", () => {
     assert.equal(w.call("PowerShell", { command: `Set-Content -Path ${back(join(w.project, "notes.txt"))} -Value '${under}'` }), undefined);
-  });
+  }));
 });
 
 test("MR-460 (3) real Windows: a long-path write to the guard's dist\\cli.js (\\.\\ segments past 4,096 characters) is refused", { skip: WINDOWS ? false : "real-Windows arm: runs on the Windows hosts (itagent, itrunner)" }, (t) => {

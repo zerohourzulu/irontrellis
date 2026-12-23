@@ -20,7 +20,7 @@ const asRoot = process.platform !== "win32" && process.getuid?.() === 0;
 const foreignUid = Number(process.env.IRONTRELLIS_TEST_FOREIGN_UID ?? (asRoot ? 65534 : NaN));
 const foreignGid = Number(process.env.IRONTRELLIS_TEST_FOREIGN_GID ?? (asRoot ? 65534 : NaN));
 const rootControl = asRoot && Number.isInteger(foreignUid) && foreignUid > 0 && Number.isInteger(foreignGid);
-const rootSkip = rootControl ? false : "needs root to give a file to another account: runs in the root VM job at the final head (skips-01 PLAN.md, run R, receipt root/pkg-cli-owner-reuse-uid.tap)";
+const rootSkip = rootControl ? false : "needs root to give a file to another account; docs/TESTING.md says when it last ran";
 
 for (const kind of ["owner", "next"]) {
   test(`owner init refuses foreign-owned reused ${kind} private key`, { skip: rootSkip }, () => {

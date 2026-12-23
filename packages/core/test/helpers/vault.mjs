@@ -30,7 +30,7 @@ function availability() {
 export const vaultAvailable = availability();
 /** `test(name, vaultSkip, fn)`: skipped, with the reason, when no Vault can be had. */
 // MR-358: the run that executes these at the final head is named with the reason (a Docker host, Vault 1.20 dev mode).
-export const vaultSkip = vaultAvailable.ok ? {} : { skip: vaultAvailable.reason + "; runs at the final head in skips-01 PLAN.md run D (receipt docker/vault-*.tap)" };
+export const vaultSkip = vaultAvailable.ok ? {} : { skip: vaultAvailable.reason + "; docs/TESTING.md says when it last ran" };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

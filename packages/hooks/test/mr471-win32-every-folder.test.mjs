@@ -12,7 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { protection, validateConfig } from "../dist/index.js";
 import { tracked } from "./support/tmp.mjs";
-import { homeEnv } from "./support/home-env.mjs";
+import { homeEnv } from "./support/home-env.mjs"; import { LINUX_ACCOUNT_SKIP, withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { FORCED_WIN32_ARM, FORCED_WIN32_SKIP } from "./support/forced-win32-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
 const WINDOWS = process.platform === "win32";
 const RUNTIME = /^protected: (a folder holding )?the interpreter or launcher the IronTrellis guard runs with\. /;
@@ -79,14 +82,14 @@ function windowsChecks(w) {
   allowed(w.call("echo x > " + join(w.root, "elsewhere", "node.cmd"), w.env({ PATH: undefined })), "no PATH at all: no folder, nothing uncertain");
 }
 
-test("MR-471 forced win32: node and irontrellis-hook are guarded in every PATH folder and the project; a PATH or PATHEXT that cannot be read in full is UNCHECKABLE for those names", async (t) => {
+test("MR-471 forced win32: node and irontrellis-hook are guarded in every PATH folder and the project; a PATH or PATHEXT that cannot be read in full is UNCHECKABLE for those names", { skip: FORCED_WIN32_SKIP }, async (t) => {
   const w = world(t);
   await asPlatform("win32", () => windowsChecks(w));
 });
 test("MR-471 real Windows: the same, with this host's drive paths", { skip: WINDOWS ? false : "real-Windows arm: runs on the Windows hosts (itagent, itrunner)" }, (t) => {
   windowsChecks(world(t));
 });
-test("MR-471 POSIX contrast: PATH's node by its bare name only; a relative PATH entry changes nothing", { skip: WINDOWS ? "POSIX contrast" : false }, (t) => {
+test("MR-471 POSIX contrast: PATH's node by its bare name only; a relative PATH entry changes nothing", withLinuxAccountSkip({ skip: WINDOWS ? "POSIX contrast" : false }), (t) => {
   const w = world(t);
   const env = w.env({ PATH: [w.a, "bin", w.b].join(":") });
   allowed(w.call("echo x > " + join(w.a, "node.cmd"), env), "no PATHEXT on POSIX");

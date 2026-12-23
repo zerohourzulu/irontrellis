@@ -47,6 +47,7 @@ import type { PackedItemRequest } from "@ramex-labs/irontrellis/adapter";
 import { historyReaderText, LINE_REFUSAL_TEMPLATES } from "./history-reader-text.ts";
 import { beginRecordReadOperation, openRetainedRequestReader, recordReadBudget, type RecordReadBudget, type RetainedRequestReader } from "./retained-request.ts";
 import { markDispatchStart, h2Await } from "./h2-trace.ts";
+import { closedReason, gatewayBeforeInvokeFailure, recordPolicyFailure, type GatewayFailureStage } from "./before-invoke-failure.ts";
 import { hasHistoryDispatchEvidence } from "./dispatch-evidence.ts";
 import { RECORD_KINDS, createRecorder, upstreamReport, type ConnectorIdentity, type RecordKind, type Recorder } from "./records.ts";
 import { captureRelayOptions, checkRelayOpening, confirmRelayFolder, createRelayBinding, relayDispatchNotStarted, type RelayOptions, type RelayBinding, type RelayStepWriter, type RelayStop, type RelayHostFacts } from "./outbox-relay.ts";
@@ -795,7 +796,7 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
               // still requires fresh ALLOW from this same permission snapshot.
               if (relay !== undefined || permission.hasRelay) check(permission.decision === "ALLOW", "ACCESS_NOT_CURRENT");
             }
-            catch { throw new GatewayError("ACCESS_NOT_CURRENT"); }
+            catch (error) { recordPolicyFailure(error); throw new GatewayError("ACCESS_NOT_CURRENT"); }
           }
           barrier.assertRunning();
         }
@@ -845,12 +846,6 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
       let relayConfirmRefusal: string | undefined;
       const clearRelayProvenance = (): void => { relayStop = undefined; relayConfirmRefusal = undefined; };
       const deadline = barrier?.deadline();
-      const closedReason = (error: unknown): string => {
-        const code = codeOf(error);
-        if (code !== undefined && (code.startsWith("RELAY_") || ["ANCHOR_EXPIRED", "ANCHORED_ADMISSION_MISSING", "REPORT_HEAD_BEFORE_ADMISSION", "REPORT_HEAD_MISMATCH", "COMMITTED_WITH_FINDING", "WRITE_UNCONFIRMED", "STORAGE_RECOVERED"].includes(code))) return code;
-        if (["ROLLBACK_DETECTED", "HISTORY_IDENTITY_MISMATCH", "HISTORY_CONFLICT"].includes(code ?? "")) return "HISTORY_DIVERGED";
-        return ["STOPPED", "ADMISSION_MISMATCH", "HISTORY_DIVERGED", "INTENT_NOT_OPEN", "RESUME_HORIZON", "DELAYED", "STORAGE_UNAVAILABLE", "TOOL_CHANGED", "DISPATCH_STARTED", "UPSTREAM_RATE_LIMIT"].includes(code ?? "") ? code! : "ACCESS_NOT_CURRENT";
-      };
       const assertDispatchState = (context: ExecutionDispatchContext): void => {
         const facts = current(context.intentId), admission = facts.admission;
         check(admission !== undefined && admission.admissionEventId === context.admissionEventId && same(admission.admissionHead, context.admissionHead) &&
@@ -1023,22 +1018,37 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
         recordAmbiguousStop,
         clearRecordedStop,
         async beforeInvoke(context: ExecutionDispatchContext, writer?: RelayStepWriter) {
+          let stage: GatewayFailureStage = "dispatch-state";
           try {
             check(absent(), "DISPATCH_STARTED");
+            stage = "stopping";
             assertNotStopped(stoppingPath(storage, op.operationId));
+            stage = "barrier-chain";
             readBarrierChain(storage, context, barrier.profile);
             // Retain whether this run appended the admission even if eligibility forces another unlocked wait.
             dispatchContext ??= context;
+            stage = "authority";
             assertCurrent();
             if (relay !== undefined) {
+              stage = "relay-begin";
               check(writer !== undefined, "RELAY_WRITER_REQUIRED");
               relayStop = await relay.begin(context, writer, assertCurrent, retainedOperation);
               if (relayStop !== undefined) return { status: "NOT_DISPATCHED" as const, reason: relayStop.reason };
             }
-            if (upstream === undefined) { upstream = await awaitCurrent("gateway/await-016", () => (pool.connection(op.upstream))); await awaitCurrent("gateway/await-017", () => (upstream!.verify(op.approval))); assertCurrent(); }
+            if (upstream === undefined) {
+              stage = "connect";
+              upstream = await awaitCurrent("gateway/await-016", () => (pool.connection(op.upstream)));
+              stage = "verify";
+              await awaitCurrent("gateway/await-017", () => (upstream!.verify(op.approval)));
+              stage = "post-verify";
+              assertCurrent();
+            }
+            stage = "reserve";
             upstream.reserveCall();
+            stage = "barrier-wait";
             selected = await awaitCurrent("gateway/await-018", () => (barrier.wait(context, (positions) => progress(op.operationId, positions), () => { assertCurrent(); assertDispatchState(context); }, deadline!, rt.local.now, relay === undefined ? undefined : reason => relay.live.remember(context.intentId, reason))));
             if (relay !== undefined) {
+              stage = "relay-after-wait";
               check(writer !== undefined, "RELAY_WRITER_REQUIRED");
               relayStop = await relay.afterWait(context, writer, selected === undefined ? undefined : {
                 target: `anchor:${barrier.profile.chainId}`, reportDigest: selected.evidence.reportDigest, statementHead: selected.evidence.statementHead,
@@ -1046,7 +1056,7 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
               if (relayStop !== undefined) return { status: "NOT_DISPATCHED" as const, reason: relayStop.reason };
             }
             return selected === undefined ? { status: "NOT_DISPATCHED" as const, reason: "DELAYED" } : { status: "READY" as const };
-          } catch (error) { return { status: "NOT_DISPATCHED" as const, reason: closedReason(error) }; }
+          } catch (error) { return gatewayBeforeInvokeFailure(error, stage); }
         },
       };
       const sharedHooks: SharedDispatchHooks = {

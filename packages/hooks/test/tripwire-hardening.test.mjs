@@ -4,14 +4,17 @@
 // mentions IronTrellis can still be written: content and prose fields are not paths.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { protection, validateConfig } from "../dist/index.js";
+import { protection, validateConfig } from "../dist/index.js"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
 const config = validateConfig({ history: "/s/h.jsonl", owner: "o", agentId: "a", policy: { sideEffecting: [], readOnly: [] } }, "/p/irontrellis-hook.json");
 const check = (tool, input) => protection(config, tool, input, "/p");
 const nest = (depth, leaf) => { let v = leaf; for (let i = 0; i < depth; i += 1) v = { [`l${i}`]: v }; return v; };
 const MENTION = "notes on /s/h.jsonl.owner-key.json and ~/.irontrellis/projects/x/history.jsonl";
 
-test("a file tool's path under a key the rules do not know is checked (filePath, targetPath, …)", () => {
+test("a file tool's path under a key the rules do not know is checked (filePath, targetPath, …)", { skip: LINUX_ACCOUNT_SKIP }, () => {
   for (const tool of ["Write", "Edit", "MultiEdit", "NotebookEdit", "Delete"]) {
     for (const key of ["filePath", "targetPath", "file", "dest"]) {
       assert.equal(check(tool, { [key]: "/s/h.jsonl" })?.code, "PROTECTED_PATH", `${tool} ${key}`);
@@ -22,7 +25,7 @@ test("a file tool's path under a key the rules do not know is checked (filePath,
   }
 });
 
-test("a file whose content merely mentions IronTrellis can still be written (content and prose are not paths)", () => {
+test("a file whose content merely mentions IronTrellis can still be written (content and prose are not paths)", { skip: LINUX_ACCOUNT_SKIP }, () => {
   assert.equal(check("Write", { file_path: "/p/notes.md", content: MENTION }), undefined);
   assert.equal(check("Write", { file_path: "/p/notes.md", content: MENTION, description: MENTION }), undefined);
   assert.equal(check("Edit", { file_path: "/p/notes.md", old_string: MENTION, new_string: `${MENTION} (updated)`, replace_all: false }), undefined);
@@ -43,7 +46,7 @@ test("an input nested past 16 levels, or holding more than 4,096 strings, is ref
   assert.equal(check("apply_patch", { input: "x", meta: nest(19, "z") })?.code, "UNCHECKABLE_INPUT");
 });
 
-test("inputs within the limits are checked as before: ordinary ones pass, protected ones are PROTECTED_PATH", () => {
+test("inputs within the limits are checked as before: ordinary ones pass, protected ones are PROTECTED_PATH", { skip: LINUX_ACCOUNT_SKIP }, () => {
   assert.equal(check("mcp__fs__read", { path: "/p/readme.md" }), undefined);
   assert.equal(check("mcp__fs__read", { args: nest(14, "/p/readme.md") }), undefined, "deep but inside the limit");
   assert.equal(check("mcp__fs__read", { args: nest(14, "/s/h.jsonl") })?.code, "PROTECTED_PATH", "inside the limit and protected");

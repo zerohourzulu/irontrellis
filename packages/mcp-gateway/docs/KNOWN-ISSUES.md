@@ -11,7 +11,7 @@ attempt file while its containing directory remains intact. A missing file alone
 was never sent. Preserve attempt records, stop the gateway, and review the retained history and external outcome
 before using `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>`.
 
-Packing never removes a record file. `irontrellis-mcp-ops pack` and packing at close add segments under `<storage>/packed/` and leave every original file in place, so a record directory only grows. The retention policy event of version set 2.4 cannot be written yet (`RETENTION_INACTIVE`). See known issue 81 in the repository's `docs/records/KNOWN-ISSUES-r3.md`.
+Packing never removes a record file. `irontrellis-mcp-ops pack` and packing at close add segments under `<storage>/packed/` and leave every original file in place, so a record directory only grows. The retention policy event of version set 2.4 cannot be written yet (`RETENTION_INACTIVE`). See known issue 81 in the repository's `docs/records/KNOWN-ISSUES-r4.md`.
 
 The relay needs an embedding host. A gateway started from the command line cannot run it: live anchoring is supplied only by a host that calls `createGateway`, and `gateway.json` has no field for it. A gateway started with a `relay` block and no live anchoring refuses to start (`INVALID_CONFIG`, reason `RELAY_ANCHORING_REQUIRED`).
 

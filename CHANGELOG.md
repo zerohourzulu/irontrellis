@@ -2,6 +2,142 @@
 
 All notable changes to the IronTrellis (formerly Continuity) packages are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); every publishable package shares one version (`scripts/check-versions.mjs` enforces it, for the npm packages, the MCP Registry entries and this file). The Python package is the exception: `check-versions` holds it at 1.0.0rc1 until it is ported to format 2. Findings quoted below are from the independent evaluation of Continuity dated 23 September 2026.
 
+## [1.0.0-rc.4] — Tool check deadlines for selected installations
+
+### In short
+
+IronTrellis keeps a history of an AI agent’s permissions and checks the tool calls that the host sends and the policy maps to an action. If a check takes too long, Codex can stop waiting and let the tool run under its own permissions. This release gives the hook its own deadline for the listed direct installations of Claude Code and Codex on Linux and macOS.
+
+A remote witness remembers the latest signed state of a history so you can detect a rollback. This release includes the 1.0.0-rc.3.2 fix for lost updates to the client’s local record of the witness’s replies. The history format and version sets are unchanged.
+
+### Security changes in 1.0.0-rc.4
+
+As of 22 December 2026, the CVE numbers for the five Hooks advisories below and the witness advisory are **not yet assigned**.
+
+- **Codex hook timeout** ([GHSA-r8xw-h3x4-5hfh](https://github.com/zerohourzulu/irontrellis/security/advisories/GHSA-r8xw-h3x4-5hfh)). After reinstalling with 1.0.0-rc.4, the direct Codex hook on Linux and macOS has its own deadline. The shell wrapper preserves exit codes 0 and 2 and returns 2 for other exit codes. **Codex can still let a tool call proceed if the host times out.** A full standard error stream, a stopped process or a slow login profile can delay the answer. On Windows, the host can time out before the guard starts handling failures. Keep Codex permissions restrictive.
+- **Input to a running command in Codex.** IronTrellis checks a command when Codex starts it. What Codex types into that command later is not checked. This also applies to earlier releases. Don't allow shells, interpreters or other interactive programs to an agent on Codex. An allowed command that reads input counts as everything it can be told to do. Known issue 151 lists the other Codex actions that run no hook.
+- **Resident guard** ([GHSA-685h-9qrp-wq44](https://github.com/zerohourzulu/irontrellis/security/advisories/GHSA-685h-9qrp-wq44)). The experimental resident guard makes no tool decisions in 1.0.0-rc.4. Stop older daemons and reinstall the ordinary hook so it checks the witness policy.
+- **Project configuration** ([GHSA-x4m3-qq67-j4q9](https://github.com/zerohourzulu/irontrellis/security/advisories/GHSA-x4m3-qq67-j4q9)). After reinstalling with 1.0.0-rc.4, the hook on macOS and Linux checks the location and contents of a project’s configuration against your approval. It refuses a call if it finds an unapproved configuration or loses a required file. It ignores the project’s earlier `failOpen` setting. New installations refuse by default. To let the host decide on eligible errors after verification, use `--fail-open` for that installation and confirm in your own terminal. Use `--no-fail-open` to restore refusal. **Windows remains affected.** It keeps the earlier configuration lookup and project `failOpen` setting.
+- **Project settings and hook startup** ([GHSA-4689-4f48-89rw](https://github.com/zerohourzulu/irontrellis/security/advisories/GHSA-4689-4f48-89rw)). After reinstalling with 1.0.0-rc.4, the guard’s own shell and Node process for Claude Code on macOS and Linux no longer take loader, `PATH` or `IRONTRELLIS_*` settings from a project. The host’s shell or the Linux dynamic loader can act on settings before IronTrellis starts. **Windows remains affected.** We have not verified Cursor in a live session.
+- **Hook command arguments** ([GHSA-7gwr-6823-7wvq](https://github.com/zerohourzulu/irontrellis/security/advisories/GHSA-7gwr-6823-7wvq)). The argument checks for all eleven commands passed on Linux and in a macOS virtual machine at `44f5eadd` with Node.js 22.18.0 and 24.22.3. Some preview and target selection checks were skipped. We have not verified every combination of command, platform and installation. Use each option once and put positional arguments first. Before applying a change, check the project path in the preview. Review permissions and project settings if an earlier command wrote changes when you expected a preview or targeted a different project.
+
+### Before you upgrade
+
+- **If you use a witness, stop every writer on every host before upgrading or downgrading.** Include hooks, the gateway, owner commands and scheduled `witness sync` jobs. Verify that all have stopped, then switch every host together. A writer running 1.0.0-rc.3.1 or earlier can remove a lock still in use. Never mix releases on the same history (known issue 134).
+- **If several writers used the same history on 1.0.0-rc.2 through 1.0.0-rc.3.1**, keep writes paused. Compare `irontrellis witness status --no-remote --json` with the witnesses, keys, policy and minimum requirements you intended. Follow the [witness advisory](https://github.com/zerohourzulu/irontrellis/security/advisories/GHSA-jgqj-cr82-x9j9) before resuming.
+- **If you use Codex or Cursor**, run `irontrellis doctor <history>` after upgrading. If it reports `HOOKS_ENTRY_TIMEOUT`, reinstall the affected entry using the steps below. A missing or reduced timeout can let the host stop waiting before the hook refuses.
+
+**Hooks TypeScript changes.** If you implement `Protocol`, add `sessionIdOf(payload)`. Return the same host session ID as `parse`, or `undefined` when the event has none. The type of `HOOK_WRAPPER` is now `string`. Code that requires the previous exact string literal type needs updating.
+
+### Reinstall the coding-agent hooks
+
+**Upgrading means reinstalling.** On macOS and Linux, the updated hook refuses tool calls until you reinstall each entry. An installation covers one host. **IronTrellis does not check a coding agent that has no IronTrellis entry of its own, and the doctor does not tell you.** If you use two hosts in the same project, for example Claude Code and Codex, install IronTrellis for each. On macOS and Linux, the project file that `init` writes names one host, and installing it for another host is refused. Use a user installation for each host instead, with its own policy file and no project file. It covers every project for that host. [Known issue 152](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/docs/records/KNOWN-ISSUES-r4.md) has the commands. Changing the approved configuration or replacing Node also requires another installation. Check the project before granting folder trust. A trusted project can run its own hooks as your account before IronTrellis starts.
+
+**What changes for grants.** After reinstalling on macOS or Linux, `${cwd}` and relative input paths use the physical working directory. A grant that depends on an alias or symbolic link spelling may match differently. Check these grants before resuming work. In a subdirectory, `${project}` still names the nearest approved project root. With only a user policy, both fields use the physical working directory. Windows keeps its earlier behavior.
+
+On macOS and Linux, use `irontrellis-hook init` to prepare a new project. The older `choose` shortcuts and `pin-runtime` now direct you to the installation command. Use `irontrellis-hook choose --status` to inspect the Claude Code installation files.
+
+In your own terminal outside the host, preview a project installation with `irontrellis-hook install <agent> --scope project --dir <project>`. Replace `<agent>` with `claude-code`, `codex` or `cursor`. Use the intended project's absolute path. For the enabled Claude Code plugin, add `--plugin`. A user-wide installation requires `--scope user --account-policy <file>` and an operator-owned policy outside the projects. Only a project installation approves a project's configuration.
+
+On macOS and Linux, use one handler per host and physical project. A direct user installation covers every project for its host and rules out a separate project policy. The same Claude Code plugin can have both policies when they share one runtime pin and an identical launch command. Its project policy takes precedence.
+
+The verified account hook tries to save an unsigned local diagnostic for each refusal and each actual fail-open answer. A refusal can have a diagnostic even when it already has a signed history record. Despite stronger wording in the CLI README, the Hooks README and known issue 103, IronTrellis makes a best effort to record refusals and a refusal still stands if its record is missing. If IronTrellis cannot read or update `operator-state.json`, it can lose both the refusal record and the count of missing records. See [how IronTrellis tries to record refusals](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/docs/reference/operator-briefings.md#how-irontrellis-tries-to-record-refusals).
+
+Review the target, history, policy, runtime and settings. To proceed, repeat the preview command with `--write` and type the confirmation. On Windows, keep using `irontrellis-hook install <agent> --dir <project>` to preview and add `--write` to apply it. Windows keeps its earlier entry forms and remains affected by both project settings issues. See known issue 77.
+
+On Linux and macOS, the new shell wrapper forwards interruptions during tool checks and keeps the hook’s exit status if it is 0 or 2. For any other status it returns 2. On Codex it also tries to give a reason in that case. All three hosts get the same refusal line if the wrapper’s initial check fails. A full standard error stream can delay that message until the host times out. Keep host permissions restrictive.
+
+**On Windows, Codex and Cursor still use PATH to find the hook.** In 1.0.0-rc.3 through 1.0.0-rc.3.2, a failure after loading could leave Codex without a blocking answer. Keep Codex permissions restrictive. Cursor’s installed tool entries request `failClosed: true`. Verify that your host honors it. In 1.0.0-rc.4, Node handles errors it can catch once its handlers are running. PATH selection, a failure to start Node, forced termination, an abort or lost output can still prevent a refusal from reaching the host.
+
+Use Node 22.18.0 or later. A tool hook that cannot load returns `HOOK_NO_ANSWER` and directs you to the doctor. For a session event, a load failure exits 1 to avoid blocking a stop. When standard error takes no bytes before a reply has begun, the Codex launcher tries to send a denial on standard output. A missing entry, forced termination or lost output can still leave the host without an answer (known issue 77).
+
+Run `irontrellis doctor <history>` from the installation you use for the hook. To check local Hooks and installation approvals without auditing a history, run `irontrellis doctor` with no history argument and with `IRONTRELLIS_HISTORY` unset. It reports `HISTORY_REQUIRED` and marks the history audit `SKIPPED`. Exit 3 means the missing history was the only failure. Exit 1 means a local check failed too.
+
+- `HOOKS_REINSTALL_NEEDED` identifies an earlier wrapper. `HOOKS_LAUNCHER_UNSUPPORTED` identifies an unsupported command or event. Both require a new installation entry.
+- `HOOKS_LOAD_FAILED` names the file and kind of failure. These three findings make the doctor exit with a nonzero status.
+- `HOOKS_LOAD_OK` confirms that the CLI could load the adjacent Hooks package. `HOOKS_LOAD_UNVERIFIED` means it could not verify that installation or the path the host uses. The doctor never runs a command from host settings.
+- `HOOKS_ENTRY_OVERLAP` flags conflicting handlers. `HOOKS_FAIL_OPEN` warns that an entry allows some calls through when history is unavailable. Either finding gives a nonzero exit status.
+- For an earlier experimental client entry, `HOOK_GUARD_ABSENT` means the expected socket path is missing. `HOOK_GUARD_VERSION_UNVERIFIED` means the doctor cannot confirm the running version. Reinstall the ordinary hook in your own terminal.
+
+### When a tool check takes too long
+
+For the installations listed here, the hook aims to refuse an undecided tool call with `HOOK_TIME_LIMIT` at four fifths of the installed timeout. Unlisted installations rely on the host’s timeout. We did not verify Cursor or the Claude Code plugin in live sessions, so this release leaves both on the host’s timeout. See known issue 148 and the [limits on Codex protection](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/CHANGELOG.md#security-changes-in-100-rc4).
+
+In live sessions on an earlier build (`4148bcac`), we checked that an allowed tool call goes through and a refused one is blocked, with Claude Code 2.1.354 and Codex 0.179.0. We checked both on Ubuntu 24.04.3 LTS (x86_64) and on macOS 27.3 in a virtual machine on Apple silicon.
+
+| Host | Host version | System | Installation | Tool events | Hook target | Host timeout |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | 2.1.354 | Linux | Direct | `PreToolUse` | 24 s | 30 s |
+| Claude Code | 2.1.354 | macOS | Direct | `PreToolUse` | 24 s | 30 s |
+| Codex | 0.179.0 | Linux | Direct | `PreToolUse` | 96 s | 120 s |
+| Codex | 0.179.0 | macOS | Direct | `PreToolUse` | 96 s | 120 s |
+
+The hook target is the time to decide. The hook may spend up to one second past that target trying to deliver its own `HOOK_TIME_LIMIT` refusal. This does not extend the host's timeout.
+
+For these tool checks, `HOOK_STILL_WORKING` means the hook could not reserve a place for this call. An earlier check or recording may be overdue, all 12 places for the same host, project and configuration may be in use, or the hook may be unable to verify that a place is available. Wait for any earlier work to finish. If the check returns no valid answer, the hook refuses with `HOOK_NO_ANSWER`. Run `irontrellis doctor` before trying again. All three refusals apply even with `failOpen` enabled. The hook sends them before attempting to log them. They may leave no log entry.
+
+On the listed installations, the hook waits up to 250 ms after replying for a denial to be recorded, within the time left before its deadline. The denial stands even if the record is queued for later or lost (known issue 103).
+
+**Keep Codex’s own permissions restrictive.** The hook must start, run and deliver its answer in time. On Windows the host’s timeout still applies. A late refusal can let a Codex call through. The new tool deadline does not cover the experimental resident guard (`irontrellis-hook-client`), changed timeouts or session events. A session start can run past the host's time limit.
+
+**Use the ordinary hook for host events.** IronTrellis 1.0.0-rc.4 excludes the experimental C client. Stop older resident guards before upgrading. If you used a Node client or a local C build, reinstall the ordinary hook from your own terminal. The installer does not offer a client route in this version. The experimental daemon keeps no history open and makes no tool decisions.
+
+### Windows limits in 1.0.0-rc.4
+
+On Windows, IronTrellis can read several files through symbolic links that it refuses on Linux and macOS. It can also write through a link to the log of rendered refusals. Creating a link requires write access to the folder and either administrator rights or developer mode.
+
+- **Anchor Outbox** cannot open on Windows. It rejects the paths it builds for its own subfolders.
+- **Remote Tools** cannot set up the protected-evidence profile on Windows.
+- **Managed Agents** skips its POSIX ownership and permission check for the journal on Windows. Check who can read and change the journal and its folder. The Managed Agents README says symbolic links are refused. On Windows, however, Managed Agents can follow a symbolic link when it reads the journal file. It still checks the contents. In the Windows test, updating the journal replaced the link with a regular file and left the target unchanged. Managed Agents refused both a symbolic link and a junction in place of the journal folder.
+
+### What changed for witness users
+
+Two writers could both report success while only one update survived. In 1.0.0-rc.3 and 1.0.0-rc.3.1, a later writer could then miss a witness’s refusal of the latest history head. Starting in 1.0.0-rc.3.2, one writer at a time updates the state file the client keeps for that witness. IronTrellis never removes its lock based on age.
+
+- **If you see `WITNESS_STATE_CONFLICT`**, stop other writers and check the local status before retrying. The update may already be recorded. Do not repeat a recorded operation.
+- **To inspect a leftover lock**, run `irontrellis witness recover-lock`. By default it changes nothing. On Linux and macOS, after you confirm every writer has stopped everywhere, `--confirm-all-stopped` permits removal of eligible files. On Windows the command only reports. On a renamed Mac, IronTrellis may be unable to identify an old lock.
+- **On Windows**, a gateway that fails to write or sync a temporary lease file now tries to remove it after checking that the file is complete and its own. The file can remain if that check, closing the file or removing it fails. If a later start reports `HOST_ALREADY_OWNED`, follow the [gateway operations guide](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/packages/mcp-gateway/docs/OPERATIONS.md#one-host-per-case).
+
+**Earlier witness image.** The [1.0.0-rc.3.1 witness server image](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/docs/reference/WITNESS-IMAGE.md) uses the digest `ghcr.io/zerohourzulu/irontrellis-witness@sha256:129867badeb9067c6d3a7e7cb8131482567145a154a68ad539b2e7ad3ab1cff6`. Pin this digest because `next` moves. Both Linux amd64 and arm64 images were built. Only amd64 was smoke-tested. The fix for lost updates requires upgrading the clients.
+
+### Fixes
+
+- Time options now refuse dates that do not exist, such as `2027-02-29`. Earlier versions treated that date as 1 March 2027.
+- The Hooks library's `init` now checks the inputs for the initial grant before it records anything. Earlier versions could record a grant and then fail on an expiry beyond the supported date range.
+- The grant example printed by `irontrellis-hook init` now works with agent IDs that start with two hyphens.
+
+### Windows tests
+
+In our [Windows tests](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/docs/TESTING.md#windows-checks-during-development-of-100-rc4) at commit `41d9f2b6` with Node.js 24.22.3, the administrator account recorded 9,284 results, including 171 failures, 1,065 skips and three TODOs. The standard account recorded 9,285 results, including 166 failures, 1,109 skips and three TODOs.
+
+On Windows at commit `44f5eadd` with Node.js 22.23.5, the administrator account recorded 9,284 results, including 167 failures, 1,065 skips and three TODOs. The standard account recorded 9,285 results, including 162 failures, 1,109 skips and three TODOs.
+
+**What GitHub runs on Windows.** For 1.0.0-rc.4, we expect the Windows job to fail at or before the Hooks tests. For Node.js 22 and 24, the job schedules six package suites in order. Core runs first, followed by CLI, Hooks, MCP Gateway, MCP Evidence and Witness. When a suite fails, the remaining suites for that Node.js version are skipped. Cleanup can still run. The job lists a separate Python test step. It runs no other Node.js package suites on Windows.
+
+Before tagging, the release process waits for CI to finish. Only the Windows jobs for Node.js 22 and 24 may fail. A canceled job stops the release. After tagging, the release workflow verifies the tag and runs its own tests on Ubuntu. Publishing to npm depends on those checks.
+
+### macOS tests
+
+On 22 December 2026, the Hooks suite at commit `44f5eadd` failed on both Node.js 22.18.0 and 24.22.3 in a macOS 27.3 virtual machine. Each version reported 1,408 results. Of these, 1,246 passed, two failed, 150 were skipped and ten were marked TODO. The home folder access test counted accesses from a test helper. The held-worker test stopped during setup. This case had never run to its end before 1.0.0-rc.4. Corrected copies of both tests passed separately on both versions. The original counts still include both failures.
+
+### Session timing on large histories
+
+We did not measure session timing for this release on Linux or macOS. We did not time Cursor. The figures below are from earlier Linux builds.
+
+With **about 100,000 records** already in place, we timed an earlier Linux build (commit `7ed3fb81`) outside the hosts. Starting, stopping or ending a session took about 9 to 12 seconds in cold trials and 17 to 20 seconds under load. All 45 session ends missed our target of four fifths of the configured timeout. Of those, 37 ran longer than the timeout itself. In a separate cold comparison, all 15 session ends on that build and all 15 on 1.0.0-rc.3.1 missed the same target. These measurements cannot tell us whether a host would have ended the hook. We plan to make opening the history faster.
+
+**Earlier Linux run with about 10,000 records.** We measured commit `3a5bf5a692fecf0ba668469b76965617a606981f` before the witness fix was integrated. We timed the hooks outside the hosts. Our target was four fifths of each configured timeout. A busy reply could meet that target even when the requested operation had not finished. In that run, 2,034/2,040 events met the target. That included 480/480 Claude Code events, 480/480 Cursor events and 1,074/1,080 Codex events. All six misses were Codex session ends. Of 360 ends, 354 met the target. Five misses occurred in cold trials and one under load.
+
+No record count guarantees a timely response. These tests do not cover a history that grew to that size during the session. On the tested installations, a final Codex session end can return busy while another writer is still adding a record.
+
+If a session remains registered, run `irontrellis-hook session list` with the configuration for the affected agent and history. A `live` row can remain after the host session ends. Confirm that the session has ended before releasing its key.
+
+Use the same configuration for `irontrellis-hook session release <target>`. Replace `<target>` with the first field after the status on that session’s row. Copy the entire `--host-id-hex=…` argument when shown. Skip unknown targets (`?`) and `released` entries. Releasing a key cannot recover a missing handover record.
+
+See the [hook reinstall guide](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/docs/OPERATOR.md#reinstall-coding-agent-hooks), [changelog](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/CHANGELOG.md), [known issues](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/docs/records/KNOWN-ISSUES-r4.md) and [security limits](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.4/SECURITY.md).
+
+Last reviewed 22 December 2026.
+
 ## [1.0.0-rc.3.2] — One writer at a time for the witness state file
 
 ### In short
@@ -89,7 +225,7 @@ This release fixes how three services create files on Windows, and lets an opera
 - **An empty host lease file is never removed without you.** Every start refuses until you stop everything that uses the storage directory and run `recover-dead-host --confirm-all-stopped`. On Windows the command removes the file only on a local fixed NTFS drive; elsewhere it refuses (`EXCLUSION_UNPROVEN`), and the owner of the storage directory must check the file before anything is done with it. A lease file that holds bytes that are not a lease record is never removed by a command.
 - **A lease file put back at its name is checked by its identity at that moment.** The command checks that the name holds the same file (the same device and file number) with one link. A different file that the file system gave the same file number, which some file systems do with a number just freed, passes. The command then refuses from what is at the name, as a start does, and removes nothing.
 - **Known issue 111 (docs/records/KNOWN-ISSUES-r3.md, written for 1.0.0-rc.3) is out of date about the gateway's lease.** It says that when the system ends the gateway server for lack of memory, its next start is refused until you run `recover-dead-host`. In fact the lease stays, and the next start takes it over once it can prove that the process has ended, as after any crash (the gateway's operations guide, "One host per case"). Only when it cannot prove that does it refuse with `HOST_ALREADY_OWNED`, and the refusal names the next step. The rest of that entry still holds.
-- **On Codex, a refusal can arrive too late.** In Codex 0.163.0 a PreToolUse timeout can let a call proceed under Codex's own permissions, even if IronTrellis already decided to deny it. The Codex installer sets a 120-second timeout (known issue 61, still open). In one Linux benchmark using the Claude Code adapter, allowed calls took a median 1.4 s at 10,000 records and 9.0 s at 100,000 when those records preceded session start. For records added after session start the medians were 6.1 s and 53.6 s. A grant denial with recording can open the history three or four times in total before replying, according to the code. These benchmarks ran the hook outside the host and did not time denials. No record count is a safe limit. Not every call reaches an open: a protective-rule refusal comes before it, and the 250 ms recording allowance does not cover these extra opens. **On large histories, keep Codex's own permissions restrictive. Do not rely on IronTrellis refusals alone.**
+- **On Codex, a refusal can arrive too late.** In Codex 0.163.0 and 0.179.0 a PreToolUse timeout can let a call proceed under Codex's own permissions, even if IronTrellis already decided to deny it. The Codex installer sets a 120-second timeout (known issue 61, still open). In one Linux benchmark using the Claude Code adapter, allowed calls took a median 1.4 s at 10,000 records and 9.0 s at 100,000 when those records preceded session start. For records added after session start the medians were 6.1 s and 53.6 s. A grant denial with recording can open the history three or four times in total before replying, according to the code. These benchmarks ran the hook outside the host and did not time denials. No record count is a safe limit. Not every call reaches an open: a protective-rule refusal comes before it, and the 250 ms recording allowance does not cover these extra opens. **On large histories, keep Codex's own permissions restrictive. Do not rely on IronTrellis refusals alone.**
 
 ## [1.0.0-rc.3] — Co-signing, recovery and signed refusal counts
 

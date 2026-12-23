@@ -47,7 +47,7 @@ test("MR-481 writerSudo control: root whose HOME is root's own folder is not sud
   }
 });
 
-test("MR-481 writerSudo, REAL root (LANE-2b, once): HOME where nothing is (ENOENT) answers sudo, never HOME", { skip: process.getuid?.() !== 0 && "needs real uid 0: run once on LANE-2b as root (Coordinator ruling); the seamed arms above run everywhere" }, () => {
+test("MR-481 writerSudo, REAL root (LANE-2b, once): HOME where nothing is (ENOENT) answers sudo, never HOME", { skip: process.getuid?.() !== 0 && "needs real uid 0; the seamed arms above run everywhere; docs/TESTING.md says when it last ran" }, () => {
   // Only the platform is seamed (the not-Linux branch); the account is the real one: root.
   const got = withEnv({ platform: "darwin" }, "/nonexistent-mr481/home", () => writerSudo());
   assert.equal(got.sudo, true, "sudo (4206473b: not sudo)");

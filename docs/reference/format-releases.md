@@ -1,7 +1,7 @@
 # Format and version labels: which release reads them
 
 The format and version labels IronTrellis readers check, and the first IronTrellis release that reads each. When a
-reader refuses a label, its message names the label and this release ("this history needs IronTrellis <release> or
+reader refuses a label, its message names the label and this release ("this history needs IronTrellis `<release>` or
 later"), or, for a label not in this table, says that the label is not known to this release and may come from a
 newer IronTrellis. The error code and the verdict do not change; where the error carries a detail record, the
 refused label is also in `detail.formatLabel` (`label`, `expected`, `known`, and for a known label `firstRelease`,
@@ -84,16 +84,16 @@ Such a label is outside the check.
 
 | Label | Read as | First release that reads it |
 |---|---|---|
-| `irontrellis-disposition-log/1` | a line of the disposition log, <history>.dispositions.jsonl or the per-user log: the intent written before an override takes effect, and its outcome | 1.0.0-rc.3 |
-| `irontrellis-disposition-binding/1` | the record of which disposition log a history writes to, chosen at its first use: <history>.dispositions-binding.json, or per user when the history's folder is not writable | 1.0.0-rc.3 |
-| `irontrellis-pinned-head/1` | the pin (<history>.head) | 1.0.0-rc.2 (first public release) |
+| `irontrellis-disposition-log/1` | a line of the disposition log, `<history>.dispositions.jsonl` or the per-user log: the intent written before an override takes effect, and its outcome | 1.0.0-rc.3 |
+| `irontrellis-disposition-binding/1` | the record of which disposition log a history writes to, chosen at its first use: `<history>.dispositions-binding.json`, or per user when the history's folder is not writable | 1.0.0-rc.3 |
+| `irontrellis-pinned-head/1` | the pin (`<history>.head`) | 1.0.0-rc.2 (first public release) |
 | `irontrellis-head-attestation/1` | a format-1 head attestation (the pin's attestation, an anchor log entry, a witness binding) | 1.0.0-rc.2 (first public release) |
 | `irontrellis-head-attestation/2` | a format-2 head attestation (the pin's attestation, an anchor log entry, an export view) | 1.0.0-rc.2 (first public release) |
-| `irontrellis-snapshot/2` | the format-2 state snapshot (<history>.state) | 1.0.0-rc.2 (first public release) |
-| `irontrellis-reader-pins/1` | the per-reader checkpoint pin cache (<history>.reader-pins): owner-key /2 attestations, each a resume root for its own reader only | 1.0.0-rc.3 |
-| `irontrellis-witness-state/1` | the witness state file (<history>.witness.json) | 1.0.0-rc.2 (first public release) |
-| `irontrellis-witness-lock/2` | the witness state file's lock record (<history>.witness.json.lock): generation, holder, place and proof | 1.0.0-rc.3.2 |
-| `irontrellis-witness-recovery-claim/1` | a claim of irontrellis witness recover-lock on one inode (<history>.witness.json.lock.recover-<dev>-<ino>) | 1.0.0-rc.3.2 |
+| `irontrellis-snapshot/2` | the format-2 state snapshot (`<history>.state`) | 1.0.0-rc.2 (first public release) |
+| `irontrellis-reader-pins/1` | the per-reader checkpoint pin cache (`<history>.reader-pins`): owner-key /2 attestations, each a resume root for its own reader only | 1.0.0-rc.3 |
+| `irontrellis-witness-state/1` | the witness state file (`<history>.witness.json`) | 1.0.0-rc.2 (first public release) |
+| `irontrellis-witness-lock/2` | the witness state file's lock record (`<history>.witness.json.lock`): generation, holder, place and proof | 1.0.0-rc.3.2 |
+| `irontrellis-witness-recovery-claim/1` | a claim of irontrellis witness recover-lock on one inode (`<history>.witness.json.lock.recover-<dev>-<ino>`) | 1.0.0-rc.3.2 |
 | `irontrellis-migrated/1` | the migration fence marker of a migrated source | 1.0.0-rc.2 (first public release) |
 | `irontrellis-migration-plan/1` | the migration plan | 1.0.0-rc.2 (first public release) |
 | `irontrellis-export/2` | an export view (and the view header of a history transfer) | 1.0.0-rc.2 (first public release) |
@@ -106,13 +106,14 @@ Such a label is outside the check.
 | `irontrellis-operator-state/1` | ~/.irontrellis/operator-state.json: an account's briefing cache (sessions briefed, the last digest and report, counts); deletable without loss | 1.0.0-rc.3 |
 | `irontrellis-known-issues/1` | known-issues.json, shipped in the irontrellis package: the release's known issues with their status, read by irontrellis brief | 1.0.0-rc.3 |
 | `irontrellis-refusal-spool/1` | a refusal spool line | 1.0.0-rc.2 (first public release) |
-| `irontrellis-rate-count-pending/1` | a line of <history>.refusals.ratelimited or of one of its claim files: one batch of rate-limited refusals not yet signed into a REFUSALS_RATE_LIMITED | 1.0.0-rc.3 |
-| `irontrellis-refusal-bucket/1` | <history>.refusals.bucket: the hooks' shared refusal rate limit, each agent's tokens | 1.0.0-rc.3 |
+| `irontrellis-rate-count-pending/1` | a line of `<history>.refusals.ratelimited` or of one of its claim files: one batch of rate-limited refusals not yet signed into a REFUSALS_RATE_LIMITED | 1.0.0-rc.3 |
+| `irontrellis-refusal-bucket/1` | `<history>.refusals.bucket`: the hooks' shared refusal rate limit, each agent's tokens | 1.0.0-rc.3 |
 | `irontrellis-owner-key/1` | an owner key file | 1.0.0-rc.2 (first public release) |
 | `irontrellis-owner-next-key/1` | a next-key file | 1.0.0-rc.2 (first public release) |
 | `irontrellis-owner-key-ref/1` | an owner key reference | 1.0.0-rc.2 (first public release) |
 | `irontrellis-owner-next-key-ref/1` | a next-key reference | 1.0.0-rc.2 (first public release) |
 | `irontrellis-session-key/1` | an irontrellis-hook session key file | 1.0.0-rc.2 (first public release) |
+| `irontrellis-guard-account/1` | the Hooks account record (account.json), read by Hooks and the CLI | 1.0.0-rc.4 |
 | `irontrellis-hook-config/1` | the irontrellis-hook config (irontrellis-hook.json) | 1.0.0-rc.2 (first public release) |
 | `irontrellis-hook-connector-key/1` | the irontrellis-hook connector key file | 1.0.0-rc.2 (first public release) |
 | `irontrellis-route-choice/1` | the irontrellis-hook route-choice file | 1.0.0-rc.2 (first public release) |
@@ -235,6 +236,10 @@ These literals appear in the code but are hashed, derived or written, never chec
 | `irontrellis-sign-request/1` | written to a signer program; never read back |
 | `irontrellis-local-owner/1` | written as a format-1 genesis policyVersion; a reader accepts any policyVersion identifier |
 | `continuity-local-owner/0.3-preview.1` | written as a legacy genesis policyVersion; a reader accepts any policyVersion identifier |
+| `irontrellis-hook-init/1` | part of the project preparation receipt. Hooks and the CLI compare the complete receipt with the expected bytes |
+| `hook-refusal/1` | part of the operation used to derive a refusal ID for a tool call |
+| `remove/1` | included in the review digest for removing a hook installation |
+| `revoke-fail-open/1` | included in the review digest for turning off fail-open for a hook installation |
 | `irontrellis-hook-handover/1` | written into the hook's handover file for the next session; no reader compares it |
 | `irontrellis-managed-call/2` | hashed into a managed call's key |
 | `irontrellis-adapter-route/2` | hashed into a managed adapter route's binding |

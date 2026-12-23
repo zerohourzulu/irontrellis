@@ -260,7 +260,7 @@ function nonPrivateAncestor() {
   for (; p !== dirname(p); p = dirname(p)) { const s = statSync(p); if ((s.mode & 0o022) !== 0 || (s.mode & 0o1000) !== 0) return p; }
   return undefined;
 }
-test('05 route A (forced on Linux through the walk seam): group-writable, other-writable and sticky ancestors refuse before the target exists; a private round trip passes', { skip: nonPrivateAncestor() !== undefined ? `the test machine's temporary directory has a non-private ancestor (${nonPrivateAncestor()}), so route A refuses every run here; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G, receipt gate-private-tmp/pkg-mcp-gateway-snapshot2.tap)` : false }, async (t) => {
+test('05 route A (forced on Linux through the walk seam): group-writable, other-writable and sticky ancestors refuse before the target exists; a private round trip passes', { skip: nonPrivateAncestor() !== undefined ? `the test machine's temporary directory has a non-private ancestor (${nonPrivateAncestor()}), so route A refuses every run here; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   WALK.ancestry = true;
   t.after(() => { delete WALK.ancestry; });
   const c = await packedCase(t);
@@ -281,7 +281,7 @@ test('05 route A (forced on Linux through the walk seam): group-writable, other-
   }
 });
 
-test('05 route A: an ancestor owned by another user refuses (needs a second account: run only as root)', { skip: typeof process.getuid !== 'function' || process.getuid() !== 0 ? 'needs root to give a directory to another uid: runs in the root VM job at the final head (skips-01 PLAN.md, run R, receipt root/pkg-mcp-gateway-snapshot2-root.tap)' : false }, async (t) => {
+test('05 route A: an ancestor owned by another user refuses (needs a second account: run only as root)', { skip: typeof process.getuid !== 'function' || process.getuid() !== 0 ? 'needs root to give a directory to another uid; docs/TESTING.md says when it last ran' : false }, async (t) => {
   WALK.ancestry = true;
   t.after(() => { delete WALK.ancestry; });
   const c = await packedCase(t), { chownSync } = await import('node:fs');
@@ -289,7 +289,7 @@ test('05 route A: an ancestor owned by another user refuses (needs a second acco
   refuses(() => snapshotCase({ ...c.location, directory: join(c.root, 'snap'), configFile: c.configFile }), 'PRIVATE_FILE_INVALID');
 });
 
-test('06 D3: a component swapped and not restored during the copy refuses WALK_CHANGED, under route A and on Linux alike (CHOICES-05 controls); on Linux the held directory is still the one read until the refusal', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G)` : false }, async (t) => {
+test('06 D3: a component swapped and not restored during the copy refuses WALK_CHANGED, under route A and on Linux alike (CHOICES-05 controls); on Linux the held directory is still the one read until the refusal', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   const c = await packedCase(t), deep = join(c.config.storage, 'barriers', 'stray', 'a', 'b', 'c');
   mkdirSync(deep, { recursive: true, mode: 0o700 });
   for (const p of ['barriers/stray', 'barriers/stray/a', 'barriers/stray/a/b', 'barriers/stray/a/b/c']) chmodSync(join(c.config.storage, p), 0o700);
@@ -320,7 +320,7 @@ test('06 D3: a component swapped and not restored during the copy refuses WALK_C
   }
 });
 
-test('D3/IMPL-01 (Astra-Sec 143004Z): verify\'s semantic pass reads only what its manifest pass hashed — between the passes, a byte-identical packed/ swapped in refuses WALK_CHANGED and a gateway.json rewritten to other valid bytes (same slot) refuses SNAPSHOT_MISMATCH, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G)` : false }, async (t) => {
+test('D3/IMPL-01 (Astra-Sec 143004Z): verify\'s semantic pass reads only what its manifest pass hashed — between the passes, a byte-identical packed/ swapped in refuses WALK_CHANGED and a gateway.json rewritten to other valid bytes (same slot) refuses SNAPSHOT_MISMATCH, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   const c = await packedCase(t), good = join(c.root, 'good');
   snapshotCase({ ...c.location, directory: good, configFile: c.configFile });
   let n = 0;
@@ -357,7 +357,7 @@ test('D3/IMPL-01 (Astra-Sec 143004Z): verify\'s semantic pass reads only what it
   }
 });
 
-test('Astra-Sec 161453Z finding 2: verify accounts for exactly the manifest\'s packed set — between the passes, removing a listed high-water.json, the final index, its segment or every packed file refuses PACKED_SET_MISMATCH, and packed/ replaced by an empty directory refuses WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G)` : false }, async (t) => {
+test('Astra-Sec 161453Z finding 2: verify accounts for exactly the manifest\'s packed set — between the passes, removing a listed high-water.json, the final index, its segment or every packed file refuses PACKED_SET_MISMATCH, and packed/ replaced by an empty directory refuses WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   const c = await packedCase(t), good = join(c.root, 'good');
   snapshotCase({ ...c.location, directory: good, configFile: c.configFile });
   // A listed high-water.json: planted and listed by a consistent manifest. The control removes it before anything parses it.
@@ -395,7 +395,7 @@ test('Astra-Sec 161453Z finding 2: verify accounts for exactly the manifest\'s p
   }
 });
 
-test('Astra-Sec 170951Z: snapshot creation plans and copies from one held view — between the plan and the copy, a packed member replaced by an identical file or changed in place, packed/ replaced by an identical copy, the history replaced by an identical copy and its parent replaced by an identical copy each refuse WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G)` : false }, async (t) => {
+test('Astra-Sec 170951Z: snapshot creation plans and copies from one held view — between the plan and the copy, a packed member replaced by an identical file or changed in place, packed/ replaced by an identical copy, the history replaced by an identical copy and its parent replaced by an identical copy each refuse WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   const c = await packedCase(t), packed = join(c.config.storage, 'packed');
   let n = 0;
   const atPlan = (change) => { const ran = { done: false }; WALK.between = (stage) => { if (stage !== 'plan') return; delete WALK.between; change(); ran.done = true; }; return ran; };
@@ -431,7 +431,7 @@ test('Astra-Sec 170951Z: snapshot creation plans and copies from one held view �
   }
 });
 
-test('Astra-Review 183146Z: what creation records, what the loader lists and what the copy copies are one set — a packed pair vanishing between the plan\'s two walks, a pair vanishing between the plan and the copy, and a packed file appearing before the copy each refuse WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G)` : false }, async (t) => {
+test('Astra-Review 183146Z: what creation records, what the loader lists and what the copy copies are one set — a packed pair vanishing between the plan\'s two walks, a pair vanishing between the plan and the copy, and a packed file appearing before the copy each refuse WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   t.after(() => { delete WALK.between; delete WALK.ancestry; });
   const removePair = (packed) => { for (const f of readdirSync(packed)) if (f.endsWith('.index.json') || /^seg-\d+\.jsonl$/.test(f)) unlinkSync(join(packed, f)); };
   for (const route of process.platform === 'linux' ? ['route A', 'linux'] : ['route A']) {
@@ -451,7 +451,7 @@ test('Astra-Review 183146Z: what creation records, what the loader lists and wha
   }
 });
 
-test('Astra-Review 192539Z / Astra-Sec 192638Z: the walk and the copy boundary cover the full packed namespace — a pending index or temporary vanishing or appearing between the two walks, and one appearing between the plan and the copy, each refuse WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G)` : false }, async (t) => {
+test('Astra-Review 192539Z / Astra-Sec 192638Z: the walk and the copy boundary cover the full packed namespace — a pending index or temporary vanishing or appearing between the two walks, and one appearing between the plan and the copy, each refuse WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   t.after(() => { delete WALK.between; delete WALK.ancestry; });
   const pending = 'seg-00000002.index.pending.json', temporary = `.tmp-${'0'.repeat(32)}`;
   for (const route of process.platform === 'linux' ? ['route A', 'linux'] : ['route A']) {
@@ -487,7 +487,7 @@ test('Astra-Sec 203124Z: name-set comparison is linear — compareNameSets finds
   assert.ok(ms < 1500, `200,000 names compared in ${ms.toFixed(0)} ms (a quadratic comparison takes minutes)`);
 });
 
-test('Astra-Sec 170951Z: a listed packed metadata file rewritten between verify\'s passes refuses with the top-level code SNAPSHOT_MISMATCH (not wrapped by the loader\'s catch)', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G)` : false }, async (t) => {
+test('Astra-Sec 170951Z: a listed packed metadata file rewritten between verify\'s passes refuses with the top-level code SNAPSHOT_MISMATCH (not wrapped by the loader\'s catch)', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   const c = await packedCase(t), good = join(c.root, 'good');
   snapshotCase({ ...c.location, directory: good, configFile: c.configFile });
   const d = privateCopy(good, join(c.root, 'hw'));
@@ -510,7 +510,7 @@ test('Astra-Sec 170951Z: a listed packed metadata file rewritten between verify\
   }
 });
 
-test('Astra-Sec 161453Z finding 1: the pin and anchor bytes Core judges are the manifest\'s — between the passes, a listed companion replaced or removed refuses SNAPSHOT_MISMATCH, an unlisted one planted refuses COMPANION_SET_MISMATCH, and a pin swapped while Core judges refuses WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; runs at the final head with TMPDIR in a private folder (skips-01 PLAN.md, run G)` : false }, async (t) => {
+test('Astra-Sec 161453Z finding 1: the pin and anchor bytes Core judges are the manifest\'s — between the passes, a listed companion replaced or removed refuses SNAPSHOT_MISMATCH, an unlisted one planted refuses COMPANION_SET_MISMATCH, and a pin swapped while Core judges refuses WALK_CHANGED, under route A and on Linux alike', { skip: nonPrivateAncestor() !== undefined ? `non-private ancestor ${nonPrivateAncestor()}; it runs with TMPDIR in a private folder; docs/TESTING.md says when it last ran` : false }, async (t) => {
   const c = await packedCase(t), good = join(c.root, 'good');
   snapshotCase({ ...c.location, directory: good, configFile: c.configFile });
   const listed = new Set(lines(good).map((v) => v.path));

@@ -1,7 +1,7 @@
 {
   "name": "@ramex-labs/irontrellis-hooks",
-  "version": "1.0.0-rc.3.2",
-  "description": "The irontrellis-hook command: run Claude Code, OpenAI Codex CLI and Cursor sessions under IronTrellis — each session admitted as a runtime, side-effecting tool calls checked against the recorded grants, a handover record written when the session ends. Agents change. The structure holds.",
+  "version": "1.0.0-rc.4",
+  "description": "Use irontrellis-hook with Claude Code, OpenAI Codex CLI and Cursor to request session admission, check mapped tool actions against recorded grants and record handovers. Agents change. The structure holds.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": { "node": ">=22.18.0" },
@@ -12,8 +12,17 @@
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "bin", "README.md", "LICENSE", "NOTICE"],
+  "imports": {
+    "#test-seams": { "types": "./dist/seams-inert.d.ts", "irontrellis-test": "./test/support/seams-live.mjs", "default": "./dist/seams-inert.js" }
+  },
+  "files": [
+    "dist", "hook-launch.mjs", "bin/guard-events.mjs", "bin/guard-events.d.mts",
+    "bin/irontrellis-hook.mjs", "bin/irontrellis-hook-client.mjs",
+    "README.md", "LICENSE", "NOTICE"
+  ],
   "scripts": {
+    "prepublishOnly": "node ../../scripts/require-release-archive.cjs",
+    "prepack": "node ../../scripts/require-release-archive.cjs",
     "build": "tsc -p tsconfig.json",
     "test": "node ../../scripts/with-test-seams.mjs --test --experimental-strip-types \"test/**/*.test.mjs\"",
     "lint": "tsc -p tsconfig.json --noEmit"

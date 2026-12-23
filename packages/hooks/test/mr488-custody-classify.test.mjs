@@ -6,7 +6,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join } from "node:path"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 const setup = await import("../dist/setup.js");
 const { protection, custodyOf } = await import("../dist/protect.js");
 const { PROTOCOLS } = await import("../dist/protocols/index.js");
@@ -46,7 +49,7 @@ for (const [what, record, why] of INVALID) {
   });
 }
 
-test("MR-488 item 1 controls: a valid ssh-agent reference's custom socket is derived and protected; the init's own key material is valid; an ordinary write is not UNCHECKABLE", async (t) => {
+test("MR-488 item 1 controls: a valid ssh-agent reference's custom socket is derived and protected; the init's own key material is valid; an ordinary write is not UNCHECKABLE", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const p = await project(t);
   assert.equal(custodyOf(p.config, p.env).incomplete, undefined, "the init's own owner key file (key material) is valid");
   const socket = join(p.root, "custom", "agent.sock");

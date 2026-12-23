@@ -3,13 +3,13 @@
 // the owner handle's checkpoint()) has written one, the next SessionStart has no such warning. Build first: pnpm -r build.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./support/spawn-guard.mjs";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadOwnerKeyFile, openHistoryStore, openLocalOwner, ownerKeyPathFor } from "@ramex-labs/irontrellis";
-import { tracked } from "./support/tmp.mjs";
+import { tracked } from "./support/tmp.mjs"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs"; import { macProjectSet } from "./support/mac-account.mjs"; const MAC = macProjectSet(); // MR-586 addendum 8 (3): on macOS each project of this file has a private test account, published before its first host event
 
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
 /** MR-473 item 2: every hook call here is bounded (60 s for one call); a call that hangs fails its test, named, instead of stalling the run. */
@@ -18,7 +18,7 @@ const noHang = (r, what) => { assert.notEqual(r.error?.code, "ETIMEDOUT", `the h
 const STATE_HOME = tracked(mkdtempSync(join(tmpdir(), "irontrellis-home-")));
 const RISK = "--i-understand-same-user-risk";
 function run(args, { cwd, stdin = "" } = {}) {
-  const r = noHang(spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME }, timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
+  const mac = MAC?.of(cwd); mac?.beforeRun(args); const r = noHang(spawnSync(process.execPath, [BIN, ...(mac ? mac.args(args) : args)], { cwd, input: stdin, encoding: "utf8", env: mac ? mac.env() : { ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME }, timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
   let json;
   try { json = r.stdout.trim() === "" ? undefined : JSON.parse(r.stdout); } catch { json = undefined; }
   return { code: r.status, stdout: r.stdout, stderr: r.stderr, json };
@@ -34,8 +34,8 @@ const ownerOf = (dir) => {
 /** Everything the reply says, wherever the protocol puts the warning. */
 const said = (r) => JSON.stringify(r.json ?? {}) + r.stderr;
 
-test("ROTATED-RESUME-01 hook: SessionStart warns ROTATION_CHECKPOINT_MISSING after a key change with no checkpoint under the new key; the warning goes once one is written", async (t) => {
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-rotated-"))));
+test("ROTATED-RESUME-01 hook: SessionStart warns ROTATION_CHECKPOINT_MISSING after a key change with no checkpoint under the new key; the warning goes once one is written", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
+  const dir = MAC?.create("irontrellis-hook-rotated-") ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-rotated-"))));
   t.after(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); rmSync(STATE_HOME, { recursive: true, force: true, maxRetries: 10 }); });
   assert.equal(run(["init", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: dir }).code, 0);
   const first = start(dir, "cc-rotated-1");

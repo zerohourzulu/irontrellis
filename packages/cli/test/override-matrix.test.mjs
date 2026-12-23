@@ -12,6 +12,9 @@ import { recoverable } from "./support/recovery-fixture.mjs";
 import { tracked } from "./support/tmp.mjs";
 import { startFakeWitness } from "../../core/test/helpers/fake-witness.mjs";
 
+const DEADLINE_JUMP = new URL("./support/deadline-jump.mjs", import.meta.url).href;
+// The "timeout" mode's deadline (below cosign-fixture's START_LIMIT_MS) and the jump that passes it.
+const LONG_DEADLINE = "5m", PAST_LONG_DEADLINE_MS = 5 * 60_000 + 1000;
 const exercised = new Set();
 const reason = "Owners reviewed this change and its disposition";
 const single = { threshold: 1 };
@@ -200,8 +203,12 @@ async function exercise(t, path, ownerPolicy, mode) {
   const baseLength = events(trusted).length;
   const unusedAnchorFlag = path === "anchor --allow-public-log" ? "--allow-remote" : "--allow-public-log";
   const explicitFalse = target && mode === "missing" ? [unusedAnchorFlag + "=false"] : [];
+  // NEXT-RELEASE 21 (c) (rc.3.1 gate, Node 24: preparedFiles 0 !== 1): a real 2 s deadline ran out on a loaded machine before the
+  // request was published. Now the deadline passes when the test says so: once the request file is there.
+  const jumpFile = join(h.dir, "deadline-jump");
   const writer = start([...args, ...explicitFalse, "--reason", reason, "--history", h.history, ...(mode === "missing" ? [] :
-    ["--cosign-dir", h.cosignDir, "--cosign-timeout", mode === "timeout" ? "2s" : "20s"])]);
+    ["--cosign-dir", h.cosignDir, "--cosign-timeout", mode === "timeout" ? LONG_DEADLINE : "20s"])],
+  mode === "timeout" ? { nodeArgs: ["--import", DEADLINE_JUMP], env: { DEADLINE_JUMP_FILE: jumpFile, DEADLINE_JUMP_MS: String(PAST_LONG_DEADLINE_MS) } } : {});
   exercised.add(path);
   let peer;
   try {
@@ -217,6 +224,11 @@ async function exercise(t, path, ownerPolicy, mode) {
         assert.ok(signed.value.attemptId);
         assert.ok(signed.value.signedRounds.length >= 1);
       } else assert.equal(signed.value.contextVerified, true);
+    }
+    if (mode === "timeout" && !localAfterReset) {
+      // Only a limit on the machine, inside the command's 5 minutes; a command that ends first fails this at once.
+      await nthPrepared(h.cosignDir, 1, writer, 240_000);
+      writeFileSync(jumpFile, "");
     }
     const done = await writer.done;
     const journal = core.readDispositionLog(h.history + ".dispositions.jsonl");

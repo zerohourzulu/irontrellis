@@ -8,17 +8,20 @@
 // process per call, and count the history's events and what each process wrote beside the history (support/fs-ops-probe.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import fs, { chmodSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "./support/spawn-guard.mjs";
+import fs, { chmodSync, existsSync, linkSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { countIfRateLimited, openHistoryStore, openLocalOwner, pendingRateCounts, rateCountsOf, REFUSAL_SPOOL_VERSION } from "@ramex-labs/irontrellis";
 import { resetRefusalRateLimitsForTests, setH2AwaitHook } from "@ramex-labs/irontrellis/test-seams"; // TEST-SEAMS-01: test-only
 import { tracked } from "./support/tmp.mjs";
 import { runBounded } from "./support/bounded-child.mjs";
+import { hookCalls } from "./support/hook-settle.mjs"; import { macProjectSet } from "./support/mac-account.mjs"; const MAC = macProjectSet(); // MR-586 addendum 8 (3): on macOS each project of this file has a private test account, published before its first host event
+import { WORKERS_PER_ROUTE } from "../bin/guard-events.mjs";
+import { monoNowMs, routeOf, slotName, SLOT_VERSION, workersDir } from "../dist/front.js"; import { LINUX_ACCOUNT_SKIP, withLinuxAccountSkip } from "./support/linux-account-skip.mjs";
 
 const BIN = resolve(fileURLToPath(new URL("../bin/irontrellis-hook.mjs", import.meta.url)));
 /** MR-473 item 2: every hook call here is bounded (60 s for one call); a call that hangs fails its test, named, instead of stalling the run. */
@@ -31,8 +34,10 @@ const MAX = 6, MINUTE = 60_000, AGENT = "claude-code", TEMPLATE = "file:${file_p
 const POSIX = process.platform !== "win32";
 const POLICY = { sideEffecting: [{ tool: "mcp__*", action: "call-mcp", resource: "mcp:${server}" }, { tool: "Write", action: "write-file", resource: TEMPLATE }], readOnly: [], unmapped: "deny" };
 
-const envFor = (extra = {}) => ({ ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, ...extra });
-const run = (args, cwd, stdin = "") => noHang(spawnSync(process.execPath, [BIN, ...args], { cwd, input: stdin, encoding: "utf8", env: envFor(), timeout: HANG_MS }), "irontrellis-hook " + args.join(" "));
+// Item 17 step 1 (STEP-1-DESIGN-02 section 6): the race-safe wait; each hook call below waits until its processes have ended.
+const CALLS = hookCalls();
+const envFor = (extra = {}) => CALLS.env({ ...process.env, NO_COLOR: "1", IRONTRELLIS_HOME: STATE_HOME, ...extra });
+const run = (args, cwd, stdin = "") => { const mac = MAC?.of(cwd); mac?.beforeRun(args); const r = noHang(spawnSync(process.execPath, [BIN, ...(mac ? mac.args(args) : args)], { cwd, input: stdin, encoding: "utf8", env: mac ? CALLS.env(mac.env()) : envFor(), timeout: HANG_MS }), "irontrellis-hook " + args.join(" ")); CALLS.settleSync(r.pid); return r; };
 const configOf = (dir) => JSON.parse(readFileSync(join(dir, "irontrellis-hook.json"), "utf8"));
 const historyOf = (dir) => resolve(dir, configOf(dir).history);
 const preToolUse = (dir, tool, input, id) => JSON.stringify({ session_id: "wb", transcript_path: dir + "/.claude/transcript.jsonl", cwd: dir, permission_mode: "default", hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: id });
@@ -43,7 +48,7 @@ const mode = (path) => statSync(path).mode & 0o777;
 
 /** A hook project (init, this test's policy, SessionStart for host session "wb"), its agent fenced by the operator unless current. */
 async function hookProject({ fenced = true } = {}) {
-  const dir = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-wb-"))));
+  const dir = MAC?.create("irontrellis-wb-") ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-wb-"))));
   const init = run(["init", "--allow", "run-shell", "--expires", "+1d", RISK], dir);
   assert.equal(init.status, 0, init.stderr);
   writeFileSync(join(dir, "irontrellis-hook.json"), JSON.stringify({ ...configOf(dir), policy: POLICY }));
@@ -58,11 +63,11 @@ async function hookProject({ fenced = true } = {}) {
 }
 /** One fresh hook process for one PreToolUse call, with the fs probe preloaded. */
 const callArgs = () => ["--import", PROBE, BIN, "claude-code", "PreToolUse"];
-const callEnv = (p) => envFor({ IRONTRELLIS_TEST_FS_PREFIX: p.history, IRONTRELLIS_TEST_FS_LOG: p.ops });
-const callSync = (p, tool, input, id) => noHang(spawnSync(process.execPath, callArgs(), { cwd: p.dir, input: preToolUse(p.dir, tool, input, id), encoding: "utf8", env: callEnv(p), timeout: HANG_MS }), "irontrellis-hook claude-code PreToolUse (" + tool + ", fs probe)");
+const callEnv = (p) => { const mac = MAC?.of(p.dir), extra = { IRONTRELLIS_TEST_FS_PREFIX: p.history, IRONTRELLIS_TEST_FS_LOG: p.ops }; return mac ? CALLS.env(mac.env({ ...process.env, ...extra })) : envFor(extra); };
+const callSync = (p, tool, input, id) => { const r = noHang(spawnSync(process.execPath, callArgs(), { cwd: p.dir, input: preToolUse(p.dir, tool, input, id), encoding: "utf8", env: callEnv(p), timeout: HANG_MS }), "irontrellis-hook claude-code PreToolUse (" + tool + ", fs probe)"); CALLS.settleSync(r.pid); return r; };
 /** MR-475 item 3: bound to the test (killed with its process group past HANG_MS; the wait then rejects naming the command). */
 const callAsync = (p, tool, input, id) => runBounded(process.execPath, callArgs(), { cwd: p.dir, env: callEnv(p), stdio: ["pipe", "pipe", "pipe"] }, { input: preToolUse(p.dir, tool, input, id), limitMs: HANG_MS })
-  .then(({ code, stdout, stderr }) => ({ status: code, stdout, stderr }));
+  .then(async ({ code, stdout, stderr }) => { await CALLS.settle(); return { status: code, stdout, stderr }; });
 /** What the probe saw, per kind of file beside the history. */
 function opsOf(p) {
   const lines = existsSync(p.ops) ? readFileSync(p.ops, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -123,9 +128,11 @@ function assertFailedReplaces(p, ops, writers, label) {
 // promise is each sequence's own assertions (the run fits in a minute; at most maxPerMinute plus the refill over the run), unchanged.
 // Measured: 35.3 s on 4 CPUs (machine 1, Node 22.23.5); over 60 s on GitHub's 4-vCPU ubuntu runner (CI run 48682754588, its first
 // sequence alone 44.4 s against our 12.8 s, about 3.5x); 2x the runner's estimate (about 124 s): 300 s.
-test("item 6 control: 3 x maxPerMinute FRESH hook processes of one agent with distinct, non-coalescing keys within a minute record at most maxPerMinute refusals (plus the bucket's refill over the run) and no more count events; a refused process writes neither the history nor the bucket file, at most one pending count line, claims nothing, no side line; every answer is the same deny", { timeout: 300_000 }, async (t) => {
+test("item 6 control: 3 x maxPerMinute FRESH hook processes of one agent with distinct, non-coalescing keys within a minute record at most maxPerMinute refusals (plus the bucket's refill over the run) and no more count events; a refused process writes neither the history nor the bucket file, at most one pending count line, claims nothing, no side line; every answer is the same deny", withLinuxAccountSkip({ timeout: 300_000 }), async (t) => {
   for (const [label, fenced, concurrent] of [["fenced, sequential (A-38.4 CONNECTOR refusals)", true, false], ["fenced, all at once", true, true], ["current session, sequential (CORE refusals of its own session)", false, false]]) {
-    const p = await hookProject({ fenced }), N = 3 * MAX;
+    // Item 17 (1.0.0-rc.4): all at once, a route admits WORKERS_PER_ROUTE calls (12, STEP-1-DESIGN-04 until M6 measures real hosts);
+    // the flood is then the cap, every call of it admitted and fenced. The calls beyond the cap: the next test.
+    const p = await hookProject({ fenced }), N = concurrent ? WORKERS_PER_ROUTE : 3 * MAX;
     const started = Date.now();
     const replies = concurrent
       ? await Promise.all(Array.from({ length: N }, (_, i) => callAsync(p, "mcp__s" + i + "__op", {}, "toolu_wb_" + i)))
@@ -139,7 +146,7 @@ test("item 6 control: 3 x maxPerMinute FRESH hook processes of one agent with di
     // The answer: the same deny for every call, whatever the limiter or the recorder did (the tool's name and the head
     // the call was decided at aside: each recorded refusal moves the head).
     const same = (text) => text.replace(/mcp__s\d+__op|mcp:s\d+|\bs\d+\b/g, "X").replace(/head \d+/g, "head N");
-    for (const r of replies) assert.deepEqual([r.status, r.stdout, same(r.stderr)], [2, "", same(replies[0].stderr)], label + ": the same deny");
+    for (const r of replies) { assert.deepEqual([r.status, r.stdout, same(r.stderr)], [2, "", same(replies[0].stderr)], label + ": the same deny"); assert.match(r.stderr, fenced ? /SESSION_FENCED/ : /may not/, label); }
     assert.match(replies[0].stderr, fenced ? /SESSION_FENCED/ : /may not/, label);
     const events = added(p), refusals = events.filter((e) => e.type === "REQUEST_REFUSED"), counts = events.filter((e) => e.type === "REFUSALS_RATE_LIMITED");
     assert.deepEqual([...new Set(events.map((e) => e.type))].filter((x) => x !== "REQUEST_REFUSED" && x !== "REFUSALS_RATE_LIMITED"), [], label + ": nothing else is appended");
@@ -194,6 +201,42 @@ test("item 6 control: 3 x maxPerMinute FRESH hook processes of one agent with di
 // Batch 14c (Astra at dbb95333): the failed-replace path, made certain on Windows. The test holds the bucket open, so Windows
 // refuses every take's replace (core refusal-counts.ts takeRefusalTokenLocked: the replace fails, the temporary file is removed,
 // no token is taken and the refusal is counted, RATE_LIMITED). POSIX replaces a file another process holds open.
+// Item 17 (1.0.0-rc.4), the calls beyond the cap: with every one of the route's WORKERS_PER_ROUTE slots held (by this test's own live
+// process, inside its budget), each further call is refused at once by the front (HOOK_STILL_WORKING) and has no effect: no record,
+// no count, no spool entry, nothing beside the history; in the operator-record store at most the front's own refusal line (L10).
+test("item 17: calls beyond the route's WORKERS_PER_ROUTE slots, all at once, are each refused with HOOK_STILL_WORKING and change nothing: no record, no count, no spool entry, no file beside the history, no operator line but the refusal's own", withLinuxAccountSkip({ skip: POSIX ? false : "Windows keeps today's direct path (design 2.5)", timeout: 120_000 }), async () => {
+  const p = await hookProject({ fenced: true }), EXTRA = 6;
+  const env = callEnv(p), route = routeOf("claude-code", env, p.dir), dir = workersDir(env, route.name);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const seeded = Array.from({ length: WORKERS_PER_ROUTE }, (_, i) => join(dir, slotName(i)));
+  for (const path of seeded) writeFileSync(path, JSON.stringify({ v: SLOT_VERSION, route: route.text, generation: randomBytes(16).toString("hex"), writtenAt: Date.now(), front: { pid: process.pid, wall: Date.now(), mono: monoNowMs(), budgetMs: 600_000 } }), { mode: 0o600, flag: "wx" });
+  const home = MAC?.of(p.dir)?.home ?? STATE_HOME, store = join(home, "operator-records");
+  // Every file by size and hash, every folder by name only (on macOS a folder's size grows with each entry). Left out: this test's own
+  // probe log, the slots it made itself, and the operator lines, which are checked below, with the count of them for the day (operator-state.json).
+  const beside = (folder = dirname(p.history)) => Object.fromEntries(readdirSync(folder).sort().map((n) => join(folder, n)).filter((path) => ![p.ops, store, join(home, "operator-state.json"), dir].includes(path)).flatMap((path) => {
+    const st = lstatSync(path);
+    if (st.isDirectory()) return [[path, "folder"], ...Object.entries(beside(path))];
+    return [[path, st.isFile() ? st.size + " " + createHash("sha256").update(readFileSync(path)).digest("hex") : "not a plain file"]];
+  }));
+  const lines = () => (existsSync(store) ? readdirSync(store).flatMap((n) => readFileSync(join(store, n), "utf8").split("\n").filter((l) => l.trim() !== "")) : []);
+  const filesBefore = beside(), linesBefore = lines().length;
+  let replies;
+  try {
+    replies = await Promise.all(Array.from({ length: EXTRA }, (_, i) => callAsync(p, "mcp__x" + i + "__op", {}, "toolu_wbx_" + i)));
+    await settle();
+    await new Promise((ok) => setTimeout(ok, 2_000)); // the fronts' helpers (L10) end
+  } finally { for (const path of seeded) rmSync(path, { force: true }); }
+  for (const r of replies) {
+    assert.equal(r.status, 2, "a call beyond the cap is refused (the host runs nothing): " + r.stderr);
+    assert.match(r.stderr, /HOOK_STILL_WORKING/, "beyond the cap: the front's refusal HOOK_STILL_WORKING");
+    assert.doesNotMatch(r.stderr, /SESSION_FENCED/, "beyond the cap: no decision was made");
+  }
+  assert.deepEqual(added(p), [], "beyond the cap: no record and no count in the history");
+  assert.deepEqual(beside(), filesBefore, "beyond the cap: nothing beside the history (no spool entry, no pending count, no bucket, no side log)");
+  const fresh = lines().slice(linesBefore);
+  assert.ok(fresh.length <= EXTRA && fresh.every((l) => l.includes("HOOK_STILL_WORKING")), "beyond the cap: no operator line but the refusal's own (L10, at most one each): " + fresh.join(" | ").slice(0, 400));
+});
+
 test("item 6, Windows: a bucket another process holds open makes every take's replace fail: no refusal recorded, none replaced, every temporary file removed, every refusal counted and its count landed, nothing claimed", { skip: POSIX ? "POSIX replaces a file another process holds open" : false, timeout: 300_000 }, async () => {
   const p = await hookProject({ fenced: true }), N = MAX, label = "bucket held open";
   const bucket = p.history + ".refusals.bucket";
@@ -202,7 +245,7 @@ test("item 6, Windows: a bucket another process holds open makes every take's re
   const held = fs.openSync(bucket, "r");
   let replies;
   try { replies = Array.from({ length: N }, (_, i) => callSync(p, "mcp__s" + i + "__op", {}, "toolu_wh_" + i)); } finally { fs.closeSync(held); }
-  for (const r of replies) assert.equal(r.status, 2, label + ": the call is refused: " + r.stderr);
+  for (const r of replies) { assert.equal(r.status, 2, label + ": the call is refused: " + r.stderr); assert.match(r.stderr, /SESSION_FENCED/, label + ": the same deny as with the bucket free"); }
   const events = added(p), refusals = events.filter((e) => e.type === "REQUEST_REFUSED"), counts = events.filter((e) => e.type === "REFUSALS_RATE_LIMITED");
   assert.equal(refusals.length, 0, label + ": no refusal is recorded (every take's replace failed)");
   const ops = opsOf(p), writers = new Set(ops.bucketWrites.map((o) => o.uid));
@@ -215,11 +258,12 @@ test("item 6, Windows: a bucket another process holds open makes every take's re
   assert.equal(signedCount(p.history) + pendingCount(p.history), N, label + ": every refusal turned away is counted, signed or pending");
 });
 
-test("item 6 side log (A-42, the gateway's rule): under the same flood, with Write calls whose template renders the path alternating with distinct MCP calls, a side line is appended exactly for each template refusal that was recorded (none for a COALESCED or RATE_LIMITED one), owner-only, and no rendered path enters the history", async (t) => {
+test("item 6 side log (A-42, the gateway's rule): under the same flood, with Write calls whose template renders the path alternating with distinct MCP calls, a side line is appended exactly for each template refusal that was recorded (none for a COALESCED or RATE_LIMITED one), owner-only, and no rendered path enters the history", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const p = await hookProject(), N = 3 * MAX, secret = (i) => "/wb/secret-" + i;
   for (let i = 0; i < N; i++) {
     const r = i % 2 === 0 ? callSync(p, "Write", { file_path: secret(i), content: "x" }, "toolu_wb_" + i) : callSync(p, "mcp__s" + i + "__op", {}, "toolu_wb_" + i);
     assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /^\nIronTrellis · DENY: /, r.stderr);
   }
   const refusals = added(p).filter((e) => e.type === "REQUEST_REFUSED"), templated = refusals.filter((e) => e.data.request.resource === TEMPLATE);
   const log = p.history + ".refusals.rendered.log", text = existsSync(log) ? readFileSync(log, "utf8") : "";
@@ -243,9 +287,10 @@ const PLANTS = {
   "pre-existing 0644": (log) => { writeFileSync(log, "kept\n"); chmodSync(log, 0o644); return () => [mode(log), readFileSync(log, "utf8")]; },
   "FIFO with no reader": (log) => { assert.equal(spawnSync("mkfifo", [log]).status, 0, "mkfifo"); return () => statSync(log).isFIFO(); },
 };
-test("item 6 side-log custody (as the gateway's item 5): a symbolic link, a hard-linked file, a pre-existing 0644 file or a FIFO at the hook's side log: the refusal is recorded by its template and digest, nothing is written there and nothing re-permissioned, the FIFO is never waited on, and the hook's answer is the one it gives with no file planted", async () => {
+test("item 6 side-log custody (as the gateway's item 5): a symbolic link, a hard-linked file, a pre-existing 0644 file or a FIFO at the hook's side log: the refusal is recorded by its template and digest, nothing is written there and nothing re-permissioned, the FIFO is never waited on, and the hook's answer is the one it gives with no file planted", { skip: LINUX_ACCOUNT_SKIP }, async () => {
   const control = await hookProject(), expected = callSync(control, "Write", { file_path: "/wb/planted", content: "x" }, "toolu_wb_c");
   assert.equal(expected.status, 2, expected.stderr);
+  assert.match(expected.stderr, /^\nIronTrellis · DENY: /, expected.stderr);
   assert.equal(readFileSync(control.history + ".refusals.rendered.log", "utf8").trim().split("\n").length, 1, "control: one line");
   for (const [kind, plant] of Object.entries(PLANTS)) {
     if (!POSIX && kind !== "hard link") continue; // Windows: no O_NOFOLLOW, synthetic modes, no mkfifo; the directory's ACL (docs/PLATFORMS.md §3)
@@ -262,7 +307,7 @@ test("item 6 side-log custody (as the gateway's item 5): a symbolic link, a hard
 
 // (c) The limiter's own state, in one process with a test clock: each call is a fresh process (the in-process bucket
 // forgotten first, resetRefusalRateLimitsForTests), so only the history's bucket file carries the limit between calls.
-test("item 6 limiter state fails toward fewer writes: absent on a fresh history a full bucket (maxPerMinute, then one per 10 s); deleted, damaged or stale (older than the actor's latest refusal) it is rebuilt from that refusal (empty then, refilling), never full; a file whose custody fails (symbolic link, hard link, 0644, FIFO) is never trusted or touched and every decision is RATE_LIMITED; a refused decision never writes the file; every RATE_LIMITED answer is counted", async () => {
+test("item 6 limiter state fails toward fewer writes: absent on a fresh history a full bucket (maxPerMinute, then one per 10 s); deleted, damaged or stale (older than the actor's latest refusal) it is rebuilt from that refusal (empty then, refilling), never full; a file whose custody fails (symbolic link, hard link, 0644, FIFO) is never trusted or touched and every decision is RATE_LIMITED; a refused decision never writes the file; every RATE_LIMITED answer is counted", { skip: LINUX_ACCOUNT_SKIP }, async () => {
   const { recordToolRefusal } = await import("../dist/index.js");
   const { loadConfigFile } = await import("../dist/config.js");
   const p = await hookProject({ fenced: false }), config = loadConfigFile(join(p.dir, "irontrellis-hook.json")), bucket = p.history + ".refusals.bucket";
@@ -354,7 +399,7 @@ async function inProcess() {
 /** Whether refusal times conform to the token bucket (burst maxPerMinute, one per 60 s / maxPerMinute), as GCRA. */
 const conforms = (times) => { let tat = -Infinity; const T = MINUTE / MAX, tau = (MAX - 1) * T; for (const t of times) { if (tat > t + tau) return false; tat = Math.max(tat, t) + T; } return true; };
 
-test("item 6 G2 controls: (a) two refusals at the same millisecond, then the earlier valid bucket image restored: not trusted (it names an earlier refusal), rebuilt empty, recording again one refill interval later; (b) a well-formed full current entry and a future entry: rebuilt, not trusted; (c) zero tokens with a far-future time: rebuilt, recording again one refill interval after the latest refusal, not at that time; (d) a writer that resets the file to full after every refusal: the history still shows no more than the policy's rate", async () => {
+test("item 6 G2 controls: (a) two refusals at the same millisecond, then the earlier valid bucket image restored: not trusted (it names an earlier refusal), rebuilt empty, recording again one refill interval later; (b) a well-formed full current entry and a future entry: rebuilt, not trusted; (c) zero tokens with a far-future time: rebuilt, recording again one refill interval after the latest refusal, not at that time; (d) a writer that resets the file to full after every refusal: the history still shows no more than the policy's rate", { skip: LINUX_ACCOUNT_SKIP }, async () => {
   // (a)
   const a = await inProcess(), T = Date.now() + 5_000;
   assert.deepEqual(await a.many([T]), ["RECORDED"]);
@@ -388,7 +433,7 @@ test("item 6 G2 controls: (a) two refusals at the same millisecond, then the ear
   assert.equal(outcomes.filter((o) => o === "RECORDED").length, times.length);
 });
 
-test("item 6 G2 (iii): a bucket that fails custody (a symbolic link to a full, well-formed bucket) makes every hook refusal RATE_LIMITED (counted, not recorded), and the hook's reply is byte-identical to its reply without it", async () => {
+test("item 6 G2 (iii): a bucket that fails custody (a symbolic link to a full, well-formed bucket) makes every hook refusal RATE_LIMITED (counted, not recorded), and the hook's reply is byte-identical to its reply without it", { skip: LINUX_ACCOUNT_SKIP }, async () => {
   if (!POSIX) return; // Windows: no O_NOFOLLOW; the directory's ACL (docs/PLATFORMS.md §3)
   const control = await hookProject(), expected = callSync(control, "mcp__s0__op", {}, "toolu_wb_iii");
   const p = await hookProject(), bucket = p.history + ".refusals.bucket";
@@ -400,7 +445,7 @@ test("item 6 G2 (iii): a bucket that fails custody (a symbolic link to a full, w
   assert.equal(pendingCount(p.history), 1, "the refusal is counted (pending)");
 });
 
-test("item 6 G5: a refusal append that loses to a head move (another writer appends while this one signs) re-snapshots and retries within the same recordBudgetMs, its token taken under the lock again: recorded once, CONNECTOR and the session's CORE path alike", async (t) => {
+test("item 6 G5: a refusal append that loses to a head move (another writer appends while this one signs) re-snapshots and retries within the same recordBudgetMs, its token taken under the lock again: recorded once, CONNECTOR and the session's CORE path alike", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const { recordToolRefusal } = await import("../dist/index.js");
   const { loadConfigFile } = await import("../dist/config.js");
   t.after(() => setH2AwaitHook(undefined));
@@ -431,7 +476,7 @@ test("item 6 G5: a refusal append that loses to a head move (another writer appe
 // Astra-Sec 20261122T212820Z G2 (the Coordinator's 20261122T214118Z item 2): a take whose write or close fails after the
 // temporary file's exclusive create removes it. The failure is injected through node:fs (syncBuiltinESMExports makes the
 // named imports of the built modules see it) on that file's descriptor only; everything else runs unchanged.
-test("item 6 G2 amend: a bucket take whose write or close fails after the temporary file's exclusive create leaves no <bucket>.<pid>.<random>.tmp and appends nothing to the history (the refusal fails closed: RATE_LIMITED, counted)", async (t) => {
+test("item 6 G2 amend: a bucket take whose write or close fails after the temporary file's exclusive create leaves no <bucket>.<pid>.<random>.tmp and appends nothing to the history (the refusal fails closed: RATE_LIMITED, counted)", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const real = { openSync: fs.openSync, writeSync: fs.writeSync, closeSync: fs.closeSync };
   const restore = () => { Object.assign(fs, real); syncBuiltinESMExports(); };
   t.after(restore);
@@ -535,7 +580,7 @@ test("MR-474 (3) retryingConflicts, clock lag: the wait planned to the end of th
   }
 });
 
-test("MR-474 (5) hook refusals.ts 155->158, clock lag: a template refusal recorded, its side line's wait decided by its timer: the counts get no budget (only made durable), no count event is signed", { skip: !POSIX && "POSIX hook project (the side log's custody)", timeout: 60_000 }, async (t) => {
+test("MR-474 (5) hook refusals.ts 155->158, clock lag: a template refusal recorded, its side line's wait decided by its timer: the counts get no budget (only made durable), no count event is signed", withLinuxAccountSkip({ skip: !POSIX && "POSIX hook project (the side log's custody)", timeout: 60_000 }), async (t) => {
   const { recordToolRefusal } = await import("../dist/refusals.js");
   const { loadConfigFile } = await import("../dist/config.js");
   const p = await hookProject({ fenced: false });
@@ -551,7 +596,7 @@ test("MR-474 (5) hook refusals.ts 155->158, clock lag: a template refusal record
   assert.equal(pendingCount(p.history), 3, "the counts are made durable in the pending file");
 });
 
-test("MR-474 (5) hook refusals.ts 191->195, clock lag: the drain recorded a spooled entry, then the refusal's own bound was decided by its timer (spooled): the counts get no budget (only made durable), no count write is started", { skip: !POSIX && "POSIX hook project", timeout: 60_000 }, async (t) => {
+test("MR-474 (5) hook refusals.ts 191->195, clock lag: the drain recorded a spooled entry, then the refusal's own bound was decided by its timer (spooled): the counts get no budget (only made durable), no count write is started", withLinuxAccountSkip({ skip: !POSIX && "POSIX hook project", timeout: 60_000 }), async (t) => {
   const { recordToolRefusal } = await import("../dist/refusals.js");
   const { loadConfigFile } = await import("../dist/config.js");
   const p = await hookProject({ fenced: false });

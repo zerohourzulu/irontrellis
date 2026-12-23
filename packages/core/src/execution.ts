@@ -38,6 +38,7 @@ import { captureSharedOptions } from "./shared-options.ts";
 import { sharedLifecycle } from "./shared-lifecycle.ts";
 import { withCompleteValidation, withValidationBoundary } from "./h2-boundaries.ts";
 import { h2Await, h2BeforeAwait } from "./h2-trace.ts";
+import { coreBeforeInvokeReason, type CoreFailureStage } from "./before-invoke-failure.ts";
 import { relayLogDataOf, relayPolicyOf, relayRecordOf, type RelayLogQuery, type RelayLogData, type RelayRecord } from "./outbox-relay.ts";
 import { admittedSince, hasAdmissionDispatchEvidence, hasRecordedIntentEffect, storageGenerationView, versionSetAtLeast, type StorageGenerationView } from "./state.ts";
 import { observeState } from "./observation.ts";
@@ -349,18 +350,25 @@ function localExecutionWithHooks(options: LocalExecutionOptions, adapter: Transa
   const waitBeforeInvoke = async (op: LocalOperation, context: ExecutionDispatchContext) => {
     if (beforeInvoke === undefined) return undefined;
     let answer: ExecutionDispatchDecision | undefined;
+    let stage: CoreFailureStage = "wait", failureReason: string | undefined;
     try {
       { const hook = h2BeforeAwait("before-invoke"); if (hook !== undefined) await hook; }
+      stage = "callback";
       answer = await beforeInvoke(context);
+      stage = "renewal";
       { const renewal = renew(); if (renewal !== undefined) await renewal; }
-    } catch (error) { if (isWitnessRenewalFailure(error)) throw error; /* A failed wait still requires a fresh dispatch-start check. */ }
+    } catch (error) {
+      if (isWitnessRenewalFailure(error)) throw error;
+      // Classify here without retaining the exception across later checks. Their original precedence still applies.
+      if (answer === undefined) failureReason = coreBeforeInvokeReason(undefined, stage, error);
+    }
     if (answer?.status === "READY") return undefined;
     let absent = false;
     try { absent = noDispatchStart!(op.id) === true; } catch { /* Treat an unreadable marker as uncertain. */ }
     if (!absent) return Object.freeze({ status: "RECONCILIATION_ONLY" as const, operationId: op.id, externalEffect,
       reason: "DISPATCH_STATE_UNCERTAIN", result: Object.freeze({ status: "OUTCOME_UNKNOWN" as const, reason: "Dispatch-start state is present or unavailable." }) });
     if (await awaitCurrent("execution/localExecutionWithHooks/waitBeforeInvoke/coordinator.stopIfVisibleLapse:1", () => (coordinator.stopIfVisibleLapse(context.intentId, context.admissionEventId, context.admissionHead)))) return undispatched(op, "STOPPED");
-    return undispatched(op, answer?.status === "NOT_DISPATCHED" && typeof answer.reason === "string" ? answer.reason : "ACCESS_NOT_CURRENT");
+    return undispatched(op, failureReason ?? coreBeforeInvokeReason(answer));
   };
   /** Only synchronous callbacks may inspect a speculative declaration. The
    * fork is dropped before signing, policy evaluation or a host wait. */

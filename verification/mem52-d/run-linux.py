@@ -46,7 +46,10 @@ def run(name, inputs, argv, expected_failure=None):
     for p in inputs:
         arguments.extend(["--input", str(p)])
     receipt = row / name
-    code = subprocess.run([sys.executable, recorder, *arguments, receipt, "--", *map(str, argv)]).returncode
+    child_env = os.environ.copy()
+    if argv[:len(node_args)] == node_args:
+        child_env["IRONTRELLIS_TEST_RUN"] = "with-test-seams-v1"
+    code = subprocess.run([sys.executable, recorder, *arguments, receipt, "--", *map(str, argv)], env=child_env).returncode
     if expected_failure:
         outcomes[name] = "EXPECTED_RED" if code == 1 and expected_failure in (receipt/"stderr.log").read_text() else "UNEXPECTED"
     else:

@@ -7,6 +7,7 @@
  * reconciliation observations (A-71).
  */
 import { suiteFor } from "./crypto/suites.ts";
+import { hookAccountSettings } from "./hook-account-settings.ts";
 import { hashCanonical } from "./hash.ts";
 import { INTENT_DECLARATION_VERSION, LIFECYCLE_AUTHORIZATION_VERSION, TRELLIS2_FORMAT } from "./events.ts";
 import type { AuthorizationDomain, CanonicalEvent, ContentHash, HistoryHead, ReplayState, RuntimeSessionRecord, U53 } from "./types.ts";
@@ -105,7 +106,7 @@ const profileFromEnvironment = (value: string | undefined): ChallengeProfile => 
   throw new TypeError(`IRONTRELLIS_CHALLENGE_PROFILE: unknown challenge profile ${JSON.stringify(value)} (expected one of ${CHALLENGE_PROFILES.join(", ")})`);
 };
 let CHALLENGE_PROFILE: ChallengeProfile = profileFromEnvironment(process.env.IRONTRELLIS_CHALLENGE_PROFILE);
-export const challengeProfile = (): ChallengeProfile => CHALLENGE_PROFILE;
+export const challengeProfile = (): ChallengeProfile => hookAccountSettings()?.profile ?? CHALLENGE_PROFILE;
 export function setChallengeProfile(profile: ChallengeProfile): void {
   if (!CHALLENGE_PROFILES.includes(profile)) throw new TypeError(`unknown challenge profile ${String(profile)}`);
   CHALLENGE_PROFILE = profile;
@@ -113,7 +114,7 @@ export function setChallengeProfile(profile: ChallengeProfile): void {
 /** The final envelope a session signs over in profile g3 (the event's id and timestamp; the type is the challenge's own). */
 export type ChallengeEnvelope = Readonly<{ id: string; timestamp: number }>;
 const envelopeFields = (eventType: string, envelope: ChallengeEnvelope | undefined): Readonly<Record<string, unknown>> => {
-  if (CHALLENGE_PROFILE !== "g3") return {};
+  if (challengeProfile() !== "g3") return {};
   if (envelope === undefined) throw new TypeError(`A-54: the ${eventType} challenge of profile g3 needs the final envelope (eventId, timestamp)`);
   return { eventId: envelope.id, eventType, timestamp: envelope.timestamp };
 };

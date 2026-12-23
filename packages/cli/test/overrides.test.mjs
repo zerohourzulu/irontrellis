@@ -684,7 +684,7 @@ test("MR-512 sweep: a PENDING binding written for a history named through a link
   mkdirSync(real); symlinkSync(real, linked, process.platform === "win32" ? "junction" : "dir");
   // MR-464 (Windows Redirection Guard): a standard user cannot go through a junction it made itself. The premise is asserted; the
   // case then runs where the account can follow its junction (an administrator: GitHub's runner, itagent).
-  if (process.platform === "win32") { try { readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT (MR-464): this account cannot go through its own junction"); return; } }
+  if (process.platform === "win32") { try { readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT: this account cannot go through its own junction"); return; } }
   const l = { ...c, history: join(linked, "h.jsonl"), custom: join(linked, "custom-log.jsonl"), binding: join(real, "h.jsonl.dispositions-binding.json") };
   const r = run(initArgs(l), { IRONTRELLIS_HOME: l.home, IRONTRELLIS_TEST_BINDING_FAULT: "finalize" });
   assert.notEqual(r.code, 0); assert.match(r.stdout + r.stderr, /DISPOSITION_LOG_BINDING_INCOMPLETE/);

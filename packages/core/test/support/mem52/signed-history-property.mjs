@@ -1,4 +1,4 @@
-// Run with --conditions=irontrellis-test and the H10 checkout as argv[2].
+// Run through node scripts/with-test-seams.mjs with the H10 checkout as argv[2].
 // Optional [first,count] partitions the fixed seeds for parallel CI shards.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

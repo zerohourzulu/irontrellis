@@ -149,12 +149,12 @@ function inTerminal(w, args, { input = "", mutant, env = {} } = {}) {
   return { code: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
 }
 // MR-358: where a test needs another machine, its skip names the run that executes it at the final head (skips-01 PLAN.md).
-const WIN_CLI_RUN = "Windows only: runs in the Windows CLI suite at the final head (skips-01 PLAN.md, run W-CLI, receipt win-cli/pkg-cli-f25.tap)";
+const WIN_CLI_RUN = "Windows only; docs/TESTING.md says when it last ran";
 // MR-358: the Windows CLI suite (PLAN.md W-CLI) makes C:\it\f25w\h.jsonl as itrunner, then its elevated step (an administrator
 // terminal at the console) runs irontrellis windows approve-helper --history on it; IRONTRELLIS_TEST_WIN_HISTORY names it.
 const WIN_HISTORY = process.env.IRONTRELLIS_TEST_WIN_HISTORY ?? "";
 const winApproved = process.platform === "win32" && WIN_HISTORY !== "" ? false : WIN_CLI_RUN + ", after its elevated approve-helper step (IRONTRELLIS_TEST_WIN_HISTORY)";
-const ROOT_RUN = "needs root on Linux: runs in the root VM job at the final head (skips-01 PLAN.md, run R, receipt root/pkg-cli-f25-root.tap)";
+const ROOT_RUN = "needs root on Linux; docs/TESTING.md says when it last ran";
 const rootSkip = ROOT && LINUX ? false : ROOT_RUN;
 // The accounts the root VM job makes (PLAN.md run R): two members of a group, one outsider, and alice (sudo rights), reached
 // over ssh to 127.0.0.1 with the job's throwaway key.
@@ -183,7 +183,7 @@ function homeFor(base, acct) {
 }
 /** The CLI (or 'argv' given whole) as another account through runuser, with an emptied environment, its own home and the f25 seams. */
 function asAccount(acct, args, { seams = {}, env = {}, argv, mutant } = {}) {
-  const vars = { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "", NO_COLOR: "1", ...homeEnv(acct.home), IRONTRELLIS_HOME: join(acct.home, ".irontrellis"),
+  const vars = { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "", IRONTRELLIS_TEST_RUN: process.env.IRONTRELLIS_TEST_RUN ?? "", NO_COLOR: "1", ...homeEnv(acct.home), IRONTRELLIS_HOME: join(acct.home, ".irontrellis"),
     IRONTRELLIS_TEST_F25: JSON.stringify({ platform: "linux", now: T0, ...seams }), ...(mutant === undefined ? {} : { IT_F25_MUTANT: mutant, IT_F25_MUTANT_LOG: join(acct.home, "mutant.log") }), ...env };
   const command = argv ?? [process.execPath, ...(mutant === undefined ? [] : ["--import", pathToFileURL(HOOK).href]), BIN, ...args];
   const r = spawnSyncBounded("runuser", ["-u", acct.name, "--", "/usr/bin/env", "-i", ...Object.entries(vars).map(([k, v]) => k + "=" + v), ...command], { encoding: "utf8", cwd: "/", timeout: 120_000 });
@@ -373,7 +373,7 @@ test("4b real ssh logins (two logins, one key each; two commands in one login, o
   const probe = join(base, "key.mjs");
   fs.writeFileSync(probe, "const R = await import(" + JSON.stringify(RECORDS) + "); process.stdout.write('KEY=' + R.sessionFacts([]).key + '\\n');\n"); fs.chmodSync(probe, 0o644);
   const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
-  const one = "env NODE_OPTIONS=" + q(process.env.NODE_OPTIONS ?? "") + " " + q(process.execPath) + " " + q(probe);
+  const one = "env NODE_OPTIONS=" + q(process.env.NODE_OPTIONS ?? "") + " IRONTRELLIS_TEST_RUN=" + q(process.env.IRONTRELLIS_TEST_RUN ?? "") + " " + q(process.execPath) + " " + q(probe);
   const ssh = (remote) => { const r = spawnSyncBounded("ssh", ["-tt", "-i", SSH_KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + join(base, "known_hosts"), user.name + "@127.0.0.1", remote], { encoding: "utf8", timeout: 60_000 }); assert.equal(r.status, 0, r.stdout + r.stderr); return [...r.stdout.matchAll(/KEY=(\S+)/g)].map((m) => m[1]); };
   const first = ssh(one + "; " + one + "; XDG_SESSION_ID=999 " + one);
   const second = ssh(one);
@@ -403,7 +403,7 @@ test("5 the macOS session key (E5, through a stand-in for /bin/ps)", () => {
   const c = unit(w, "const a = R.sessionFacts([]); const b = R.sessionFacts([a.parentEntry]); return [a, b];", { seams: { ps: PS(4242) }, mutant: "no-parent-cache" });
   assert.equal(c[1].childRan, true, "no-parent-cache: two children");
 });
-test("5b the real /bin/ps child on macOS (absolute path, emptied environment)", { skip: process.platform === "darwin" && process.env.IRONTRELLIS_TEST_REAL_PS === "1" ? false : "macOS only, outside the Builder's sandbox (which refuses /bin/ps, MR-216): runs in skips-01 PLAN.md run M-5b at the final head (receipt mac-5b/pkg-cli-f25-5b.tap)" }, () => {
+test("5b the real /bin/ps child on macOS (absolute path, emptied environment)", { skip: process.platform === "darwin" && process.env.IRONTRELLIS_TEST_REAL_PS === "1" ? false : "requires macOS with access to /bin/ps outside the sandbox; docs/TESTING.md says when it last ran" }, () => {
   const w = setup(world()); helperRefused(w);
   w.seams = { platform: "darwin", now: T0 };
   const trace = join(w.dir, "trace-5b");
@@ -429,7 +429,7 @@ test("6 the Windows session key: whoami /logonid with a 2 s limit (stand-in on L
   const c = unit(w, "const a = R.sessionFacts([]); return R.sessionFacts([a.parentEntry]);", { seams: { whoami: "S-1-5-5-0-77" }, mutant: "no-parent-cache" });
   assert.equal(c.childRan, true);
 });
-test("6b Windows: two ssh connections, two accounts, f21's 15,000 ms kept, no PowerShell", { skip: process.platform === "win32" && process.env.IRONTRELLIS_TEST_WIN_KEYS ? false : WIN_CLI_RUN + ": its driver makes the two ssh connections as itrunner and one as itother (step 4) and names their key file in IRONTRELLIS_TEST_WIN_KEYS" }, () => {
+test("6b Windows: two ssh connections, two accounts, f21's 15,000 ms kept, no PowerShell", { skip: process.platform === "win32" && process.env.IRONTRELLIS_TEST_WIN_KEYS ? false : WIN_CLI_RUN + "; needs ssh connections from two accounts, with their key file named in IRONTRELLIS_TEST_WIN_KEYS" }, () => {
   // The driver ran the session-key probe (support in PLAN.md W-CLI step 4) in two ssh connections as itrunner and one as itother,
   // each probe also timing a whoami.exe /logonid child, and wrote {itrunner: [k1, k2], itother: [k3], children: [...]}.
   const k = JSON.parse(fs.readFileSync(process.env.IRONTRELLIS_TEST_WIN_KEYS, "utf8"));
@@ -1179,7 +1179,7 @@ test("50 the acknowledgement", posixOnly(winStore(["brief", "--ack"]), () => {
 }));
 // 50b, Linux half (another account's footer, named by the file's owner): test "16 to 19, 73" above, step 17 (ita's
 // acknowledgement in itb's footer). Windows half: test "50b Windows" in the Windows CLI suite.
-test("50b Windows: another account's acknowledgement in the footer, named by the file's owner", { skip: process.platform === "win32" && process.env.IRONTRELLIS_TEST_WIN_OTHER_SID ? false : WIN_CLI_RUN + ", as itrunner after itother's step (IRONTRELLIS_TEST_WIN_OTHER_SID)" }, () => {
+test("50b Windows: another account's acknowledgement in the footer, named by the file's owner", { skip: process.platform === "win32" && process.env.IRONTRELLIS_TEST_WIN_OTHER_SID ? false : WIN_CLI_RUN + "; needs an earlier step of a second account (IRONTRELLIS_TEST_WIN_OTHER_SID)" }, () => {
   // The Windows run (PLAN.md W-CLI step 3) has itother run, over its own ssh session, irontrellis brief --ack on the shared
   // history named by IRONTRELLIS_TEST_WIN_HISTORY; this account's brief then names itother from its <SID>.jsonl's owner.
   const history = process.env.IRONTRELLIS_TEST_WIN_HISTORY;
@@ -1257,14 +1257,17 @@ test("61 sudo (S1 item 4, E3): no digest, nothing of root's under the caller's h
   const history = join(base, "h", "h.jsonl"); fs.mkdirSync(join(base, "h"), { mode: 0o755 }); fs.chownSync(join(base, "h"), alice.uid, alice.gid);
   const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
   const ssh = (remote) => spawnSyncBounded("ssh", ["-tt", "-i", SSH_KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + join(base, "known_hosts"), alice.name + "@127.0.0.1", remote], { encoding: "utf8", timeout: 120_000 });
-  const cli = (args, { sudo = false, extra = "" } = {}) => (sudo ? "sudo -n --preserve-env=HOME,IRONTRELLIS_HOME,NODE_OPTIONS " : "") + "env NODE_OPTIONS=" + q(process.env.NODE_OPTIONS ?? "") + " NO_COLOR=1 IRONTRELLIS_HISTORY=" + q(history) + " " + extra + q(process.execPath) + " " + q(BIN) + " " + args.map(q).join(" ");
+  const cli = (args, { sudo = false, extra = "" } = {}) => (sudo ? "sudo -n --preserve-env=HOME,IRONTRELLIS_HOME,NODE_OPTIONS " : "") + "env NODE_OPTIONS=" + q(process.env.NODE_OPTIONS ?? "") + " IRONTRELLIS_TEST_RUN=" + q(process.env.IRONTRELLIS_TEST_RUN ?? "") + " NO_COLOR=1 IRONTRELLIS_HISTORY=" + q(history) + " " + extra + q(process.execPath) + " " + q(BIN) + " " + args.map(q).join(" ");
   assert.equal(ssh(cli(["init"]) + " && " + cli(["agent", "create", "a61"])).status, 0, "alice's history");
   const rootStore = join("/root", ".irontrellis", "operator-records", "uid-0.jsonl");
   // MR-398/403: root's record file and briefing cache may exist before the test (a VM in use): each one's bytes are restored
   // afterwards, or the file removed if the test made it.
   const rootState = join("/root", ".irontrellis", "operator-state.json");
-  const kept = [rootStore, rootState].map((f) => [f, fs.existsSync(f) ? fs.readFileSync(f) : null]);
-  t.after(() => { for (const [f, bytes] of kept) { if (bytes === null) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, bytes); } });
+  // The file times come back too (cp -p), and the folders the test made are removed: with-tmp-guard compares both.
+  const aside = fs.mkdtempSync(join(tmpdir(), "f25-61-")), copy = (from, to) => assert.equal(spawnSync("cp", ["-p", from, to]).status, 0, "cp -p " + from);
+  const kept = [rootStore, rootState].map((f, i) => { if (!fs.existsSync(f)) return [f, null]; const to = join(aside, String(i)); copy(f, to); return [f, to]; });
+  const made = [join("/root", ".irontrellis", "operator-records"), join("/root", ".irontrellis")].filter((d) => !fs.existsSync(d));
+  t.after(() => { for (const [f, from] of kept) { if (from === null) fs.rmSync(f, { force: true }); else copy(from, f); } for (const d of made) if (fs.existsSync(d)) fs.rmdirSync(d); fs.rmSync(aside, { recursive: true, force: true }); });
   const rootBefore = linesOf(rootStore).length;
   const ownedBefore = ownedBy(home, 0);
   const s = ssh(cli(["status"], { sudo: true }));
@@ -1413,7 +1416,7 @@ test("67 attribution comes from the file (per-account store)", posixOnly(winStor
 }));
 // 68 (Windows: approvals from HKLM in the full briefing) was built in BUILD-NOTES-02 (windowsBriefingRead): it is test "1W, 68"
 // below (MR-358: the stale stub skip is removed).
-test("69 a real console on Windows (founder script)", { skip: "Windows console only: runs in the f24 founder package r3l, Founder part, case T69 (MR-357), at the final head (skips-01 PLAN.md F-FOUNDER; receipt C:\\it\\f24-founder-report.txt and C:\\it\\f25\\out\\t69-console-raw.txt); UNPROVEN until it runs" }, () => {});
+test("69 a real console on Windows (founder script)", { skip: "Windows console only; docs/TESTING.md says when it last ran" }, () => {});
 test("70 --exit-status", () => {
   const w = setup(world());
   ackAt(w);
@@ -1614,7 +1617,7 @@ test("MR-512 (b): brief on an unreadable history named through a linked folder l
   fs.mkdirSync(real); fs.symlinkSync(real, linked, process.platform === "win32" ? "junction" : "dir");
   // MR-464 (Windows Redirection Guard): a standard user cannot go through a junction it made itself. The premise is asserted; the
   // case then runs where the account can follow its junction (an administrator: GitHub's runner, itagent).
-  if (process.platform === "win32") { try { fs.readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT (MR-464): this account cannot go through its own junction"); return; } }
+  if (process.platform === "win32") { try { fs.readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT: this account cannot go through its own junction"); return; } }
   w.history = join(linked, "h.jsonl");
   setup(w);
   fs.appendFileSync(w.history, "{not a record\n");

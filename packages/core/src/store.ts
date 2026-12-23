@@ -123,7 +123,7 @@ import { challengeProfile } from "./session-auth.ts";
 import { HEAD_ATTESTATION_VERSION_2 } from "./signer.ts";
 import { readReaderPins, readerPinsPathFor } from "./reader-pins.ts";
 import { formatLabelNote, formatLabelSentence } from "./format-releases.ts";
-import { applyEvent, defaultReplayHooks, detectFormat, incompleteMigration } from "./replay.ts";
+import { applyEvent, applyForAppend, defaultReplayHooks, detectFormat, incompleteMigration } from "./replay.ts";
 import { createOrdinaryReplayState as createReplayState } from "./state.ts";
 import { attestHead, attestHeadSync, ownerKeyPathFor } from "./signer.ts";
 import { ownerKeyInForce, unqualifiedHeadSigner, verifyHeadAttestationAt } from "./owner-keys.ts";
@@ -131,11 +131,11 @@ import { anchorsPathFor, attestedRootMismatch, checkAnchorLogs, checkInspectAnch
 import { openWitnessSession } from "./witness-session.ts";
 import { pendingRotationKeysMissing, rotationFenceReason, matchesRotationFile, rotationPublicationPath, discardRotationPublication, type RotationFileIdentity, type PendingRotationRecord, assertRotationAuthorityAvailable, rotationFencePath, rotationFencePresent, rotationAuthorityFinding, assessPendingRotation, readPendingRotation, pendingRotationBatch, pendingRotationPathFor, forgetRotationBaseJudgements, seedRotationBaseJudgement } from "./rotation-pending.ts";
 import { speculate } from "./crypto/parallel-verify.ts";
-import { H2_TRACE, STORE_ACCEPT, STORE_COUNTERS, STORE_CUT, TEST_ENV } from "#test-seams";
+import { H2_TRACE, STORE_ACCEPT, STORE_COUNTERS, STORE_CUT, TAIL_TIMING, TEST_ENV, type TailTimingRecord } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
 import { historyReadMark } from "./history-read-observation.ts";
 import { gatewaySharedCoreForStore } from "./execution.ts";
-import { configuration, openStore } from "./owner.ts";
+import { configuration, isGeneratedHookWrite, openStore } from "./owner.ts";
 import { relayOperatorForStore } from "./relay-operator.ts";
 import { captureSharedOptions } from "./shared-options.ts";
 import { capturePolicy } from "./policy.ts";
@@ -1852,7 +1852,25 @@ const terminated = (bytes: Buffer): boolean => bytes.length === 0 || bytes[bytes
  * in between holds it: wait for it as above); with still none, returned as is, so a torn line is INVALID_HISTORY (the
  * caller's `lineEnds`) exactly as before. `read()` must read the file afresh each time (the incremental path re-stats it).
  */
-const completeTail = (path: string, read: () => Buffer, ownsLock = false): Buffer => {
+export const completeTail = (path: string, read: () => Buffer, ownsLock = false, prompt = false): Buffer => {
+  // STEP-1 M7 (design r4 section 4): the test seam TAIL_TIMING times this call for a measurement; inert as published (no record).
+  const timing = ownSeam(TAIL_TIMING, "tail");
+  if (timing === undefined) return settleTail(path, read, ownsLock, prompt, undefined);
+  const note: TailNote = { reads: 0, decision: null, wakes: [] }, startedAt = performance.now(), startedWall = Date.now();
+  const report = (end: Pick<TailTimingRecord, "outcome" | "terminated" | "code" | "reason">): void => {
+    timing({ path, ownsLock, prompt, startedAt, startedWall, endedAt: performance.now(), endedWall: Date.now(), reads: note.reads, decision: note.decision, wakes: note.wakes, ...end });
+  };
+  let bytes: Buffer;
+  try { bytes = settleTail(path, () => { note.reads += 1; return read(); }, ownsLock, prompt, note); } catch (error) {
+    const e = error as { code?: unknown; detail?: { reason?: unknown } } | undefined;
+    report({ outcome: "threw", code: typeof e?.code === "string" ? e.code : null, reason: typeof e?.detail?.reason === "string" ? e.detail.reason : null });
+    throw error;
+  }
+  report({ outcome: "returned", terminated: terminated(bytes) });
+  return bytes;
+};
+type TailNote = { reads: number; decision: { at: number; kind: "wait" | "prompt-busy" } | null; wakes: { sleptAt: number; wokeAt: number; askedMs: number }[] };
+const settleTail = (path: string, read: () => Buffer, ownsLock: boolean, prompt: boolean, note: TailNote | undefined): Buffer => {
   let bytes = read();
   // RULING-H2-ACCEPTANCE-01 §4 (the pooled matrix): this store holds the writer lock (a pooled revalidation runs inside it), so no
   // other writer can be mid-append: an unterminated tail is torn, judged at once exactly as a fresh open judges it, never
@@ -1872,14 +1890,20 @@ const completeTail = (path: string, read: () => Buffer, ownsLock = false): Buffe
       holder = liveWriterOf(path);
       if (holder === undefined) return bytes;
     }
+    // STEP-1-DESIGN-05-r4 L17 (MR-529): an unfinished record and a live writer seen together: the busy outcome at once, with no
+    // sleep and no further read (the option of the open; off unless a caller sets it).
+    if (prompt) { if (note !== undefined) note.decision = { at: performance.now(), kind: "prompt-busy" }; throw busyTail(path, holder, true); }
+    if (deadline === undefined && note !== undefined) note.decision = { at: performance.now(), kind: "wait" };
     deadline ??= Date.now() + READER_SETTLE_MS;
     if (Date.now() >= deadline) throw busyTail(path, holder);
-    sleep(Math.min(delay, Math.max(1, deadline - Date.now())));
+    const askedMs = Math.min(delay, Math.max(1, deadline - Date.now())), sleptAt = note === undefined ? 0 : performance.now();
+    sleep(askedMs);
+    note?.wakes.push({ sleptAt, wokeAt: performance.now(), askedMs });
     bytes = read();
   }
 };
-const busyTail = (path: string, holder: LockHolder): EngineError =>
-  new EngineError("STORE_BUSY", `history ${path} ends with an incomplete record while a live writer (pid ${holder.pid} on ${holder.hostname}) holds ${path}.writer-lock, and it did not complete within ${READER_SETTLE_MS / 1000} s; nothing was read past the last complete record and nothing was changed. Try again; if it persists, check that writer`, {
+const busyTail = (path: string, holder: LockHolder, prompt = false): EngineError =>
+  new EngineError("STORE_BUSY", `history ${path} ends with an incomplete record while a live writer (pid ${holder.pid} on ${holder.hostname}) holds ${path}.writer-lock, ${prompt ? "and this read does not wait for it" : `and it did not complete within ${READER_SETTLE_MS / 1000} s`}; nothing was read past the last complete record and nothing was changed. Try again; if it persists, check that writer`, {
     lockPath: `${path}.writer-lock`, holder, reason: "INCOMPLETE_TAIL_LIVE_WRITER",
   });
 /** A format-1 or format-2 history with events after genesis must be pinned (every writer pins; only its creation can precede the first pin). */
@@ -1896,10 +1920,10 @@ const pinRequired = (state: MutableReplayState | undefined): boolean => state !=
  * previous attempt parsed (same length and SHA-256): the result would be the same, so it is reused instead of
  * replaying the file again (a missing or rolled-back pin would otherwise cost `attempts` full replays).
  */
-const rereadable = (path: string, parse: (bytes: Buffer, pin: PinnedHead | undefined) => Loaded, ownsLock: () => boolean = () => false): ((pin: PinnedHead | undefined) => Loaded) => {
+const rereadable = (path: string, parse: (bytes: Buffer, pin: PinnedHead | undefined) => Loaded, ownsLock: () => boolean = () => false, prompt = false): ((pin: PinnedHead | undefined) => Loaded) => {
   let previous: { size: number; digest: string; loaded: Loaded } | undefined;
   return (pin) => {
-    const bytes = completeTail(path, () => readHistoryBytes(path), ownsLock());
+    const bytes = completeTail(path, () => readHistoryBytes(path), ownsLock(), prompt);
     if (previous !== undefined && previous.size === bytes.length && previous.digest === createHash("sha256").update(bytes).digest("hex")) return previous.loaded;
     const loaded = parse(bytes, pin);
     const digest = loaded.digest?.copy().digest("hex");
@@ -2405,6 +2429,8 @@ class FileHistoryStore {
     #retryDelayMs;
     #lockTimeoutMs: number;
     #readOnlyFormats;
+    /** STEP-1-DESIGN-05-r4 L17: the open's option (StoreOptions.promptBusyOnLiveIncompleteTail), true only when set to true. */
+    #promptTail = false;
     #trust;
     #historyId;
     #expectIdentity;
@@ -2540,7 +2566,7 @@ class FileHistoryStore {
                     const now = first ? size : statSync(this.path).size;
                     first = false;
                     return control.read(now);
-                }, this.#writing);
+                }, this.#writing, this.#promptTail);
                 if (bytes.length === 0) return;
                 this.#tailStats.lastTailObservation = Object.freeze({ ...control.observation(bytes), status: 'SETTLED' });
                 observed = true;
@@ -2679,14 +2705,14 @@ class FileHistoryStore {
     #sessionSnapshot() {
         this.#releaseSession(); // replacement/retry never has a second live session owner
         let previous: SessionLoaded104 | undefined, completed = false;
-        const ordinary = () => { this.#sessionStats.ordinaryFallbacks++; return loadBytes(completeTail(this.path, () => readHistoryBytes(this.path), this.#writing), this.#hooks); };
+        const ordinary = () => { this.#sessionStats.ordinaryFallbacks++; return loadBytes(completeTail(this.path, () => readHistoryBytes(this.path), this.#writing, this.#promptTail), this.#hooks); };
         return this.#loaderScope(capture => releaseStoreReader(() => {
             const result = snapshot(this.#headPath, pin => {
                 if (previous !== undefined) { const old = previous; previous = undefined; this.#closeSessionEntry(old.session); }
                 completeTail(this.path, () => {
                     try { const size = statSync(this.path).size; return size === 0 ? Buffer.alloc(0) : readRange(this.path, size - 1, 1); }
                     catch (error) { if (errnoCode(error) === "ENOENT") return Buffer.alloc(0); throw unavailable("cannot read history", error); }
-                }, this.#writing);
+                }, this.#writing, this.#promptTail);
                 let fd: number | undefined, transferred = false, owner: SessionEntry102["owner"] | undefined;
                 return releaseStoreReader(() => {
                     try {
@@ -2787,6 +2813,7 @@ class FileHistoryStore {
         this.#retryDelayMs = options.retry?.delayMs ?? 10;
         this.#lockTimeoutMs = typeof options.lockTimeoutMs === "number" && Number.isSafeInteger(options.lockTimeoutMs) && options.lockTimeoutMs > 0 ? options.lockTimeoutMs : 0;
         this.#readOnlyFormats = options.readOnlyFormats ?? FORMAT_READ_ONLY_DEFAULT;
+        this.#promptTail = options.promptBusyOnLiveIncompleteTail === true;
         this.#witnessOff = options.witness === false;
         this.#trust = options.trust ?? "FULL_REPLAY";
         this.#historyId = options.historyId;
@@ -3059,7 +3086,7 @@ class FileHistoryStore {
             }
             return loadBytes(bytes, this.#hooks);
         };
-        return this.#loaderScope(capture => snapshot(this.#headPath, rereadable(this.path, (bytes, pin) => capture(load(bytes, pin)), () => this.#writing), this.#retryAttempts, this.#retryDelayMs));
+        return this.#loaderScope(capture => snapshot(this.#headPath, rereadable(this.path, (bytes, pin) => capture(load(bytes, pin)), () => this.#writing, this.#promptTail), this.#retryAttempts, this.#retryDelayMs));
     }
     /**
      * Full re-read, then the docs/HISTORY-FORMAT.md §9 comparison against the pinned head
@@ -3459,7 +3486,7 @@ class FileHistoryStore {
             const now = first ? size : statSync(this.path).size;
             first = false;
             return readRange(this.path, this.#size, Math.max(0, now - this.#size));
-        }, this.#writing);
+        }, this.#writing, this.#promptTail);
         if (bytes.length === 0)
             return; // nothing new after all (the file was replaced or shrank): the next read reloads it
         size = this.#size + bytes.length;
@@ -3684,7 +3711,7 @@ class FileHistoryStore {
                         baseRecords: confirmOriginal === undefined ? stateRecordsOf(state).map((entry) => ({ kind: entry.kind, key: entry.key, record: structuredClone(entry.record) })) : requiredStoreValue(preparedRead, "prepared snapshot reader")(() => nativeSnapshotRecords(state)),
                         firstWritten: written.length }
                     : undefined;
-                const result = applyEvent(state, raw, this.#hooks);
+                const result = applyStoreWrite(state, raw, this.#hooks, fresh, raws, position);
                 if (!result.ok)
                     throw new EngineError(result.code, `event at position ${position} rejected: ${result.reason}`, { position, code: result.code });
                 if (seed?.baseRoot !== undefined)
@@ -4513,7 +4540,7 @@ class FileHistoryStore {
         const cache = this.#stale || this.#error !== undefined || this.#resumed ? undefined
             : { format: this.#format, state: this.#state, recordHashes: this.#recordHashes, size: this.#size, lastLine: this.#lastLine, digest: this.#digest?.copy().digest("hex") };
         const { loaded, pin, status } = this.#loaderScope(capture => {
-            const load = rereadable(this.path, (bytes) => capture((cache === undefined ? undefined : cachedIfUnchanged(bytes, cache) ?? recheckAgainstCache(bytes, cache)) ?? loadBytes(bytes, this.#hooks)));
+            const load = rereadable(this.path, (bytes) => capture((cache === undefined ? undefined : cachedIfUnchanged(bytes, cache) ?? recheckAgainstCache(bytes, cache)) ?? loadBytes(bytes, this.#hooks)), () => false, this.#promptTail);
             return snapshot(this.#headPath, load, this.#retryAttempts, this.#retryDelayMs);
         });
         this.#ownRuntime(loaded.state);
@@ -4674,6 +4701,21 @@ export function openHistoryStore(path: string, options = {}) {
         return new FileHistoryStore(path, options);
     return restrictToFormat2(new FileHistoryStore(path, format2StoreOptions(options, [EXECUTION_PREFIX_DIGEST])));
 }
+// Migration creates a fresh store from a fully checked transcription. Only
+// that exact captured batch can replay the existing source prefix. Public
+// imports go through the normal new-write check, as do later dispositions.
+import { transcribedPrefixEnd } from "./migrate.ts";
+const migrationEnds = new WeakMap<readonly CanonicalEvent[], number>();
+function applyStoreWrite(state: MutableReplayState, raw: CanonicalEvent, hooks: ReplayHooks,
+                         fresh: boolean, batch: readonly CanonicalEvent[], position: number) {
+    const end = fresh && position > 0 ? migrationEnds.get(batch) : undefined;
+    if (end !== undefined && position <= end && state.shadow?.until === end &&
+        state.genesis.migratedFrom?.position === end) {
+        return applyEvent(state, raw, hooks);
+    }
+    return applyForAppend(state, raw, hooks, isGeneratedHookWrite(raw) ? "generated" : "ordinary");
+}
+
 /**
  * Creates the file exclusively (mode 0600) and writes the genesis batch;
  * `HISTORY_EXISTS` when the file is there. For a format-1 genesis, an owner key
@@ -4690,7 +4732,11 @@ export function createHistoryStore(path: string, genesis: readonly CanonicalEven
     const events = genesisSnapshot(genesis), format = detectFormat(events);
     if (format !== TRELLIS2_FORMAT)
         refuseFormat1Writer(format === undefined ? "a genesis of undetected format" : `a ${format} genesis`);
-    return createStore(path, events, checked, true);
+    const end = transcribedPrefixEnd(genesis);
+    if (end === undefined) return createStore(path, events, checked, true);
+    migrationEnds.set(events, end);
+    try { return createStore(path, events, checked, true); }
+    finally { migrationEnds.delete(events); }
 }
 function createStore(path: string, genesis: readonly CanonicalEvent[], options: StoreOptions, format2Only: boolean) {
     historyReadMark("open", "history", path, "store/createStore/entry");

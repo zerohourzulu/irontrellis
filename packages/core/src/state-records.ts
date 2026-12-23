@@ -57,6 +57,7 @@ import { entityRuntime } from "./entity-runtime-registry.ts";
 import type { OwnerMemoryLedger } from "./owner-memory-ledger.ts";
 import { dedicatedBuffer, dedicatedDigest } from "./staging-buffer.ts";
 import { canonicalEncode, canonicalQuotedUtf8Length, captureValue, compareProtocolStrings, wireAmounts } from "./canonical.ts";
+import { snapshotRecordText } from "./snapshot-compare.ts";
 import { createHash, hash as oneShotHash } from "node:crypto";
 import { bytesToHex, hashCanonical, hexToBytes } from "./hash.ts";
 import { PROJECTION_VERSION, signedControlEffect } from "./events.ts";
@@ -243,6 +244,19 @@ export function leafOf(kind: string, key: string, record: Rec): Uint8Array {
   const inner = sha256Once(canonicalRecordText(record));
   const preimage = Buffer.concat([ZERO, UTF8.encode(kind), ZERO, UTF8.encode(key), ZERO, inner]);
   return sha256Once(preimage);
+}
+/** The same §7.1 leaf over a freshly parsed snapshot entry. One short workspace per root recomputation.
+ * The composite key already contains the middle NUL. Its UTF-8 length is at most three times its UTF-16 length.
+ * Both SHA-256 hashes are recomputed. Only the independent digest escapes the synchronous call. */
+export function snapshotLeafOf(kind: string, composite: string, record: Rec, work: Buffer): Uint8Array | undefined {
+  if (3 * composite.length + 34 > work.length) return undefined;
+  const text = snapshotRecordText(kind, record);
+  if (text === undefined) return undefined;
+  work[0] = 0;
+  const end = 1 + work.write(composite, 1, "utf8");
+  work[end] = 0;
+  work.set(sha256Once(text), end + 1);
+  return sha256Once(work.subarray(0, end + 33));
 }
 /** Hash borrowed canonical data in bounded pieces. The digest passed to the consumer
  * stays charged through validation and publication, including nested leaf checks. */

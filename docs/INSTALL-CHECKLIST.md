@@ -1,10 +1,10 @@
 # IronTrellis Install Checklist
 
-*RAmEx Labs · For IronTrellis 1.0.0-rc.3 and 1.0.0-rc.3.1, with its Commissioning Disclosure · Last reviewed: 5 November 2026*
+*RAmEx Labs · IronTrellis 1.0.0-rc.4 · 18 December 2026*
 
 ---
 
-This checklist covers commissioning an IronTrellis (formerly Continuity) installation: before, during and after. A note like (D6) points to item 6 of the Commissioning Disclosure, which gives the reason. Commands are those of IronTrellis 1.0.0-rc.3; `<history>` stands for your history file.
+Use this checklist before, during and after commissioning IronTrellis. Match the [Commissioning Disclosure](COMMISSIONING-DISCLOSURE.md) and its acknowledgement to your release. D6 means disclosure section 6. Substitute your history file for `<history>`.
 
 - **Light path:** one person, a home lab, nothing important at stake. You still read and sign the disclosure.
   *What this path gives up:* with no witness and no independent publication of your keys, nothing outside your machine shows which copy of the history is the latest or which keys are real. With no trusted time source, every time is only your machine's claim. With no coverage table, the record shows what passed through IronTrellis, not what your agents did. That is why it is for experiments only.
@@ -18,13 +18,14 @@ Read every **Not in this release** line in the disclosure before you start: each
 ## Light path (single experimenter)
 
 ### Before
-- [ ] Read the Commissioning Disclosure in full. Note the release version and the file's fingerprint (`shasum -a 256 COMMISSIONING-DISCLOSURE.md`) (Before you sign).
+- [ ] Read the disclosure in full. Record its release version and fingerprint. From the release checkout, run `shasum -a 256 docs/COMMISSIONING-DISCLOSURE.md` (Before you sign).
 - [ ] Use a separate machine or virtual machine, not your everyday computer (D9).
 - [ ] Decide what the agents may touch. Keep real payment cards and production passwords away from them (D10).
-- [ ] Install: `npm install -g irontrellis@next` (Node 22.18 or later). For Claude Code, also `npm install -g @ramex-labs/irontrellis-hooks@next`.
+- [ ] Use Node 22.18.0 or later. Run `npm install -g irontrellis@1.0.0-rc.4`. For coding agents, also run `npm install -g @ramex-labs/irontrellis-hooks@1.0.0-rc.4`.
 
 ### During
-- [ ] Create the history: `irontrellis init --history <history>`, or for Claude Code, `irontrellis-hook init --agent claude-code` and then either enable the IronTrellis plugin or run `irontrellis-hook install claude-code --write`. This keeps the owner key as a file on the machine, which is acceptable for experiments only (D3).
+- [ ] Create one experimental history. Run `irontrellis init --history <history>` for the CLI alone. For a new Claude Code project, run `irontrellis-hook init --agent claude-code --dir /work/app` instead, using your project path. Both examples keep the owner key on disk (experiments only, D3).
+- [ ] For Claude Code, follow the [direct hook](../packages/hooks/README.md#upgrade) or [plugin](../plugins/irontrellis/README.md#install) guide. Skip any setup step already completed. [Preview and confirm the installation](OPERATOR.md#reinstall-coding-agent-hooks) separately. On Windows use the direct hook.
 - [ ] Move the next owner key off the machine straight away (`<history>.owner-next-key.json`), even if only to a USB stick in a drawer (D2).
 - [ ] Label this history "experimental, untrusted" (D3).
 - [ ] Optionally record a local anchor now and then: `irontrellis --history <history> anchor`. It protects against accidents, not against whoever runs the machine (D7).
@@ -44,9 +45,9 @@ Read every **Not in this release** line in the disclosure before you start: each
 
 ### Before
 - [ ] Name an installation owner and an incident lead.
-- [ ] Check the downloaded release: in a checkout of its tag, `node scripts/release-manifest.mjs --verify-release <dir>` with every release file in `<dir>` (D1).
+- [ ] From the release tag, run `node scripts/release-manifest.mjs --verify-release <dir>` with all release files in `<dir>` (D1).
 - [ ] Install the published packages on the production machine, from npm or from the release's package files. Do not run production from a source checkout: only the published packages ship with their test hooks inert, and in a checkout a Node option can switch them on.
-- [ ] Send the disclosure to every signatory in good time (your rules set how many days); record its fingerprint and the release version (Before you sign).
+- [ ] Send every signatory the disclosure by your deadline. Record its release version and SHA-256 fingerprint (Before you sign).
 - [ ] **Keys.** Decide the number of owner keys, their custodians, and the signing rule (how many signatures for which actions) (D2).
 - [ ] Choose the signer that will hold each owner key from the very first command: an SSH agent (a hardware key works through gpg-agent's SSH support; FIDO `sk-` keys are refused), a Vault Transit key, or a command signer (D3).
 - [ ] Create the next owner key away from the IronTrellis machine, so that only its public key is ever on the machine (D2).
@@ -89,8 +90,9 @@ Read every **Not in this release** line in the disclosure before you start: each
 - [ ] Run `irontrellis --history <history> witness status` and confirm the witness holds the latest owner-signed head (D8).
 - [ ] Publish the coverage table with date and assessor (D10).
 - [ ] Test the stop channel (D14) and advancing an agent's epoch (retiring its sessions) on a test agent: `irontrellis --history <history> epoch advance <agent> --from <n> --to <n+1>` (D5).
-- [ ] Rehearse the key-change procedure on a throwaway history, never on the real one; the first real rotation is a scheduled ceremony (D2). On histories below 2.3, key recovery is impossible, even with committed next keys. While you still hold your owner keys, check that every reader supports 2.4 and run `irontrellis upgrade --to 2.4`. The one-way upgrade requires the current owners’ approval. Upgrade before enabling `COMMITTED_NEXT_KEYS` or running `owner commit-next-key`. Check how many signatures each of the current and recovered policies requires for the disposition record (its threshold, including any increase for that event). A threshold of two or more prevents 1.0.0-rc.3 CLI recovery. When both permit one signature and a recovered signing key is available locally, rehearse `irontrellis --history <history> owner recover --next-key <file> --new-next-public-key <key> --dry-run` there too.
-- [ ] If Codex or Cursor hooks were installed by 1.0.0-rc.2.3 or earlier, run `irontrellis-hook install codex --write` or `irontrellis-hook install cursor --write` again, so their entries no longer look `irontrellis-hook` up through PATH (D3).
+- [ ] Rehearse key changes on a disposable history. Schedule the first real rotation as a ceremony (D2). Recovery requires version set 2.3 or later. While you still have owner keys, check that every reader supports 2.4. Run `irontrellis --history <history> upgrade --to 2.4` with the current owners’ approval before enabling `COMMITTED_NEXT_KEYS` or using `owner commit-next-key`. The upgrade is one-way.
+- [ ] For the rehearsal, check both policies’ disposition thresholds, including any increase for that event. Follow the [recovery procedure](OPERATOR.md#43-recovering-lost-or-stolen-owner-keys) for multiple signatures. If both policies permit one signature and a recovered signing key is local, preview on the disposable history with `irontrellis --history <history> owner recover --next-key <file> --new-next-public-key <key> --dry-run`.
+- [ ] [Reinstall existing hooks](OPERATOR.md#reinstall-coding-agent-hooks) when upgrading. Keep your history and configuration. Skip `init`. Review the preview in your own terminal and check host settings before starting a new session (D3).
 - [ ] On Windows, approve the rotation helper (PLATFORMS section 3). The approval is a record that an administrator knew about and allowed the helper, not a security control: the helper runs with the user's own rights and does only what that user could do.
 - [ ] Upgrade every remote witness to this release, so that it can accept a recovery after every current key is lost (D8).
 - [ ] On Linux or macOS, if more than one account (a service account included) works on a history, have an administrator run `sudo irontrellis operator-store init --shared --group <group>` once, so their sign-in briefings show each other's records; members see each other's names and refusals ([sign-in briefings](reference/operator-briefings.md#a-shared-store-for-several-accounts-linux-and-macos)).

@@ -2,7 +2,9 @@
 
 IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. `@ramex-labs/irontrellis-remote` is the public SDK for the format-2 cooperative remote executor: it lets an agent's tool call run at a remote service that cooperates with that record. The service, called the destination, receives the history itself and checks each operation against it before acting.
 
-This 1.0.0-rc.3.2 port, rebuilt on the format-2 engine (`@ramex-labs/irontrellis`, called Core below), requires Node.js 22.18 or later and the exact 1.0.0-rc.3.2 Core and remote-tools packages named in `package.json`.
+This 1.0.0-rc.4 port, rebuilt on the format-2 engine (`@ramex-labs/irontrellis`, called Core below), requires Node.js 22.18 or later and the exact 1.0.0-rc.4 Core and remote-tools packages named in `package.json`.
+
+For guide links, find `version` in this npm package’s `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open `packages/remote/README.md`.
 
 ## One call, start to finish
 

@@ -1,23 +1,21 @@
 # Migrating from Continuity
 
-IronTrellis (formerly Continuity) keeps a signed, replayable history of who may act for whom. This page is for anyone moving Continuity code, or history files written in the Continuity era, to IronTrellis 1.0.0-rc.3.2.
+Move from Continuity to IronTrellis 1.0.0-rc.4 in two independent steps.
 
-Two things move, and they move separately:
+- **Code.** Rename packages and update calls (sections 1 and 2).
+- **Histories.** Package and domain changes leave signed histories under their original rules. IronTrellis reads older formats without writing them. Conversion requires an explicit, signed migration (section 3).
 
-- **Your code** moves by renaming packages and changing a few calls (sections 1 and 2).
-- **Your history files** stay as they are until you convert them. A new package name or domain version does not migrate a signed history: each file keeps its own profile and compatibility rules. This release opens older files read only, and converts one to format 2 only when you ask, as an explicit, signed step (section 3).
-
-Keep the source archive, and verify every supported transition with the implementation you choose.
+Keep the source archive and verify each transition with your chosen implementation.
 
 ## Format 2, the target
 
-This release writes history format 2, which was released with 1.0.0-rc.2. Histories written by 1.0.0-rc.2 keep their verdicts: later versions must read them exactly as 1.0.0-rc.2 does, or refuse them, and rule fixes after 1.0.0-rc.2 come as a new format. That holds for a history you migrate with this release too: the target is a format-2 history it writes.
+Migration writes format 2, introduced in 1.0.0-rc.2. Later readers must preserve its verdicts exactly or refuse the history. Rule changes require a new format.
 
-Format 2 as released means challenge profile g3, the default. (A challenge profile fixes exactly what a session signs.) The other profile, `frozen-r2.3`, only verifies the frozen conformance vectors.
+The challenge profile determines what sessions sign. Format 2 defaults to `g3`. Reserve `frozen-r2.3` for frozen conformance vectors.
 
 ## An example first
 
-Say your team ran Continuity and has a history at `team.jsonl`. The move takes four commands:
+Compare unpinned `team.jsonl` with a trusted copy first. The migration prompts for a reason. With redirected input, supply `--reason`.
 
 ```sh
 irontrellis migrate --status --history team.jsonl
@@ -26,16 +24,14 @@ irontrellis migrate --status team-v2.jsonl.migration-plan.json
 irontrellis --history team-v2.jsonl verify
 ```
 
-1. **Ask what the file is.** For a legacy or format-1 history, the first command answers `NEEDS_MIGRATION` (a file this release reads but doesn't write) and prints the command to run next.
-2. **Migrate it.** Continuity never pinned its files, so a Continuity source needs `--accept-unpinned-source`. Before you pass it, compare the file with a copy you trust ("The source pin", below, says why). The command writes `team-v2.jsonl`, signed under a new owner key in `team-v2.jsonl.owner-key.json` (its options can name a key a signer holds instead). By default it also commits the new history to a next owner key, written to `team-v2.jsonl.owner-next-key.json`, which you then move off this host. It prints the new history id.
-3. **Check where it stands.** The third command reports the phase the plan reached. After a complete run that is `FENCED`, and the next step it names is to point hooks, gateways and the CLI at the target. If a run was interrupted, running the same `migrate` command again resumes from where it stopped.
-4. **Verify the target.** Then point hooks, gateways and scripts at `team-v2.jsonl`, and set the new history id as `historyId` in the hook and gateway configurations.
-
-`team.jsonl` itself is never modified. It stays as the archive, with a fence file, `team.jsonl.migrated`, beside it, and every write to it is refused.
+1. **Identify the file.** This example returns [`NEEDS_MIGRATION`](#is-a-file-eligible).
+2. **Convert it.** Continuity never [pinned its files](#the-source-pin). The command signs `team-v2.jsonl` with a new owner key in `team-v2.jsonl.owner-key.json` or a key you specify through a signer. It prints the new history id. By default it also commits to the next key in `team-v2.jsonl.owner-next-key.json`. Move that key off this host.
+3. **Check the plan.** Completion means `FENCED`. The original `team.jsonl` remains unchanged. The fence file `team.jsonl.migrated` beside it prevents further writes through IronTrellis. To resume an interrupted plan, repeat the migration command.
+4. **Verify the target.** Then point hooks, gateways, the CLI and scripts at `team-v2.jsonl`. Set `historyId` in hook and gateway configurations to the new id.
 
 ## 1. Moving your code
 
-| Continuity | IronTrellis 1.0.0-rc.3.2 |
+| Continuity | IronTrellis 1.0.0-rc.4 |
 |---|---|
 | `@ramex-labs/continuity`: the local owner, runtime and execution APIs | `@ramex-labs/irontrellis/local` and the documented core entry points |
 | The Continuity engine and store | The core's root entry point and `/store`, under the supported history profile |
@@ -48,7 +44,7 @@ irontrellis --history team-v2.jsonl verify
 
 The gateway's `/http`, `/cooperative`, `/tasks` and `/access-http` entry points are part of this release. The MCP client and server libraries are pinned to **2.3.0**.
 
-If you build, fork or repackage these packages, keep their workspace dependencies, `publishConfig`, the `default` export entries and the full `1.0.0-rc.3.2` version spelling. Keep the repository's NOTICE and the required third-party notices too. An older suggestion to discard dependency notices doesn't apply to this package set.
+If you build, fork or repackage these packages, keep their workspace dependencies, `publishConfig`, the `default` export entries and the full `1.0.0-rc.4` version spelling. Keep the repository's NOTICE and the required third-party notices too. An older suggestion to discard dependency notices doesn't apply to this package set.
 
 ## 2. Changing callers
 
@@ -88,11 +84,13 @@ Each of these changes an answer in a specific case; outside them, the differenti
 ### The commands
 
 ```sh
-irontrellis migrate old.jsonl new.jsonl [--plan <file>] [--accept-unpinned-source] [--no-next-key]
+irontrellis migrate old.jsonl new.jsonl [--plan <file>] [--accept-unpinned-source] [--no-next-key] [--reason <text>]
 irontrellis migrate --status [<plan>]
 ```
 
-A migration moves through four phases, recorded in its plan file:
+For `--accept-unpinned-source`, `--reuse-existing-key` or `--no-next-key`, explain your overrides in one line of up to 200 characters. Keep secrets out of the comment. Without a terminal on standard input, the first run requires `--reason` or returns `OVERRIDE_REASON_REQUIRED`. Resuming uses the recorded comment.
+
+The plan records four phases.
 
 ```mermaid
 flowchart TD
@@ -121,9 +119,11 @@ Among the sources `migrate` refuses with `MIGRATION_UNSUPPORTED`:
 | A source already fenced to another target | `SOURCE_FENCED` |
 | A format-2 history | `SOURCE_FORMAT_2` |
 
-The first three stay readable and verifiable, read only ([known issue 15](records/KNOWN-ISSUES-r3.md) covers the rotation and witness cases).
+The first three stay readable and verifiable, read only ([known issue 15](records/KNOWN-ISSUES-r4.md) covers the rotation and witness cases).
 
 ### The source pin
+
+Migration carries [reserved-prefix names](HISTORY-FORMAT.md#ids-generated-for-hooks) into the target as legacy names.
 
 The source's pinned head must match the file, unless you deliberately accept an unpinned legacy source with `--accept-unpinned-source`. That choice carries a risk: unsigned legacy control events could have been changed before the migration, and signing the converted history does not retroactively authenticate them. Compare the source against independently trusted copies before you accept it.
 
@@ -139,14 +139,16 @@ A migrated history and its source can answer different, profile-specific questio
 
 ### Is a file eligible?
 
-Not every Continuity preview history or owner-policy configuration is eligible. Run `irontrellis migrate --status --history <file>` to see which of four kinds a file is:
+`irontrellis migrate --status --history <file>` classifies the file. Conversion checks eligibility. Some preview histories and owner policies cannot be converted. A format-1 history can show `NEEDS_MIGRATION` yet be refused with `SOURCE_KEY_ROTATED` or `SOURCE_WITNESS_BOUND`. See [Sources that are refused](#sources-that-are-refused).
 
 | Answer | Meaning |
 |---|---|
 | `NATIVE_FORMAT_2` | A history created in format 2: nothing to migrate |
-| `MIGRATION_TARGET` | A format-2 history migrated from an older one |
+| `MIGRATION_TARGET` | A migrated history. Earlier tools could write format 1. This release writes format 2. |
 | `FENCED_SOURCE` | A migrated source, kept read only; the answer names its target |
-| `NEEDS_MIGRATION` | A legacy or format-1 history that still needs migrating |
+| `NEEDS_MIGRATION` | A legacy or format-1 history with neither a fence nor a recorded source |
+
+For a migration target, add `--json` to read the file's `format` and its source's `migratedFrom.format`. Keep a format-1 migration target read only. Another conversion would fail with `SOURCE_ALREADY_MIGRATED`.
 
 Unsupported continuation and duty record profiles must fail explicitly. Successful legacy differential cases are not universal compatibility evidence.
 
@@ -162,8 +164,8 @@ Unsupported continuation and duty record profiles must fail explicitly. Successf
 - chain deployment parity;
 - a safe recovery from every lost credential.
 
-Chain anchoring, for its part, isn't verified by this release itself (`verify` checks Rekor receipts and local anchor logs only): the outbox's anchor check produces no report, and the separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](records/KNOWN-ISSUES-r3.md)).
+Chain anchoring, for its part, isn't verified by this release itself (`verify` checks Rekor receipts and local anchor logs only): the outbox's anchor check produces no report, and the separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only ([known issues 54 and 71](records/KNOWN-ISSUES-r4.md)).
 
-Keep the backup, custody and witness procedures from [OPERATOR](OPERATOR.md) and [SECURITY](SECURITY.md) alongside the conversion plan. To see where any file stands, start with `irontrellis migrate --status --history <file>`.
+Keep the backup, custody and witness procedures from [OPERATOR](OPERATOR.md) and [SECURITY](SECURITY.md) alongside the conversion plan.
 
 *Last reviewed: 24 October 2026. This page is revisited at each release.*

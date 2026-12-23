@@ -4,8 +4,8 @@
  * Section 6 (P2, P3): every deny and failure reply of the guard (runHook, answer) and every denial decideTool makes leaves one
  * `refusal` line, or one `fail-open` line where failOpen lets a tool call through, through Core's one refusal writer
  * (recordRefusal). The reply is built first and the line written after it; the writer never throws, and nothing it does
- * changes a byte of any reply (MR-214 M3). A denial the grants decided leaves a line only when the history did not record it
- * (`historyRecord`: "spooled" with its refusal id, "none", or "lost-to-conflict").
+ * changes a byte of any reply (MR-214 M3). Verified account entries keep a diagnostic for each refusal, including grant
+ * denials with a signed record. Legacy entries skip the diagnostic for grant denials recorded in the history.
  *
  * Section 10 (G1 to G7): the agent's SessionStart gets one more paragraph after the opening context, built from the history
  * the hook already has open, at most 1,500 characters, within 500 ms; every failure is caught and said in one fixed
@@ -14,13 +14,13 @@
  * Nothing here is ever an input of a decision, and no line holds a tool's name or input, a path other than the configured
  * history, or a host session id (only the first 16 hex digits of its sha256).
  */
-import { createHash } from "node:crypto";
 import { EngineError, IronTrellisError, type LocalOwner } from "@ramex-labs/irontrellis";
 import { appendOperatorLine, countNotRecorded, effectiveAccount, loadBriefingModule, operatorHome, ownerHistoryView, recordRefusal, scopeFor, type Effect } from "@ramex-labs/irontrellis/internal-operator";
 import type { HistoryView } from "@ramex-labs/irontrellis/internal-operator";
 import { HookConfigError, type HookConfig } from "./config.ts";
 // M6 (FABLE-REVIEW-BUILD-01): the briefing module and the rows data are loaded at a SessionStart only, never on a tool call.
 import { hookFailure } from "./failure-text.ts";
+import { stopRequested } from "./handover.ts";
 import type { Protocol, ToolDecision } from "./protocols/types.ts";
 
 /**
@@ -34,9 +34,9 @@ export type DenialFacts = Readonly<{ class: HookRefusalClass; code: string; erro
 export type LineContext = Readonly<{ operation: string; config?: HookConfig; hostSessionId?: string }>;
 type HistoryRecord = "none" | "spooled" | "lost-to-conflict";
 
-/** section 5: the first 16 hex digits of sha256 of the host session id (the hook names its session files by that hash). */
-export const hostSessionKey = (hostSessionId: string | undefined): string | undefined =>
-  hostSessionId === undefined || hostSessionId === "" ? undefined : createHash("sha256").update(hostSessionId, "utf8").digest("hex").slice(0, 16);
+/** section 5: the first 16 hex digits of sha256 of the host session id: the one hash (protocols/types.ts). */
+import { hostSessionKey } from "./protocols/types.ts";
+export { hostSessionKey };
 
 /** The protocol-independent kind of a host event name (the line's operation when the event itself could not be read). */
 export function eventKindOf(protocol: Protocol, eventName: string): string {
@@ -55,8 +55,9 @@ export function classed<T extends ToolDecision>(decision: T, facts: DenialFacts)
 }
 export const denialFacts = (decision: ToolDecision): DenialFacts | undefined => DENIALS.get(decision);
 
-/** One line; never throws, never retries (P9). */
+/** One line; never throws, never retries (P9). Item 17 L6: a worker asked to stop begins no further line. */
 function write(context: LineContext, facts: Readonly<{ code: string; errorReason?: string; effect: Effect; class: HookRefusalClass; refusalId?: string; historyRecord?: HistoryRecord }>, kind: "refusal" | "fail-open"): void {
+  if (stopRequested()) return;
   try {
     const config = context.config, hostSession = config === undefined ? undefined : hostSessionKey(context.hostSessionId);
     recordRefusal({
@@ -70,16 +71,32 @@ function write(context: LineContext, facts: Readonly<{ code: string; errorReason
   } catch { /* the reply is already final: nothing here may change it */ }
 }
 
+/**
+ * Item 17 L10: the line of a refusal by the front, written by its helper: one attempt, best effort. Only fields known to
+ * describe this call: the agent and the history of the route's own configuration (or none), and the hashed host session from
+ * the call's own slot (or none). Never anything of another call's slot, and no text of the worker.
+ */
+export function persistFrontRefusal(code: "HOOK_TIME_LIMIT" | "HOOK_STILL_WORKING" | "HOOK_NO_ANSWER", config: HookConfig | undefined, hostSession: string | undefined, budgetUnavailable = false): void {
+  try {
+    recordRefusal({
+      surface: "irontrellis-hook", operation: "tool", code, effect: "none", class: code === "HOOK_NO_ANSWER" ? "failure" : "history-unavailable",
+      ...(budgetUnavailable && code === "HOOK_TIME_LIMIT" ? { errorReason: "time budget could not be established" } : {}),
+      ...(config === undefined ? {} : { agentId: config.agentId, historyPath: config.history, ...(config.historyId === undefined ? {} : { historyId: config.historyId }) }),
+      ...(hostSession === undefined ? {} : { hostSession }),
+    }, "refusal");
+  } catch { /* one attempt; the answer is already final */ }
+}
+
 /** A denial the hook decided (protective, session, read-only, reader-clock, unmapped fallback): the call did not run. */
 export function persistDenial(context: LineContext, facts: DenialFacts): void {
   write(context, { ...facts, effect: "none" }, "refusal");
 }
 
 /**
- * A tool decision's line, after its reply is built: none for an allow, ask or defer; for a grant denial only when the history
- * did not record it (P3). `recording` is what recordToolRefusal did: its result, the error it threw, and the refusal id.
+ * Only denials get a line here, after delivery. Link to a recorded or spooled refusal by ID so a briefing can
+ * recognize the corresponding signed event in its range. A diagnostic never triggers a second history write.
  */
-export function persistToolDecision(context: LineContext, decision: ToolDecision, recording: Readonly<{ attempted: boolean; result?: unknown; threw?: true; thrown?: unknown; refusalId?: string }>): void {
+export function persistToolDecision(context: LineContext, decision: ToolDecision, recording: Readonly<{ attempted: boolean; result?: unknown; threw?: true; thrown?: unknown; refusalId?: string }>, source: "account" | "legacy"): void {
   const facts = denialFacts(decision);
   if (decision.verdict !== "deny" || facts === undefined) return;
   let historyRecord: HistoryRecord | undefined, recorded = false;
@@ -91,7 +108,7 @@ export function persistToolDecision(context: LineContext, decision: ToolDecision
     else if (typeof result.eventId === "string") recorded = true;
     else historyRecord = result.reason === "SPOOLED" ? "spooled" : "none";
   }
-  if (facts.class === "grant" && recorded) return;
+  if (source === "legacy" && facts.class === "grant" && recorded) return;
   const refusalId = recorded || historyRecord === "spooled" ? recording.refusalId : undefined;
   write(context, { ...facts, effect: "none", ...(refusalId === undefined ? {} : { refusalId }), ...(historyRecord === undefined ? {} : { historyRecord }) }, "refusal");
 }

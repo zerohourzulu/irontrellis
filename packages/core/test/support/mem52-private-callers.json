@@ -2,20 +2,20 @@
   "packages": {
     "agent-shims": 6,
     "anchor-outbox": 16,
-    "cli": 41,
-    "core": 243,
-    "hooks": 35,
+    "cli": 43,
+    "core": 251,
+    "hooks": 82,
     "managed-agents": 8,
     "mcp-evidence": 15,
-    "mcp-gateway": 130,
+    "mcp-gateway": 131,
     "reference-0.2": 51,
     "reference-0.3": 308,
     "remote-tools": 19,
     "remote": 16,
-    "witness": 24
+    "witness": 25
   },
-  "fileCount": 912,
-  "sourceTreeSha256": "2358514a1633b049f049a2b5876a24186a69503da52c0e6fc13e2a26e5185643",
+  "fileCount": 971,
+  "sourceTreeSha256": "19308e6a5423cef2448fcb39c400685b7c869c0201869766474c3e1257f78c16",
   "sites": [
     {
       "file": "packages/core/src/admission.ts",

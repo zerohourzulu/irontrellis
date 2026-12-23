@@ -5,7 +5,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { commandSpellings, controlCommand, protection, validateConfig } from "../dist/index.js";
+import { commandSpellings, controlCommand, protection, validateConfig } from "../dist/index.js"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
 test("review corpus: every writing command of the block 3 review is flagged (the sanity cases stay flagged)", () => {
   const cases = [
@@ -88,7 +91,7 @@ test("commandSpellings: as written, POSIX-normalized, Windows-normalized", () =>
   assert.deepEqual(commandSpellings("irontrellis verify"), ["irontrellis verify"]);
 });
 
-test("rule 1 sees protected paths through quote splicing too", () => {
+test("rule 1 sees protected paths through quote splicing too", { skip: LINUX_ACCOUNT_SKIP }, () => {
   const config = validateConfig({ history: "/s/h.jsonl", owner: "o", agentId: "a", policy: { sideEffecting: [], readOnly: [] } }, "/p/irontrellis-hook.json");
   for (const command of ["cat ~/.iron''trellis/history.jsonl", "cat /p/.iron\"\"trellis/x", "type C:\\Users\\me\\.iron^trellis\\h.jsonl", "cat /s/h.jsonl.owner-k''ey.json", "cat /s/h.js''onl"]) {
     assert.equal(protection(config, "Bash", { command }, "/p")?.code, "PROTECTED_PATH", command);

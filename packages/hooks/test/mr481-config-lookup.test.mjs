@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const launcher = resolve(here, "../bin/irontrellis-hook.mjs");
 const { runBounded } = await import("./support/bounded-child.mjs");
@@ -116,12 +116,16 @@ test("MR-483 item 2: a project config that is a link leading NOWHERE (dangling) 
   assert.equal(config.findConfigFile(s.project), s.projectConfig, "a link to a real config: found");
 });
 
-test("MR-481 item 1 controls: a config that is genuinely missing (ENOENT) walks up to the ancestor's, as before; a component that is not a folder (ENOTDIR) too; none at any level is absent", async (t) => {
+test("MR-481 item 1 controls: a config that is genuinely missing (ENOENT) walks up to the ancestor's, as before; a component that is not a folder (ENOTDIR) too; none at any level is absent", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const s = await tree(t);
   fs.rmSync(s.projectConfig);
   // Passes at 4206473b too (the behaviour kept): only findConfigFile and failOpenForRoute, the API both trees have.
   assert.equal(config.findConfigFile(s.project), s.ancestorConfig, "ENOENT: the ancestor's");
-  assert.equal(failOpenForRoute(s.env, s.project), true, "and its failOpen applies, as before (the user's choice in that folder)");
+  // rc.4 (MR-586 addendum 9 (a)): on macOS and Linux fail-open comes from the account's approval alone, never from a project
+  // file found by this lookup, an ancestor's included (src/hook.ts failOpenForRoute: "A legacy route lookup can never
+  // establish account approval"). Elsewhere the ancestor's failOpen applies, as before.
+  if (process.platform === "darwin" || process.platform === "linux") assert.equal(failOpenForRoute(s.env, s.project), false, "the ancestor's failOpen does not apply on an account platform: fail-open comes from the account's approval alone");
+  else assert.equal(failOpenForRoute(s.env, s.project), true, "and its failOpen applies, as before (the user's choice in that folder)");
   const file = join(s.project, "a-file"); fs.writeFileSync(file, "x\n");
   assert.equal(config.findConfigFile(join(file, "below")), s.ancestorConfig, "ENOTDIR: a component that is not a folder walks up");
   const bare = fs.realpathSync(tracked(fs.mkdtempSync(join(tmpdir(), "irontrellis-mr481-none-"))));

@@ -1,5 +1,6 @@
 """Run the generated F-inspect duty, capacity, paged-all and omitted-source-receipt cases."""
 import json
+import os
 from historical_parity import canonical, historical_reports, without_memory
 import sys
 import subprocess
@@ -12,7 +13,8 @@ def check(test,label,detail):
     if not test: issues.append([label,detail])
 def read(tree,h,backing,budget,mode,contrast="normal"):
     cmd=[node,"--conditions=irontrellis-test",str(driver),tree,str(h),str(case/"records"),backing,budget,mode,contrast]
-    child=subprocess.run(cmd,capture_output=True,text=True,timeout=300)
+    env = dict(os.environ, IRONTRELLIS_TEST_RUN="with-test-seams-v1")
+    child=subprocess.run(cmd,capture_output=True,text=True,timeout=300,env=env)
     print(json.dumps(dict(argv=cmd,status=child.returncode,stdout=child.stdout,stderr=child.stderr)),flush=True)
     check(child.returncode==0,"exit",cmd)
     if child.returncode: return None

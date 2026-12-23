@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as folder:
                 log = work / (dest.name + "-" + verb + ".json")
                 cmd = list(map(str, [node, "--conditions=irontrellis-test", "--import", preload,
                                      Path(tree) / "packages/mcp-gateway/dist/ops-cli.js", verb, *args]))
-                env = dict(os.environ, MEM52_TREE=tree, MEM52_HISTORY=str(h), MEM52_READ_TRACE=str(log), IRONTRELLIS_WITNESS_POLICY=str(policy))
+                env = dict(os.environ, IRONTRELLIS_TEST_RUN="with-test-seams-v1", MEM52_TREE=tree, MEM52_HISTORY=str(h), MEM52_READ_TRACE=str(log), IRONTRELLIS_WITNESS_POLICY=str(policy))
                 child = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
                 trace = json.loads(log.read_text()) if log.is_file() else {}
                 print(json.dumps(dict(case=name, tree=tree, argv=cmd, exit=child.returncode, stdout=child.stdout, stderr=child.stderr, trace=trace)), flush=True)

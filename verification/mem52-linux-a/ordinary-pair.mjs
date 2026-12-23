@@ -16,7 +16,9 @@ if (!tree) {
   const results = [];
   for (const side of ['old', 'repo']) {
     const argv = ['--conditions=irontrellis-test', fileURLToPath(import.meta.url), row, side];
-    const child = spawnSync(process.execPath, argv, { encoding: 'utf8' });
+    const child = spawnSync(process.execPath, argv, {
+      encoding: 'utf8', env: { ...process.env, IRONTRELLIS_TEST_RUN: 'with-test-seams-v1' },
+    });
     console.log(JSON.stringify({side, argv, exit: child.status, stdout: child.stdout, stderr: child.stderr}));
     assert.ifError(child.error);
     assert.equal(child.status, 0);

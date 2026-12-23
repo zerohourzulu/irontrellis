@@ -28,7 +28,7 @@ export const EXCLUSIONS = Object.freeze([
     reason: "a non-private storage mode cannot be made where native mode privacy is not enforced" },
   { inventory: 12, file: "packages/mcp-gateway/test/snapshot2.test.mjs", pattern: /skip: nonPrivateAncestor\(\) !== undefined/g, count: 9,
     reason: "snapshot route A refuses every run when the machine's temporary directory has a non-private ancestor; the skip names the ancestor" },
-  { inventory: 13, file: "packages/mcp-gateway/test/snapshot2.test.mjs", pattern: /'needs root to give a directory to another uid: runs in the root VM job at the final head/g, count: 1,
+  { inventory: 13, file: "packages/mcp-gateway/test/snapshot2.test.mjs", pattern: /'needs root to give a directory to another uid; docs\/TESTING\.md says when it last ran'/g, count: 1,
     reason: "a foreign-owner ancestor needs a second account: run only as root" },
   { inventory: 14, file: "packages/cli/test/refusal-bucket-status.test.mjs", pattern: /t\.skip\("Windows: synthetic modes and no O_NOFOLLOW/g, count: 1,
     reason: "Windows: synthetic modes and no O_NOFOLLOW (docs/PLATFORMS.md §3); f22 step 6: reported as a skip, no longer a return that reads as a pass" },

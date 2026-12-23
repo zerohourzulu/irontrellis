@@ -12,7 +12,10 @@ import { join } from "node:path";
 import { protection, validateConfig } from "../dist/index.js";
 import * as protect from "../dist/protect.js";
 import { tracked } from "./support/tmp.mjs";
-import { homeEnv } from "./support/home-env.mjs";
+import { homeEnv } from "./support/home-env.mjs"; import { LINUX_ACCOUNT_SKIP, withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { FORCED_WIN32_ARM, FORCED_WIN32_SKIP } from "./support/forced-win32-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 
 const WINDOWS = process.platform === "win32";
 const RUNTIME = /^protected: the interpreter or launcher the IronTrellis guard runs with\. /;
@@ -65,14 +68,14 @@ function windowsChecks(w) {
   assert.deepEqual(protect.WINDOWS_PATHEXT_DEFAULT, ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC");
 }
 
-test("MR-464 forced win32: a node or irontrellis-hook planted in an earlier PATH folder, in any PATHEXT extension, .ps1 or bare, is refused", async (t) => {
+test("MR-464 forced win32: a node or irontrellis-hook planted in an earlier PATH folder, in any PATHEXT extension, .ps1 or bare, is refused", { skip: FORCED_WIN32_SKIP }, async (t) => {
   const w = world(t);
   await asPlatform("win32", () => windowsChecks(w));
 });
 test("MR-464 real Windows: the same, with this host's drive paths", { skip: WINDOWS ? false : "real-Windows arm: runs on the Windows hosts (itagent, itrunner)" }, (t) => {
   windowsChecks(world(t));
 });
-test("MR-464 POSIX contrast: the one node on PATH by its bare name; no extensions, no earlier folder", { skip: WINDOWS ? "POSIX contrast" : false }, (t) => {
+test("MR-464 POSIX contrast: the one node on PATH by its bare name; no extensions, no earlier folder", withLinuxAccountSkip({ skip: WINDOWS ? "POSIX contrast" : false }), (t) => {
   const w = world(t);
   const env = w.env(":");
   refused(w.call("Bash", { command: "echo x > " + join(w.bin, "node") }, env), "PATH's node");

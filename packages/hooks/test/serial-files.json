@@ -1,0 +1,6 @@
+{
+  "ruling": "MR-586 A.5 (Coordinator, 20 Dec 2026): step1-timeout-delivery.test.mjs runs after the rest of the suite, one file at a time, as part of the package's test command (scripts/with-test-seams.mjs). Its MR-577 M4 row measures the front against a 3,750 ms end on the machine's own clock: alone it passed on Linux on both Nodes (linux-s-posix-07); inside the full parallel suite the front first ran at 3,468 ms of that budget (hooks-full-base-01). The row's bounds, margins and assertions are unchanged; no load multiplier, no retry.",
+  "files": [
+    "test/step1-timeout-delivery.test.mjs"
+  ]
+}

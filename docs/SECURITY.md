@@ -66,6 +66,12 @@ Conformance and differential tests provide evidence for their listed cases. Neit
 
 The host process, its operating system, filesystem, clock and crypto runtime are trusted. A hostile host can skip checks, alter JavaScript intrinsics, patch I/O or use any signer it can reach. Input capture accepts bounded data and refuses unsupported structures; it is not a sandbox against a process that controls the runtime.
 
+### Project trust comes before the guard
+
+A malicious project you have told the host to trust can run hooks as your user before IronTrellis starts. IronTrellis cannot prevent this. Installation prompts reduce mistakes but cannot isolate same-user processes. [Keep unfamiliar folders untrusted](OPERATOR.md#before-you-trust-a-project).
+
+Check the [installation limits](records/KNOWN-ISSUES-r4.md) in entry 77. The host shell or Linux loader can act before startup. Windows still permits project settings to influence the guard's Node process.
+
 ### Only routed calls are checked
 
 Hooks see only the calls routed through them. Subagents without hooks, unmediated scripts and credentials already available to an agent remain outside the check. The gateway sees only its routed calls, and its upstream programs run with the gateway's OS privileges. Exactly-once coordination is local to its supported execution path; it is not a universal claim about a remote business operation.
@@ -82,7 +88,7 @@ A key reference prevents theft only if it removes key material from the host. It
 
 ### Operator records are advisory
 
-IronTrellis keeps records about operators on each computer: sign-in briefings and their acknowledgements, every command's refusals and, on Windows, the publication helper's approvals. They are advisory and not signed, and they are not a security control: an account can change the records it wrote, and root or an administrator can change any ([limits](reference/operator-briefings.md#what-a-briefing-cannot-show)).
+IronTrellis keeps records about operators on each computer: sign-in briefings and their acknowledgements, its commands' refusals and, on Windows, the publication helper's approvals. They are advisory and not signed, and they are not a security control: an account can change the records it wrote, and root or an administrator can change any ([limits](reference/operator-briefings.md#what-a-briefing-cannot-show)).
 
 | Records | Kept | Who can read them |
 |---|---|---|
@@ -148,7 +154,7 @@ So those records stay unattested and unwitnessed until the next owner write (for
 | Witness tail | Events after the latest witnessed head are outside the witness's protection. Unreachable witnesses can allow bounded unwitnessed writing under policy, and verification can fail closed. A cached answer is only as fresh as its permitted cache interval. |
 | Late binding | A copy that ends before the first witness binding contains no binding. Bind at creation where supported. For a history bound later, use an out-of-band minimum policy kept outside the agent's writable area. |
 | Split views | A malicious witness may equivocate. Clients detect inconsistency against remembered checkpoints; independent witnesses and a quorum reduce dependence on one operator. Protect the distribution of verifier keys and the witness checkpoint keys. |
-| Mixed releases | IronTrellis 1.0.0-rc.3.1 and earlier can mistake a witness state lock more than ten seconds old for an abandoned one, so beside a later release they can still lose witness-state updates. Stop every writer of a history before you switch versions ([known issue 134](records/KNOWN-ISSUES-r3.2.md)). |
+| Mixed releases | IronTrellis 1.0.0-rc.3.1 and earlier can mistake a witness state lock more than ten seconds old for an abandoned one, so beside a later release they can still lose witness-state updates. Stop every writer of a history before you switch versions ([known issue 134](records/KNOWN-ISSUES-r4.md)). |
 | Loss | A witness may hold a head that no surviving copy contains. Accepting a local rollback does not erase a remote finding. A supported owner-authorized loss acceptance records the loss; it does not reconstruct the missing events. |
 
 ### Transport and anchors
@@ -157,7 +163,7 @@ Witness transport should protect traffic and registration tokens. A signed, nonc
 
 An anchor receipt does not itself register a remote witness. A verified Rekor anchor shows only that the log accepted the hash under its key: no time, nothing about the history's content, no protection against split views ([the Rekor anchoring reference](reference/anchoring-rekor.md)).
 
-This release doesn't verify chain anchors itself: `irontrellis verify` checks Rekor receipts offline and local anchor-log entries, and the anchor outbox's check produces no report and lists chain inclusion and finality as missing evidence. The MCP gateway's pre-dispatch barrier opens only on a report from an outside producer, and takes the mode that report declares, `CONSENSUS_VERIFIED` included, on its producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified ([known issues 54 and 71](records/KNOWN-ISSUES-r3.md)).
+This release doesn't verify chain anchors itself: `irontrellis verify` checks Rekor receipts offline and local anchor-log entries, and the anchor outbox's check produces no report and lists chain inclusion and finality as missing evidence. The MCP gateway's pre-dispatch barrier opens only on a report from an outside producer, and takes the mode that report declares, `CONSENSUS_VERIFIED` included, on its producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified ([known issues 54 and 71](records/KNOWN-ISSUES-r4.md)).
 
 ### Reading `verify`
 

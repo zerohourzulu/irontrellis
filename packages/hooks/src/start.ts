@@ -11,8 +11,12 @@ import { hookHeapRaisePlan } from "./start-plan.ts";
 
 /** init (and choose 2) on an existing history too large for this heap restarts this process in place once, with a larger
  * --max-old-space-size, when the machine has the memory; every other command has no plan, and this returns. */
-export function startStep(argv: readonly string[] = process.argv): void {
+export function startStep(argv: readonly string[] = process.argv, beforeRefusal?: (text: string) => boolean | void): void {
   // MR-513: refused before the history is read or anything is written; exit 2, so a host that asks before a tool call blocks it.
-  if (liteModeUnsupported()) { process.stderr.write(`IronTrellis: ${LITE_MODE_REFUSAL_CODE} — ${LITE_MODE_REFUSAL}\n`); process.exit(2); }
+  if (liteModeUnsupported()) {
+    const text = `IronTrellis: ${LITE_MODE_REFUSAL_CODE} — ${LITE_MODE_REFUSAL}\n`;
+    if (!beforeRefusal?.(text)) process.stderr.write(text);
+    process.exit(2);
+  }
   raiseHeapAtStart(argv, () => hookHeapRaisePlan(argv.slice(2), process.env, process.cwd()));
 }

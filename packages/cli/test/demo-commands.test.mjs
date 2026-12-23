@@ -31,6 +31,8 @@ const tempDir = (t, prefix = "irontrellis-demo-cmds-") => {
 const plainEnv = (extra = {}) => {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (!/^(npm_|pnpm_|PNPM_|IRONTRELLIS_)/i.test(k) && k !== "INIT_CWD") env[k] = v;
+  // NODE_OPTIONS keeps the checkout condition. Pass its runner marker through to the same children.
+  if (process.env.IRONTRELLIS_TEST_RUN !== undefined) env.IRONTRELLIS_TEST_RUN = process.env.IRONTRELLIS_TEST_RUN;
   // MR-464 (the suite guard): the CLI's per-user folder stays this file's own (isolateHome below), named here as well as by HOME.
   return { ...env, NO_COLOR: "1", IRONTRELLIS_HOME: process.env.IRONTRELLIS_HOME, ...extra };
 };

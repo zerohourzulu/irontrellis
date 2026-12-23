@@ -15,7 +15,9 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function run(phase, dir, side) {
   const child = spawnSync(process.execPath, ['--conditions=irontrellis-test', fileURLToPath(import.meta.url),
-    row, oldTree, currentTree, phase, dir, side], { encoding: 'utf8', timeout: 180000 });
+    row, oldTree, currentTree, phase, dir, side], {
+    encoding: 'utf8', timeout: 180000, env: { ...process.env, IRONTRELLIS_TEST_RUN: 'with-test-seams-v1' },
+  });
   console.log(JSON.stringify({ phase, side, stdout: child.stdout, stderr: child.stderr, status: child.status }));
   assert.ifError(child.error);
   return child;

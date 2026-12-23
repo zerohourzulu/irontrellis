@@ -1,9 +1,9 @@
 {
  "version": "irontrellis-known-issues/1",
- "release": "1.0.0-rc.3.2",
+ "release": "1.0.0-rc.4",
  "source": {
-  "path": "docs/records/KNOWN-ISSUES-r3.2.md",
-  "sha256": "5321fcf77cd340e5708ea375789281dc0b05e47fab7ab0c39c66be6983e7bb74"
+  "path": "docs/records/KNOWN-ISSUES-r4.md",
+  "sha256": "7e9c668c8cb288662abdd57b00033bccdcee7a8e6fb47a4a55b780dbd75d7f11"
  },
  "entries": [
   {
@@ -250,8 +250,8 @@
   },
   {
    "id": 52,
-   "title": "The conformance vector for a ▲ event (an administrative event, in the specification's type table) past its bound is missing (spec addendum A-179.6).",
-   "status": "open",
+   "title": "Conformance coverage for an administrative event past the session time limit (spec addendum A-179.6).",
+   "status": "resolved",
    "readFirst": false,
    "audience": []
   },
@@ -303,8 +303,8 @@
   },
   {
    "id": 60,
-   "title": "The absolute-path hardening is Claude Code only.",
-   "status": "resolved",
+   "title": "Codex and Cursor can still use PATH to find the hook.",
+   "status": "partly-resolved",
    "readFirst": false,
    "audience": []
   },
@@ -426,7 +426,7 @@
   },
   {
    "id": 77,
-   "title": "Codex and Cursor are recorded, with gaps.",
+   "title": "Codex and Cursor can miss a refusal.",
    "status": "partly-resolved",
    "readFirst": false,
    "audience": []
@@ -440,7 +440,7 @@
   },
   {
    "id": 79,
-   "title": "A refusal not recorded within the recording budget waits in the spool, outside the history, until the same agent is refused again.",
+   "title": "A refusal not recorded within the recording budget waits in the spool, outside the history, until a later eligible refusal drains it.",
    "status": "partly-resolved",
    "readFirst": false,
    "audience": []
@@ -510,8 +510,8 @@
   },
   {
    "id": 89,
-   "title": "An over-length declared Identifier in a nested slot: `INVALID_INPUT` in TypeScript, `EVENT_DATA_INVALID` in Python.",
-   "status": "open",
+   "title": "Python and TypeScript diagnostics for long nested identifiers.",
+   "status": "partly-resolved",
    "readFirst": false,
    "audience": []
   },
@@ -785,7 +785,7 @@
   },
   {
    "id": 125,
-   "title": "The operator-record store is not pruned in 1.0.0-rc.3.",
+   "title": "The operator-record store is not pruned.",
    "status": "open",
    "readFirst": false,
    "audience": []
@@ -837,7 +837,7 @@
   {
    "id": 132,
    "title": "On the plugin route, a coding-agent session admitted through a linked project folder can be refused with a config-change message.",
-   "status": "open",
+   "status": "partly-resolved",
    "readFirst": false,
    "audience": []
   },
@@ -893,6 +893,102 @@
    "status": "open",
    "readFirst": false,
    "audience": []
+  },
+  {
+   "id": 140,
+   "title": "An older resident guard can reuse a witness check, and the experimental client can lose a reply.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 141,
+   "title": "Tool calls share a limited number of places on a route.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 142,
+   "title": "A program of the same account can make the save of the history folder wait forever.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 143,
+   "title": "On Windows, a lasting permission or sharing error at a lock file's name is reported as another process's lock, and on every system the empty lock file left behind keeps later takers of that lock out until it is old enough to be taken over.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 144,
+   "title": "A reserved controller name prevents creation of the first agent.",
+   "status": "by-design",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 145,
+   "title": "The experimental client cannot send requests in this release.",
+   "status": "open",
+   "readFirst": false,
+   "audience": []
+  },
+  {
+   "id": 148,
+   "title": "In 1.0.0-rc.4 the tool check deadline and session waits exclude Cursor and the Claude Code plugin.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 149,
+   "title": "On macOS and Linux, the guard misses Claude Code settings, plugin caches, plugin roots and Codex configuration files named only by the session environment.",
+   "status": "by-design",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 150,
+   "title": "After you close Codex, a new Codex session in the same project can be refused while the previous session is still open.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 151,
+   "title": "On Codex, IronTrellis checks a command when Codex starts it. What Codex types into it later is not checked.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 152,
+   "title": "A coding agent without its own IronTrellis entry is not checked, and `irontrellis doctor` does not tell you.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
+  },
+  {
+   "id": 153,
+   "title": "The doctor can miss disabled Codex hooks for a direct user installation on macOS and Linux.",
+   "status": "open",
+   "readFirst": true,
+   "audience": [
+    "hook"
+   ]
   }
  ]
 }

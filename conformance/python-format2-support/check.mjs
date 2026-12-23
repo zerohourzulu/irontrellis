@@ -2,7 +2,7 @@
 /**
  * The Python package's format-2 support, pinned vector by vector (conformance/python-format2-support/matrix.json).
  *
- * Every vector of every format-2 suite goes through the real runner (conformance/run.mjs) and the Python adapter, for
+ * Every vector in the suites listed below goes through the runner (conformance/run.mjs) and the Python adapter, for
  * every operation the runner sends (replay, authorize, survives, attestation, headroom, export, duty views, the export
  * verifier, writer opens, authority evaluation). Each one must be either
  *   - answered, and identical to the TypeScript engine's recorded answer, or

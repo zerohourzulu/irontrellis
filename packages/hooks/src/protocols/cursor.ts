@@ -45,8 +45,11 @@ const SHELL_TOOL = "Shell";
 
 const TOOL_EVENTS = GUARD_EVENTS.cursor; // MR-465: the one list (bin/guard-events.mjs); their entries are failClosed
 
+/** The host session id as this protocol reads it (STEP-1-DESIGN-05-r3 section 3.2): the one selector, used by parse, the worker and every look. */
+const sessionIdOf = (payload: Readonly<Record<string, unknown>>): string | undefined => str(payload.conversation_id) ?? str(payload.session_id);
+
 const parse = (eventName: string, payload: Readonly<Record<string, unknown>>): HookEvent => {
-  const sessionId = str(payload.conversation_id) ?? str(payload.session_id);
+  const sessionId = sessionIdOf(payload);
   const roots = Array.isArray(payload.workspace_roots) ? payload.workspace_roots.filter((r): r is string => typeof r === "string") : [];
   const cwd = str(payload.cwd) ?? roots[0];
   if (sessionId === undefined) {
@@ -103,6 +106,7 @@ export const cursor: Protocol = Object.freeze({
   events: CURSOR_EVENTS,
   toolEvents: TOOL_EVENTS,
   parse,
+  sessionIdOf,
   replySessionStart: (context: string, warning?: string): Reply => ({ stdout: json({ additional_context: context }), stderr: warning ?? "", exitCode: 0 }),
   replyTool: (_event: Extract<HookEvent, { kind: "tool" }>, decision: ToolDecision): Reply => permission(decision),
   replySessionEnd: (summary: string): Reply => ({ stdout: json({}), stderr: summary, exitCode: 0 }),

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
-  checkLog, checkpointOf, cliFor, core, diskHead, diskState, freshProcess, historyIdOf, historyLog, hookRunner, http, ownerOn, restoreFiles, rollbackWith,
+  checkLog, checkpointOf, cliFor, core, diskHead, diskState, freshProcess, historyIdOf, historyLog, hookProject, http, LINUX_ACCOUNT_SKIP, ownerOn, restoreFiles, rollbackWith,
   scratch, snapshotFiles, startProxy, startWitnessServer, witnessHistory, witnessLatest,
 } from "./e2e-harness.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("@ramex-labs/irontrellis/internal-format1"); // A-185.3 / A-194: older formats are test tooling
@@ -200,14 +200,12 @@ test("H1 (review), real server: the side file raises the quorum and adds an atta
   }
 });
 
-test("(1, hook) a Claude Code tool call on a history rolled back behind the real witness fails closed (exit 2); a SessionStart writes nothing", { timeout: 120_000 }, async () => {
+test("(1, hook) a Claude Code tool call on a history rolled back behind the real witness fails closed (exit 2); a SessionStart writes nothing", { timeout: 120_000, skip: LINUX_ACCOUNT_SKIP }, async () => {
   const space = scratch();
   try {
     const server = await startWitnessServer(space, { name: "hook.witness" });
-    const project = space.path("project");
-    const hook = hookRunner(space.path("state-home"));
-    mkdirSync(project, { mode: 0o700 });
-    const init = await hook(["init"], { cwd: project });
+    const { project, hook } = await hookProject(space);
+    const init = await hook(["init"]);
     assert.equal(init.code, 0, init.stdout + init.stderr);
     const config = JSON.parse(readFileSync(join(project, "irontrellis-hook.json"), "utf8"));
     const history = resolve(project, config.history);
@@ -215,10 +213,10 @@ test("(1, hook) a Claude Code tool call on a history rolled back behind the real
     await cli.ok(["witness", "add", server.url, "--verifier-key", server.verifierKey, "--token", server.token, "--mode", "sync", "--require-on-open", "--cache-ms", "0"]);
     const id = historyIdOf(history);
     const payload = (event, extra) => JSON.stringify({ session_id: "s-1", transcript_path: `${project}/t.jsonl`, cwd: project, permission_mode: "default", hook_event_name: event, ...extra });
-    const start = await hook(["claude-code", "SessionStart"], { cwd: project, stdin: payload("SessionStart", { source: "startup" }) });
+    const start = await hook(["claude-code", "SessionStart"], { stdin: payload("SessionStart", { source: "startup" }) });
     assert.equal(start.code, 0, start.stderr);
     assert.deepEqual(await witnessLatest(server, id), diskHead(history), "the hook's write was witnessed before it exited");
-    const toolCall = () => hook(["claude-code", "PreToolUse"], { cwd: project, stdin: payload("PreToolUse", { tool_name: "Read", tool_input: { file_path: join(project, "README.md") }, tool_use_id: "toolu_1" }) });
+    const toolCall = () => hook(["claude-code", "PreToolUse"], { stdin: payload("PreToolUse", { tool_name: "Read", tool_input: { file_path: join(project, "README.md") }, tool_use_id: "toolu_1" }) });
     const allowedBefore = await toolCall();
     assert.equal(allowedBefore.code, 0, allowedBefore.stderr);
 
@@ -236,7 +234,7 @@ test("(1, hook) a Claude Code tool call on a history rolled back behind the real
     assert.equal(refused.code, 2, `the hook fails closed: ${refused.stdout}\n${refused.stderr}`);
     assert.match(refused.stderr, /ROLLBACK_DETECTED \(WITNESS_AHEAD\)/);
     const eventsBefore = diskHead(history).position;
-    const again = await hook(["claude-code", "SessionStart"], { cwd: project, stdin: payload("SessionStart", { session_id: "s-2", source: "startup" }) });
+    const again = await hook(["claude-code", "SessionStart"], { stdin: payload("SessionStart", { session_id: "s-2", source: "startup" }) });
     assert.match(again.stdout + again.stderr, /ROLLBACK_DETECTED/);
     assert.equal(diskHead(history).position, eventsBefore, "nothing appended");
     assert.equal((await checkpointOf(server)).size, size, "no statement reached the witness");
@@ -438,14 +436,12 @@ test("(10) a witness that refuses the registration later (bound while unreachabl
   }
 });
 
-test("a copy restored from BEFORE `irontrellis witness add` (side file deleted) carries no binding: an out-of-band IRONTRELLIS_WITNESS_POLICY (CLI and hook) catches it; without one it is the documented residual, which binding at init avoids", { timeout: 90_000 }, async () => {
+test("a copy restored from BEFORE `irontrellis witness add` (side file deleted) carries no binding: an out-of-band IRONTRELLIS_WITNESS_POLICY (CLI and hook) catches it; without one it is the documented residual, which binding at init avoids", { timeout: 90_000 }, async (t) => {
   const space = scratch();
   try {
     const server = await startWitnessServer(space, { name: "prebinding.witness" });
-    const project = space.path("project");
-    mkdirSync(project, { mode: 0o700 });
-    const hook = hookRunner(space.path("state-home"));
-    const init = await hook(["init"], { cwd: project });
+    const { project, hook, approve } = await hookProject(space);
+    const init = await hook(["init"]);
     assert.equal(init.code, 0, init.stdout + init.stderr);
     const config = JSON.parse(readFileSync(join(project, "irontrellis-hook.json"), "utf8"));
     const history = resolve(project, config.history);
@@ -456,13 +452,18 @@ test("a copy restored from BEFORE `irontrellis witness add` (side file deleted) 
     for (const agent of ["agent:1", "agent:2"]) await cli.ok(["agent", "create", agent]);
     const id = historyIdOf(history);
     const witnessed = await witnessLatest(server, id);
-    restoreFiles(history, beforeWitness);
-    const size = (await checkpointOf(server)).size;
     // The operator's out-of-band minimum policy, outside anything the agent can write (here: a directory of the test).
     const policyDir = space.path("operator");
     mkdirSync(policyDir, { mode: 0o700 });
     const policyFile = join(policyDir, "irontrellis-witness-policy.json");
     writeFileSync(policyFile, JSON.stringify({ witnesses: [{ url: server.url, verifierKey: server.verifierKey, token: server.token }], requireOnOpen: true }), { mode: 0o600 });
+    // MR-469: the hook runs in the agent's context, where a policy its own account owns is refused (READER_OWNED). Here the test's
+    // account owns the operator's policy, so the hook child is told (the test-seams-only reader-uid seam) that it runs as another
+    // account, as the agent's would be. A product build ignores the variable (mr469-witness-policy.test.mjs proves it).
+    const asAgent = process.getuid === undefined ? {} : { IRONTRELLIS_TEST_WITNESS_POLICY_READER_UID: String(process.getuid() + 1) };
+    await approve(policyFile, asAgent); // macOS: the account's approval names the policy, before the attack
+    restoreFiles(history, beforeWitness);
+    const size = (await checkpointOf(server)).size;
     const env = { IRONTRELLIS_WITNESS_POLICY: policyFile };
     const guarded = cliFor(history, env);
     const verdict = await guarded(["verify"], { json: true });
@@ -473,16 +474,14 @@ test("a copy restored from BEFORE `irontrellis witness add` (side file deleted) 
     assert.equal(write.json.error.code, "ROLLBACK_DETECTED");
     const status = await guarded(["witness", "status"], { json: true });
     assert.equal(status.json.minimumPolicyFile, policyFile);
-    // The hook reads the same variable: a tool call on the restored copy fails closed.
+    // The hook has the same policy: a tool call on the restored copy fails closed.
+    await t.test("the hook refuses the restored copy (exit 2)", { skip: LINUX_ACCOUNT_SKIP }, async () => {
     const payload = JSON.stringify({ session_id: "s-1", transcript_path: `${project}/t.jsonl`, cwd: project, permission_mode: "default", hook_event_name: "PreToolUse",
       tool_name: "Read", tool_input: { file_path: join(project, "README.md") }, tool_use_id: "toolu_1" });
-    // MR-469: the hook runs in the agent's context, where a policy its own account owns is refused (READER_OWNED). Here the test's
-    // account owns the operator's policy, so the hook child is told (the test-seams-only reader-uid seam) that it runs as another
-    // account, as the agent's would be. A product build ignores the variable (mr469-witness-policy.test.mjs proves it).
-    const asAgent = process.getuid === undefined ? {} : { IRONTRELLIS_TEST_WITNESS_POLICY_READER_UID: String(process.getuid() + 1) };
-    const refused = await hookRunner(space.path("state-home"), { ...env, ...asAgent })(["claude-code", "PreToolUse"], { cwd: project, stdin: payload });
+    const refused = await hook(["claude-code", "PreToolUse"], { env: { ...env, ...asAgent }, stdin: payload });
     assert.equal(refused.code, 2, `the hook fails closed: ${refused.stdout}\n${refused.stderr}`);
-    assert.match(refused.stderr, /ROLLBACK_DETECTED/);
+    assert.match(refused.stderr, /^\nIronTrellis · DENY: ROLLBACK_DETECTED \(WITNESS_AHEAD\): /);
+    });
     // A policy file the agent could have rewritten (group/world-writable) is refused, never ignored (POSIX; on Windows
     // the ACL protects it and the synthetic mode is not checked: docs/PLATFORMS.md §3).
     if (process.platform !== "win32") {

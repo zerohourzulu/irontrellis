@@ -213,6 +213,6 @@ No CLI setup, deployed contract, active node enrollment or live default is impli
 
 - Implementation: [`gateway.ts`](../src/gateway.ts), [`anchor-barrier.ts`](../src/anchor-barrier.ts), [`dispatch-files.ts`](../src/dispatch-files.ts) and [`anchor-profile`](../src/anchor-profile/index.ts).
 - Normative rules: the [anchoring profiles specification](../../../docs/spec/SPEC-IRONTRELLIS-ANCHORING-PROFILES-r2.md), §8 (finality labels and the barrier), §10 (profile classes), §14 (the report), §16 (resume and the barrier chain) and §19 (the trust root).
-- The limits above are [known issues](../../../docs/records/KNOWN-ISSUES-r3.md) 53, 54, 56 and 71.
+- The limits above are [known issues](../../../docs/records/KNOWN-ISSUES-r4.md) 53, 54, 56 and 71.
 
 *Last reviewed: 24 October 2026. This page is revisited at each release.*

@@ -16,10 +16,18 @@
  * exit 1 when the tests passed; a nonzero test exit is kept). Absent before and after is fine. The real home is read from this
  * process's own environment before any test runs: USERPROFILE on Windows (what os.homedir() reads there), HOME on POSIX (else
  * os.homedir()). IRONTRELLIS_TEST_REAL_HOME_FOR_GUARD_SELFTEST replaces it, for the guard's own self-test only.
+ * Receipt (optional): with IRONTRELLIS_GUARD_RECEIPT_DIR set to a folder (made if absent), each run also writes one small JSON
+ * file there, guard-receipt-<ms>-<pid>-<random>.json, for its before and its after record of that home: whether it was present,
+ * how many regular files it held, how many of them were over the hashing limits above, and ONE sha256 over the files in path
+ * order, one line each: JSON string of the relative path (with "/"), a space, the size, a space, the file's sha256 ("-" when
+ * over the limits), a newline. Counts and that one hash only: no name, path or content is written. "changeReported" is the
+ * guard's own verdict (REAL-HOME-CHANGED), which also sees folders, links and times, so it can be true with equal hashes.
+ * "selfTestHome" marks a run on the self-test's fake home. A receipt that cannot be written fails the run (TMP-GUARD-FAILED).
+ * Unset or empty: no receipt, nothing else differs.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -32,6 +40,7 @@ function realStateSnapshot() {
   let top;
   try { top = lstatSync(REAL_STATE); } catch (error) { if (error.code === "ENOENT") return undefined; throw error; }
   const out = new Map();
+  out.files = []; // [relative path, size, sha256 or "-"] of each regular file, for the receipt
   let hashed = 0;
   const visit = (abs, rel, st) => {
     if (st.isSymbolicLink()) { out.set(rel, `link ${readlinkSync(abs)}`); return; }
@@ -43,9 +52,27 @@ function realStateSnapshot() {
     let digest = "-";
     if (st.isFile() && st.size <= 1_048_576 && hashed + st.size <= 67_108_864) { digest = createHash("sha256").update(readFileSync(abs)).digest("hex"); hashed += st.size; }
     out.set(rel, `${st.isFile() ? "file" : "other"} ${st.size} ${st.mtimeMs} ${digest}`);
+    if (st.isFile()) out.files.push([rel, st.size, digest]);
   };
   visit(REAL_STATE, "", top);
   return out;
+}
+const RECEIPT_DIR = process.env.IRONTRELLIS_GUARD_RECEIPT_DIR || undefined;
+/** One record of the real home for the receipt: counts and one combined sha256, never a name or a path. */
+function receiptPart(snapshot) {
+  const files = [...(snapshot?.files ?? [])].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const hash = createHash("sha256");
+  for (const [rel, size, digest] of files) hash.update(JSON.stringify(rel) + " " + size + " " + digest + "\n");
+  return { read: true, present: snapshot !== undefined, files: files.length, filesNotHashed: files.filter((f) => f[2] === "-").length, sha256: hash.digest("hex") };
+}
+/** Writes the receipt; throws when it cannot (the caller fails the run). afterRead is false when the home could not be read. */
+function writeReceipt(after, afterRead, changeReported) {
+  mkdirSync(RECEIPT_DIR, { recursive: true });
+  const receipt = { format: "irontrellis-guard-receipt-1", at: new Date().toISOString(),
+    selfTestHome: Boolean(process.env.IRONTRELLIS_TEST_REAL_HOME_FOR_GUARD_SELFTEST),
+    before: realBeforeError === undefined ? receiptPart(realBefore) : { read: false },
+    after: afterRead ? receiptPart(after) : { read: false }, changeReported };
+  writeFileSync(join(RECEIPT_DIR, "guard-receipt-" + Date.now() + "-" + process.pid + "-" + randomBytes(4).toString("hex") + ".json"), JSON.stringify(receipt, null, 2) + "\n", { flag: "wx" });
 }
 let realBefore, realBeforeError;
 try { realBefore = realStateSnapshot(); } catch (error) { realBeforeError = error; }
@@ -83,10 +110,11 @@ function finish(code) {
   if (testHome !== undefined) { try { rmSync(testHome, { recursive: true, force: true }); } catch (error) { failures.push(`could not remove the test IronTrellis home ${testHome}: ${error.code ?? ""} ${error.message}`); } }
   if (failures.length === 0 && existsSync(testTmp)) failures.push(`the test temp folder ${testTmp} is still present after its removal`);
   // MR-464: the real IronTrellis home, as it was before the run.
-  let realChanged = [];
+  let realChanged = [], realAfter, realAfterRead = false;
   try {
     if (realBeforeError !== undefined) throw realBeforeError;
     const after = realStateSnapshot();
+    realAfter = after; realAfterRead = true;
     const before = realBefore ?? new Map(), now = after ?? new Map();
     for (const [rel, what] of now) if (!before.has(rel)) realChanged.push(`added ${rel || "."}`); else if (before.get(rel) !== what) realChanged.push(`changed ${rel || "."}`);
     for (const rel of before.keys()) if (!now.has(rel)) realChanged.push(`removed ${rel || "."}`);
@@ -96,6 +124,9 @@ function finish(code) {
     process.stdout.write(`# ${line}\n`);
     process.stderr.write(`${line}\n`);
     if (code === 0) code = 1;
+  }
+  if (RECEIPT_DIR !== undefined) {
+    try { writeReceipt(realAfter, realAfterRead, realChanged.length > 0); } catch (error) { failures.push("could not write the guard receipt in " + RECEIPT_DIR + ": " + (error.code ?? "") + " " + error.message); }
   }
   for (const f of failures) process.stderr.write(`TMP-GUARD-FAILED: ${f}\n`);
   if (left.length === 0) return failures.length === 0 || code !== 0 ? code : 1;

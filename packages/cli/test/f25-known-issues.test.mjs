@@ -1,5 +1,5 @@
 // f25 (SPEC-F25-02 section 14, test 55): the known-issues list as data. packages/cli/known-issues.json is generated from
-// docs/records/KNOWN-ISSUES-r3.2.md by scripts/generate-known-issues.mjs; its ids, titles and statuses must equal the document's
+// docs/records/KNOWN-ISSUES-r4.md by scripts/generate-known-issues.mjs; its ids, titles and statuses must equal the document's
 // (read here by a second, independent reading), every status is one of the four, `irontrellis brief --known-issues` lists the
 // open ones, and after an acknowledgement a list with one more entry shows that entry as new.
 // CONTRAST (the spec's): a scratch document with one added entry makes the parity check fail, naming the entry; a scratch
@@ -20,7 +20,7 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = resolve(here, "../../..");
 const BIN = resolve(here, "../bin/irontrellis.mjs");
 const KI_HOOK = resolve(here, "support/f25-ki-hook.mjs");
-const DOC = join(ROOT, "docs/records/KNOWN-ISSUES-r3.2.md");
+const DOC = join(ROOT, "docs/records/KNOWN-ISSUES-r4.md");
 const JSON_FILE = resolve(here, "../known-issues.json");
 assert.ok(existsSync(resolve(here, "../dist/cli.js")), "build the package first: pnpm build");
 const gen = await import(pathToFileURL(join(ROOT, "scripts/generate-known-issues.mjs")).href);
@@ -81,13 +81,10 @@ test("test 55: known-issues.json has the document's ids, titles and statuses; ev
   const data = JSON.parse(json);
   assert.ok(data.entries.length >= 100, "entries: " + data.entries.length);
   for (const e of data.entries) assert.ok(STATUSES.includes(e.status), e.id + " " + e.status);
-  // The list is this package's own release's (MR-525's allowance for 1.0.0-rc.3.1, which shipped 1.0.0-rc.3's frozen record,
-  // ends with 1.0.0-rc.3.2's own record, docs/records/KNOWN-ISSUES-r3.2.md).
-  const version = JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")).version;
-  assert.equal(data.release, version, "the list is this release's own: release " + data.release + ", package " + version);
+  assert.equal(data.release, JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")).version, "the list is this release's");
   assert.ok(JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")).files.includes("known-issues.json"), "the package ships the list");
   // "Read these first": the entries the table names, each with the closed tag of its row.
-  assert.deepEqual(data.entries.filter((e) => e.audience.includes("hook")).map((e) => e.id), [61, 103, 106, 114]);
+  assert.deepEqual(data.entries.filter((e) => e.audience.includes("hook")).map((e) => e.id), [61, 103, 106, 114, 148, 149, 150, 151, 152, 153]);
   for (const e of data.entries) assert.equal(e.readFirst, e.audience.length > 0, "entry " + e.id);
 });
 

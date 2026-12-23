@@ -45,7 +45,7 @@ const tempDir = (t) => {
 
 import { serve, pemOf } from "./support/rekor-fixture.mjs";
 
-for (const legacy of [false, true]) test(legacy ? "fresh anchor after a legacy disposition import preserves the original receipt" : "anchor --allow-remote: the log accepted the attestation, then the local append failed: the intent stays open, never not-applied (Astra G3 R2 item 5)", { skip: process.getuid?.() === 0 ? "runs as root, which ignores the history's mode 0444 (the local append would not fail): proven by the non-root runs (MR-402)" : false }, async (t) => {
+for (const legacy of [false, true]) test(legacy ? "fresh anchor after a legacy disposition import preserves the original receipt" : "anchor --allow-remote: the log accepted the attestation, then the local append failed: the intent stays open, never not-applied (Astra G3 R2 item 5)", { skip: process.getuid?.() === 0 ? "runs as root, which ignores the history's mode 0444 (the local append would not fail): proven by the non-root runs" : false }, async (t) => {
   const dir = tempDir(t), history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
   ok(await json(["init", "--no-next-key", "--reason", "test: rekor anchor history without a next key"], env));
   const log = fakeRekorV2({ origin: "rekor-partial.irontrellis.test" });
@@ -236,7 +236,7 @@ test("journal-loss recovery with the journal named through a linked parent folde
   symlinkSync(real, linked, process.platform === "win32" ? "junction" : "dir");
   // MR-464 (Windows Redirection Guard): a standard user cannot go through a junction it made itself. The premise is asserted; the
   // case then runs where the account can follow its junction (an administrator: GitHub's runner, itagent).
-  if (process.platform === "win32") { try { readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT (MR-464): this account cannot go through its own junction"); return; } }
+  if (process.platform === "win32") { try { readdirSync(linked); } catch (error) { assert.ok(["UNKNOWN", "EPERM", "EACCES"].includes(error?.code), "premise: only the account's junction rule stops it (" + error?.code + ")"); t.skip("WINDOWS-ACCOUNT: this account cannot go through its own junction"); return; } }
   const history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
   ok(await json(["init", "--no-next-key", "--reason", "test journal loss via a linked folder"], env));
   const log = fakeRekorV2(), key = join(dir, "log.pem"), journal = join(linked, "dispatch");
@@ -481,7 +481,7 @@ test("anchor --kind rekor: usage errors, the write guard, and a v1-only endpoint
 });
 
 const env = process.env;
-const live = !(env.REKOR_LOCAL_URL && env.REKOR_LOCAL_LOG_PUB && env.REKOR_LOCAL_ORIGIN) && "REKOR_LOCAL_URL / REKOR_LOCAL_LOG_PUB / REKOR_LOCAL_ORIGIN not set; runs against a local rekor-tiles at the final head in skips-01 PLAN.md run D (receipt docker/rekor-cli.tap)";
+const live = !(env.REKOR_LOCAL_URL && env.REKOR_LOCAL_LOG_PUB && env.REKOR_LOCAL_ORIGIN) && "REKOR_LOCAL_URL / REKOR_LOCAL_LOG_PUB / REKOR_LOCAL_ORIGIN not set (needs a local rekor-tiles log); docs/TESTING.md says when it last ran";
 
 test("live, local rekor-tiles: anchor --kind rekor, then anchor verify", { skip: live }, async (t) => {
   assert.match(new URL(env.REKOR_LOCAL_URL).hostname, /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/, "live tests run against a loopback server only");

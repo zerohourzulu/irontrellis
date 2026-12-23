@@ -72,8 +72,11 @@ jobs:
       - name: Format-2 suites match their INDEX.sha256 (conformance/v2-*/INDEX.sha256)
         run: node scripts/check-suite-index.mjs
 
-      - name: Every assert.rejects/throws names its error; every armed test fault is cleared (MR-302)
+      - name: Every assert.rejects/throws names its error; every armed test fault is cleared (MR-302); exit-2 findings match the committed baseline, none new, none stale (MR-582 A)
         run: node scripts/check-test-asserts.mjs
+
+      - name: The checker's own tests (exit-stream rules, baseline comparison)
+        run: node --test scripts/check-exit-streams.test.mjs scripts/check-test-asserts.test.mjs
 
       - name: Lint (docs, help text and comments describe this release)
         run: node scripts/check-coherence.mjs
@@ -147,13 +150,13 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install -e "python[test]" || python3 -m pip install -e python pytest
-          python3 -m pytest python/tests -q
+          python3 -m pytest python/tests -ra
 
       - name: Conformance (python adapter, legacy and format-1 vectors)
         if: hashFiles('conformance/adapters/python.py') != ''
         run: node conformance/run.mjs --adapter conformance/adapters/python.py --suite all
 
-      - name: Python format-2 support matrix (every format-2 vector answered as TypeScript does, or UNIMPLEMENTED, as pinned)
+      - name: Python format-2 support matrix (each pinned vector matches TypeScript or returns UNIMPLEMENTED)
         if: hashFiles('conformance/adapters/python.py') != ''
         run: node conformance/python-format2-support/check.mjs
 
@@ -161,10 +164,17 @@ jobs:
         run: node scripts/check-pack.mjs
 
       - name: Packed packages hold no live test seam; the test condition cannot load them (TEST-SEAMS-01)
-        run: node --test scripts/test-seams-pack.test.mjs
+        env:
+          NODE_DISABLE_COMPILE_CACHE: "1"
+        run: node scripts/with-test-seams.mjs --test scripts/test-seams-pack.test.mjs
+
+      - name: Refuse npm publish from every checkout package (offline dry run)
+        run: node --test scripts/publish-route.test.mjs
 
       - name: pnpm pack with scripts/pack-hooks.cjs is deterministic
-        run: node --test scripts/pack-hooks.test.mjs
+        env:
+          NODE_DISABLE_COMPILE_CACHE: "1"
+        run: node --test scripts/pack-hooks.test.mjs scripts/pack-hooks-refusals.test.mjs
 
       - name: The tarball comparator fails closed (link targets, duplicate paths, malformed tar)
         run: node --test scripts/compare-pack.test.mjs
@@ -174,6 +184,9 @@ jobs:
 
       - name: The detached release manifest regenerates byte for byte and refuses every mismatch
         run: node --test scripts/release-manifest.test.mjs
+
+      - name: Check release note extraction and draft detection
+        run: node --test scripts/release-notes.test.mjs scripts/release-deadlines.test.mjs
 
       - name: Format-1 vectors are the frozen bytes and edition 2 regenerates them (KNOWN-ISSUES 19)
         # Run here too so the clean-tree gate below sees what it leaves behind.
@@ -297,7 +310,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e "python[test]" || python -m pip install -e python pytest
-          python -m pytest python/tests -q
+          python -m pytest python/tests -ra
 
       - name: Conformance (IronTrellis node adapter, legacy and format-1 vectors)
         run: node scripts/with-test-seams.mjs conformance/run.mjs --suite all --adapter conformance/adapters/node.mjs
@@ -305,7 +318,7 @@ jobs:
       - name: Conformance (python adapter, legacy and format-1 vectors)
         run: node conformance/run.mjs --suite all --adapter conformance/adapters/python.py
 
-      - name: Python format-2 support matrix (every format-2 vector answered as TypeScript does, or UNIMPLEMENTED, as pinned)
+      - name: Python format-2 support matrix (each pinned vector matches TypeScript or returns UNIMPLEMENTED)
         run: node conformance/python-format2-support/check.mjs
 
       - name: Conformance (legacy vectors, frozen reference adapter)
@@ -422,9 +435,10 @@ jobs:
     # missed or renamed case (a name pattern that matches nothing still counts one passing test) or a failure fails the job.
     name: core full scale (node 24 on ubuntu-latest)
     runs-on: ubuntu-latest
-    # The case took 60.4 minutes on GitHub's ubuntu runner (node 24) and 53.2 on macOS (node 22) at 107c3646 (10 Dec 2026):
-    # twice that, plus install and build: 150 (MR-511).
-    timeout-minutes: 150
+    # The case took 60.4 minutes on GitHub's ubuntu runner (node 24) and 53.2 on macOS (node 22) at 107c3646 (10 Dec 2026),
+    # and 67 to 82 minutes on the ubuntu runner for later versions before 1.0.0-rc.4. There is no figure from GitHub for 1.0.0-rc.4 yet.
+    # It took 102 to 181 minutes on rented machines (22 and 23 Dec 2026), the longest with the test suites running beside it: 240.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -562,7 +576,7 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install -e "python[test]" || python3 -m pip install -e python pytest
-          python3 -m pytest python/tests -q
+          python3 -m pytest python/tests -ra
       # No Node here, so the node runner (conformance/run.mjs) cannot drive the adapter. The
       # pytest step above already replays every legacy and format-1 vector in-process
       # (python/tests/test_store_and_replay.py); the adapter itself runs in the `test` job.

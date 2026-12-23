@@ -6,7 +6,53 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { tmpdir, userInfo } from "node:os";
+
+// Require the checkout runner before exposing any live account binding.
+// An individual process still needs to bind its own private home.
+if (process.env.IRONTRELLIS_TEST_RUN !== "with-test-seams-v1") {
+  throw new Error("Run checkout tests through scripts/with-test-seams.mjs.");
+}
+
+// A checkout test creates a fresh home and binds it explicitly in each
+// participating process. No input from the host or the project selects it.
+let boundHome;
+function privateFolder(path) {
+  const st = fs.lstatSync(path);
+  if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o7777) !== 0o700 ||
+      fs.realpathSync.native(path) !== path) throw new Error("Expected a private, physical test directory.");
+}
+function testRoot(directory) {
+  if (import.meta.resolve("#test-seams") !== import.meta.url || boundHome ||
+      process.env.IRONTRELLIS_TEST_RUN !== "with-test-seams-v1" ||
+      process.platform !== "darwin") throw new Error("Expected a fresh Mac checkout test.");
+  privateFolder(directory);
+  const temporary = fs.realpathSync.native(tmpdir());
+  const realHome = userInfo().homedir;
+  const physicalHome = fs.realpathSync.native(realHome);
+  if (!directory.startsWith(temporary + sep) || directory === realHome || directory.startsWith(realHome + sep) ||
+      directory === physicalHome || directory.startsWith(physicalHome + sep))
+    throw new Error("Use a private directory inside the test temporary directory.");
+  return physicalHome;
+}
+// A harness can own several projects. Bind each home only in its own processes.
+export function makeAccountHomeForChild(directory) {
+  testRoot(directory);
+  return fs.mkdtempSync(join(directory, "irontrellis-account-"));
+}
+export function bindAccountHomeForTests(directory, home) {
+  const physicalHome = testRoot(directory);
+  if (dirname(home) !== directory || !/^irontrellis-account-[A-Za-z0-9]{6}$/.test(basename(home)) ||
+      home === userInfo().homedir || home === physicalHome) throw new Error("Expected a checkout account inside the test directory.");
+  privateFolder(home);
+  boundHome = Object.freeze({ directory, home });
+  return boundHome;
+}
+export function INSTALL_HOME() {
+  if (!boundHome) throw new Error("No checkout account home is bound in this process.");
+  return boundHome.home;
+}
 
 export const SEAMS_LIVE = true;
 /** The format-1 test-tooling mark: an unregistered symbol (a Symbol.for key could be rebuilt from its string). */
@@ -170,6 +216,25 @@ export const setAgentConnectorForTests = (replacement, options = {}) => {
   AGENT_CONNECTOR.connector = replacement;
   if (options.platform !== undefined) AGENT_CONNECTOR.platform = options.platform;
 };
+
+/** STEP-1 M7, design r4 section 4 (Astra 20261214T151704Z): store.ts completeTail's timing, one record per call (src/seams-inert.ts
+ * TailTimingRecord). Off unless set: a test sets `tail` with setTailTimingForTests; a measurement sets
+ * IRONTRELLIS_TEST_TAIL_TIMING to a folder, and every process that loads this module then writes <folder>/tail-<pid>.json at
+ * exit: {pid, ppid, argv, timeOrigin, enabled: true, calls, dropped}, where calls is empty if completeTail was never reached
+ * (a process that wrote no file is missing data, not "never reached"). At most 2,000 calls are kept; the rest are counted. */
+export const TAIL_TIMING = {};
+export const setTailTimingForTests = (fn) => { if (fn === undefined) delete TAIL_TIMING.tail; else TAIL_TIMING.tail = fn; };
+{
+  const folder = process.env.IRONTRELLIS_TEST_TAIL_TIMING;
+  if (folder !== undefined && folder !== "") {
+    const calls = [];
+    let dropped = 0;
+    TAIL_TIMING.tail = (record) => { try { if (calls.length < 2_000) calls.push(record); else dropped += 1; } catch { /* never into the product */ } };
+    process.on("exit", () => {
+      try { fs.writeFileSync(resolve(folder, `tail-${process.pid}.json`), JSON.stringify({ pid: process.pid, ppid: process.ppid, argv: process.argv.slice(1), timeOrigin: performance.timeOrigin, enabled: true, calls, dropped })); } catch { /* the folder is gone */ }
+    });
+  }
+}
 
 // TEST-SEAMS-01 commit 2: the rest of the inventory (M and L rows).
 /** Test-only environment switches: IRONTRELLIS_TEST_ASYNC_SIGNERS, IRONTRELLIS_DEBUG_RESUME (read only through here). */

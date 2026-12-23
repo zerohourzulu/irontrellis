@@ -2,8 +2,10 @@
 // Synthetic local anchoring reports; no VM/chain/provider qualification.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { EVENT_TYPE_CODES } from '@ramex-labs/irontrellis';
 import { createGateway } from '@ramex-labs/irontrellis-mcp-gateway';
@@ -18,6 +20,30 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.stringify(value, (_key, v) => typeof v === 'bigint' ? `${v}` : v, 2) + '\n';
 
 test('AT-027 G06: required witness relay call has no relay work after V2 or inside final check', { timeout: 90_000 }, async t => {
+  // Twin-2 (Astra 20261212T233022Z): the output is kept for every run, including a failed one: a folder of its own under the
+  // test's temp folder (never the fixture's directory, which its cleanup removes) unless AT027_G06_OUTPUT names one, made before
+  // any assertion can throw, with a NOT_COMPLETED verdict until the end. Under the temp guard (with-tmp-guard.mjs) the run's
+  // TMPDIR is removed at its end and anything left there fails the run, so the folder goes in IRONTRELLIS_CACHE_TMPDIR, the
+  // temp folder the guard started in (meant to outlive runs).
+  // Astra 20261213T001306Z: files from a reused path are never mixed in: a folder named by AT027_G06_OUTPUT must be absent or
+  // empty (a gate gives each invocation a fresh, private one outside its own cleanup). The receipt binds the candidate this run
+  // tested (the checkout's commit and tree, read here, independent of the historic pins below) and the run; on success and on
+  // failure, MANIFEST.sha256 (written after the test, by an after hook) hashes every file the run left in the folder.
+  const output = process.env.AT027_G06_OUTPUT === undefined
+    ? mkdtempSync(join(realpathSync(process.env.IRONTRELLIS_CACHE_TMPDIR || tmpdir()), 'at027-g06-output-'))
+    : resolve(process.env.AT027_G06_OUTPUT);
+  mkdirSync(output, { recursive: true, mode: 0o700 });
+  const reused = readdirSync(output);
+  assert.deepEqual(reused, [], 'SETUP: AT027_G06_OUTPUT ' + output + ' is not empty; a run never mixes its files with an earlier run\'s');
+  t.diagnostic('AT027_G06 output: ' + output);
+  const gitOf = args => { try { return execFileSync('git', args, { cwd: new URL('.', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (error) { return 'unknown (' + (error?.code ?? error?.status ?? 'error') + ')'; } };
+  const candidate = { commit: gitOf(['rev-parse', 'HEAD']), tree: gitOf(['rev-parse', 'HEAD^{tree}']), uncommitted: gitOf(['status', '--porcelain', '--', '..', '../../core']) };
+  const run = { startedAt: new Date().toISOString(), pid: process.pid, node: process.version, platform: process.platform, arch: process.arch, output };
+  writeFileSync(join(output, 'ASSERTIONS-01.json'), JSON.stringify({ verdict: 'NOT_COMPLETED', stage: 'setup', candidate, run }, null, 2) + '\n');
+  t.after(() => {
+    const names = readdirSync(output).filter(name => name !== 'MANIFEST.sha256').sort();
+    writeFileSync(join(output, 'MANIFEST.sha256'), names.map(name => hash(readFileSync(join(output, name))) + '  ' + name + '\n').join(''));
+  });
   assert.deepEqual(['RELAY_INTENT_RECORDED', 'RELAY_RESULT_RECORDED', 'RELAY_COMPENSATION_RECORDED'].map(type => EVENT_TYPE_CODES.get(type)), relayCodes);
   assert.equal(import.meta.resolve('@ramex-labs/irontrellis'), new URL('../../core/dist/index.js', import.meta.url).href);
   assert.equal(import.meta.resolve('@ramex-labs/irontrellis-mcp-gateway'), new URL('../dist/index.js', import.meta.url).href);
@@ -33,10 +59,6 @@ test('AT-027 G06: required witness relay call has no relay work after V2 or insi
   });
   fixture = await relayStorageFixture(t, { label: 'at027-g06-required-witness-v2' });
   const f = fixture;
-  const output = process.env.AT027_G06_OUTPUT === undefined
-    ? join(f.directory, 'at027-g06-output')
-    : resolve(process.env.AT027_G06_OUTPUT);
-  mkdirSync(output, { recursive: true });
   const operator = await f.installOperator();
   await f.owner.setRelayPolicy({ connectorSession: f.connectorSigner.session, operatorSession: operator.session, reason: 'AT027-G06' });
   witness = await startFakeWitness({ name: 'AT027-G06-required-local-witness' });
@@ -45,7 +67,7 @@ test('AT-027 G06: required witness relay call has no relay work after V2 or insi
   const witnessPolicy = { mode: 'sync', requireOnOpen: true, cacheMs: 0 };
   await f.owner.addWitness({ url: witness.url, verifierKey: witness.verifierKey }, witnessPolicy);
 
-  let phase = 'OPEN', sequence = 0, callResult, firstResult, verdict = 'NOT_COMPLETED', assertions;
+  let phase = 'OPEN', sequence = 0, callResult, firstResult, intentCallState, verdict = 'NOT_COMPLETED', assertions;
   const trace = [], observerErrors = [], appended = [];
   const mark = entry => {
     trace.push({ sequence: ++sequence, phase, witnessRequestCount: witness.state.requests.length, ...entry });
@@ -91,10 +113,16 @@ test('AT-027 G06: required witness relay call has no relay work after V2 or insi
     phase = 'INTENT_CALL'; mark({ kind: 'TEST_RUN_BEGIN' });
     firstResult = await gateway.run('create_incident_ticket', relayTitle);
     mark({ kind: 'TEST_RUN_RETURN', result: firstResult });
-    assert.equal(firstResult.status, 'NOT_DISPATCHED', json(firstResult));
-    assert.equal(firstResult.reason, 'DELAYED', json(firstResult));
-    assert.equal(f.countCalls(), 0);
-    assert.equal(existsSync(f.paths().attempt), false);
+    // Twin-2 (Astra 20261212T233022Z): the upstream call count and the attempt state, recorded (in the trace and in a file of
+    // their own) BEFORE the result's reason is asserted, so a failure there still names what happened.
+    intentCallState = { result: firstResult, nativeUpstreamCalls: f.countCalls(), attemptExists: existsSync(f.paths().attempt),
+      barrierExists: existsSync(f.paths().barrier), witnessRequestCount: witness.state.requests.length };
+    mark({ kind: 'TEST_INTENT_CALL_STATE', ...intentCallState });
+    writeFileSync(join(output, 'intent-call-state.json'), json(intentCallState));
+    assert.equal(firstResult.status, 'NOT_DISPATCHED', json(intentCallState));
+    assert.equal(firstResult.reason, 'DELAYED', json(intentCallState));
+    assert.equal(intentCallState.nativeUpstreamCalls, 0, json(intentCallState));
+    assert.equal(intentCallState.attemptExists, false, json(intentCallState));
     writeFileSync(join(output, 'history-after-intent.jsonl'), f.historyBytes());
 
     phase = 'OFFLINE_REPORT';
@@ -182,7 +210,7 @@ test('AT-027 G06: required witness relay call has no relay work after V2 or insi
     writeFileSync(join(output, 'witness-observation.json'), json({ url: witness.url, verifierKey: witness.verifierKey,
       policyRequested: witnessPolicy, registrations: witness.state.registrations,
       requests: witness.state.requests, signedStatements: witness.state.statements }));
-    writeFileSync(join(output, 'ASSERTIONS-01.json'), json({ verdict, assertions, firstResult, callResult,
+    writeFileSync(join(output, 'ASSERTIONS-01.json'), json({ verdict, phase, candidate, run, assertions, firstResult, intentCallState, callResult,
       sourcePin: '9ebb6328c2aa0d063a4079ff61b979d68227a2b1', productPin: '8a29fff89085c61671668029f9d9660e3ae06a32' }));
   }
 });

@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./spawn-guard.mjs";
 import { join } from "node:path";
 
 export const WINDOWS = process.platform === "win32";
@@ -38,35 +38,33 @@ export function shOrPremise(t) {
   return undefined;
 }
 
-/** MR-473: the words launch.sh refuses and notices with on Windows (Git Bash, MSYS or Cygwin, or a drive-letter project path). */
-export const PLUGIN_ON_WINDOWS = "the IronTrellis plugin route is not supported on Windows; use the hook route (irontrellis-hook install claude-code --write)";
-/** MR-475 (2): the refusal with the value that made it Windows, e.g. withValue('CLAUDE_PROJECT_DIR "D:"'). */
-export const withValue = (shown) => "the IronTrellis plugin route is not supported on Windows (" + shown + "); use the hook route (irontrellis-hook install claude-code --write)";
-
 /**
- * MR-473 (c): launch.sh under the given sh refuses PreToolUse (exit 2, the named refusal) and gives SessionStart, Stop and
- * SessionEnd a notice (exit 0), each call bounded. env: the environment (a scratch home, state and project unless given).
+ * MR-473 (c), as 1.0.0-rc.4 answers: launch.sh under the given sh refuses the tool call (PreToolUse, exit 2) and gives
+ * SessionStart, Stop and SessionEnd a warning (exit 1). Each answer is one fixed line on standard error, and standard
+ * output stays empty. The text depends on how the file is named, and both ways are checked:
+ * - by its Windows path (C:\...): the text for an installation that cannot be verified;
+ * - by its Git Bash path (/c/...): the text that names Windows.
+ * Every call is bounded (60 s) and gets a scratch home, state and project. The caller gives no environment: rc.4 fixed
+ * texts name no value from it.
  */
-export function assertPluginRefusedOnWindows(sh, launch, env, shownValue) {
+export function assertPluginRefusedOnWindows(sh, launch) {
   const root = mkdtempSync(join(tmpdir(), "mr473-"));
   try {
     const project = join(root, "project"), home = join(root, "home"); mkdirSync(project); mkdirSync(home);
-    const e = env ?? { HOME: home, USERPROFILE: home, IRONTRELLIS_HOME: join(root, "state"), CLAUDE_PROJECT_DIR: project, PATH: "/usr/bin:/bin", ...(process.env.SystemRoot === undefined ? {} : { SystemRoot: process.env.SystemRoot }) };
-    const go = (event) => {
-      const r = spawnSync(sh, [launch, event], { cwd: project, input: "{}", encoding: "utf8", env: e, timeout: 60_000 });
+    const env = { HOME: home, USERPROFILE: home, IRONTRELLIS_HOME: join(root, "state"), CLAUDE_PROJECT_DIR: project, PATH: "/usr/bin:/bin", ...(process.env.SystemRoot === undefined ? {} : { SystemRoot: process.env.SystemRoot }) };
+    // 1.0.0-rc.4: launch.sh accepts only a path that starts with "/". A Windows path gets the refusal for an installation that
+    // cannot be verified; the same file by its Git Bash path (/c/...) reaches the uname check, which names Windows. Either way
+    // the tool call is refused (exit 2, nothing on standard output) and every other event is a warning (exit 1).
+    const unsupported = "The IronTrellis plugin is unsupported on Windows. Use the hook route.\n";
+    const answers = [[launch, { PreToolUse: "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\n",
+      SessionStart: "IronTrellis needs a new hook installation for this account. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.\n",
+      Stop: "IronTrellis could not verify the plugin installation.\n", SessionEnd: "IronTrellis could not verify the plugin installation.\n" }],
+      [launch.replace(/^([A-Za-z]):/, (_, drive) => "/" + drive.toLowerCase()).replaceAll("\\", "/"), { PreToolUse: unsupported, SessionStart: unsupported, Stop: unsupported, SessionEnd: unsupported }]];
+    assert.match(answers[1][0], /^\/[a-z]\//, "premise: the Git Bash path of launch.sh");
+    for (const [path, texts] of answers) for (const [event, text] of Object.entries(texts)) {
+      const r = spawnSync(sh, [path, event], { cwd: project, input: "{}", encoding: "utf8", env, timeout: 60_000 });
       assert.notEqual(r.error?.code, "ETIMEDOUT", "launch.sh " + event + " hung past 60 s");
-      return r;
-    };
-    const pre = go("PreToolUse");
-    assert.equal(pre.status, 2, pre.stdout + pre.stderr);
-    // MR-475 (2): the refusal names what made it Windows (the drive-letter project folder, or the shell's uname), JSON-escaped.
-    const said = (text) => shownValue !== undefined ? text === withValue(shownValue) : /^the IronTrellis plugin route is not supported on Windows \((uname|CLAUDE_PROJECT_DIR) "(?:[^"\\]|\\.)*"\); use the hook route \(irontrellis-hook install claude-code --write\)$/.test(text);
-    assert.ok(pre.stderr.startsWith("\nIronTrellis · DENY: ") && pre.stderr.endsWith("; refused\n") && said(pre.stderr.slice("\nIronTrellis · DENY: ".length, -"; refused\n".length)), "the refusal names the value: " + JSON.stringify(pre.stderr));
-    for (const event of ["SessionStart", "Stop", "SessionEnd"]) {
-      const r = go(event);
-      assert.equal(r.status, 0, event + ": " + r.stderr);
-      const m = JSON.parse(r.stdout).systemMessage;
-      assert.ok(m.startsWith("IronTrellis: ") && m.endsWith(".") && said(m.slice("IronTrellis: ".length, -1)), event + ": " + m);
+      assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, { status: event === "PreToolUse" ? 2 : 1, stdout: "", stderr: text }, "launch.sh on Windows, " + event + ", started as " + path);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 }

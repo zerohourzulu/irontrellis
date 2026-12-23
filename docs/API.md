@@ -1,12 +1,12 @@
 # API guide: `@ramex-labs/irontrellis`
 
-Owners grant authority to agents, agents act through runtime sessions, and anyone holding the file can replay it and check every recorded decision. This guide is for a developer who drives that history from JavaScript or TypeScript with the core package, `@ramex-labs/irontrellis`. It walks through the handles in the order you usually meet them, says what each one promises and what it does not, and links to the reference pages for exact shapes.
+Use this guide to manage a history from JavaScript or TypeScript. Owners grant authority, agents act through runtime sessions, and anyone with the file can replay the recorded decisions.
 
 > **A decision describes the supplied history.** It is not an execution capability, and it is not proof of an external effect.
 
 ## One history, start to finish
 
-An owner, `ops`, lets an agent, `bea`, collect evidence for an incident. Here is the life of that history, with the call behind each step.
+The owner `ops` lets agent `bea` collect evidence for an incident.
 
 | Step | What happens | The call | What the history gains |
 |---|---|---|---|
@@ -119,6 +119,10 @@ The [owner reference](reference/api-owner.md) contains every option, method inpu
 | A handover is checked, then resumable | Before writing, `succeed` applies its two-event handover (retirement, then transfer) to a private copy. Without `authorize`, both steps are signed by the handle's key and checked in full there. With `authorize`, the copy is unsigned and checks the transition rules; signatures, quorum and time rules are checked as each step is submitted. Run it again to resume at the first missing step. In format 2 a checkpoint seals it |
 | A handover in progress holds back new authority | Between the retirement and the transfer, events that grant or move authority are refused (`TRANSITION_REJECTED`, reason `SUCCESSION_IN_PROGRESS`); reducing events, checkpoints, key and policy rotations, witness binding and anchors go through. Finish with `succeed`, or close with `abandonSuccession` ([details](reference/api-owner.md#a-handover-in-progress)) |
 | Grants do not follow a successor | A handover report lists live grants, but those grants do not follow a successor |
+
+### IDs generated for Hooks
+
+Use `id` for grants and `tenure` for appointments. For long names, see the [compact forms](reference/api-owner.md#ids-generated-for-hooks).
 
 ### Rotation and next keys
 

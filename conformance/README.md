@@ -25,7 +25,7 @@ To test your own implementation, wrap it in an *adapter* (see [Adapters](#adapte
 
 ## The suites
 
-The runner, `run.mjs`, knows seven suites. They differ in what they cover and in where their expected results come from:
+The runner, `run.mjs`, supports seven standard suites (legacy, v1 and five format-2 suites) and three format-2 supplements. The table gives the source of each suite's expected results.
 
 | Suite | What it covers | Where the expected results come from | Challenge profile |
 | --- | --- | --- | --- |
@@ -34,10 +34,13 @@ The runner, `run.mjs`, knows seven suites. They differ in what they cover and in
 | `v2/` | Format 2 (`irontrellis-event/2`), over one 40-event history | The specification's own generator, under the earlier challenges | `frozen-r2.3` |
 | `v2-g3/` | The same vectors as `v2/`, re-signed | The same generator, changed only in its challenges and re-run under `g3` ([its README](v2-g3/README.md)) | `g3` |
 | `v2-regenerated/` | Format 2 across the whole engine | This engine's own answers ([its README](v2-regenerated/README.md)) | `g3` |
+| `v2-admin-horizon/` | Administrative events at and past the session time limit | Engine-derived supplement ([its README](v2-admin-horizon/README.md)) | `g3` |
 | `v2-owner-policy/` | Owner approval policies and co-signatures | This engine's own answers ([its README](v2-owner-policy/README.md)) | `g3` |
 | `v2-human-attestation/` | The attestation policy for PHL, Proof of Human Lineage | This engine's own answers ([its README](v2-human-attestation/README.md)) | `g3` |
+| `v2-renamed-literals/` | Renamed literals in version set 2.1 | Engine-derived supplement ([manifest](v2-renamed-literals/MANIFEST.json)) | `g3` |
+| `v2-version-set-2-4/` | Version set 2.4 | Engine-derived supplement ([manifest](v2-version-set-2-4/MANIFEST.json)) | `g3` |
 
-A suite made from this engine's own answers is *engine-derived*. It catches any change in the engine's behavior, and it lets another implementation compare itself with this one, but it is not an oracle derived from the specification. Each format-2 suite's README says how it was made and what checks it independently. The format-2 specification names `v2-g3` and `v2-regenerated` as part of format 2's definition ([SPEC §19](../docs/spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md#19-versioning)).
+A suite made from this engine's own answers is *engine-derived*. It catches any change in the engine's behavior, and it lets another implementation compare itself with this one, but it is not an oracle derived from the specification. See each suite’s README or linked manifest for its source. The format-2 specification names `v2-g3` and `v2-regenerated` as part of format 2's definition ([SPEC §19](../docs/spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md#19-versioning)).
 
 The counts of the legacy and format-1 suites are generated into the table below by `v1/generate.mjs`. Each format-2 suite's `MANIFEST.json` lists its vectors with their topics and purposes, and the runner prints how many it ran.
 
@@ -88,14 +91,14 @@ node conformance/run.mjs --suite all --adapter conformance/adapters/python.py   
 node conformance/run.mjs --suite v1 -- node my-adapter.mjs                       # any command after --
 node conformance/run.mjs --suite v2-owner-policy --adapter conformance/adapters/node.mjs   # a format-2 suite, by name
 pnpm test:conformance:all                    # node + python on legacy and v1, reference on legacy
-pnpm test:conformance:format2                # all five format-2 suites
+pnpm test:conformance:format2                # five standard format-2 suites plus two supplements
 ```
 
-`--suite all` runs legacy and v1 only. Run a format-2 suite by name, or all five with `pnpm test:conformance:format2`, as CI does.
+`--suite all` runs legacy and v1 only. Run a format-2 suite by name. The CI adapter loop selects `v2`, `v2-g3`, `v2-regenerated`, `v2-owner-policy` and `v2-human-attestation`. The local command `pnpm test:conformance:format2` also runs `v2-renamed-literals` and `v2-version-set-2-4`. Run the administrative supplement separately with `--suite v2-admin-horizon`.
 
 | Option | What it does |
 | --- | --- |
-| `--suite <name>` | `legacy` (the default), `v1`, `all` (legacy and v1), or a format-2 suite: `v2`, `v2-g3`, `v2-regenerated`, `v2-owner-policy`, `v2-human-attestation` |
+| `--suite <name>` | `legacy` (the default), `v1`, `all` (legacy and v1), or a format-2 suite by name, including any of the three supplements |
 | `--profile <profile>` | `frozen-r2.3` or `g3`, in place of the suite's own challenge profile. `frozen-r2.3` is verify-only: the frozen `v2` suite has no write case, and under it an adapter's format-2 writes are refused with `CHALLENGE_PROFILE_READ_ONLY` |
 | `--level <level>` | `verifier`: replay, SURVIVES, attestation, export and export-verify vectors. `evaluator`, the default, adds authorization, headroom, duty-view, writer-open and authority-evaluation |
 | `--filter <text>` | Only the vectors whose id contains the text |
@@ -118,11 +121,11 @@ An adapter puts an engine behind the runner's line protocol. Three come with the
 
 | Adapter | Engine | Suites |
 | --- | --- | --- |
-| `adapters/node.mjs` | `@ramex-labs/irontrellis`, this repository's engine | All seven; CI runs each |
-| `adapters/python.py` | The `irontrellis` Python package (`python/`) | Passes legacy and v1. On the format-2 suites it answers the owner control plane only (221 of 582 vectors, no mismatch) and reports `UNIMPLEMENTED` for the rest |
+| `adapters/node.mjs` | `@ramex-labs/irontrellis`, this repository's engine | The CI adapter steps select the seven standard suites. See [Running the suites](#running-the-suites) for the supplements. |
+| `adapters/python.py` | The `irontrellis` Python package (`python/`) | Passes legacy and v1. On the five standard format-2 suites it answers the owner control plane only (221 of 582 vectors, no mismatch) and reports `UNIMPLEMENTED` for the rest |
 | `adapters/reference-node.mjs` | The frozen Continuity Core 0.2 engine (`packages/reference-0.2`) | Passes legacy. It does not understand format 1 and is expected to fail `v1` |
 
-On 24 October 2026, `adapters/node.mjs` matched every vector of all seven suites, with no mismatch, no error and no vector left unrun.
+On 24 October 2026, `adapters/node.mjs` matched every vector of the seven standard suites, with no mismatch, no error and no vector left unrun.
 
 One run, as the runner sees it:
 
@@ -141,7 +144,7 @@ sequenceDiagram
     R->>A: close its input and stop it
 ```
 
-The adapter contract is `legacy/ADAPTER.md`: one JSON request per line on stdin, one `{"ok":true,"result":…}` or `{"ok":false,"error":…}` line on stdout, amounts as `{"$continuity.bigint":"…"}`. A `replay` request carries `events` inline; `authorize` and `survives` requests carry the vector's `input` fields plus the referenced history prefix. A line ends at `\n` only, and one trailing `\r` is dropped. U+2028 and U+2029 are ordinary characters inside JSON strings, not line ends, so a runner or an adapter must not split on them. `adapters/node.mjs`, `adapters/reference-node.mjs` and `adapters/python.py` end a line at `\n` only. The frozen `legacy/adapters/node.mjs` alone still reads with `readline`, which also splits there ([known issue 73](../docs/records/KNOWN-ISSUES-r3.md)); the legacy vectors contain neither character.
+The adapter contract is `legacy/ADAPTER.md`: one JSON request per line on stdin, one `{"ok":true,"result":…}` or `{"ok":false,"error":…}` line on stdout, amounts as `{"$continuity.bigint":"…"}`. A `replay` request carries `events` inline; `authorize` and `survives` requests carry the vector's `input` fields plus the referenced history prefix. A line ends at `\n` only, and one trailing `\r` is dropped. U+2028 and U+2029 are ordinary characters inside JSON strings, not line ends, so a runner or an adapter must not split on them. `adapters/node.mjs`, `adapters/reference-node.mjs` and `adapters/python.py` end a line at `\n` only. The frozen `legacy/adapters/node.mjs` alone still reads with `readline`, which also splits there ([known issue 73](../docs/records/KNOWN-ISSUES-r4.md)); the legacy vectors contain neither character.
 
 Format 1 extends the protocol in three ways:
 
@@ -157,14 +160,17 @@ Format 2 adds more ([SPEC §17](../docs/spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-
 
 ## Keeping the vectors current
 
-Most vector sets here are either frozen or reproduced by a generator, and each of those has a check. CI runs them all except the generator of `v2-g3`, which needs a build of the previous release candidate's core and is run by hand:
+Most vector sets here are either frozen or reproduced by a generator, and each of those has a check. CI checks the suite indexes and runs the format-2 generators for `v2-regenerated`, `v2-owner-policy` and `v2-human-attestation` in check mode. Run the three supplement generators separately. The `v2-g3` generator needs a build of the previous release candidate's core.
 
 | What | Check | Notes |
 | --- | --- | --- |
 | `legacy/`, `v1/`, `inputs-ref/` and `v2/` | `node scripts/check-frozen-vectors.mjs` | Byte for byte against `FROZEN.sha256` here and in `v2/`; part of `pnpm lint` and CI. These files are frozen: restore them, never edit them |
-| `v1/` and the count table above | `pnpm conformance:check` (`node scripts/check-v1-conformance.mjs`) | Passes only when every `v1/` file has its `FROZEN.sha256` hash and edition 2 (`v1-edition2/generate.mjs --check`, version set 2.0) regenerates them. The frozen generator itself is not run: it can no longer run under the current default version set ([known issue 19](../docs/records/KNOWN-ISSUES-r3.md)) |
+| `v1/` and the count table above | `pnpm conformance:check` (`node scripts/check-v1-conformance.mjs`) | Passes only when every `v1/` file has its `FROZEN.sha256` hash and edition 2 (`v1-edition2/generate.mjs --check`, version set 2.0) regenerates them. The frozen generator itself is not run: it can no longer run under the current default version set ([known issue 19](../docs/records/KNOWN-ISSUES-r4.md)) |
 | `v2-g3/` | Its generator, run with a build of the previous release candidate's core | See [v2-g3/README.md](v2-g3/README.md) |
+| `v2-admin-horizon/` | `node conformance/v2-admin-horizon/generate.mjs --check` | [Replay and diagnostic checks](v2-admin-horizon/README.md) |
 | `v2-regenerated/`, `v2-owner-policy/`, `v2-human-attestation/` | `node conformance/<suite>/generate.mjs --check` | |
+| `v2-renamed-literals/` | `pnpm conformance:check:v2-renamed-literals` | Checks the version set 2.1 supplement |
+| `v2-version-set-2-4/` | `pnpm conformance:check:v2-version-set-2-4` | Checks the version set 2.4 supplement |
 | Every `v2-<name>/` suite | `node scripts/check-suite-index.mjs` | Each suite's `INDEX.sha256` lists every file in it (sha256sum format, sorted by path, itself excluded), so its sha256 pins the whole suite: vectors, expected results, histories and generator. Part of `pnpm lint` and CI. After a deliberate regeneration, run it with `--write` and commit the new index. The frozen `v2/` is pinned by `v2/FROZEN.sha256` |
 | `transparency/` | `node conformance/transparency/generate.mjs --check` (`pnpm conformance:transparency`) | |
 | The anchoring vectors | `pnpm conformance:check:anchors` | The `--check` of the five anchoring generators: statement, namespace, descriptor, attempt and connector |

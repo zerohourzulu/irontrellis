@@ -28,6 +28,7 @@
  */
 import { verify as nodeVerify, type KeyObject } from "node:crypto";
 import { availableParallelism } from "node:os";
+import { hookAccountSettings } from "../hook-account-settings.ts";
 import { Worker } from "node:worker_threads";
 import { TEST_HOOKS } from "#test-seams";
 import { ownSeam } from "../seam-read.ts";
@@ -89,9 +90,14 @@ const cpuCount = (): number => {
 /** Speculative runs on this thread: how many, how many were discarded (a verification failed), how many triples were queued. */
 const stats = { runs: 0, discarded: 0, queued: 0 };
 
-/** True when IRONTRELLIS_VERIFY_THREADS is set (to anything but blanks): the operator chose the pool size. */
+function configuredThreads() {
+  const settings = hookAccountSettings();
+  return settings ? settings.threads ?? undefined : process.env.IRONTRELLIS_VERIFY_THREADS;
+}
+
+/** True when the operator chose the pool size. */
 export function verifyThreadsConfigured(): boolean {
-  const configured = process.env.IRONTRELLIS_VERIFY_THREADS;
+  const configured = configuredThreads();
   return configured !== undefined && configured.trim() !== "";
 }
 
@@ -105,7 +111,7 @@ export function verifyThreads(): number {
   if (threadsOverride !== undefined) return threadsOverride;
   const cap = Math.min(16, cpuCount());
   if (verifyThreadsConfigured()) {
-    const n = Number(process.env.IRONTRELLIS_VERIFY_THREADS);
+    const n = Number(configuredThreads());
     return Number.isSafeInteger(n) && n >= 0 ? Math.min(n, cap) : 0;
   }
   // A default, not the operator's choice: like the built-in one it leaves a core to the calling thread.

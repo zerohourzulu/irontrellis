@@ -1,6 +1,6 @@
 # IronTrellis Commissioning Disclosure
 
-*RAmEx Labs · For IronTrellis 1.0.0-rc.3 and 1.0.0-rc.3.1 · Last reviewed: 5 November 2026*
+*RAmEx Labs · IronTrellis 1.0.0-rc.4 · 18 December 2026*
 
 ---
 
@@ -10,7 +10,7 @@ IronTrellis (formerly Continuity) keeps a signed history of what AI agents were 
 
 But the record is only as trustworthy as the installation around it. This document lists the most serious ways an installation can be compromised or misread, what IronTrellis does about each, and what your installation must do. Where a duty could fall between the two, we name it on both sides on purpose: overlap is better than a gap.
 
-**This document describes the release it ships with, not the finished design.** IronTrellis 1.0.0-rc.3 is a release candidate, and some protections the design calls for are not built yet. Where that is so, a line marked **Not in this release** says what is missing. Until it is built, your installation has to supply that protection itself, or knowingly accept the gap.
+**This disclosure covers IronTrellis 1.0.0-rc.4, a release candidate.** Each **Not in this release** entry identifies a missing protection. Supply it yourself or knowingly accept the gap.
 
 Everyone who commissions an installation signs: the one person setting up a home lab, or every signatory at an organization's key ceremony. Your signature says you were told. This document is published with each IronTrellis release, and the release fixes its exact text. When you sign, record the release version and this file's SHA-256 fingerprint, so anyone can later check exactly which words you saw. IronTrellis does not yet show you this document or record your acknowledgement for you; you keep the signed copy under your own rules.
 
@@ -18,7 +18,7 @@ Everyone who commissions an installation signs: the one person setting up a home
 
 ### 1. This is pre-release software
 
-**What can go wrong.** IronTrellis 1.0.0-rc.3 is a release candidate. It has a large test suite and machine-checked proofs of selected rules (which cover models of the rules, not the running code), and during development a second checker, written by a separate AI agent from the specification only, has been run against the engine. It has had no external security audit. A bug could weaken any protection below.
+**What can go wrong.** IronTrellis 1.0.0-rc.4 is a release candidate. It has a large test suite and machine-checked proofs of selected rules (which cover models of the rules, not the running code), and during development a second checker, written by a separate AI agent from the specification only, has been run against the engine. It has had no external security audit. A bug could weaken any protection below.
 
 **What IronTrellis does about it.** It states its status plainly and publishes its sources and tests for others to rerun. It will say "no external security audit" until one has been done. Each release also publishes a manifest of every file it ships: in a checkout of the release's tag, `node scripts/release-manifest.mjs --verify-release <dir>` checks a folder holding the downloaded release, file by file. Equal hashes show the files are the ones the release names; they bind no source code to an executable. The release includes the public verifier components of its validity proofs. The release also publishes, as release files named in `release-assets/pins.json`, the container that rebuilds this release's proof program and checks its identity values, together with the program's guest source; [the rebuild steps](../release-assets/REBUILD-IT-YOURSELF.md) say how to use them.
 
@@ -81,7 +81,7 @@ The Claude Code route (`irontrellis-hook init`) creates its key files under `~/.
 
 **What can go wrong.** Each running agent signs with a session key. A thief can sign records as that agent until the key expires or is retired, and can push history time forward (6). Its claims about the outside world need not be true.
 
-**What IronTrellis does about it.** Each session is admitted by an owner-signed record with an expiry; replay rejects records signed after expiry or by a retired session. Advancing the agent's epoch, a counter, retires all its earlier sessions at once, and no configured size limit can block it, though the format's hard limits, a full disk or an unavailable signer still can (14). Every action is re-checked against the authority the owner granted. On the Claude Code route, sessions last 24 hours by default.
+**What IronTrellis does about it.** Each session is admitted by an owner-signed record with an expiry; replay rejects records signed after expiry or by a retired session. Advancing the agent's epoch, a counter, retires all its earlier sessions at once, and no configured size limit can block it, though the format's hard limits, a full disk or an unavailable signer still can (14). Each tool call that your policy maps to an action is checked again against the authority the owner granted. On the hook route, calls that the policy lists as read-only pass without that check, and calls it does not cover follow its rule for unmapped tools. With `failOpen` on, some calls pass unchecked when the check fails. Some hosts do not send every call; see the [known issues](records/KNOWN-ISSUES-r4.md) for your host. On the Claude Code route, sessions last 24 hours by default.
 
 **What this installation must do.** Give sessions a short expiry. Keep session keys away from the agent's own tools where you can. Advance the epoch as soon as a leak is suspected, then review what was signed meanwhile.
 
@@ -136,8 +136,8 @@ The Claude Code route (`irontrellis-hook init`) creates its key files under `~/.
 **What can go wrong.** IronTrellis sees only what passes through its decision point. An agent holding a raw password, token or payment card, a helper agent started without IronTrellis's check, or a script calling a service directly acts unseen.
 
 **What IronTrellis does about it.**
-- **Admissions.** Actions that run through IronTrellis's recorded execution path (the programming interface's run path, or the MCP gateway with call recording turned on) are recorded as admissions. The Claude Code hooks check each side-effecting tool call they receive (tools set as read-only are not checked, and a check that times out does not block the call), but do not record each call in the history.
-- **Refusals.** Refusals are recorded too, with limits. By default, a repeat of the same refusal within 60 seconds is skipped, and each recording process records at most six per minute for each agent. Refusals past that limit are not recorded one by one. They are counted, and the count is signed into the history as one `REFUSALS_RATE_LIMITED` event, which records how many refusals of that agent were turned away and between which times. A count is a lower bound: refusals can go uncounted if a process is killed before it saves its count, or if the count file is deleted or can't be written. The limit applies per process; there is no global rate limit. Histories in version set 2.0 (made by 1.0.0-rc.2.3 and earlier) or 2.1 (made by this release only when asked for) keep these counts in a local file, unsigned, until they are upgraded (`irontrellis upgrade --to 2.2`, one-way: 1.0.0-rc.2.3 and earlier can no longer read the history). The programming interface and the gateway report when a refusal was not recorded; the coding-agent hooks do not, and the hook's protective-rule refusals are neither recorded nor counted.
+- **Admissions.** Actions that run through IronTrellis's recorded execution path (the programming interface's run path, or the MCP gateway with call recording turned on) are recorded as admissions. The Claude Code hooks check each side-effecting tool call they receive (tools set as read-only are not checked), but do not record each call in the history. On installations listed in the release notes, the hook aims to refuse an undecided tool call before the host timeout. If an answer does not reach the host in time, the host can still let the call proceed. Keep host permissions restrictive.
+- **Refusals.** Refusals are recorded too, with limits. By default, a repeat of the same refusal within 60 seconds is skipped, and each recording process records at most six per minute for each agent. Refusals past that limit are not recorded one by one. They are counted, and the count is signed into the history as one `REFUSALS_RATE_LIMITED` event, which records how many refusals of that agent were turned away and between which times. A count is a lower bound: refusals can go uncounted if a process is killed before it saves its count, or if the count file is deleted or can't be written. The limit applies per process; there is no global rate limit. Histories in version set 2.0 (made by 1.0.0-rc.2.3 and earlier) or 2.1 (made by this release only when asked for) keep these counts in a local file, unsigned, until they are upgraded (`irontrellis upgrade --to 2.2`, one-way: 1.0.0-rc.2.3 and earlier can no longer read the history). The programming interface and the gateway report when a refusal was not recorded; the coding-agent hooks do not. Protective-rule refusals add neither a signed history entry nor a history count. A local diagnostic may exist. It is unsigned and can be lost. A missing record does not establish that a tool ran or was refused.
 - **Reconciliation.** A reconciler you run can record observations of calls seen at a provider, each marked matched or unmatched against the history. IronTrellis does not read provider logs itself.
 
 **What this installation must do.** List every way your agents can cause effects, mark each enforced, recorded or open, and publish that table with its scope, the version and period it covers, the assessor, the known unknowns, and the date. A path counts as enforced only when the decision point holds the only credentials and the executor is protected; a credential sitting on a hostile host is not enforcement. If a path is recorded through a log feed, document the feed's coverage, collection interval and loss. Let the decision point, not the agent, hold credentials. Do not call your agents "governed" without that table.
@@ -188,7 +188,7 @@ The Claude Code route (`irontrellis-hook init`) creates its key files under `~/.
 
 ## Acknowledgement
 
-**Document:** IronTrellis Commissioning Disclosure, for IronTrellis 1.0.0-rc.3 and 1.0.0-rc.3.1
+**Document:** IronTrellis Commissioning Disclosure, for IronTrellis 1.0.0-rc.4
 
 **Fingerprint:** sha256: ______________________________________ (this file's SHA-256, as shipped in your release)
 

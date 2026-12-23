@@ -104,31 +104,26 @@ test("F-C, MR-448: doctor's copy of the hook-entry rule is the hooks package's t
   }
 });
 
-test("F-C POSIX contrast: the shell form counts (PreToolUse only with onFailure block, MR-440 item 3); the exec form is unrecognized with no reason, as before F-C", { skip: POSIX ? false : "POSIX only" }, (t) => {
-  const p = profileTree(t), wrapper = doctor.HOOK_WRAPPER;
-  const shell = (onFailure) => Object.fromEntries(Object.entries(EVENTS).map(([event, timeout]) => [event, [{ hooks: [{ type: "command", command: `/bin/sh -c '${wrapper}' ${p.node} ${p.launcher} claude-code ${event}`, timeout, ...(onFailure && event === "PreToolUse" ? { onFailure: "block" } : {}) }] }]]));
+test("F-C POSIX contrast: the shell form without an account entry is an older entry, never the installed route; without onFailure block (MR-440 item 3) and in the exec form it is unrecognized", { skip: POSIX ? false : "POSIX only" }, (t) => {
+  const p = profileTree(t), wrapper = doctor.HOOK_WRAPPER, node = join(p.profile, "nodejs", "node"), all = Object.keys(EVENTS);
+  writeFileSync(node, "#!/bin/sh\nexit 0\n"); chmodSync(node, 0o755);
+  const shell = (onFailure) => Object.fromEntries(Object.entries(EVENTS).map(([event, timeout]) => [event, [{ hooks: [{ type: "command", command: `/bin/sh -c '${wrapper}' ${node} ${p.launcher} claude-code ${event}`, timeout, ...(onFailure && event === "PreToolUse" ? { onFailure: "block" } : {}) }] }]]));
+  const routes = () => doctor.claudeRoutes(p.project, homeEnv(p.home), { profile: p.profile, running: node });
+  const older = (hooks) => all.filter((event) => { const r = doctor.hookRoute(p.file, "claude-code", event, hooks[event][0].hooks[0], hooks[event][0]); return r?.supported === true && r.obsolete === true; });
   settings(p.file, { hooks: shell(true) });
-  const r = doctor.claudeRoutes(p.project, homeEnv(p.home), { profile: p.profile, running: p.node });
-  assert.deepEqual([...r.hookEvents].sort(), Object.keys(EVENTS).sort());
-  assert.deepEqual(r.unrecognized, []);
+  assert.deepEqual(routes(), { plugin: false, hookEvents: [], unrecognized: [] }, "older entries are not the installed route");
+  assert.deepEqual(older(shell(true)), all, "each is recognised as an older entry");
   settings(p.file, { hooks: shell(false) });
-  const loose = doctor.claudeRoutes(p.project, homeEnv(p.home), { profile: p.profile, running: p.node });
-  assert.deepEqual([...loose.hookEvents].sort(), ["SessionEnd", "SessionStart", "Stop"], "PreToolUse without onFailure is not install's entry");
-  assert.equal(loose.unrecognized.length, 1);
-  settings(p.file, { hooks: execEntries(p.node, p.launcher) });
-  assert.deepEqual(doctor.claudeRoutes(p.project, homeEnv(p.home), { profile: p.profile, running: p.node }), { plugin: false, hookEvents: [], unrecognized: Object.keys(EVENTS).map((e) => `${p.file}: ${e}: ${p.node}`) });
+  assert.deepEqual(routes(), { plugin: false, hookEvents: [], unrecognized: [`${p.file}: PreToolUse`] }, "PreToolUse without onFailure is not install's entry");
+  assert.deepEqual(older(shell(false)), all.filter((event) => event !== "PreToolUse"));
+  settings(p.file, { hooks: execEntries(node, p.launcher) });
+  assert.deepEqual(routes(), { plugin: false, hookEvents: [], unrecognized: all.map((e) => `${p.file}: ${e}`) });
 });
 
 // MR-440 item 3: doctor counts the entries install itself writes, PreToolUse's "onFailure": "block" included (before, doctor
 // wanted exactly type, command and timeout, so a real install's PreToolUse read as unrecognized and HOOKS_INSTALLED_TWICE never fired).
-test("F-C doctor (MR-440 item 3): the entries install writes are the hook route on POSIX and on win32, PreToolUse with onFailure included", async (t) => {
-  const p = profileTree(t), launcher = new URL("../../hooks/bin/irontrellis-hook.mjs", import.meta.url).pathname;
-  if (POSIX) {
-    const written = hooksSetup.install(claudeCode, p.project, hooksSetup.hookCommand({ PATH: "" }), true);
-    assert.equal(written.settings.hooks.PreToolUse[0].hooks[0].onFailure, "block", "install's PreToolUse entry");
-    const r = doctor.claudeRoutes(p.project, homeEnv(p.home));
-    assert.deepEqual({ events: [...r.hookEvents].sort(), unrecognized: r.unrecognized }, { events: Object.keys(EVENTS).sort(), unrecognized: [] }, `POSIX: install's own entries (launcher ${launcher})`);
-  }
+// The macOS and Linux entries of this release are in doctor-earlier-entries.test.mjs.
+test("F-C doctor (MR-440 item 3): the entries install writes are the hook route on win32, PreToolUse with onFailure included", async (t) => {
   const w = profileTree(t);
   await onWindows(() => {
     const written = hooksSetup.install(claudeCode, w.project, "", true, { exec: [w.node, w.launcher] });

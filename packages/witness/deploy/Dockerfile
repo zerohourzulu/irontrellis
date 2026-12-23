@@ -47,8 +47,8 @@ RUN --mount=type=secret,id=build_ca,required=false \
     if [ -s /run/secrets/build_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/build_ca; fi \
  && pnpm fetch
 
-# Then the sources (the allowlist in Dockerfile.dockerignore: the root manifests and the core and
-# witness packages without node_modules, dist or tests).
+# Then the sources (the allowlist in Dockerfile.dockerignore: the root manifests, packing hook and
+# Core and Witness packages without node_modules, dist or tests).
 COPY . .
 # --frozen-lockfile: fail rather than resolve anything the lockfile does not already pin; the filter
 # checks and installs only the witness and its workspace dependency (the core).
@@ -57,13 +57,15 @@ RUN --mount=type=secret,id=build_ca,required=false \
     if [ -s /run/secrets/build_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/build_ca; fi \
  && pnpm install --frozen-lockfile --offline --filter "@ramex-labs/irontrellis-witness..." \
  && pnpm --filter "@ramex-labs/irontrellis-witness..." run build \
- && pnpm --filter @ramex-labs/irontrellis-witness deploy --prod --config.inject-workspace-packages=true /out \
+ && pnpm --filter @ramex-labs/irontrellis-witness deploy --prod --config.inject-workspace-packages=true /stage \
+ && node packages/witness/deploy/assemble-runtime.cjs /stage /out \
  && node --input-type=module -e "await import('/out/node_modules/@ramex-labs/irontrellis/dist/index.js')" \
  && node /out/bin/irontrellis-witness.mjs --version
 # `deploy --prod` writes a self-contained copy of the witness package (its "files": bin, dist, README,
 # LICENSE, NOTICE) with a production node_modules holding only its workspace core, injected as a copy
-# of its packed files (built dist, no sources, no dev dependencies) behind a link relative to /out, so
-# the directory can move to the runtime stage. inject-workspace-packages is set for this command only:
+# of its packed files (built dist, no sources, no dev dependencies) behind a relative link. The assembler
+# keeps that layout and applies the release hook to both manifests before the import and version
+# checks. Only /out goes to the runtime. inject-workspace-packages is set for this command only:
 # the workspace itself keeps linking its packages. (The legacy deploy would link the core back to
 # /src, which does not exist in the runtime stage.) The import check fails the build if it ever does.
 

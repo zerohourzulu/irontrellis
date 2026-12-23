@@ -309,7 +309,7 @@ test("same key, root vs base: owner:2's cached root at an older base is reported
 
 // ---------------------------------------------------------------- old-reader interop (condition 5)
 const priorReader = process.env.IRONTRELLIS_PRIOR_READER;
-test("the immediately prior reader (rc.2.3) ignores a reader-pin cache: no history rejection, the same head", { skip: priorReader === undefined ? "IRONTRELLIS_PRIOR_READER is not set (needs a built rc.2.3 checkout); runs at the final head in skips-01 PLAN.md run P (the published rc.2.3 core; receipt mac-core-rc23-prior-reader.tap)" : false }, async (t) => {
+test("the immediately prior reader (rc.2.3) ignores a reader-pin cache: no history rejection, the same head", { skip: priorReader === undefined ? "IRONTRELLIS_PRIOR_READER is not set (needs a built rc.2.3 checkout); docs/TESTING.md says when it last ran" : false }, async (t) => {
   const { pathToFileURL } = await import("node:url");
   const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-reader-pins-prior-"))); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const historyFile = join(dir, "history.jsonl");

@@ -155,28 +155,55 @@ Once step 3 has closed the network, the only way into the machine is the SSH con
 
 ## 4. Compare the result
 
-From the second terminal on your own computer:
+Run both commands together in the second terminal on your own computer. If the transfer fails, the comparison will be skipped.
 
 ```sh
-ssh -S ~/.ssh/rebuild.sock USER@MACHINE cat rebuild/work/result/run-observation.json > run-observation.json
+ssh -S ~/.ssh/rebuild.sock USER@MACHINE cat rebuild/work/result/run-observation.json > run-observation.json &&
 python3 - run-observation.json irontrellis/release-assets/pins.json <<'PY'
-import json, sys
-run = json.load(open(sys.argv[1]))
-want = json.load(open(sys.argv[2]))["expectedIdentityValues"]
-seen = run.get("identityComparisons", {})
-ok = (run.get("status") == "MATCH_OBSERVED_REVIEW_REQUIRED"
-      and run.get("publicPartsMatch") is True and set(seen) == set(want))
-for key, value in want.items():
-    got = seen.get(key, {}).get("observed")
-    ok = ok and got == value
-    print("match  " if got == value else "DIFFERS", key, got)
+import json, re, sys
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate field")
+    return obj
+
+def load(path):
+    with open(path, encoding="utf-8") as file:
+        return json.load(file, object_pairs_hook=unique)
+
+def compare(run, pins):
+    names = ("elfSha256", "vmexeSha256", "executableCommitment",
+             "programPcsCommitment", "vmCommitment")
+    want = pins["expectedIdentityValues"]
+    seen = run["identityComparisons"]
+    if (pins["schema"] != "irontrellis-release-pins/1"
+            or run["status"] != "MATCH_OBSERVED_REVIEW_REQUIRED"
+            or run["publicPartsMatch"] is not True
+            or set(want) != set(names) or set(seen) != set(names)):
+        return False
+    ok = True
+    for name in names:
+        pattern = r"[0-9a-f]{64}" if name.endswith("Sha256") else r"0x[0-9a-f]{64}"
+        if not re.fullmatch(pattern, want[name]):
+            return False
+        same = seen[name]["observed"] == want[name]
+        print("match  " if same else "DIFFERS", name)
+        ok = ok and same
+    return ok
+
+try:
+    ok = compare(load(sys.argv[1]), load(sys.argv[2]))
+except (OSError, ValueError, KeyError, TypeError, RecursionError):
+    ok = False
 print("REBUILD MATCHES THE PUBLISHED VALUES" if ok else "NO MATCH")
+sys.exit(0 if ok else 1)
 PY
 ```
 
-A match prints five `match` lines and `REBUILD MATCHES THE PUBLISHED VALUES`. You compared the result with the values in the tag you cloned, not with what the rebuild machine expected. Now delete the rebuild machine.
+The **local comparison** exits 0 only when the result reports a match, the public parts match and all five observed values equal the values in the release tag. Look for five `match` lines and `REBUILD MATCHES THE PUBLISHED VALUES`. After a match you can delete the rebuild machine. If a command fails or you see `NO MATCH`, keep the files and follow section 5.
 
-Two things look odd and are deliberate: the result file's status is `MATCH_OBSERVED_REVIEW_REQUIRED`, and the script ends with exit status 2, not 0. The script reports what it observed and leaves the verdict to whoever compares it with the published values. **Never go by the exit status.** Twelve early checks that refuse a machine or a file also end with status 2, and print nothing. The comparison above is the test. This is a known issue (known issue 107 in [KNOWN-ISSUES-r3.md](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.3/docs/records/KNOWN-ISSUES-r3.md)).
+The **rebuild driver** on the other machine exits 2 both after a completed match and on twelve early refusals. Its exit status alone cannot tell you which happened. A completed match leaves the status `MATCH_OBSERVED_REVIEW_REQUIRED` for the comparison above. See [known issue 107](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.3/docs/records/KNOWN-ISSUES-r3.md).
 
 ## 5. If it does not match
 
@@ -185,7 +212,9 @@ Two things look odd and are deliberate: the result file's status is `MATCH_OBSER
 | `NOT VERIFIED` in section 2 | A release file is missing, extra or altered | Download again into an empty folder. If it repeats, report it |
 | The script stops within seconds, with or without a message | The machine does not meet a need in section 1, a file failed its hash, or the notice was not acknowledged | Read the end of `driver.log`. Some of these stops print nothing and also exit with status 2, so go by the result file, never by the status. Start again on a fresh machine: the script refuses a work folder that already exists |
 | No `run-observation.json`, and `rebuild/work/run.stderr` has a line that starts `FAIL:` | The rebuild ran and a check failed; the line says which. A rebuilt value that differs from the one the rebuild files expect ends this way | Keep the `rebuild` folder. Repeat once on a fresh machine |
-| `DIFFERS` or `NO MATCH` in section 4 | The rebuild matched the values carried inside the rebuild files, but those are not the values in the tag you cloned | Report it, and rely on neither |
+| The transfer in section 4 fails | No comparison ran | Check that this rebuild produced a result file and that the original connection still works |
+| `DIFFERS` in section 4 | An observed value differs from the value in the tag | Keep the result and report the difference |
+| `NO MATCH` without a `DIFFERS` line | The comparison could not confirm a match | Check the result file, its status, the public parts and the five named values against the tag |
 
 If a second fresh machine fails the same way, you have found something we need to know: either the build does not reproduce outside our machines, or the published values are wrong. Please report it as an issue at https://github.com/zerohourzulu/irontrellis/issues. Send `driver.log`, `run.stderr`, the output of section 4 and a description of your machine, and leave out any secrets. If you think the problem is a security weakness, report it privately as [SECURITY.md](https://github.com/zerohourzulu/irontrellis/blob/v1.0.0-rc.3/SECURITY.md) describes.
 

@@ -1,6 +1,6 @@
 # Windows test classes
 
-This page explains every failing test ("red") that the full Windows test suites found, and every named reason a test gives for skipping on Windows, and puts each one in a class. A **POSIX-only feature** is something Windows does not have; the product's Windows behavior is in [PLATFORMS.md](../PLATFORMS.md). A **harness** reason is a test that cannot run on Windows as written (a frozen reference copy the test compares against, called an oracle; a figure pinned on Linux; a missing tool), while the product path it covers is tested by the other Windows tests. A **product fault** is never a skip: it is fixed, or listed under "Open" below.
+This page classifies the failures from the Core and Gateway run of 29 November 2026 and the reasons tests give for skipping on Windows. A **POSIX-only feature** is something Windows does not have; the product's Windows behavior is in [PLATFORMS.md](../PLATFORMS.md). A **harness** reason is a test that cannot run on Windows as written (a frozen reference copy the test compares against, called an oracle; a figure pinned on Linux; a missing tool), while the product path it covers is tested by the other Windows tests. A **product fault** is never a skip: it is fixed, or listed under "Open" below.
 
 `scripts/windows-test-classes.test.mjs` keeps this page current: every named reason in the test trees must be a row of the first table with its number of test files, every row must still be used, and the second table's groups must add up to its totals.
 
@@ -8,7 +8,7 @@ This page explains every failing test ("red") that the full Windows test suites 
 
 | Reason (constant) | Class | What it stands for | Test files |
 |---|---|---|---|
-| `WIN_SKIP_SYMLINK` | POSIX-only feature | Creating a symbolic link needs administrator rights or developer mode on Windows. IronTrellis refuses links the same way on every platform; the tests that plant one to show it skip. | 17 |
+| `WIN_SKIP_SYMLINK` | POSIX-only feature | Creating a symbolic link on Windows requires administrator rights or developer mode. IronTrellis refuses these links on Linux and macOS. See [PLATFORMS.md](../PLATFORMS.md#3-windows-acls-instead-of-modes-and-full-paths) for the Windows exceptions. | 17 |
 | `WIN_SKIP_MODES` | POSIX-only feature | The test asserts or relies on POSIX mode bits (0600, 0700, 000). On Windows the access list decides who can read a file (PLATFORMS.md section 3). | 14 |
 | `WIN_SKIP_EXECVE` | POSIX-only feature | The operator commands restart themselves in place with heap and young-generation flags through `process.execve`; Windows has no such call, so they run without them. | 10 |
 | `WIN_SKIP_DIRSYNC` | POSIX-only feature | The test injects a failing folder fsync. Windows has no folder fsync (NTFS journals folder changes), and the product does not call one there. | 2 |
@@ -25,7 +25,7 @@ This page explains every failing test ("red") that the full Windows test suites 
 | `WIN_SKIP_PERF` | harness | A Linux-calibrated append-time bound; file appends on the Windows test machine are several times slower. | 1 |
 | `NO_OPENSSL` | harness | The TLS fixture makes its certificates with the openssl program; a machine without it on PATH skips (on any platform). | 1 |
 
-## Every red of the full Windows suites, classed
+## Core and Gateway failures on 29 November 2026
 
 The full Windows suites (Core and Gateway, a Windows 11 virtual machine, a standard user, Node 24.19.0) had 471 failing tests on 29 November 2026, before the Windows fixes: 163 in Core and 308 in Gateway. Each is in one group below. The last column is the run after the fixes (Core 3,749 tests: 3,549 pass, 167 skip; Gateway 1,654: 1,526 pass, 126 skip).
 
@@ -72,11 +72,11 @@ The full Windows suites (Core and Gateway, a Windows 11 virtual machine, a stand
 
 Totals: product fault 86, POSIX-only feature 107, harness fault 277, not Windows 1; 471 in all.
 
-In the final Windows runs of 1.0.0-rc.3 (see [docs/TESTING.md](../TESTING.md)), no test failed.
+The Windows checks for 1.0.0-rc.3 covered the CLI and Hooks suites. Both passed. See [the testing page](../TESTING.md#windows-checks-during-development-of-100-rc4) for failures during development of 1.0.0-rc.4.
 
 ## Open
 
 - Witnessed key rotation renames over the history file while it is open (EPERM): the f5-publication, f5-q, f5-twin and two-phase-rotation tests (31 reds in that run). Product fault; fixed later in 1.0.0-rc.3 (see the changelog).
-- `h2-shared-witness-staged.test.mjs` has stall-timed cases (1.1 s and 1.6 s) that go red now and then under full-suite load, on Linux as well; they pass when the file runs alone.
+- The review of 09 December 2026 reported that timing checks in `h2-shared-witness-staged.test.mjs` with pauses of 1.1 and 1.6 seconds sometimes failed under full-suite load, including on Linux. They passed when the file ran alone. See the [Linux Core results](../TESTING.md#linux-core-results-during-development-of-100-rc4) for 1.0.0-rc.4.
 
-*Last reviewed: 09 December 2026. This page is revisited at each release.*
+*Last reviewed: 22 December 2026. This page is revisited at each release.*

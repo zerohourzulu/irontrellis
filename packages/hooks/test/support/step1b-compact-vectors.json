@@ -1,0 +1,74 @@
+[
+  {
+    "label": "claude-code-tool",
+    "agent": "claude-code",
+    "form": "tool",
+    "verdictKind": "replyTool",
+    "reply": {
+      "stdout": "",
+      "stderr": "\nIronTrellis · DENY: call denied. The full reason could not be displayed.\n",
+      "exitCode": 2
+    },
+    "sha256": "2f0d433ef1f4429d644ee1046e785835e77d28048ebf93103a7cd70b7f6f6d08"
+  },
+  {
+    "label": "claude-code-blocking",
+    "agent": "claude-code",
+    "form": "blocking",
+    "verdictKind": "replyError",
+    "reply": {
+      "stdout": "",
+      "stderr": "\nIronTrellis · DENY: call denied. The full reason could not be displayed.\n",
+      "exitCode": 2
+    },
+    "sha256": "355daa279a107252b45f6d0f60d88518a898620bf9b99cc0324cc4d58aeaba31"
+  },
+  {
+    "label": "codex-tool",
+    "agent": "codex",
+    "form": "tool",
+    "verdictKind": "replyTool",
+    "reply": {
+      "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"IronTrellis: call denied. The full reason could not be displayed.\"}}\n",
+      "stderr": "",
+      "exitCode": 0
+    },
+    "sha256": "95a849f43aa96c51ab655642c3134c797a61d862f99c20c09346b65fe4170f59"
+  },
+  {
+    "label": "codex-blocking",
+    "agent": "codex",
+    "form": "blocking",
+    "verdictKind": "replyError",
+    "reply": {
+      "stdout": "",
+      "stderr": "IronTrellis: call denied. The full reason could not be displayed.\n",
+      "exitCode": 2
+    },
+    "sha256": "5189977dd48a12a2a343291aec399d2660f8c4f8120c1eb6b71c90ba3eddc859"
+  },
+  {
+    "label": "cursor-tool",
+    "agent": "cursor",
+    "form": "tool",
+    "verdictKind": "replyTool",
+    "reply": {
+      "stdout": "{\"permission\":\"deny\",\"user_message\":\"IronTrellis: call denied. The full reason could not be displayed.\",\"agent_message\":\"IronTrellis: call denied. The full reason could not be displayed.\"}\n",
+      "stderr": "",
+      "exitCode": 0
+    },
+    "sha256": "884a286f7ad6a481ecc7346cae84f5374b843bd921b56f3404bea16433ada115"
+  },
+  {
+    "label": "cursor-blocking",
+    "agent": "cursor",
+    "form": "blocking",
+    "verdictKind": "replyError",
+    "reply": {
+      "stdout": "{\"permission\":\"deny\",\"user_message\":\"IronTrellis: call denied. The full reason could not be displayed.\",\"agent_message\":\"IronTrellis: call denied. The full reason could not be displayed.\"}\n",
+      "stderr": "IronTrellis: call denied. The full reason could not be displayed.\n",
+      "exitCode": 2
+    },
+    "sha256": "d4e1330982e4b36c936f5d71eaef57543de0694437aa15e17f86a13f9a5f84c1"
+  }
+]

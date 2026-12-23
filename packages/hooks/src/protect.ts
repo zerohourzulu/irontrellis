@@ -43,14 +43,22 @@
  * owner key by such means; the real boundary is a separate OS user (or a KMS
  * signer) for the owner key. See README "Limitations".
  */
+import { HookError } from "./hook-error.ts";
 import { SHARED_STORE_LINUX, SHARED_STORE_MACOS, operatorHome, sharedStoreFolder } from "@ramex-labs/irontrellis/internal-operator";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, type BigIntStats } from "node:fs";
+import { fileIdentity, matchesSetup, recordNames, separateFromSessions } from "./guard-setup.ts";
+import { ACCOUNT_REFUSAL, GUARD_EXEC_PREFIX, entryArgument } from "./guard-entry.ts";
+import { accountLocation } from "./guard-account-reader.ts";
+import { accountPlatform } from "./argv.ts";
+import { claudeEntryPath, type AccountEntry } from "./guard-account.ts";
+import { GUARD_EVENTS, HOOK_TIMEOUTS } from "../bin/guard-events.mjs";
 import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { keyPairFromPrivateKey, OWNER_KEY_REF_VERSION, OWNER_KEY_VERSION, OWNER_NEXT_KEY_REF_VERSION, OWNER_NEXT_KEY_VERSION, parseKeyReference, retiredOwnerKeyFilesForStrict, isKnownFormatLabel, SIGNATURE_SCHEMES, type OwnerKeyReference, type SignatureScheme } from "@ramex-labs/irontrellis";
+import { openRegularFileSync } from "@ramex-labs/irontrellis/platform";
 import type { HookConfig } from "./config.ts";
-import { canonicalProject, choiceFile, defaultStateHome, handoversDir, newResolveCache, physicalPathChecked, readRegularFile, readRuntimePin, realpathLoose, runtimePinFile, sessionsDir, type ResolveCache } from "./paths.ts";
+import { canonicalProject, choiceFile, defaultStateHome, handoversDir, newResolveCache, parseRuntimePin, physicalPathChecked, readRegularFile, readRuntimePin, realpathLoose, runtimePinFile, sessionsDir, type ResolveCache } from "./paths.ts";
 
 // ".owner-key." also covers the pending and retired key files an owner key rotation writes (`<history>.owner-key.pending.json`, `<history>.owner-key.<id>.retired.json`);
 // ".owner-next-key." the committed next owner key (pre-rotation: `<history>.owner-next-key.json`, its pending file, and a copy under that name anywhere);
@@ -146,6 +154,14 @@ const RUN_IT_YOURSELF = "You can run it yourself: in Claude Code, type it with t
  * the history records it). Undefined for any other control command.
  */
 export function setupRefusal(hit: string, host: string | undefined = "claude-code"): string | undefined {
+  if (accountPlatform) {
+    if (/^irontrellis-hook install\b/.test(hit))
+      return "Only you can approve a hook installation. Run irontrellis-hook install in your own terminal outside the host session.";
+    if (/^irontrellis-hook (choose|pin-runtime)\b/.test(hit))
+      return "Only you can approve the plugin. Run irontrellis-hook install claude-code --plugin with the appropriate scope in your own terminal.";
+    if (/^irontrellis-hook init\b/.test(hit))
+      return "Only you can prepare this project. Run irontrellis-hook init in your own terminal. Run install separately to approve the hooks.";
+  }
   const sub = /^irontrellis-hook (choose|init|pin-runtime)\b/.exec(hit)?.[1];
   if (sub === undefined) return undefined;
   const policy = (what: string): string => `installation policy: only you, the human operator, may ${what}; I, the agent, am not allowed to run`;
@@ -247,16 +263,50 @@ export function protectedTargets(config: HookConfig, env: Readonly<Record<string
   return targets;
 }
 function protectedTargetsNow(config: HookConfig, env: Readonly<Record<string, string | undefined>>): readonly Target[] {
-  const policy = env.IRONTRELLIS_WITNESS_POLICY;
   const custody = custodyOf(config, env);
   // MR-485 item 1: an incomplete custody inventory: the protected list could miss a custom signer path: unchecked, refused.
   if (custody.incomplete !== undefined) throw new InspectionIncomplete(`the owner key inventory is incomplete (${custody.incomplete})`);
   const raw: Target[] = [
     ...custody.paths.map((path) => ({ path, prefix: false, what: "the signer that holds the IronTrellis owner key" })),
+    ...observedTargets(config, env),
+  ];
+  return withAliases(raw);
+}
+
+function withAliases(raw: readonly Target[]): Target[] {
+  const out: Target[] = [];
+  for (const t of raw) {
+    out.push(t);
+    const real = realpathLoose(t.path);
+    if (real !== t.path) out.push({ ...t, path: real });
+  }
+  return out;
+}
+
+// Protect the OS account's entire guard folder independently of any
+// chosen state home. An unresolved account cannot remove this target.
+// Leave the earlier names-only classification free of account lookups.
+function observedTargets(config: HookConfig, env: Env): Target[] {
+  const targets = fixedTargets(config, env);
+  if (accountPlatform) {
+    try {
+      targets.push({ path: accountLocation().directory, prefix: false, what: "the IronTrellis account guard directory" });
+    } catch { throw new InspectionIncomplete("the account guard directory cannot be determined"); }
+  }
+  return targets;
+}
+
+// The names visible without reading the owner inventory or account.
+function fixedTargets(config: HookConfig | undefined, env: Env): Target[] {
+  const policy = env.IRONTRELLIS_WITNESS_POLICY;
+  const known: Target[] = config ? [
     { path: config.history, prefix: true, what: "the IronTrellis history, its pin, lock, anchors, witness state and owner key" },
     { path: sessionsDir(config.history), prefix: false, what: "the IronTrellis session keys" },
     { path: handoversDir(config.history), prefix: false, what: "the IronTrellis handover records" },
     { path: config.path, prefix: false, what: "the IronTrellis hook config" },
+  ] : [];
+  return [
+    ...known,
     { path: choiceFile(env), prefix: false, what: "the IronTrellis install-route choice" },
     ...(policy !== undefined && policy !== "" && isAbsolute(policy) ? [{ path: policy, prefix: false, what: "the IronTrellis out-of-band witness policy" }] : []),
     { path: defaultStateHome(env), prefix: false, what: "the IronTrellis home (route choices, the plugin's runtime pin, session routes)" },
@@ -267,13 +317,6 @@ function protectedTargetsNow(config: HookConfig, env: Readonly<Record<string, st
     ...[sharedStoreFolder(), SHARED_STORE_LINUX, SHARED_STORE_MACOS].filter((p): p is string => p !== undefined).map((path) => ({ path, prefix: false, what: "the IronTrellis shared operator records" })),
     ...(env.ProgramData !== undefined && env.ProgramData !== "" ? [{ path: join(env.ProgramData, "IronTrellis", "operator-records"), prefix: false, what: "the IronTrellis operator records" }] : []),
   ];
-  const out: Target[] = [];
-  for (const t of raw) {
-    out.push(t);
-    const real = realpathLoose(t.path);
-    if (real !== t.path) out.push({ ...t, path: real });
-  }
-  return out;
 }
 
 /**
@@ -500,7 +543,12 @@ export function referencesProtected(config: HookConfig, toolName: string, toolIn
 function referencesProtectedOrIncomplete(config: HookConfig, toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env, fs: GuardFs): string | undefined {
   const uncheckable = uncheckablePathKeys(toolName, toolInput);
   if (uncheckable.length > 0) return `a path that is not a string (${uncheckable.join(", ")}), which cannot be checked`;
-  const targets = protectedTargets(config, env);
+  return targetReference(config, toolName, toolInput, cwd, protectedTargets(config, env),
+    (name, base) => physicalOrIncomplete(name, base, fs));
+}
+
+function targetReference(config: Pick<HookConfig, "project">, toolName: string, toolInput: Readonly<Record<string, unknown>>,
+  cwd: string | undefined, targets: readonly Target[], physical: ((name: string, base: string) => string) | undefined): string | undefined {
   const base = cwd !== undefined && isAbsolute(cwd) ? cwd : config.project;
   // Each value also in its quote-normalized spellings (`cat ~/.iron''trellis/…`, `type C:\\x\\.iron^trellis\\…`).
   // A file tool's path is a literal name: quotes and backslashes in it are characters of the name, not shell quoting (RA-09).
@@ -525,11 +573,170 @@ function referencesProtectedOrIncomplete(config: HookConfig, toolName: string, t
     for (const candidate of new Set([s, ...words])) {
       if (!looksLikePath(candidate)) continue;
       // The lexical path and the one the file system takes (each symlink followed before a later `..`: RA-01).
-      const spellings = [...resolvedSpellings(base, expandHome(candidate)), physicalOrIncomplete(expandHome(candidate), base, fs)];
+      const lexical = resolvedSpellings(base, expandHome(candidate));
+      const spellings = physical === undefined ? lexical : [...lexical, physical(expandHome(candidate), base)];
       for (const t of targets) if (spellings.some((p) => within(p, t))) return t.what;
     }
   }
   return undefined;
+}
+
+type Preview = Readonly<{
+  anyKey: boolean;
+  pin: ReturnType<typeof readRuntimePin>;
+  programs: readonly string[];
+  possibleExemptions: Set<Target>;
+}>;
+
+/**
+ * MR-539 addendum 05. Only metadata for the history and key files. Use
+ * the existing retired-name check (directory entries, no record reads).
+ * Validate that setup files do not share their identity with that data
+ * before reading a pin or settings. Addendum 09 allows a changed name
+ * to be detected on the open descriptor, before any content is read.
+ */
+function previewSetup(history: string, projects: readonly string[], env: Env): Preview | "uncertain" {
+  try {
+    const records = new Set<string>();
+    const keys = [history + ".owner-key.json", history + ".owner-next-key.json", ...retiredOwnerKeyFilesForStrict(history)];
+    for (const key of keys) {
+      const st = statSync(key, { bigint: true, throwIfNoEntry: false });
+      if (!st) continue;
+      if (!st.isFile() || st.size > 65_536n) return "uncertain";
+      accessSync(key, constants.R_OK);
+      records.add(fileIdentity(st));
+    }
+    const anyKey = records.size !== 0;
+    const pinFile = runtimePinFile(env);
+    const settings = new Set(projects.flatMap(p => claudeSettingsFiles(p, env)));
+    const programs: string[] = [];
+    let pin: Preview["pin"];
+    const files = new Map<string, { st: BigIntStats; target: string }>();
+    for (const file of new Set([pinFile, ...settings])) {
+      const st = statSync(file, { bigint: true, throwIfNoEntry: false });
+      if (!st) continue;
+      if (!st.isFile()) return "uncertain";
+      files.set(file, { st, target: realpathSync(file) });
+    }
+    // Finish the identity checks for every source before reading even the
+    // first pin. Pending records do not count towards anyKey above.
+    if (files.size) {
+      if (!constants.O_NOFOLLOW || !constants.O_NONBLOCK) return "uncertain";
+      for (const source of recordNames(history, env.IRONTRELLIS_WITNESS_POLICY)) {
+        const actual = statSync(source, { bigint: true, throwIfNoEntry: false });
+        if (actual) records.add(fileIdentity(actual));
+      }
+      const sessions = statSync(sessionsDir(history), { bigint: true, throwIfNoEntry: false });
+      for (const { st, target } of files.values()) {
+        if (records.has(fileIdentity(st))) return "uncertain";
+        if (sessions) {
+          if (!sessions.isDirectory()) return "uncertain";
+          const parent = statSync(dirname(target), { bigint: true });
+          if (!separateFromSessions(st, parent, sessions)) return "uncertain";
+        }
+      }
+    }
+    for (const [file, { st, target }] of files) {
+      // Resolve stable aliases once for the inventory and verify the same
+      // physical name here. Check the final component without following it.
+      if (realpathSync(file) !== target) return "uncertain";
+      const expected = fileIdentity(st), isSettings = settings.has(file);
+      const before = lstatSync(target, { bigint: true });
+      if (!before.isFile() || before.nlink !== st.nlink || !matchesSetup(expected, before, isSettings)) return "uncertain";
+      // The regular-file reader adds O_RDONLY and O_NONBLOCK. lstat and
+      // open are separate, so check the actual descriptor before any read.
+      const fd = openRegularFileSync(target, constants.O_NOFOLLOW);
+      try {
+        const actual = fstatSync(fd, { bigint: true });
+        if (actual.nlink !== st.nlink || !matchesSetup(expected, actual, isSettings)) return "uncertain";
+        const text = readFileSync(fd, "utf8");
+        if (file === pinFile) {
+          pin = parseRuntimePin(text);
+          if (pin === undefined) return "uncertain";
+        }
+        if (isSettings) programs.push(...parseHookPrograms(file, text));
+      } finally { closeSync(fd); }
+    }
+    return { anyKey, pin, programs, possibleExemptions: new Set() };
+  } catch { return "uncertain"; }
+}
+
+/** MR-539 addendum 15. Before assigning a subset, count any independently
+ * established protection. Use only already available values. No lookup,
+ * alias resolution, setup inspection, custody or history access here. */
+export function protectionFromNames(config: HookConfig | undefined, toolName: string, toolInput: Readonly<Record<string, unknown>>,
+  cwd: string | undefined, env: Env, clientDir: string): boolean {
+  const fs: GuardFs = {};
+  try {
+    return withCall(fs, () => {
+      if (uncheckablePathKeys(toolName, toolInput).length || (!FILE_TOOLS.includes(toolName) && pastInspectionLimits(toolInput))) return true;
+      const shell = SHELL_TOOLS.includes(toolName) || config?.policy.sideEffecting.some(r => r.action === "run-shell" && r.tool === toolName);
+      if (shell && shellCommands(toolInput).some(c => controlCommand(c) !== undefined || briefAckAnywhere(c))) return true;
+      const route = env.CLAUDE_PROJECT_DIR;
+      const projects = config ? [config.project, dirname(config.path)] : [];
+      if (route && isAbsolute(route)) projects.push(route);
+      const base = cwd && isAbsolute(cwd) ? cwd : projects[0] ?? clientDir;
+      const targets = fixedTargets(config, env);
+      const named = env.IRONTRELLIS_HOOK_CONFIG;
+      if (!config && named) targets.push({ path: resolve(projects[0] ?? clientDir, named), prefix: false, what: "the IronTrellis hook config" });
+      if (targetReference({ project: base }, toolName, toolInput, base, targets, undefined) !== undefined) return true;
+      const tool = shell && !SHELL_TOOLS.includes(toolName) ? "Bash" : toolName;
+      const names = guardedPaths(projects, env, targets, "names");
+      return configProtectionOrIncomplete(projects, tool, toolInput, base, env, targets, fs, names) !== undefined;
+    });
+  } catch (error) {
+    if (error instanceof InspectionIncomplete) return false;
+    throw error;
+  }
+}
+
+/**
+ * MR-539 addenda 04–05 and 09. Reuse the deciding hook's path comparisons,
+ * command rules and setup readers without reading history, owner records
+ * or checkout manifests. "precaution" is a subset of PROTECTIVE for
+ * counts only. The ordinary hook always decides.
+ */
+export function visibleProtection(config: HookConfig, toolName: string, toolInput: Readonly<Record<string, unknown>>,
+  cwd: string | undefined, env: Env): "visible" | "precaution" | undefined {
+  const fs: GuardFs = {};
+  try {
+    return withCall(fs, () => {
+      if (uncheckablePathKeys(toolName, toolInput).length !== 0) return "visible";
+      if (!FILE_TOOLS.includes(toolName) && pastInspectionLimits(toolInput)) return "visible";
+      const shell = SHELL_TOOLS.includes(toolName) || config.policy.sideEffecting.some(r => r.action === "run-shell" && r.tool === toolName);
+      if (shell) {
+        for (const command of shellCommands(toolInput)) {
+          if (controlCommand(command) !== undefined || briefAckAnywhere(command)) return "visible";
+        }
+      }
+      const targets = withAliases(observedTargets(config, env));
+      if (targetReference(config, toolName, toolInput, cwd, targets, (name, base) => physicalOrIncomplete(name, base, fs)) !== undefined)
+        return "visible";
+      const projects = guardProjects(config, env);
+      const tool = shell && !SHELL_TOOLS.includes(toolName) ? "Bash" : toolName;
+      const setup = previewSetup(config.history, projects, env);
+      if (setup === "uncertain") return "precaution";
+      const { possibleExemptions } = setup;
+      const names = guardedPaths(projects, env, targets, setup);
+      const matches = (paths: Guarded): boolean =>
+        configProtectionOrIncomplete(projects, tool, toolInput, cwd, env, targets, fs, paths) !== undefined;
+      if (matches(names)) {
+        // If only a checkout exemption could change the result, keep the
+        // decline and count a precaution. Never read the project manifest.
+        if (possibleExemptions.size && !matches({ ...names, protect: names.protect.filter(p => !possibleExemptions.has(p)) }))
+          return "precaution";
+        return "visible";
+      }
+
+      // Even one bare word can name a custom signer relative to cwd.
+      const inputs = FILE_TOOLS.includes(toolName) ? fileToolPaths(toolInput) : strings(toolInput);
+      if (setup.anyKey && inputs.some(s => s.length > 0)) return "precaution";
+      return;
+    });
+  } catch (error) {
+    if (error instanceof InspectionIncomplete) return "precaution";
+    throw error;
+  }
 }
 
 const SEGMENT = /\|\||&&|[;|&\n\r`()]|\$\(|<\(|>\(/;
@@ -1007,14 +1214,104 @@ export function shellWords(command: string): string[] {
   return out;
 }
 /**
- * The hook entry `install claude-code --write` writes, by absolute path and without PATH: `/bin/sh -c '<HOOK_WRAPPER>'
- * <node> <launcher> claude-code <Event>`. The wrapper refuses when the node or the launcher is missing (exit 2 for
- * PreToolUse, 1 for the other events) instead of letting the host see exit 127, which it treats as non-blocking; for
- * PreToolUse it runs the guard as a child and turns any failure other than a refusal (a crash, a deleted dist/) into exit 2.
+ * Earlier Claude Code entries ran `/bin/sh -c '<wrapper>' <node> <launcher> claude-code <Event>`.
+ * Keep this form for recognizing older entries during upgrades. Missing Node or launcher files gave
+ * exit 2 for PreToolUse and exit 1 for other events. For PreToolUse, the wrapper also translated
+ * a nonzero child exit to exit 2. See `accountHostProgram` for current direct entries on macOS and Linux.
  */
-export const HOOK_WRAPPER = `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { [ "$3" = PreToolUse ] && exit 2; exit 1; }; if [ "$3" = PreToolUse ]; then "$0" "$@"; s=$?; [ "$s" -eq 0 ] || [ "$s" -eq 2 ] || s=2; exit "$s"; fi; exec "$0" "$@"`;
-/** Earlier wrappers install wrote (3177443): their entries are IronTrellis's own and are rewritten, never a hook route. */
-export const EARLIER_HOOK_WRAPPERS: readonly string[] = Object.freeze([`[ -x "$0" ] && [ -f "$1" ] || { [ "$3" = PreToolUse ] && exit 2; exit 1; }; exec "$0" "$@"`]);
+const oldClaudeWrapper = `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { [ "$3" = PreToolUse ] && exit 2; exit 1; }; if [ "$3" = PreToolUse ]; then "$0" "$@"; s=$?; [ "$s" -eq 0 ] || [ "$s" -eq 2 ] || s=2; exit "$s"; fi; exec "$0" "$@"`;
+// Recognize both earlier forwarding forms for upgrade only.
+function previousWrapper(guardEvents: readonly string[], previous = false): string {
+  const events = guardEvents.join("|");
+  const check = '[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ]';
+  const forward = 'forward() { trap "" TERM INT HUP; p=${child:-$!}; if [ -n "$p" ]; then kill -"$1" "$p" 2>/dev/null; for i in 1 2 3 4 5 6 7 8; do kill -0 "$p" 2>/dev/null || break; /bin/sleep 0.075 2>/dev/null || break; done; kill -KILL "$p" 2>/dev/null; wait "$p" 2>/dev/null; fi; exit 2; }';
+  const traps = 'trap "forward TERM" TERM; trap "forward INT" INT; trap "forward HUP" HUP';
+  const run = 'exec 3<&0; "$0" "$@" <&3 3<&- & child=$!; exec 3<&-; wait "$child" 2>/dev/null; s=$?; trap - TERM INT HUP';
+  const start = `case "$3" in ${events}) child=; ${forward}; ${traps};`;
+  const rest = `esac; ${check} || exit 1; exec "$0" "$@"`;
+  if (previous) return `${start} ${check} || exit 2; ${run}; [ "$s" -eq 0 ] && exit 0; exit 2;; ${rest}`;
+  const refuse = 'startup() { printf "%s\\n" "IronTrellis could not start the hook. The call is refused. [HOOK_NO_ANSWER] Have the operator run irontrellis doctor in their own terminal before retrying." >&2; exit 2; }';
+  return `${start} ${refuse}; ${check} || startup; ${run}; case "$s" in 0) exit 0;; 126|127) startup;; *) exit 2;; esac;; ${rest}`;
+}
+// Tool checks keep the host's stdin and preserve a completed 0 or 2.
+// Codex needs a reason on stderr for any other child result. Keep the
+// same entry grammar in the standalone CLI for exact route recognition.
+function installedWrapper(guardEvents: readonly string[], codex = false, clean = false): string {
+  const check = '[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ]';
+  const startup = 'startup() { printf "%s\\n" "IronTrellis could not confirm a hook answer. The call is refused. [HOOK_NO_ANSWER] Have the operator run irontrellis doctor in their own terminal before retrying." >&2; exit 2; }';
+  const finish = `finish() { trap "" TERM INT HUP; case "$1" in 0|2) exit "$1";; *) ${codex ? "startup" : "exit 2"};; esac; }`;
+  // Forward at most once. Keep the wait status even if the child finished
+  // before the trap ran. The grace period leaves time to reap a stuck child.
+  const forward = [
+    'forward() { trap "" TERM INT HUP;',
+    '[ -z "$result" ] || finish "$result";',
+    'p=${child:-$!}; [ -n "$p" ] || startup;',
+    'if kill -"$1" "$p" 2>/dev/null; then',
+    'for i in 1 2 3 4 5 6 7 8; do',
+    'kill -0 "$p" 2>/dev/null || break;',
+    '/bin/sleep 0.075 </dev/null >/dev/null 2>&1 || break;',
+    'done;',
+    'if kill -0 "$p" 2>/dev/null; then kill -KILL "$p" 2>/dev/null; fi;',
+    'fi;',
+    'wait "$p" 2>/dev/null; finish "$?"; }',
+  ].join(" ");
+  const traps = 'trap "forward TERM" TERM; trap "forward INT" INT; trap "forward HUP" HUP';
+  // The wrapper's own shell may add names. Start Node with precisely
+  // the same fixed environment as the wrapper on the new entry form.
+  const invoke = (clean ? GUARD_EXEC_PREFIX.join(" ") + " " : "") + '"$0" "$@"';
+  const run = `exec 3<&0; ${invoke} <&3 3<&- & child=$!; exec 3<&-; wait "$child" 2>/dev/null; result=$?; finish "$result"`;
+  return `case "$3" in ${guardEvents.join("|")}) child=; result=; ${startup}; ${finish}; ${forward}; ${traps}; ${check} || startup; ${run};; esac; ${check} || exit 1; exec ${invoke}`;
+}
+/** The first command starts a fixed shell in an empty environment. Its
+ * program is part of the script, never a host-supplied argument. The
+ * shell assigns the first host word (Node) to $0 and the rest to $@. */
+export function claudeEntryScript(): string {
+  const body = [
+    'refuse() { printf "%s\\n" "' + ACCOUNT_REFUSAL + '" >&2; exit 2; }',
+    '[ "$#" -eq 4 ] && [ "$2" = claude-code ] || refuse',
+    'case "$0" in /*) ;; *) refuse ;; esac',
+    'case "$1" in /*/bin/irontrellis-hook.mjs|/*/bin/irontrellis-hook-client.mjs) ;; *) refuse ;; esac',
+    'case "$3" in ' + Object.keys(HOOK_TIMEOUTS["claude-code"]).join("|") + ') ;; *) refuse ;; esac',
+    'case "$4" in ' + entryArgument("user") + "|" + entryArgument("project") + ') ;; *) refuse ;; esac',
+    installedWrapper(GUARD_EVENTS["claude-code"], false, true),
+  ].join("\n");
+  return "#!/bin/sh\nexec " + GUARD_EXEC_PREFIX.join(" ") + ' /bin/sh -c ' + shellQuote(body) + ' "$@"\n';
+}
+
+/** Render one approved POSIX direct or client entry. Neither the old
+ * installer nor the Windows entry writer calls this function. */
+export function accountHostProgram(
+  row: Pick<AccountEntry, "host" | "scope" | "route" | "runtime" | "launcher">,
+  event: string, home: string,
+): Readonly<{ command: string; args?: readonly string[] }> {
+  const { host, scope, route, runtime, launcher } = row;
+  if ((process.platform !== "darwin" && process.platform !== "linux") ||
+    !Object.hasOwn(HOOK_TIMEOUTS, host) || !Object.hasOwn(HOOK_TIMEOUTS[host], event) ||
+    (route !== "hook" && route !== "client") || (scope !== "user" && scope !== "project") ||
+    ![runtime, launcher.path].every(p => isAbsolute(p) && !HOOK_PATH_UNSAFE.test(p) && !/[\x00-\x1f\x7f]/.test(p))) {
+    throw new HookError("The account hook entry could not be prepared.");
+  }
+  const tail = [runtime, launcher.path, host, event, entryArgument(scope)];
+  if (host === "claude-code") {
+    if (!isAbsolute(home) || resolve(home) !== home || /[\x00-\x1f\x7f]/.test(home))
+      throw new HookError("The account hook entry could not be prepared.");
+    return Object.freeze({ command: claudeEntryPath(home), args: Object.freeze(tail) });
+  }
+  // In the single command string, sh assigns the runtime to $0. Require
+  // the other four words before selecting either branch by event.
+  const arity = '[ "$#" -eq 4 ] || { printf "%s\\n" "' + ACCOUNT_REFUSAL + '" >&2; exit 2; }; ';
+  const wrapper = arity + installedWrapper(GUARD_EVENTS[host], host === "codex", true);
+  const [command, ...prefix] = GUARD_EXEC_PREFIX;
+  const args = Object.freeze([...prefix, "/bin/sh", "-c", wrapper, ...tail]);
+  return Object.freeze({ command: "exec " + [command, ...args].map(shellQuote).join(" ") });
+}
+export const HOOK_WRAPPER = installedWrapper(["PreToolUse"]);
+/** Install can update an earlier entry. Only current wrappers count as a hook route. */
+export const EARLIER_HOOK_WRAPPERS: readonly string[] = Object.freeze([
+  previousWrapper(["PreToolUse"]), previousWrapper(["beforeShellExecution", "beforeMCPExecution", "preToolUse"]),
+  previousWrapper(["PreToolUse"], true), previousWrapper(["beforeShellExecution", "beforeMCPExecution", "preToolUse"], true),
+  oldClaudeWrapper, oldHostWrapper(["PreToolUse"]),
+  oldHostWrapper(["beforeShellExecution", "beforeMCPExecution", "preToolUse"]), `[ -x "$0" ] && [ -f "$1" ] || { [ "$3" = PreToolUse ] && exit 2; exit 1; }; exec "$0" "$@"`]);
 /** Characters a node or launcher path in a hook entry may not contain (the shell would read them). */
 export const HOOK_PATH_UNSAFE = /[$`"'\\\n\r;&|<>(){}*?[\]!#~]/;
 /**
@@ -1103,20 +1400,21 @@ export function hookInterpreterRefusal(node: string, fs: HookPathFs = NATIVE_HOO
 }
 // <<< the hook-entry rule
 /**
- * The same wrapper for Codex and Cursor (KNOWN-ISSUES 60, roadmap A-019), testing the host's own guard events: the events a
+ * The wrappers for Codex and Cursor (KNOWN-ISSUES 60, roadmap A-019), testing the host's own guard events: the events a
  * failure must block with exit 2 (Codex: PreToolUse; Cursor: beforeShellExecution, beforeMCPExecution and preToolUse, whose
  * entries install also writes with failClosed). Codex 0.163.0 runs a hook command as `$SHELL -lc "<command>"`
  * (codex-rs/hooks/src/engine/command_runner.rs:384-410) and Cursor through a shell, so the single-quoted wrapper reaches
- * /bin/sh intact and nothing is looked up through PATH. Claude Code's HOOK_WRAPPER stays as installed entries have it.
+ * /bin/sh intact and nothing is looked up through PATH.
  */
-export const hostHookWrapper = (guardEvents: readonly string[]): string => {
+export const hostHookWrapper = (guardEvents: readonly string[]): string => installedWrapper(guardEvents, guardEvents.length === 1 && guardEvents[0] === "PreToolUse");
+function oldHostWrapper(guardEvents: readonly string[]): string {
   const events = guardEvents.join("|");
   // Every blocking exit carries a reason on stderr: Codex blocks on exit 2 only when stderr holds one (codex-rs
   // hooks/src/events/pre_tool_use.rs:259-275); a failed run there never blocks. A guard's own exit 2 gets a reason line
   // after whatever the guard printed (it may print nothing, or only whitespace: Astra's KI60-R1), and any other non-zero
   // exit becomes 2 with the failure line. The text holds no single quote (the entry single-quotes the wrapper).
   return `[ -f "$0" ] && [ -x "$0" ] && [ -f "$1" ] || { case "$3" in ${events}) echo "IronTrellis: the guard is missing ($0 or $1); refused" >&2; exit 2;; esac; exit 1; }; case "$3" in ${events}) "$0" "$@"; s=$?; if [ "$s" -eq 2 ]; then echo "IronTrellis: refused by the guard" >&2; elif [ "$s" -ne 0 ]; then echo "IronTrellis: the guard failed (exit $s); refused" >&2; s=2; fi; exit "$s";; esac; exec "$0" "$@"`;
-};
+}
 export const CODEX_HOOK_WRAPPER = hostHookWrapper(["PreToolUse"]);
 export const CURSOR_HOOK_WRAPPER = hostHookWrapper(["beforeShellExecution", "beforeMCPExecution", "preToolUse"]);
 /** The wrapper install writes for each host. */
@@ -1180,6 +1478,9 @@ const hookPrograms = (file: string): string[] => {
     if (code === "ENOENT" || code === "ENOTDIR") return [];
     throw new InspectionIncomplete(`the settings file ${file} cannot be loaded (${typeof code === "string" ? code : "it cannot be read"})`);
   }
+  return parseHookPrograms(file, text);
+};
+const parseHookPrograms = (file: string, text: string): string[] => {
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { throw new InspectionIncomplete(`the settings file ${file} cannot be loaded (it is not valid JSON)`); }
   const hooks = doc !== null && typeof doc === "object" ? (doc as Record<string, unknown>).hooks : undefined;
@@ -1203,7 +1504,7 @@ const hookPrograms = (file: string): string[] => {
   return out;
 };
 
-type Guarded = Readonly<{ protect: readonly Target[]; exempt: readonly Target[]; planted: readonly Target[]; uncertain: string | undefined }>;
+type Guarded = Readonly<{ protect: readonly Target[]; exempt: readonly Target[]; planted: readonly Target[]; uncertain: string | undefined; namesOnly?: true }>;
 /** MR-464: Windows' default PATHEXT, used when the environment has none. */
 export const WINDOWS_PATHEXT_DEFAULT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
 /** An environment variable; on Windows by any case (an environment copied into an object keeps Windows' own spelling, Path). */
@@ -1270,7 +1571,7 @@ export function inIronTrellisCheckout(projects: readonly string[], path: string)
  * plugin's runtime pin, the programs of the hook entries), each as written. Code, interpreter and launcher paths inside a
  * project are left out: that is IronTrellis developed in its own checkout (README).
  */
-function guardedPaths(projects: readonly string[], env: Env, extra: readonly Target[] = []): Guarded {
+function guardedPaths(projects: readonly string[], env: Env, extra: readonly Target[] = [], preview?: Preview | "names"): Guarded {
   const t = (path: string, what: string): Target => ({ path: resolve(path), prefix: false, what });
   const userDirs = [...new Set([claudeConfigDir(env), resolve(userHome(env), ".claude")])];
   const plugin = env.CLAUDE_PLUGIN_ROOT, cache = env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
@@ -1283,7 +1584,15 @@ function guardedPaths(projects: readonly string[], env: Env, extra: readonly Tar
     ...["config.toml", "hooks.json"].map((name) => t(join(codexHomeDir(env), name), `Codex's user configuration (${name} in CODEX_HOME or ~/.codex)`)),
     t(join(userHome(env), ".cursor", "hooks.json"), "Cursor's user hooks (~/.cursor/hooks.json)"),
   ];
-  const pin = readRuntimePin(env);
+  if (preview === "names") {
+    const exempt = [
+      ...userDirs.flatMap(d => CLAUDE_DATA_DIRS.map(name => t(join(d, name), ""))),
+      ...CODEX_DATA_DIRS.map(name => t(join(codexHomeDir(env), name), "")),
+    ];
+    return { protect: [...config, ...extra], exempt, planted: [], uncertain: undefined, namesOnly: true };
+  }
+  // MR-539 addendum 05: both paths check the same pin and settings.
+  const pin = preview ? preview.pin : readRuntimePin(env);
   // MR-480: a runtime pin that is there but cannot be loaded (cannot be read, or not two absolute paths) names the guard's
   // interpreter and launcher only for the plugin: the check is refused (UNCHECKABLE_INPUT), never passed without them.
   if (pin === undefined) {
@@ -1294,7 +1603,7 @@ function guardedPaths(projects: readonly string[], env: Env, extra: readonly Tar
   }
   // MR-458 (b), MR-464: on Windows a bare name resolves through PATHEXT (node.cmd in an earlier folder wins over node.exe), so
   // PATH's node is guarded as every file that name can run (windowsPathCandidates), below; POSIX: the one node on PATH.
-  const runtime = [process.execPath, OWN_LAUNCHER, ...(onWindows() ? [] : [onPath("node", env)]), pin?.node, pin?.launcher, ...projects.flatMap((p) => claudeSettingsFiles(p, env).flatMap(hookPrograms))]
+  const runtime = [process.execPath, OWN_LAUNCHER, ...(onWindows() ? [] : [onPath("node", env)]), pin?.node, pin?.launcher, ...(preview ? preview.programs : projects.flatMap((p) => claudeSettingsFiles(p, env).flatMap(hookPrograms)))]
     .filter((p): p is string => p !== undefined && isAbsolute(p));
   const code: Target[] = [
     ...(plugin !== undefined && plugin !== "" && isAbsolute(plugin) ? [t(plugin, "the IronTrellis plugin for Claude Code")] : []),
@@ -1302,11 +1611,20 @@ function guardedPaths(projects: readonly string[], env: Env, extra: readonly Tar
     ...(CORE_ROOT !== undefined ? [t(CORE_ROOT, "the installed IronTrellis core package")] : []),
     ...runtime.map((p) => t(p, "the interpreter or launcher the IronTrellis guard runs with")),
   ];
-  const inCheckout = (p: string): boolean => inIronTrellisCheckout(projects, p);
+  const inCheckout = (p: string): boolean => !preview && inIronTrellisCheckout(projects, p);
+  const possibleRoots = preview ? projects.filter(p => configNameAt(join(p, "package.json")) !== false)
+    .map(p => t(realpathLoose(p), "")) : [];
   const protect: Target[] = [];
   for (const target of [...config, ...extra, ...code.filter((c) => !inCheckout(c.path))]) {
     // Each path as written and as its target now (a `brew upgrade` that moves the target is covered at the next check).
-    for (const path of new Set([target.path, realpathLoose(target.path)])) if (!protect.some((p) => p.path === path)) protect.push({ ...target, path });
+    const real = realpathLoose(target.path);
+    const optional = preview && code.includes(target) && possibleRoots.some(root =>
+      within(real, root) && !relative(root.path, real).split(/[\\/]/).includes("node_modules"));
+    for (const path of new Set([target.path, real])) if (!protect.some((p) => p.path === path)) {
+      const entry = { ...target, path };
+      protect.push(entry);
+      if (optional) preview.possibleExemptions.add(entry);
+    }
   }
   // MR-464: on Windows, every file PATH's node and irontrellis-hook (Codex and Cursor entries name it bare) can resolve to,
   // existing or not (a planted node.cmd in an earlier folder is refused): matched by exact path, each folder also as resolved.
@@ -1491,11 +1809,12 @@ const gitRemovesUntracked = (tokens: readonly string[]): boolean => {
 export function configProtection(projects: readonly string[], toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env = process.env, extra: readonly Target[] = [], fs: GuardFs = {}): string | undefined {
   try { return withCall(fs, () => configProtectionOrIncomplete(projects, toolName, toolInput, cwd, env, extra, fs)); } catch (error) { if (error instanceof InspectionIncomplete) return `input it cannot inspect completely (${error.why})`; throw error; }
 }
-function configProtectionOrIncomplete(projects: readonly string[], toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env, extra: readonly Target[], fs: GuardFs): string | undefined {
+function configProtectionOrIncomplete(projects: readonly string[], toolName: string, toolInput: Readonly<Record<string, unknown>>, cwd: string | undefined, env: Env, extra: readonly Target[], fs: GuardFs, preview?: Guarded): string | undefined {
   // MR-461 (performance): the guarded paths once per call (they cost a resolution each).
   const guardedKey = projects.join("\0"), cachedGuard = CALL?.guarded.get(guardedKey);
-  const { protect, exempt, planted, uncertain } = cachedGuard ?? guardedPaths(projects, env, extra);
-  if (cachedGuard === undefined) CALL?.guarded.set(guardedKey, { protect, exempt, planted, uncertain });
+  // A preview is never stored in or drawn from the deciding hook's cache.
+  const { protect, exempt, planted, uncertain } = preview ?? cachedGuard ?? guardedPaths(projects, env, extra);
+  if (preview === undefined && cachedGuard === undefined) CALL?.guarded.set(guardedKey, { protect, exempt, planted, uncertain });
   const strictlyInside = (p: string, dir: string): boolean => isUnder(p, dir, false);
   // MR-461 (performance): the targets' comparable spellings once per call; each path's answer once per call.
   const exemptKeys = exempt.map((e) => keyed(e.path).under);
@@ -1516,7 +1835,10 @@ function configProtectionOrIncomplete(projects: readonly string[], toolName: str
   const base = cwd !== undefined && isAbsolute(cwd) ? cwd : projects[0]!;
   // The lexical path and the one the file system takes (each symlink followed before a later `..`: RA-01).
   // MR-458 (b): on Windows also the win32 and Git Bash drive spellings of the path (resolvedSpellings).
-  const at = (raw: string): readonly string[] => { const home = expandShellHome(raw, env); return [...resolvedSpellings(base, home), physicalOrIncomplete(home, base, fs)]; };
+  const at = (raw: string): readonly string[] => {
+    const home = expandShellHome(raw, env), lexical = resolvedSpellings(base, home);
+    return preview?.namesOnly ? lexical : [...lexical, physicalOrIncomplete(home, base, fs)];
+  };
   const hits = new Map<string, string | undefined>();
   const hit = (raw: string): string | undefined => {
     if (hits.has(raw)) return hits.get(raw);
@@ -1560,7 +1882,7 @@ function configProtectionOrIncomplete(projects: readonly string[], toolName: str
     const view = commandView(toolName, commands.join(" "));
     interpretedHeredoc(view);
     for (const doc of view?.code ?? []) {
-      const inner = configProtectionOrIncomplete(projects, ["pwsh", "powershell", "cmd"].includes(doc.program) ? "PowerShell" : "Bash", { command: doc.body }, cwd, env, extra, fs);
+      const inner = configProtectionOrIncomplete(projects, ["pwsh", "powershell", "cmd"].includes(doc.program) ? "PowerShell" : "Bash", { command: doc.body }, cwd, env, extra, fs, preview);
       if (inner !== undefined) return inner;
     }
     const command = view?.text ?? commands.join(" ");
@@ -1586,7 +1908,7 @@ function configProtectionOrIncomplete(projects: readonly string[], toolName: str
           if (holds(into) !== undefined || hit(into) !== undefined) return "a folder holding Claude Code's configuration or IronTrellis state (extracting, patching or checking out into it could overwrite them)";
           // MR-481: each configuration name in the target is looked at strictly: only ENOENT (ENOTDIR: a component is not a
           // folder) means it is not there; one that cannot be examined refuses the call, named, never lets it through.
-          for (const dir of at(into)) for (const n of [".claude", ".mcp.json", ".claude.json", ".codex", ".cursor"]) {
+          if (!preview?.namesOnly) for (const dir of at(into)) for (const n of [".claude", ".mcp.json", ".claude.json", ".codex", ".cursor"]) {
             const look = configNameAt(join(dir, n));
             if (look === true) return "a folder holding Claude Code's configuration or IronTrellis state (extracting, patching or checking out into it could overwrite them)";
             if (look !== false) return `a folder whose ${n} cannot be examined (${join(dir, n)}: ${look}), so extracting, patching or checking out into it could overwrite Claude Code's configuration or IronTrellis state`;

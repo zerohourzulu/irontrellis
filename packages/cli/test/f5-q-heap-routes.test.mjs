@@ -14,7 +14,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tracked } from "./support/tmp.mjs";
+import { isolateHome } from "./support/home-env.mjs"; // MR-464: status writes a briefing, refusals write records
 import { baseHistory, copyFixture, MiB } from "../../core/test/support/f5-fixture.mjs";
+
+isolateHome(); // before env below copies this process's environment; holds also when the file is started without the runner
 
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 const BIN = fileURLToPath(new URL("../bin/irontrellis.mjs", import.meta.url));

@@ -9,6 +9,7 @@ This note records how the specification in `docs/spec/` was produced, for reader
 - **`SPEC-IRONTRELLIS-ZK-ABI-v2-r1.md`:** a companion document. It holds the rulings that amend the zero-knowledge proof interface: the exact data a proving program receives and returns, and how each piece is fingerprinted.
 - **`zk-abi-base/ABI-v1.md` and `ABI-v2.md`:** the base texts that this ZK companion amends, byte-identical to the versions the rulings cite.
 - **`SPEC-r5.2-ERRATUM-02.md`:** an erratum issued after r5.2 (A-209). It clarifies when the writer emits automatic checkpoints (§7.3) and changes no rule; see below.
+- **`SPEC-r5.2-ERRATUM-04.md`:** an erratum issued after r5.2 (A-210). It corrects §16.1: a hook refuses a read-only history also when `failOpen` is approved; see below.
 - **`SPEC-r5.2-ADDENDUM-03.md`:** an informative addendum issued after r5.2. It describes the five event types that 1.0.0-rc.3 writes and r5.2 does not list (codes 46 and 49 to 52); for version sets 2.2 to 2.4 the reference implementation governs until the next consolidated edition. It changes no text of r5.2.
 
 ## How the text was made
@@ -60,6 +61,9 @@ The rulings are numbered A-0 to A-208 across these files, in order; r4 integrate
 
 **Issued after r5.2, without changing its text:** `SPEC-r5.2-ERRATUM-02.md` (`7e3589214ec9bcd854d548a6d1e5abe569889885732a7886c43c281d33a6a7e3`).
 - It clarifies §7.3 "Emission (writer contract)": before the first checkpoint the count starts at genesis, and the creation batch is not interrupted by an automatic checkpoint. No rule changes; the writer already behaves so.
+
+**Issued after r5.2, without changing its text:** `SPEC-r5.2-ERRATUM-04.md` (`07c30916dc57aed30b3fd767826b53a6ae763beee6ba93e1b16567062dcef7c5`).
+- It corrects one clause in rule 12 and in §16.1 (1). A hook refuses a read-only history also when `failOpen` is approved. The rule becomes stricter. 1.0.0-rc.4 follows it on macOS and Linux, not yet on Windows.
 
 ## Records kept in `docs/records/`
 

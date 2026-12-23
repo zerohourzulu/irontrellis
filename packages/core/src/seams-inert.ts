@@ -24,6 +24,8 @@ export const HISTORY_READS: Readonly<{
 
 /** False here; true only in the test-only live module. */
 export const SEAMS_LIVE: boolean = false;
+/** Only checkout tests bind a temporary account for install previews. */
+export const INSTALL_HOME: (() => string) | undefined = undefined;
 /** The mark that lets the legacy and format-1 writers run: absent from a published install. */
 export const FORMAT1_TEST_TOOLING: symbol | undefined = undefined;
 /** settleAfterAppend: throw from a step after the append has committed (tests). */
@@ -74,5 +76,17 @@ export const AGENT_CONNECTOR: Readonly<{ connector?: (path: string) => Socket; p
  * call of the refusal check; startOptionsVerified (Astra-Sec finding 3): this run has no preload, so the step may raise on a
  * system where it cannot read NODE_OPTIONS as the process started (outside Linux it never raises otherwise). Product code names
  * none of the test variables; the live module reads them. */
+/** STEP-1 M7, design r4 section 4 (Astra 20261214T151704Z): one completeTail call (store.ts), as a measurement records it.
+ * startedAt, endedAt and each time: this process's performance.now(), unrounded; the wall readings beside the first and last;
+ * reads: the history reads it made; decision: when it decided to wait for a live writer (kind "wait") or not to wait
+ * (kind "prompt-busy", the prompt option), null where it decided neither; wakes: each sleep's start and wake with the time
+ * asked; outcome: "returned" (terminated: whether the bytes end with a newline) or "threw" (code and reason of the error). */
+export type TailTimingRecord = Readonly<{ path: string; ownsLock: boolean; prompt: boolean; startedAt: number; startedWall: number; endedAt: number; endedWall: number; reads: number;
+  decision: Readonly<{ at: number; kind: "wait" | "prompt-busy" }> | null; wakes: readonly Readonly<{ sleptAt: number; wokeAt: number; askedMs: number }>[];
+  outcome: "returned" | "threw"; terminated?: boolean; code?: string | null; reason?: string | null }>;
+/** completeTail's timing seam: `tail` receives one record per call. Off by default: here it is frozen and empty, so nothing in
+ * a published install can turn it on; only the live test module sets it (a test's setter, or a measurement's
+ * IRONTRELLIS_TEST_TAIL_TIMING folder, which only the live module reads). */
+export const TAIL_TIMING: Readonly<{ tail?: (record: TailTimingRecord) => void }> = Object.freeze(Object.create(null));
 export type HeapStartTraceRecord = Readonly<Record<string, unknown>>;
 export const HEAP_START: Readonly<{ defaultHeapLimitMiB?: number; totalMemoryBytes?: number; constrainedMemoryBytes?: number; cgroupRoot?: string; trace?: (record: HeapStartTraceRecord) => void; startOptionsVerified?: boolean }> = Object.freeze(Object.create(null));

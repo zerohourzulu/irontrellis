@@ -58,6 +58,13 @@ import { CONTROL_EVENT_TYPES, type CanonicalEvent, type ContentHash, type Histor
 import { TEST_HOOKS } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
 
+// Only migrateHistory can mark the exact batch produced by transcribe.
+// The reader returns the last verified source position, never a caller flag.
+const verifiedTranscriptions = new WeakMap<readonly CanonicalEvent[], number>();
+export function transcribedPrefixEnd(batch: readonly CanonicalEvent[]): number | undefined {
+  return verifiedTranscriptions.get(batch);
+}
+
 export const MIGRATION_PLAN_VERSION = "irontrellis-migration-plan/1";
 /** TEST ONLY (builder test T4): a hook called at `plan-written`, `target-written` and `before-fence`; a test's worker process kills itself there. */
 let cutHook: ((name: string) => void) | undefined;
@@ -640,7 +647,10 @@ export async function migrateHistory(options: MigrationOptions): Promise<Migrati
     try { targetStore = openHistoryStore(target, { signer, trust: "FULL_REPLAY", ...(pinMissing ? { acceptRollback: true } : {}) }); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
   } else {
     if (existingTarget.state === "PREFIX") removeTargetFiles(target); // a torn or partial write of exactly this migration: rewritten byte for byte
-    try { targetStore = createHistoryStore(target, events, { signer, reuseExistingKey: true, trust: "FULL_REPLAY" }); } catch (error) { translate(error, "WRITE_UNCONFIRMED"); }
+    verifiedTranscriptions.set(events, source.head.position);
+    try { targetStore = createHistoryStore(target, events, { signer, reuseExistingKey: true, trust: "FULL_REPLAY" }); }
+    catch (error) { translate(error, "WRITE_UNCONFIRMED"); }
+    finally { verifiedTranscriptions.delete(events); }
   }
   cut("target-written");
   const targetHead = targetStore.head();

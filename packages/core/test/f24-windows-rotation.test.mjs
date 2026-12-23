@@ -36,20 +36,20 @@ const {setWindowsRotationSeamsForTests} = await import('#test-seams');
 const {note, record, realIdLines, SID, OTHER_SID, MACHINE, COMPUTER, standIn} = await import('./support/f24-standin.mjs');
 
 const WIN = process.platform === 'win32';
-const winOnly = {skip: WIN ? false : 'needs Windows (the real helper child): runs in the Windows core suite at the final head (skips-01 PLAN.md, run W-CORE, receipt win-core/pkg-core.tap)'};
+const winOnly = {skip: WIN ? false : 'needs Windows (the real helper child); docs/TESTING.md says when it last ran'};
 const offWindows = {skip: WIN ? 'Linux and macOS only' : false};
 // MR-358: no elevated Windows CI job exists at the final head; the elevated cases run in the f24 founder package (r3l), Builder part.
-const ELEVATED = {skip: 'needs an elevated Windows token: runs in the f24 founder package r3l, Builder part, at the final head (skips-01 PLAN.md F-ELEV; receipt C:\\it\\f24-founder-report.txt); not counted until it has run'};
-const founder = (item) => ({skip: 'needs the founder script at the console, ' + item + ' (SPEC-F24-06 section 8.4): runs in the f24 founder package r3l at the final head (skips-01 PLAN.md F-FOUNDER; receipt C:\\it\\f24-founder-report.txt); not counted until it has run'});
+const ELEVATED = {skip: 'needs an elevated Windows token; docs/TESTING.md says when it last ran'};
+const founder = (item) => ({skip: 'needs a person at the Windows console, ' + item + '; docs/TESTING.md says when it last ran'});
 // MR-359: what "elevated" needs here. The approval step (platform.ts WINDOWS_APPROVAL_STEP_TEXT) checks only
 // IsInRole(Administrator) on its own token and shows no window, so the elevated full token of a scheduled task with LogonType S4U
 // and RunLevel Highest (no desktop, session 0) satisfies tests 51, 53, 56 and 70. The Windows core suite runs that way at the
 // final head (skips-01 PLAN.md W-CORE, as itagent); without such a token these tests skip with that reason.
 const SYS32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
 const ELEVATED_TOKEN = WIN && /S-1-16-12288|S-1-16-16384/.test(cp.spawnSync(path.join(SYS32, 'whoami.exe'), ['/groups'], {encoding: 'latin1'}).stdout ?? '');
-const elevatedRun = {skip: ELEVATED_TOKEN ? false : 'needs an elevated Windows token (an administrator token; no desktop needed): runs in the itagent pass of the Windows core suite (S4U task, RunLevel Highest) at the final head (skips-01 PLAN.md, run W-CORE itagent pass, receipt win-core/pkg-core.tap); skipped in the itrunner pass by design'};
+const elevatedRun = {skip: ELEVATED_TOKEN ? false : 'needs an elevated Windows token (an administrator token; no desktop needed); a run with a standard token skips it by design; docs/TESTING.md says when it last ran'};
 // MR-360: the reverse, for the cases that need a standard (non-elevated) token: the itrunner pass (S4U task, RunLevel Limited).
-const standardRun = {skip: WIN && !ELEVATED_TOKEN ? false : WIN ? 'needs a standard (non-elevated) token: runs in the itrunner pass of the Windows core suite (S4U task, RunLevel Limited) at the final head (skips-01 PLAN.md, run W-CORE itrunner pass, receipt win-core-itrunner/pkg-core.tap); skipped in the itagent pass by design' : 'needs Windows with a standard token: runs in the itrunner pass of the Windows core suite (skips-01 PLAN.md W-CORE)'};
+const standardRun = {skip: WIN && !ELEVATED_TOKEN ? false : WIN ? 'needs a standard (non-elevated) token; a run with an elevated token skips it by design; docs/TESTING.md says when it last ran' : 'needs Windows with a standard token; docs/TESTING.md says when it last ran'};
 const RECORD_FOLDER_SDDL = {it: 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;BU)', rd: 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a3;;;BU)(A;OIIO;FR;;;BU)(A;OIIO;0x12019d;;;CO)(A;OIIO;0x12019d;;;OW)'};
 /** Owner and DACL of a folder as Windows writes them, and of an SDDL as Windows would store it (one canonical form for both). */
 function ownerAndAccess(folder, sddl) {
@@ -273,7 +273,7 @@ test('f24 test 9: PowerShell missing at preparation', winOnly, async () => {
   assert.ok(m.record !== undefined, 'no-preflight: a record');
 });
 
-test('f24 test 10: constrained language mode at preparation', founder('item 1 (PB4: AppLocker and machine-level constrained language mode)'), () => {});
+test('f24 test 10: constrained language mode at preparation', founder('AppLocker and machine-level constrained language mode'), () => {});
 
 test('f24 test 11: PowerShell lost between preparation and publication', winOnly, async () => {
   const o = await rotate({fakeSystemRoot: 'publication'});
@@ -674,7 +674,7 @@ test('f24 test 29: held and fresh readers after a failed check 4', winOnly, () =
 // MR-359: FAT32, exFAT and a loopback SMB share are made on the VM for the Windows run by skips-01/scripts/f24-t30-disks.ps1
 // (elevated; it prints the three folders below); the test itself needs no elevation. ReFS and Dev Drive stay in r3l's Builder part.
 const T30 = {FAT32: process.env.IRONTRELLIS_TEST_F24_FAT32, exFAT: process.env.IRONTRELLIS_TEST_F24_EXFAT, SMB: process.env.IRONTRELLIS_TEST_F24_SMB};
-test('f24 test 30: a disk that cannot (FAT32, exFAT, SMB; ReFS and Dev Drive in r3l)', {skip: WIN && T30.FAT32 && T30.exFAT && T30.SMB ? false : 'needs Windows with a FAT32 and an exFAT virtual disk and a loopback SMB share: runs in the itagent pass of the Windows core suite at the final head after skips-01/scripts/f24-t30-disks.ps1 (PLAN.md W-CORE step 0; IRONTRELLIS_TEST_F24_FAT32, _EXFAT, _SMB; not set in the itrunner pass); ReFS and Dev Drive run in r3l'}, async () => {
+test('f24 test 30: a disk that cannot (FAT32, exFAT, SMB; ReFS and Dev Drive in r3l)', {skip: WIN && T30.FAT32 && T30.exFAT && T30.SMB ? false : 'needs Windows with a FAT32 and an exFAT virtual disk and a loopback SMB share (IRONTRELLIS_TEST_F24_FAT32, _EXFAT, _SMB); docs/TESTING.md says when it last ran'}, async () => {
   // MR-411: on each disk, what an operator does with a history there: (1) make one there, (2) verify read-only a history made on
   // NTFS and copied there (a stick, a share), (3) rotate such a copy, (4) record an override in the copy's disposition log (beside
   // the history: its lock is a hard link). Each disk's outcome is pinned: FAT32 and exFAT have no hard links, so making a history
@@ -993,13 +993,13 @@ test('f24 test 45: the handover: one account\'s refusal is shown to the next (in
   const m = work({...INJ, preset: 'handover', lineNames: 'other'}, 'account-from-line');
   assert.ok(m.error.message.includes('refused by itother'), 'account-from-line: the line attributed to itother: ' + m.error.message);
 });
-test('f24 test 45 (a, b): the second account reads the first account\'s file and cannot change it', {skip: process.env.IRONTRELLIS_TEST_F24_SECOND_ACCOUNT_RECEIPT ? false : 'runs from the second account\'s own ssh session with PowerShell: the f24 founder package r3l, Builder part, at the final head (verdict "test 66 A5 / test 45 (a),(b)"; skips-01 PLAN.md F-ELEV), and here when IRONTRELLIS_TEST_F24_SECOND_ACCOUNT_RECEIPT names its receipt f24-t45-itother.txt'}, () => {
+test('f24 test 45 (a, b): the second account reads the first account\'s file and cannot change it', {skip: process.env.IRONTRELLIS_TEST_F24_SECOND_ACCOUNT_RECEIPT ? false : 'runs from the second account\'s own ssh session with PowerShell, and here when IRONTRELLIS_TEST_F24_SECOND_ACCOUNT_RECEIPT names its receipt f24-t45-itother.txt; docs/TESTING.md says when it last ran'}, () => {
   const receipt = fs.readFileSync(process.env.IRONTRELLIS_TEST_F24_SECOND_ACCOUNT_RECEIPT, 'utf8');
   assert.match(receipt, /READ-SAME-BYTES/);
   assert.match(receipt, /APPEND-REFUSED/);
   assert.match(receipt, /DELETE-REFUSED/);
 });
-test('f24 test 45 (c): the handover with the real second account', founder('item 9 (read and execute on Node for itother)'), () => {});
+test('f24 test 45 (c): the handover with the real second account', founder('a second account that may read and run Node'), () => {});
 
 const ACCOUNT_NAME = 'F24HOST\\op';
 const onRecordExtra = (token) => token === 'HELPER_REFUSED' ? {refusedBy: {operator: 'op', account: 'H\\op', at: 't'}} : token === 'HELPER_PROMPT_DECLINED' ? {promptDeclined: {account: 'H\\op', at: 't'}} : {};
@@ -1487,7 +1487,7 @@ test('f24 test 56: the elevated step takes data, not text', elevatedRun, async (
   spawnSyncBounded(path.join(SYS32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', '$p = "' + scope + '"'], {windowsHide: true, encoding: 'latin1', timeout: 60000});
   assert.equal(fs.existsSync(markers[1]), true, 'plain-argument: the marker appears');
 });
-test('f24 test 57: the real Windows prompt, at the console, by hand', founder('item 7 (test 57; the prompt path stays off until it passes)'), () => {});
+test('f24 test 57: the real Windows prompt, at the console, by hand', founder('the real Windows prompt'), () => {});
 
 test('f24 test 58: Linux and macOS: none of it exists', offWindows, async () => {
   const o = await rotate({preset: 'spawnSpy'});
@@ -1521,7 +1521,7 @@ test('f24 test 59: a terminal is not enough', async () => {
   const d = work({...prompting, standIn: {approval: {me: {connect: 4}, records: []}}, answers: ['3']}, 'no-active-check');
   assert.ok(d.prompts?.length >= 1, 'no-active-check: the prompt is printed in the disconnected case');
 });
-test('f24 test 59 (Windows over ssh -t)', founder('item 6 (PA4: ssh -t, a service, a disconnected Remote Desktop session)'), () => {});
+test('f24 test 59 (Windows over ssh -t)', founder('ssh -t, a service, a disconnected Remote Desktop session'), () => {});
 
 test('f24 test 60: nobody answers, or Windows will not ask', async () => {
   for (const answer of ['HANG', 'EOF']) {
@@ -1593,7 +1593,7 @@ test('f24 test 63: the prompt path is off', async () => {
 // MR-301 (5): this case is about a NON-elevated token. In an elevated run (the itagent suite task) it cannot hold and is skipped
 // with that reason; it runs, and must pass, in the non-elevated itrunner run through its relay. A skip is not a pass.
 const ELEVATED_NOW = process.platform === 'win32' && /S-1-16-12288|S-1-16-16384/.test(cp.spawnSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'), ['/groups'], {encoding: 'latin1'}).stdout ?? '');
-test('f24 test 63 (Windows): approve-helper in an ordinary ssh terminal refuses NOT_ELEVATED', process.platform !== 'win32' ? winOnly : {skip: ELEVATED_NOW ? 'this token is elevated (High integrity): runs in the itrunner pass of the Windows core suite (S4U task, RunLevel Limited) at the final head (skips-01 PLAN.md W-CORE itrunner pass), where it must pass' : false}, async () => {
+test('f24 test 63 (Windows): approve-helper in an ordinary ssh terminal refuses NOT_ELEVATED', process.platform !== 'win32' ? winOnly : {skip: ELEVATED_NOW ? 'this token is elevated (High integrity): it must pass in a run with a standard token; docs/TESTING.md says when it last ran' : false}, async () => {
   const o = await sc.approveReal({});
   assert.deepEqual(o.result, {ok: false, failure: 'NOT_ELEVATED'}, JSON.stringify(o.result));
 });
@@ -2001,7 +2001,7 @@ test('f24 MR-230 N5 (elevated): approve-helper makes the record folders, owned b
 });
 test('f24 MR-230 N5 (standard user): no product path makes the record folder; a folder this account made is named as untrusted', standardRun, async (t) => {
   const pd = path.join(process.env.ProgramData, 'IronTrellis'), rd = path.join(pd, 'operator-records');
-  if (fs.existsSync(pd)) { t.skip('%ProgramData%\\IronTrellis exists already (made by an earlier pass or run); a standard account may not move it aside. The itrunner pass runs before W-CLI so that it is absent'); return; }
+  if (fs.existsSync(pd)) { t.skip('%ProgramData%\\IronTrellis exists already (made by an earlier run); a standard account may not move it aside. This test runs only where that folder is absent'); return; }
   const {historyFile} = await realHistory();
   t.after(() => fs.rmSync(pd, {recursive: true, force: true}));
   // Every standard path that writes a record: the helper status read, the briefing read (it would make the record file), the gate.
@@ -2018,7 +2018,7 @@ test('f24 MR-230 N5 (standard user): no product path makes the record folder; a 
     assert.ok(f && f.level === 'WARN' && /was created by .+, who can change or delete these records, so they are not trusted/.test(f.message), 'doctor names the folder as untrusted: ' + JSON.stringify(f));
   }
 });
-test('f24 MR-230 N3, N5 (Windows): the owner of a file made from an elevated terminal, and the create through a planted link', founder('MR-230 probes: owner of an elevated-token file; CREATE_NEW with the reparse flag over a planted link'), () => {});
+test('f24 MR-230 N3, N5 (Windows): the owner of a file made from an elevated terminal, and the create through a planted link', founder('the owner of a file made from an elevated terminal; a create through a planted link'), () => {});
 
 // MR-308 (audit M3): a record file's contents are attributed to its owner only through a handle with the identity the owner was
 // read on. The name replaced by another file after the owner read: the reader skips it and the writer refuses to append.
@@ -2343,7 +2343,7 @@ test('f24 MR-351 row 27: the gate\'s refusal carries the record folder\'s maker 
 
 test('f24 MR-351 row 27 (Windows, standard token): a record folder this account made: its maker named, at most 256 other files read, a denied listing reported, the machine put back', standardRun, async (t) => {
   const pd = path.join(process.env.ProgramData, 'IronTrellis'), rd = path.join(pd, 'operator-records');
-  if (fs.existsSync(pd)) { t.skip('%ProgramData%\\IronTrellis exists already (made by an earlier pass or run); a standard account may not move it aside. The itrunner pass runs before W-CLI so that it is absent'); return; }
+  if (fs.existsSync(pd)) { t.skip('%ProgramData%\\IronTrellis exists already (made by an earlier run); a standard account may not move it aside. This test runs only where that folder is absent'); return; }
   const {historyFile} = await realHistory();
   const me = mySid(), icacls = path.join(SYS32, 'icacls.exe');
   t.after(() => { cp.spawnSync(icacls, [rd, '/remove:d', '*' + me], {encoding: 'latin1'}); fs.rmSync(pd, {recursive: true, force: true}); });

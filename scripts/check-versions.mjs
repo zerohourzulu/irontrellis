@@ -5,16 +5,19 @@
  * must also be the one the MCP Registry entries (`packages/<name>/server.json`), the Python
  * package (`python/pyproject.toml` and `irontrellis.__version__`, in its PEP 440 spelling)
  * and the CHANGELOG (the first `## [<version>]` heading, which the release workflow
- * extracts) carry.
+ * extracts) carry. Check the plugin distribution against the matching Hooks reader.
  *
  *   node scripts/check-versions.mjs            # exit 1 on any disagreement
  *   node scripts/check-versions.mjs --json     # machine-readable report
  *
  * Private packages (the workspace root, packages/reference-0.2) are listed but not compared.
  */
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hooksPackage, shipNativeLauncher, header } from "./hooks-release.mjs";
+import { writerProblems } from "./hook-host-writer.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGES = join(ROOT, "packages");
@@ -65,6 +68,59 @@ for (const { dir, manifest } of publishable) {
 }
 
 const version = [...versions][0];
+
+// Development sources can remain in the checkout. Test the declared release scope separately.
+const hooks = publishable.find(({ dir }) => dir === "packages/hooks");
+if (hooks) problems.push(...hooksPackage.manifestProblems(hooks.manifest), ...writerProblems());
+if (hooks) checkPlugin(hooks.manifest.version);
+
+// The account reader looks up an exact cache directory and compares both
+// files byte for byte by digest. Check the source before building or packing.
+// Never regenerate the reviewed constants as part of this check.
+function checkPlugin(expected) {
+  const root = "plugins/irontrellis";
+  const marketplace = ".claude-plugin/marketplace.json";
+  const manifest = root + "/.claude-plugin/plugin.json";
+  const reader = "packages/hooks/src/guard-account-reader.ts";
+  const pins = [["scriptDigest", root + "/scripts/launch.sh"], ["hooksDigest", root + "/hooks/hooks.json"]];
+  const inputs = [marketplace, manifest, reader, ...pins.map(([, file]) => file)];
+  const files = new Map();
+  for (const path of inputs) {
+    try { files.set(path, readFileSync(join(ROOT, path))); }
+    catch { problems.push(`${path}: cannot read plugin release input`); }
+  }
+  if (files.size !== inputs.length) return;
+  const parsed = (path) => {
+    try { return JSON.parse(files.get(path).toString("utf8")); }
+    catch { problems.push(`${path}: invalid JSON`); }
+  };
+  const catalog = parsed(marketplace);
+  const plugin = parsed(manifest);
+  const entries = Array.isArray(catalog?.plugins) ? catalog.plugins.filter(p => p?.name === "irontrellis") : [];
+  if (catalog !== undefined && (catalog?.name !== "irontrellis" || entries.length !== 1 || entries[0].source !== "./" + root || entries[0].version !== expected))
+    problems.push(`${marketplace}: expected one irontrellis entry at ./${root} for ${expected}`);
+  if (plugin !== undefined && (plugin?.name !== "irontrellis" || plugin.version !== expected))
+    problems.push(`${manifest}: expected irontrellis version ${expected}`);
+  const lines = files.get(reader).toString("utf8").split(/\r?\n/);
+  const checkLiteral = (name, value, source) => {
+    if (!lines.includes(`const ${name} = ${JSON.stringify(value)};`))
+      problems.push(`${reader}: review ${name} against ${source}`);
+  };
+  checkLiteral("pluginRelease", expected, "packages/hooks/package.json");
+  for (const [name, file] of pins)
+    checkLiteral(name, createHash("sha256").update(files.get(file)).digest("hex"), file);
+}
+
+if (hooks && shipNativeLauncher) {
+  const expected = hooks.manifest.version;
+  const path = join(ROOT, hooks.dir);
+  const native = join(path, "contrib/guard-launch.h");
+  const entry = join(path, "bin/irontrellis-hook-c-v2.mjs");
+  if (!existsSync(native) || !readFileSync(native, "utf8").split(/\r?\n/).includes(`#define ITL_CLIENT_VERSION "${expected}"`))
+    problems.push(`hooks/contrib/guard-launch.h: update ITL_CLIENT_VERSION to ${expected}`);
+  if (!existsSync(entry) || !readFileSync(entry, "utf8").startsWith(header(expected)))
+    problems.push(`hooks/bin/irontrellis-hook-c-v2.mjs: expected the executable header for ${expected}`);
+}
 
 /** The PEP 440 spelling of a semver pre-release: 1.0.0-rc.2 → 1.0.0rc2, 1.2.3-beta.2 → 1.2.3b2, 1.0.0 → 1.0.0. */
 const pep440 = (semver) => {

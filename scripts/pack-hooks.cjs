@@ -38,10 +38,49 @@ function restoreDependencyOrder(manifest, source) {
   return manifest;
 }
 
+// Development condition maps belong to the checkout. In the release archive
+// both Node and TypeScript resolve only the compiled inert module. Reject a
+// changed map rather than silently discarding any new public export.
+function releaseManifest(manifest) {
+  const condition = "irontrellis-test";
+  const map = manifest.imports?.["#test-seams"];
+  if (map !== undefined) {
+    if (Object.keys(map).join(",") !== "types,irontrellis-test,default" ||
+        !["./src/seams-inert.ts", "./dist/seams-inert.d.ts"].includes(map.types) ||
+        map[condition] !== "./test/support/seams-live.mjs" || map.default !== "./dist/seams-inert.js") {
+      throw new Error("Unexpected checkout test import in " + manifest.name);
+    }
+    manifest.imports = { ...manifest.imports, "#test-seams": { types: "./dist/seams-inert.d.ts", default: map.default } };
+  }
+  if (manifest.name === "@ramex-labs/irontrellis") {
+    const kept = { ...manifest.exports };
+    for (const [key, target] of [["./internal-format1", "./dist/internal-format1.js"], ["./test-seams", "./test/support/seams-live.mjs"]]) {
+      if (JSON.stringify(kept[key]) !== JSON.stringify({ [condition]: target })) throw new Error("Unexpected checkout export " + key);
+      delete kept[key];
+    }
+    manifest.exports = kept;
+  }
+  if (JSON.stringify(manifest).includes(condition)) throw new Error("Unexpected test condition in " + manifest.name);
+  // These commands refer to checkout files. A release is the verified
+  // archive itself. Never leave a relative checkout hook in an archive.
+  for (const event of ["prepublishOnly", "prepack"]) {
+    if (!Object.hasOwn(manifest.scripts ?? {}, event)) continue;
+    if (manifest.scripts[event] !== "node ../../scripts/require-release-archive.cjs") {
+      throw new Error("Unexpected release lifecycle in " + manifest.name);
+    }
+    delete manifest.scripts[event];
+  }
+  if (["./test-seams", "./internal-format1"].some(key => Object.hasOwn(manifest.exports ?? {}, key)) ||
+      /seams-live|account-preload|test\/support/.test(JSON.stringify(manifest))) {
+    throw new Error("Unexpected test binding in " + manifest.name);
+  }
+  return manifest;
+}
+
 module.exports = {
   hooks: {
     beforePacking(manifest, dir) {
-      return restoreDependencyOrder(manifest, JSON.parse(readFileSync(join(dir, "package.json"), "utf8")));
+      return restoreDependencyOrder(releaseManifest(manifest), JSON.parse(readFileSync(join(dir, "package.json"), "utf8")));
     },
   },
   restoreDependencyOrder,

@@ -48,6 +48,8 @@ The options marked *signed* are also recorded, owner-signed, in the binding as t
 | `--require-on-open` / `requireOnOpen` (*signed*) | false | readers confirm with the witnesses before they read (`WITNESS_UNAVAILABLE`, reason `NOT_CHECKED`, until a check succeeds; the CLI, hooks and gateway run the check). Owner-keyed writers always check before their first write in a process, whatever this says |
 | `--cache-ms <ms>` / `cacheMs` | 60000 | how long a `requireOnOpen` reader may rely on an earlier answer (this process's, or an owner-sealed one in the side file, §3) instead of asking again |
 
+**Reader freshness.** The signed binding covers `quorum`, `requireOnOpen` and `maxUnwitnessedEvents`. It leaves `cacheMs` out. To cap the configured window, set `cacheMs` in the out-of-band policy (§5.4). For example, if the local setting is 60,000 ms and the external policy specifies 10,000 ms, the reader uses 10,000 ms. The separate one-second minimum for answers verified in the same process still applies to the open check.
+
 For settings that exist only in the gateway's local configuration, such as `cacheMs`, a token or a timeout, restart to apply. An owner-signed binding or unbinding is part of the history and its signed policy applies to the next consequential call on an already open gateway.
 
 ### 5.3 Bindings and the side file
@@ -64,14 +66,28 @@ The **side file** `<history>.witness.json` (0600, written atomically while its w
 
 ### 5.4 An out-of-band minimum policy (`IRONTRELLIS_WITNESS_POLICY`)
 
-The side file and the history are on the agent host. For a policy the agent cannot touch at all, write a witness policy file somewhere the agent's OS user cannot write (for example `/etc/irontrellis/irontrellis-witness-policy.json`, owned by root or the operator, mode 0600 or 0644, in a directory the agent cannot write either) and set `IRONTRELLIS_WITNESS_POLICY=<absolute path>` in the environment of every IronTrellis process: the CLI, the hook command in the agent host's hook configuration, the gateway's service unit. The file is a `WitnessPolicy` in JSON:
+Store the policy where the agent’s OS account can read it but cannot change it or its directory. On macOS and Linux, use a regular file owned by root or a separate operator, with no links in its path. For example, use `/etc/irontrellis/irontrellis-witness-policy.json` with mode `0600` or `0644` as appropriate for the reader. Keep both the file and its directory unwritable by group and others. On Windows, use administrator-controlled permissions.
+
+**CLI and gateway.** Set `IRONTRELLIS_WITNESS_POLICY` to the absolute file path in the environment of each CLI or gateway process. Windows hooks still use the host process environment. Use a drive-qualified or UNC path on Windows.
+
+**Hooks on macOS and Linux.** In your own terminal outside the host, set `IRONTRELLIS_WITNESS_POLICY` to the absolute physical path before you preview and confirm each [installation](../../packages/hooks/README.md#upgrade). Keep the same setting for both steps. In the preview, check the path and SHA-256 digest under `proposed.selectors.witnessPolicy`. A value of `null` means no out-of-band minimum was selected. Keep the preview private.
+
+Leave the generated commands intact. Changing the host environment cannot update the approved choice. Review and reinstall each affected entry after changing the path or file contents, adding a minimum or removing one. To remove this selection, unset the variable before both steps. The history’s signed requirements still apply. If the file differs from the approved version, the hook can refuse the call before opening the history.
+
+The file contains a JSON `WitnessPolicy` object.
 
 ```json
 { "witnesses": [{ "url": "https://witness.example.com", "verifierKey": "witness.example.com+1a2b3c4d+AX…", "token": "itw_…" }],
   "requireOnOpen": true, "maxUnwitnessedEvents": 100 }
 ```
 
-Every store open of a witnessable (format-1 or format-2) history merges it into the history's policy as a **minimum**: its witnesses are added (its spelling of a witness the policy already has wins), and the fields it states only raise requirements (`quorum` the higher, `mode` `sync` if either says so, `requireOnOpen` if either says so, `maxUnwitnessedEvents` and `cacheMs` the lower); fields it does not state constrain nothing. Nothing on the agent host can lower it: the side file cannot remove its witnesses and `witness remove` refuses them. `createLocalOwner` / `init` register and bind its witnesses too. A copy restored from before a binding is then still checked against them, which closes the remaining gap described in [The remote witness §3](../WITNESS.md#3-limits-that-affect-deployment) for histories bound after creation. A variable that names an unusable file (a relative path, unreadable, not JSON, an invalid policy, writable by group or others) fails every open with `WITNESS_UNREADABLE` (reason `WITNESS_POLICY_UNREADABLE`): an operator's minimum is never dropped silently. Only a caller that passes `witness: false` explicitly (an inspection) opens without it. The hook's protect rules deny tool calls that name `IRONTRELLIS_WITNESS_POLICY`, `irontrellis-witness-policy` or the file the hook's own variable points at; like every protect rule that is a tripwire, not a boundary: the boundary is that the agent's OS user cannot write the file or change the hook's environment.
+When a format-1 or format-2 history opens with witness checks enabled, the store merges the file into its policy as a **minimum**. It adds the listed witnesses, using the minimum’s settings for a witness listed in both places, subject to the [signed binding](#53-bindings-and-the-side-file). It takes the higher `quorum`, uses `sync` if either policy requires it, and enables `requireOnOpen` if either requires it. It takes the lower `maxUnwitnessedEvents` and `cacheMs`. Omitted fields impose no extra restriction.
+
+The side file cannot remove these witnesses. `witness remove` refuses to remove them. `createLocalOwner` and `init` register and bind them too. A restored copy from before a binding is still checked against them, as described in [The remote witness §3](../WITNESS.md#3-limits-that-affect-deployment).
+
+If the selected file is unusable, the store reports `WITNESS_UNREADABLE` with reason `WITNESS_POLICY_UNREADABLE`. Check for a relative path, an unreadable file, invalid JSON or policy fields, or write access by group or others. An explicit `witness: false` skips this check. Some inspections and the hook’s separate refusal recorder use this option. The hook applies the minimum when opening the history for the decision.
+
+The hook’s protective rules check for `IRONTRELLIS_WITNESS_POLICY`, `irontrellis-witness-policy` and the selected file path in tool calls. These rules match text. Keep the file and its directory outside the agent’s control.
 
 ### Limits of the client policy
 

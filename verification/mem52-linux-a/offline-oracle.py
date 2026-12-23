@@ -29,7 +29,8 @@ def check(case, clause, test, detail=None):
         problems.append([case,clause,detail])
 
 def command(case, side, cmd):
-    child = subprocess.run([a.node, "--conditions=irontrellis-test", *map(str,cmd)], capture_output=True, text=True, timeout=300)
+    env = dict(os.environ, IRONTRELLIS_TEST_RUN="with-test-seams-v1")
+    child = subprocess.run([a.node, "--conditions=irontrellis-test", *map(str,cmd)], capture_output=True, text=True, timeout=300, env=env)
     print(json.dumps(dict(case=case, side=side, argv=command_line(cmd), exit=child.returncode, stdout=child.stdout, stderr=child.stderr)), flush=True)
     return child
 

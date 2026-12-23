@@ -1,7 +1,12 @@
 /**
- * `@ramex-labs/irontrellis-hooks`: the pieces behind the `irontrellis-hook`
- * command, exported for hosts that embed the same behaviour (custom protocols,
- * tests). The command itself is `bin/irontrellis-hook.mjs` → `main`.
+ * JavaScript helpers for `@ramex-labs/irontrellis-hooks`, including custom protocols.
+ * The exported `install` edits host settings only. `hookCommand` builds a shell command.
+ * `runHook` uses local configuration in the calling process.
+ *
+ * These helpers do not install or run the account-bound hook or provide its protections.
+ * On macOS and Linux, use `irontrellis-hook install` with `--scope project` or `--scope user`
+ * and keep the generated entries intact. The installed hook uses the account record, ignores
+ * hook configuration from the environment, refuses unapproved project files and checks the launcher.
  */
 export { main, VERSION } from "./cli.ts";
 export type { CliIo } from "./cli.ts";

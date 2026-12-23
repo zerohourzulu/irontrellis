@@ -26,9 +26,13 @@ test("packages/core/src/refusal-rows-data.ts is the rows data the tables generat
 test("MR-453: the work-space causes table is the gateway's WORK_SPACE_ROWS, outside the pinned gateway section, and drift fails the check", async () => {
   const t = await tables(), page = readFileSync(PAGE, "utf8");
   const rows = t.workSpace;
+  // MR-583: the page shows a placeholder such as <name> as inline code (with a path separator before it inside the span), so
+  // that a Markdown reader prints it; the words are the gateway's own. A span the text already carries stays as it is.
+  const shown = (text) => text.replace(/`[^`]*`|\\*<[A-Za-z][A-Za-z0-9.-]*>/g, (part) => part.startsWith("`") ? part : "`" + part + "`");
+  assert.equal(shown("NT SERVICE\\<name> or `<kept>`"), "NT SERVICE`\\<name>` or `<kept>`");
   for (const token of ["EACCES", "EACCOUNT", "EBUSY", "ENOFOLLOW", "ENOSPC", "ENOSYS", "ENOTSUP", "EPERM"]) {
     assert.ok(rows[token], token + ": a row in the gateway's table");
-    assert.ok(page.includes("| `" + token + "` | " + rows[token].detail + " | " + rows[token].nextStep + " |"), token + ": its row on the page, word for word");
+    assert.ok(page.includes("| `" + token + "` | " + shown(rows[token].detail) + " | " + shown(rows[token].nextStep) + " |"), token + ": its row on the page, word for word");
   }
   assert.doesNotMatch(rows.ENOFOLLOW.nextStep, /[Ff]ree space/, "ENOFOLLOW: no free-space step");
   // Red: the gateway's ENOFOLLOW step changed, the page not regenerated: the page is no longer what the tables generate.

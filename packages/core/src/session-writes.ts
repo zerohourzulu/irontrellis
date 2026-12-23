@@ -31,6 +31,7 @@ import { budgetConcernsActor, headroom as headroomState, type BudgetRecord } fro
 import { MAX_RATE_COUNT_BATCHES, RATE_COUNT_BATCH_ID, OBSERVATION_UNSUPPLIABLE, TRELLIS2_FORMAT, validateEvent, relayAuthorizationHash, relayCommandRowId } from "./events.ts";
 import { withProspectiveEvent } from "./replay.ts";
 import { relayLogDataOf, type RelayLogData, type RelayRecord, type RelayRowSummary } from "./outbox-relay.ts";
+import { noteHookRefusalAppend } from "./hook-account-settings.ts";
 import { flushRateCounts, noteRateLimited, refusalTokensAt, takeRefusalTokenLocked, type LatestRefusal, type RateCountBatch, type RateCountFlush } from "./refusal-counts.ts";
 import { exportViewState, type ExportView, type ExportViewInput } from "./export-view.ts";
 import { inspectDutyPolicyOf, type DutyPolicyView } from "./duty-policy.ts";
@@ -409,6 +410,7 @@ export function sessionWrites(store: HistoryStore, config: Config, sessionId: st
       return Object.freeze({ recorded: false as const, reason: "RATE_LIMITED" });
     }
     lastRefusalKey = key;
+    noteHookRefusalAppend(refusalId);
     return hostFieldsOmitted.length === 0 ? result : Object.freeze({ ...result, hostFieldsOmitted: Object.freeze(hostFieldsOmitted) });
   };
 

@@ -11,7 +11,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath } from "node:url"; import { withLinuxAccountSkip } from "./support/linux-account-skip.mjs";
+// MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
+import { boundCheckoutAccount } from "./support/mac-account.mjs";
+boundCheckoutAccount();
 const here = fileURLToPath(new URL(".", import.meta.url));
 const setup = await import("../dist/setup.js");
 const { protection } = await import("../dist/protect.js");
@@ -64,7 +67,7 @@ test("MR-483 setup.ts init: a config that is a dangling symbolic link is not wri
   assert.equal(refusal?.message, `the config ${config} is a symbolic link whose target is missing; nothing was written: fix the link or remove it, then run the command again`);
 });
 
-test("MR-483 protect.ts extraction target: a dangling .claude link in the folder counts as a configuration name (refused)", { skip: SKIP }, async (t) => {
+test("MR-483 protect.ts extraction target: a dangling .claude link in the folder counts as a configuration name (refused)", withLinuxAccountSkip({ skip: SKIP }), async (t) => {
   const root = scratch(t), project = join(root, "project");
   fs.mkdirSync(project, { recursive: true, mode: 0o700 });
   const result = await setup.init(initOptions(root, project));

@@ -16,7 +16,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { inputPathExists, readInputFileSync, readRegularFileSync, resolveInputPath, writeAllSync } from "@ramex-labs/irontrellis/platform";
 import { basename, resolve } from "node:path";
 import {
-  type AnchorRecord, abandonLostAnchorJournal, abandonAnchorAttempt, pendingAnchorAttempt, anchorReceiptPath, intentSameAppend, publicAnchorEndpoint, anchorApprovalQuorum, signAnchorRecord, prepareAnchorDisclosure, anchorJournalId, anchorTransport, freshRekorPublisherKey, sha256Hex, controlEffect, guardRekorUrl, prepareAnchorReceipt, readAnchorReceipt, appendAgainstAnchorIntents, appendOutcome, approveWitnessDisclosure, type AddWitnessOptions, witnessRegistrationJournalId, readDispositionLog, checkDisclosureIntents, prepareWitnessDisclosure, noticeForPath, inspectRotationBatch, quarantineRotationBatch, repairRotationBatch, EngineError, IronTrellisError, LEGACY_FORMAT, TRELLIS2_FORMAT, effectiveThreshold, ownerPolicyAt, controlRuleAt, eligibleSigners, anchorRecordedEvent, attestHead, createLocalDomain, createLocalOwner, generateKeyPair,
+  type AnchorRecord, abandonLostAnchorJournal, abandonAnchorAttempt, pendingAnchorAttempt, anchorReceiptPath, intentSameAppend, publicAnchorEndpoint, anchorApprovalQuorum, signAnchorRecord, prepareAnchorDisclosure, anchorJournalId, anchorTransport, freshRekorPublisherKey, sha256Hex, controlEffect, guardRekorUrl, prepareAnchorReceipt, readAnchorReceipt, appendAgainstAnchorIntents, appendOutcome, approveWitnessDisclosure, type AddWitnessOptions, witnessRegistrationJournalId, readDispositionLog, checkDisclosureIntents, prepareWitnessDisclosure, noticeForPath, inspectRotationBatch, quarantineRotationBatch, repairRotationBatch, EngineError, IronTrellisError, LEGACY_FORMAT, TRELLIS_FORMAT, TRELLIS2_FORMAT, effectiveThreshold, ownerPolicyAt, controlRuleAt, eligibleSigners, anchorRecordedEvent, attestHead, createLocalDomain, createLocalOwner, generateKeyPair,
   loadNextOwnerKeyFile, loadOwnerKeyFile, localAnchorLog, migrateHistory, migrationStatus, migrationPlanPathFor, canonicalPath, nextOwnerKeyPathFor, readMigratedMarker, markerTargetPath, isContinuityDirectoryHistory, openHistoryStore, openLocalOwner, ownerKeyPathFor, ownerKeyStatusOf, ownerKeysAt, rekorAnchor,
   rekorLogKey, loadRekorPublisherKey, rekorPublisherKeyFromPem, createRekorPublisherKey, publisherSpkiOf, verifyRekorAnchors, type RekorLogKey,
   sigstoreRekorLogs, sigstoreRekorWriteLog, sigstoreTrustSource, SIGSTORE_ENVIRONMENTS, type SigstoreEnvironment, type RekorAnchorCheck, type ReplayState, witnessStatePathFor,
@@ -137,6 +137,13 @@ const written = (what: string, result: WriteResult): Outcome => ({
 const command = (name: string, usage: string, summary: string, pos: readonly string[], options: readonly OptionSpec[], run: Command["run"]): Command =>
   Object.freeze({ name, usage, summary, positionals: pos, options, run });
 
+// Reserve generated hook names on creation. Existing records must remain addressable, including for revocation.
+function checkNewId(value: string): void {
+  if (value.startsWith("grant-sha256:") || value.startsWith("tenure-sha256:")) {
+    throw new UsageError("reserved identifier prefix for a generated hook grant or tenure");
+  }
+}
+
 // ---------------------------------------------------------------- history lifecycle
 
 const init = command("init", "init --history <file> [--owner <id>] [--controller <id>] [--max-events <n>] [--max-state-records <n>] [--checkpoint-every <n>] [--session-time-horizon <ms>] [--owner-key-ref <file> | --signer ssh-agent|command --public-key <key> [signer options] | --signer vault-transit --vault-addr <url> --vault-key <name> [--vault-mount <path>] [--vault-key-version <n>] [--vault-namespace <ns>] [--vault-ca-file <file>] [--vault-token-file <file>]] [--no-next-key | --next-public-key <key> | --next-key-ref <file>] [--reuse-existing-key] [--witness <url> --verifier-key <key> [--token <token>] [--mode sync|async] [--no-require-on-open]]", "create a history, its owner key (a key file, or a key held by an ssh-agent, a Vault Transit key or a command signer) and its committed next key, bound to a remote witness from its first write", [], [
@@ -169,6 +176,8 @@ const init = command("init", "init --history <file> [--owner <id>] [--controller
   // init writes format 2 only (SPEC §16.1, A-9): no option creates a legacy or format-1 history.
   const format: HistoryFormat = TRELLIS2_FORMAT;
   const ownerId = g.owner ?? "owner", controllerId = g.controller ?? ownerId;
+  checkNewId(ownerId);
+  checkNewId(controllerId);
   const base = createLocalDomain();
   const deployment = str(p, "deployment");
   const domain = (deployment === undefined ? base : { ...base, deploymentId: deployment }) as AuthorizationDomain;
@@ -389,7 +398,7 @@ const rateLimitedLines = (v: ReturnType<typeof rateLimitedView>): string[] => {
     for (const w of a.windows.slice(0, RATE_WINDOWS_LISTED)) lines.push(`    ${w.count} between ${iso(w.firstAttemptAt)} and ${iso(w.lastAttemptAt)}${w.merged ? " (several batches merged: their windows joined)" : ""}`);
     if (a.windows.length > RATE_WINDOWS_LISTED) lines.push(`    and ${a.windows.length - RATE_WINDOWS_LISTED} more window${a.windows.length - RATE_WINDOWS_LISTED === 1 ? "" : "s"} (--json lists them)`);
   }
-  if (v.refusalBucket !== undefined) lines.push(`  hooks' refusal rate limit REFUSED: ${v.refusalBucket.path} (${v.refusalBucket.why ?? "not a private regular file"}); every refusal a hook decides is rate-limited, counted, not recorded, until it is removed (irontrellis doctor)`);
+  if (v.refusalBucket !== undefined) lines.push(`  hooks' refusal rate limit REFUSED: ${v.refusalBucket.path} (${v.refusalBucket.why ?? "not a private regular file"}); every refusal a hook decides is rate-limited, counted, not recorded, until it is removed (irontrellis doctor <history> --offline)`);
   if (v.overflow.overflowDroppedCount > 0) {
     lines.push(`  rate-limited refusals NOT counted: at least ${v.overflow.overflowDroppedCount} (${v.overflow.overflowDroppedBatches} batch${v.overflow.overflowDroppedBatches === 1 ? "" : "es"}; the pending file ${v.pendingFile} was full)`);
   }
@@ -933,9 +942,10 @@ async function migrateStatus(p: Parsed, g: Global): Promise<Outcome> {
     return {
       json: view,
       render: (s, out) => {
+        const targetFormat = view.format === TRELLIS_FORMAT ? "format-1" : view.format === TRELLIS2_FORMAT ? "format-2" : String(view.format);
         const words: Readonly<Record<string, string>> = {
           NATIVE_FORMAT_2: "a format-2 history created in format 2: there is nothing to migrate",
-          MIGRATION_TARGET: `a format-2 history migrated from ${String((view.migratedFrom as Record<string, unknown> | undefined)?.format)} (the source's head was position ${String((view.migratedFrom as Record<string, unknown> | undefined)?.position)})`,
+          MIGRATION_TARGET: `a ${targetFormat} history migrated from ${String((view.migratedFrom as Record<string, unknown> | undefined)?.format)} (the source's head was position ${String((view.migratedFrom as Record<string, unknown> | undefined)?.position)})`,
           FENCED_SOURCE: `a migrated source, kept read only; its target is ${String(view.target)}`,
           NEEDS_MIGRATION: `a ${String(view.format)} history this release reads but does not write`,
         };
@@ -973,6 +983,7 @@ async function migrateStatus(p: Parsed, g: Global): Promise<Outcome> {
 
 const agentCreate = command("agent create", "agent create <id>", "register an agent under the owner and controller", ["id"], [], async (p, g) => {
   const [id] = positionals(p, ["id"]);
+  checkNewId(id!);
   return written(`agent ${id}`, await write(g, (w) => w.owner.createAgent({ id: id! })));
 });
 const agentTerminate = command("agent terminate", "agent terminate <id> --succession <rule> --role <role> --tenure <tenure>", "terminate an agent under a succession rule", ["id"], [
@@ -986,6 +997,7 @@ const agentTerminate = command("agent terminate", "agent terminate <id> --succes
 // Roles are exclusive (one current tenure): both history formats require it, so there is no shared-role option.
 const roleCreate = command("role create", "role create <id>", "create an exclusive role (one current tenure at a time)", ["id"], [], async (p, g) => {
   const [id] = positionals(p, ["id"]);
+  checkNewId(id!);
   return written(`role ${id}`, await write(g, (w) => w.owner.createRole({ id: id! })));
 });
 const appoint = command("appoint", "appoint <agent> --role <role> --tenure <id> --number <n> [--succession <rule>]", "open a role tenure for an agent", ["agent"], [
@@ -995,6 +1007,7 @@ const appoint = command("appoint", "appoint <agent> --role <role> --tenure <id> 
   id("succession", "string", "succession rule that governs this tenure", { value: "<rule>" }),
 ], async (p, g) => {
   const [agent] = positionals(p, ["agent"]);
+  checkNewId(need(p, "tenure"));
   return written(`appointment of ${agent}`, await write(g, (w) => w.owner.appoint({
     agent: agent!, role: need(p, "role"), tenure: need(p, "tenure"), number: num(p, "number")!, ...(str(p, "succession") === undefined ? {} : { succession: str(p, "succession")! }),
   })));
@@ -1024,6 +1037,7 @@ const succeed = command("succeed", "succeed <id> --rule <rule> --from <agent> --
   o("number", "number", "the new tenure number", { value: "<n>", required: true }),
 ], async (p, g) => {
   const [id] = positionals(p, ["id"]);
+  checkNewId(need(p, "to-tenure"));
   const result = await write(g, (w) => w.owner.succeed({
     id: id!, rule: need(p, "rule"), fromAgent: need(p, "from"), fromTenure: need(p, "from-tenure"), toAgent: need(p, "to"), toTenure: need(p, "to-tenure"), role: need(p, "role"), number: num(p, "number")!,
   }));
@@ -1096,6 +1110,7 @@ const grant = command("grant", "grant <id> --to <agent> --actions <a,b> --resour
   id("from", "string", "grantor (default the owner)", { value: "<agent>" }),
 ], async (p, g) => {
   const [id] = positionals(p, ["id"]);
+  checkNewId(id!);
   return written(`grant ${id}`, await write(g, (w) => w.owner.grant(grantInput(p, id!))));
 });
 const delegate = command("delegate", "delegate <id> --parent <grant> --from <agent> --to <agent> --actions <a,b> --resources <r1,r2> --expires <t> [constraints]", "delegate under an existing grant (attenuation is enforced on replay)", ["id"], [
@@ -1104,6 +1119,7 @@ const delegate = command("delegate", "delegate <id> --parent <grant> --from <age
   id("from", "string", "the delegating agent (holder of --parent)", { value: "<agent>", required: true }),
 ], async (p, g) => {
   const [id] = positionals(p, ["id"]);
+  checkNewId(id!);
   const input = grantInput(p, id!);
   return written(`delegation ${id}`, await write(g, (w) => w.owner.delegate({ ...input, parent: need(p, "parent"), from: need(p, "from") })));
 });
@@ -1120,6 +1136,7 @@ const prohibit = command("prohibit", "prohibit <id> --actions <a,b> --resources 
   o("max-amount", "string", "amount threshold", { value: "<integer>" }),
 ], async (p, g) => {
   const [id] = positionals(p, ["id"]);
+  checkNewId(id!);
   return written(`prohibition ${id}`, await write(g, (w) => w.owner.prohibit({
     id: id!, actions: list(p, "actions")!, resources: list(p, "resources")!,
     ...(str(p, "subject") === undefined ? {} : { subject: str(p, "subject")! }),
@@ -2494,7 +2511,7 @@ const anchorVerify = command("anchor verify", "anchor verify (--log-key <file|ke
 });
 
 const doctorCommand = command("doctor", "doctor [<history>] [--as-agent] [--offline] [--hook-config <file>]",
-  "audit owner-key custody and the deployment, read-only: who holds each key, whether this OS user can read or use it, hooks and their protect list, witnesses, pre-rotation, history size, platform (exit 1 on any FAIL, 2 on a usage error)",
+  "audit owner-key custody and the deployment, read-only: who holds each key, whether this OS user can read or use it, hooks and their protect list, witnesses, pre-rotation, history size, platform (exit 1 on FAIL or HOOKS_FAIL_OPEN, 2 on usage error, 3 if missing history is the only FAIL)",
   ["history"], DOCTOR_OPTIONS, (p, g) => runDoctor(p, g));
 
 

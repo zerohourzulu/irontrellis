@@ -4,7 +4,20 @@
  * in fresh projects OUTSIDE the workspace, the way a user would, then run what the READMEs say.
  *
  *   node scripts/verify-install.mjs [--keep] [--skip-build] [--no-python] [--json <file>] [--verbose]
- *                                   [--upstream-registry <url>] [--tarballs <dir>]
+ *                                   [--upstream-registry <url>] [--tarballs <dir>] [--no-account-preview]
+ *                                   [--confirmed-install --disposable-account-home <home>]
+ *
+ * Hooks on macOS and Linux (MR-545 addendum 12). Every run keeps the package, version, help, quickstart-preparation and
+ * read-only preview checks on each route (npm project, pnpm project, global prefix), and shows that each way of finding the
+ * CLI (node_modules/.bin, npx, pnpm exec, PATH) starts the packed command: section "discover". Finding the CLI installs no
+ * hook: without the entry `install --write` records, a host event is refused, and the run checks that too.
+ * `--confirmed-install` adds section "events": on a DISPOSABLE account, for each package layout and each host (Claude Code,
+ * Codex, Cursor; project and user scope), a real `install --write` confirmed by typing the product's phrase on a real
+ * pseudo-terminal (no seam, no bypass), real hook calls through the entry it wrote with the decision checked, the refusal
+ * paths on the real account file, and `install --remove`. It writes to the account's own home (~/.irontrellis/guard,
+ * ~/.claude, ~/.codex, ~/.cursor), so it refuses to start unless `--disposable-account-home` names this account's home, HOME
+ * is that home, the home is not under /Users (never a Mac account), the account is not root, and no host session is around
+ * it. `--no-account-preview` skips the previews (they read the account home); a skipped row fails the verdict, as always.
  *
  * `--tarballs <dir>` verifies tarballs packed earlier (one `<name>-<version>.tgz` per publishable package, as
  * `pnpm pack` names them) instead of building and packing: the release workflow packs once, verifies those files
@@ -35,20 +48,21 @@
  *      (module/moduleResolution nodenext and bundler, skipLibCheck off); the README quickstarts (core JS block, CLI, witness,
  *      hooks, MCP gateway, evidence server); the CLI end to end (init with and without a witness
  *      started from its tarball, writes, verify, status, owner rotate-key with pre-rotation,
- *      witness add/status/sync); `irontrellis-hook` fed realistic Claude Code payloads through
- *      the command `install --write` put in .claude/settings.json and through
- *      `npx --no-install irontrellis-hook`; the MCP gateway and evidence servers driven by a real
+ *      witness add/status/sync); `irontrellis-hook`: the README quickstart's preparation, its documented install lines and
+ *      the read-only install preview, then CLI discovery (node_modules/.bin, `npx --no-install irontrellis-hook`, npx);
+ *      with --confirmed-install, realistic Claude Code, Codex and Cursor payloads through the entry a typed
+ *      `install --write` recorded; the MCP gateway and evidence servers driven by a real
  *      `@modelcontextprotocol/client` over stdio, in the 2025 era and at protocol revision 2026-07-28.
  *   4. A throwaway local registry that serves only the packed tarballs (anything else is
  *      redirected to the upstream registry) for: a pnpm consumer (strict node_modules: an
  *      undeclared dependency fails here; `workspace:*` must resolve to the packed core); the
  *      README install commands run verbatim (`npm install -g …@next`, `npm install …@next`,
  *      `npx irontrellis@next demo`); `npm i -g <cli tarball>` into a temporary prefix.
- *   5. Python: sdist + wheel with `python -m build` (the wheel is built from the sdist; falls back
- *      to the project's own setuptools backend when `build` cannot be installed), `twine check`,
- *      content checks, then a fresh venv with only the wheel: `python -m irontrellis verify` on
- *      histories the packed CLI wrote, `authorize`, `survives`, `verify-receipt` on a receipt the
- *      packed witness signed; a second venv installs from the sdist.
+ *   5. Python: build the source distribution and wheel. With the pinned tools, build the wheel
+ *      from the source distribution and run twine check --strict. Check both archives. In a fresh
+ *      environment, install the wheel and check the expected refusals for three format-2 histories
+ *      and a format-2 witness receipt. In another environment, install from the source distribution,
+ *      verify a format-1 history and check that the CLI's format-2 history is refused.
  *
  * Deterministic: fixed ids and inputs, ports chosen by the OS, fresh npm/pnpm caches inside the
  * temporary directory. Everything is written under one temporary directory, removed at the end
@@ -56,12 +70,14 @@
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { builtinModules } from "node:module";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hooksPackage } from "./hooks-release.mjs";
+import { PTY_DRIVER, confirmedInstallRefusals } from "./verify-install-confirmed.mjs";
 import { gunzipSync } from "node:zlib";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -69,7 +85,7 @@ const PACKAGES = join(ROOT, "packages");
 
 // ------------------------------------------------------------------ options
 
-const USAGE = `usage: node scripts/verify-install.mjs [--keep] [--skip-build] [--no-python] [--json <file>] [--verbose] [--upstream-registry <url>] [--tarballs <dir>]
+const USAGE = `usage: node scripts/verify-install.mjs [--keep] [--skip-build] [--no-python] [--json <file>] [--verbose] [--upstream-registry <url>] [--tarballs <dir>] [--no-account-preview] [--confirmed-install --disposable-account-home <home>]
 
   --keep                  keep the temporary directory (its path is printed) instead of removing it
   --skip-build            do not run pnpm -r build first (dist/ must be current)
@@ -78,8 +94,14 @@ const USAGE = `usage: node scripts/verify-install.mjs [--keep] [--skip-build] [-
   --verbose               print each command as it runs
   --upstream-registry <u> where the local registry sends everything that is not ours (default https://registry.npmjs.org)
   --tarballs <dir>        verify the tarballs in <dir> (one per publishable package) instead of building and packing
+  --no-account-preview    do not run the read-only install previews (they read this account's ~/.irontrellis/guard); those rows are SKIP
+  --confirmed-install     also run real, typed-confirmation installs, hook calls and removals in this account's own home
+                          (macOS and Linux hooks, MR-545). Only on a disposable test account: needs the next option
+  --disposable-account-home <home>
+                          states that the account whose home is <home> is disposable; must be exactly this account's home,
+                          equal to HOME, and not under /Users
 `;
-const OPT = { keep: false, skipBuild: false, python: true, json: undefined, verbose: false, upstream: "https://registry.npmjs.org", tarballs: undefined };
+const OPT = { keep: false, skipBuild: false, python: true, json: undefined, verbose: false, upstream: "https://registry.npmjs.org", tarballs: undefined, accountPreview: true, confirmed: false, disposableHome: undefined };
 {
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i += 1) {
@@ -91,11 +113,28 @@ const OPT = { keep: false, skipBuild: false, python: true, json: undefined, verb
     else if (arg === "--json" && argv[i + 1]) OPT.json = resolve(argv[++i]);
     else if (arg === "--upstream-registry" && argv[i + 1]) OPT.upstream = argv[++i].replace(/\/+$/, "");
     else if (arg === "--tarballs" && argv[i + 1]) { OPT.tarballs = resolve(argv[++i]); OPT.skipBuild = true; }
+    else if (arg === "--no-account-preview") OPT.accountPreview = false;
+    else if (arg === "--confirmed-install") OPT.confirmed = true;
+    else if (arg === "--disposable-account-home" && argv[i + 1]) OPT.disposableHome = argv[++i]; // compared as given, never resolved
     else if (arg === "--help" || arg === "-h") { process.stdout.write(USAGE); process.exit(0); }
     else { process.stderr.write(`unknown argument ${arg}\n${USAGE}`); process.exit(2); }
   }
 }
 if (process.platform === "win32") { console.error("verify-install runs on Linux and macOS only"); process.exit(2); }
+
+// The confirmed-install mode writes into the account's own home. Refuse, before anything is created or run, unless the
+// caller has said the account is disposable and it is plainly not a person's Mac account. No option relaxes any of these
+// (scripts/verify-install-confirmed.mjs holds the rule; its test covers it without ever starting the mode).
+if (OPT.confirmed || OPT.disposableHome !== undefined) {
+  const account = userInfo();
+  let realHome;
+  try { realHome = realpathSync(account.homedir); } catch { realHome = undefined; }
+  const why = confirmedInstallRefusals(OPT, { homedir: account.homedir, uid: account.uid, realUid: process.getuid?.(), effectiveUid: process.geteuid?.(), realHome }, process.env, process.platform);
+  if (why.length > 0) {
+    console.error(`verify-install --confirmed-install REFUSED; nothing was created, run or written:\n  ${why.join("\n  ")}`);
+    process.exit(2);
+  }
+}
 
 // ------------------------------------------------------------------ temporary directory, children, cleanup
 
@@ -199,10 +238,10 @@ function start(command, args, { cwd = TMP, env = BASE_ENV, ready, timeout = 30_0
 // ------------------------------------------------------------------ results
 
 const results = [];
-async function check(section, name, fn, ready = true) {
+async function check(section, name, fn, ready = true, skipped = "a step it needs failed") {
   const started = Date.now();
   let status = "PASS", detail = "";
-  if (!ready) { status = "SKIP"; detail = "a step it needs failed"; }
+  if (!ready) { status = "SKIP"; detail = skipped; }
   else {
     try { detail = (await fn()) ?? ""; } catch (error) { status = "FAIL"; detail = String(OPT.verbose && !(error instanceof CheckError) ? error?.stack ?? error : error?.message ?? error); }
   }
@@ -303,8 +342,8 @@ const SECRETS = [
 // checkpoints in five modules, with maps) took it to 2,121,171 bytes at cd7eaff. The integration rule above still applies.
 // MEM integration (16 Nov 2026): audited Core 12,487,189 B and Gateway 3,398,698 B; the 1.0.0-rc.3 gate pre-run (gateH4, 23 Nov
 // 2026): Core 14,455,089 B and the CLI 2,220,898 B. Predominantly runtime/declarations plus inlined source maps, no test or dependency payloads.
-// Rounded measured size plus approximately 10% headroom; retain map/source integrity checks. Release check of 1.0.0-rc.3 (Coordinator ruling 10 Dec 2026): Core 17,114,504 B, the CLI 2,928,631 B, the gateway 3,961,284 B, hooks 1,551,854 B (its own entry now); product code grown in step with the sources since 23 Nov.
-const SIZE_BUDGET = { "@ramex-labs/irontrellis": 18_800_000, "irontrellis": 3_220_000, "@ramex-labs/irontrellis-mcp-gateway": 4_360_000, "@ramex-labs/irontrellis-hooks": 1_710_000 };
+// Rounded measured size plus approximately 10% headroom; retain map/source integrity checks. Release check of 1.0.0-rc.3 (Coordinator ruling 10 Dec 2026): Core 17,114,504 B, the CLI 2,928,631 B, the gateway 3,961,284 B, hooks 1,551,854 B (its own entry now); product code grown in step with the sources since 23 Nov. Hooks measurement (Astra hooks-budget-01, Coordinator 16 Dec 2026): hooks 2,021,894 B measured, +10% rounded up: 2,230,000 B. 1.0.0-rc.4 integrated release-style pack (MR-541, Builder M-MEASURE-01 at c723a5b6, 20 Dec 2026): hooks 2,897,927 B measured, +10% rounded up: 3,190,000 B.
+const SIZE_BUDGET = { "@ramex-labs/irontrellis": 18_800_000, "irontrellis": 3_220_000, "@ramex-labs/irontrellis-mcp-gateway": 4_360_000, "@ramex-labs/irontrellis-hooks": 3_190_000 };
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
 
 const bareName = (specifier) => (specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0]);
@@ -320,8 +359,12 @@ function contentsProblems(name, files) {
   const pkg = byName.get(name), listed = new Set((pkg.manifest.files ?? []).map((entry) => entry.replace(/^\.\//, "").replace(/(\/\*\*)?(\/\*[^/]*)?\/?$/, "")));
   const allowed = [ALWAYS, ...OPTIONAL.filter(({ entry, only }) => listed.has(entry) && (only === undefined || only === name)).map(({ pattern }) => pattern)];
   const list = [];
+  const hooks = name === "@ramex-labs/irontrellis-hooks";
+  const hookFiles = hooksPackage.files;
+  if (hooks) list.push(...hooksPackage.manifestProblems(pkg.manifest));
   for (const path of files.keys()) {
-    if (!allowed.some((pattern) => pattern.test(path))) list.push(`unexpected file ${path}`);
+    if (!(hooks && hookFiles.includes(path) && listed.has(path)) &&
+        !allowed.some((pattern) => pattern.test(path))) list.push(`unexpected file ${path}`);
     for (const [pattern, what] of FORBIDDEN) if (pattern.test(path)) list.push(`${path}: ${what} must not ship`);
   }
   for (const required of ["package.json", "README.md", "LICENSE", "NOTICE"]) if (!files.has(required)) list.push(`missing ${required}`);
@@ -390,6 +433,7 @@ function manifestProblems(name, manifest, files) {
     }
   }
   // exports: every target packed, "types" first and "default" last in every condition object.
+  if (JSON.stringify(manifest).includes(TEST_CONDITION)) list.push("release manifest contains the checkout test condition");
   const exportsMap = manifest.exports;
   if (typeof exportsMap !== "object" || exportsMap === null) list.push("no exports map");
   else {
@@ -397,13 +441,7 @@ function manifestProblems(name, manifest, files) {
     for (const [subpath, target] of Object.entries(exportsMap)) {
       if (typeof target === "string") { if (!files.has(exportTarget(target))) list.push(`exports["${subpath}"] → ${target} is not packed`); continue; }
       const keys = Object.keys(target);
-      // TEST-SEAMS-01: a test-only subpath has the irontrellis-test condition alone (no default, so a normal install cannot
-      // resolve it). It is allowed only for the test seams or the format-1 tooling, whose live code is never packed.
-      if (testOnlyExport(target)) {
-        if (!TEST_ONLY_EXPORTS.has(`${name}${subpath.slice(1)}`)) list.push(`exports["${subpath}"] is test-only but not one of ${[...TEST_ONLY_EXPORTS].join(", ")}`);
-        if (target[TEST_CONDITION].startsWith("./test/") && files.has(exportTarget(target[TEST_CONDITION]))) list.push(`exports["${subpath}"].${TEST_CONDITION} → ${target[TEST_CONDITION]} is packed`);
-        continue;
-      }
+      if (testOnlyExport(target)) { list.push("test-only export in release manifest: " + subpath); continue; }
       if (keys.includes(TEST_CONDITION)) list.push(`exports["${subpath}"] mixes the ${TEST_CONDITION} condition with public ones`);
       if (keys[0] !== "types") list.push(`exports["${subpath}"]: "types" must come first (has ${keys.join(", ")})`);
       if (keys.at(-1) !== "default") list.push(`exports["${subpath}"]: "default" must come last`);
@@ -416,16 +454,19 @@ function manifestProblems(name, manifest, files) {
     if (manifest.main && exportTarget(manifest.main) !== exportTarget(dot?.default ?? "")) list.push(`main ${manifest.main} is not exports["."].default`);
     if (manifest.types && exportTarget(manifest.types) !== exportTarget(dot?.types ?? "")) list.push(`types ${manifest.types} is not exports["."].types`);
   }
-  // TEST-SEAMS-01: "imports" holds #test-seams only: types → src (never packed, and no packed declaration names it), the
-  // irontrellis-test condition → test/support (never packed), default → the packed inert module, in that order.
-  for (const [key, target] of Object.entries(manifest.imports ?? {})) {
-    if (key !== "#test-seams") { list.push(`imports["${key}"]: only #test-seams is allowed`); continue; }
-    if (typeof target !== "object" || target === null || JSON.stringify(Object.keys(target)) !== JSON.stringify(["types", TEST_CONDITION, "default"])) { list.push(`imports["${key}"] must be { types, ${TEST_CONDITION}, default } in that order`); continue; }
-    if (!target[TEST_CONDITION].startsWith("./test/support/")) list.push(`imports["${key}"].${TEST_CONDITION} → ${target[TEST_CONDITION]} is not under ./test/support/`);
-    if (files.has(exportTarget(target[TEST_CONDITION]))) list.push(`imports["${key}"].${TEST_CONDITION} → ${target[TEST_CONDITION]} is packed`);
-    if (!/^\.\/dist\/seams-inert\.js$/.test(target.default) || !files.has(exportTarget(target.default))) list.push(`imports["${key}"].default → ${target.default} is not the packed dist/seams-inert.js`);
+  // Only the inert runtime and declaration are published. A raw checkout
+  // pack must fail verification even if its live files happen to be absent.
+  for (const subpath of Object.keys(exportsMap ?? {})) {
+    if (TEST_ONLY_EXPORTS.has(name + subpath.slice(1))) list.push("private subpath in release manifest: " + subpath);
   }
-  // A declaration that imports #test-seams is refused by importProblems (types → src is never packed).
+  const sourceMap = byName.get(name).manifest.imports?.["#test-seams"];
+  if (sourceMap !== undefined || manifest.imports !== undefined) {
+    const expected = { "#test-seams": { types: "./dist/seams-inert.d.ts", default: "./dist/seams-inert.js" } };
+    if (sourceMap === undefined || JSON.stringify(manifest.imports) !== JSON.stringify(expected)) list.push("unexpected release import map");
+    for (const path of Object.values(expected["#test-seams"])) {
+      if (!files.has(exportTarget(path))) list.push("missing inert target " + path);
+    }
+  }
   // bin: packed, a node shebang, executable in the tarball.
   const bins = typeof manifest.bin === "string" ? { [manifest.name]: manifest.bin } : (manifest.bin ?? {});
   for (const [bin, target] of Object.entries(bins)) {
@@ -433,6 +474,10 @@ function manifestProblems(name, manifest, files) {
     if (!entry) { list.push(`bin ${bin} → ${target} is not packed`); continue; }
     if (!entry.data.toString("utf8").startsWith("#!/usr/bin/env node\n")) list.push(`bin ${bin} → ${target} does not start with "#!/usr/bin/env node"`);
     if ((entry.mode & 0o111) !== 0o111) list.push(`bin ${bin} → ${target} is mode ${entry.mode.toString(8)} in the tarball, not executable`);
+  }
+  if (name === "@ramex-labs/irontrellis-hooks") {
+    list.push(...hooksPackage.manifestProblems(manifest));
+    list.push(...hooksPackage.memberProblems(files, manifest.version, true));
   }
   // MCP registry metadata must name this package and version.
   if (files.has("server.json")) {
@@ -626,7 +671,10 @@ function docLine(file, line) {
 function argvOf(line) {
   const out = [];
   let current = "", quote = null, has = false;
-  for (const char of line) {
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    // shellWord closes the single quotes, escapes an apostrophe and reopens them.
+    if (quote === "'" && line.startsWith("'\\''", i)) { current += "'"; i += 3; continue; }
     if (quote) { if (char === quote) quote = null; else current += char; continue; }
     if (char === "'" || char === '"') { quote = char; has = true; continue; }
     if (/\s/.test(char)) { if (has || current) { out.push(current); current = ""; has = false; } continue; }
@@ -657,38 +705,30 @@ async function binsRespond(binDir, env) {
     const ver = await run(path, ["--version"], { env, codes: [0, 1, 2] });
     if (ver.code !== 0 || !ver.stdout.includes(version)) list.push(`${bin} --version exited ${ver.code}: ${tail(ver.stdout || ver.stderr, 2)}`);
   }
-  return problems(list, `${allBins().length} bins: --help and --version exit 0 and print ${VERSION}`);
+  return problems(list, `${allBins().length} commands exited 0 for both options. --help printed text and --version included ${VERSION}`);
 }
 
 /**
- * TEST-SEAMS-01 (the Coordinator's check; Astra-Sec 20261109T100202Z condition 2): an installed package started with the
- * irontrellis-test condition must fail to load, through `node --conditions` and through NODE_OPTIONS alike, because the
- * live seams it would resolve are not packed; nothing live or partly live loads. Without the condition every package loads,
- * the test-only subpaths do not resolve, a directly reached inert seams module holds only frozen, empty values, and no
- * format-1 mark exists (so `{ undefined: true }`, a Symbol.for key or a Proxy cannot open a format-1 writer).
+ * The release routes have no live test condition. Exercise public imports
+ * and private subpath refusals in all modes. Keep the separate writer checks.
  */
+async function installedSeams(project, env) {
+  const result = await run(process.execPath, [join(ROOT, "scripts", "check-installed-seams.mjs"), project], { cwd: project, env });
+  return result.stdout.trim();
+}
 async function testSeamsFailClosed(project, env) {
   const list = [];
   const withSeams = [...packed.values()].filter(({ manifest }) => manifest.imports?.["#test-seams"] !== undefined).map(({ manifest }) => manifest.name);
   if (withSeams.length === 0) return problems(["no packed package maps #test-seams"], "");
-  const probe = `const out = {};\nfor (const s of ${JSON.stringify(withSeams)}) { try { await import(s); out[s] = "LOADED"; } catch (e) { out[s] = (e.code ?? "") + " " + e.message; } }\nconsole.log(JSON.stringify(out));\n`;
-  writeFileSync(join(project, "seams-probe.mjs"), probe);
-  const flagged = [
-    ["--conditions", (await run(process.execPath, [`--conditions=${TEST_CONDITION}`, "seams-probe.mjs"], { cwd: project, env })).stdout],
-    ["NODE_OPTIONS", (await run(process.execPath, ["seams-probe.mjs"], { cwd: project, env: { ...env, NODE_OPTIONS: `--conditions=${TEST_CONDITION}` } })).stdout],
-  ];
-  for (const [how, stdout] of flagged) {
-    for (const [spec, value] of Object.entries(parseJson(stdout, `seams probe (${how})`))) {
-      if (!/^ERR_MODULE_NOT_FOUND .*test\/support\/seams-live\.mjs/.test(value)) list.push(`${how}: import("${spec}") with the test condition: ${value.slice(0, 200)} (expected ERR_MODULE_NOT_FOUND naming test/support/seams-live.mjs)`);
-    }
-  }
+  await installedSeams(project, env);
   const plain = `const out = {};
 for (const s of ${JSON.stringify(withSeams)}) { try { await import(s); out[s] = "LOADED"; } catch (e) { out[s] = "ERROR " + e.message; } }
 for (const s of ${JSON.stringify([...TEST_ONLY_EXPORTS])}) { try { await import(s); out[s] = "RESOLVED"; } catch (e) { out[s] = e.code; } }
 const { createRequire } = await import("node:module");
 for (const s of ${JSON.stringify(withSeams)}) {
   const dir = createRequire(import.meta.url).resolve(s + "/package.json").slice(0, -"package.json".length);
-  const m = await import(dir + "dist/seams-inert.js");
+  const { pathToFileURL } = await import("node:url");
+  const m = await import(pathToFileURL(dir + "dist/seams-inert.js").href);
   const bad = Object.entries(m).filter(([k, v]) => !(k === "SEAMS_LIVE" ? v === false : v === undefined || (typeof v === "object" && Object.isFrozen(v) && Object.keys(v).length === 0)));
   out["inert:" + s] = bad.length === 0 ? "INERT" : "LIVE " + bad.map(([k]) => k).join(",");
 }
@@ -714,7 +754,7 @@ console.log(JSON.stringify(out));
   for (const s of TEST_ONLY_EXPORTS) if (out[s] !== "ERR_PACKAGE_PATH_NOT_EXPORTED") list.push(`import("${s}") without the condition: ${out[s]} (expected ERR_PACKAGE_PATH_NOT_EXPORTED)`);
   for (const s of withSeams) if (out[`inert:${s}`] !== "INERT") list.push(`${s} dist/seams-inert.js: ${out[`inert:${s}`]}`);
   for (const label of ["undefined key", "Symbol.for", "Proxy"]) if (out[`format1:${label}`] !== "INVALID_INPUT") list.push(`format-1 create with ${label}: ${out[`format1:${label}`]} (expected INVALID_INPUT, nothing written)`);
-  return problems(list, `${withSeams.length} packages fail to load under the test condition (--conditions and NODE_OPTIONS); load inert without it; test-only subpaths unexported; no format-1 mark`);
+  return problems(list, `${withSeams.length} packages load inert by default, under --conditions and under NODE_OPTIONS; test-only subpaths unexported; no format-1 mark`);
 }
 
 async function importsWork(project, env) {
@@ -724,7 +764,7 @@ async function importsWork(project, env) {
   writeFileSync(join(project, "imports.mjs"), esm);
   const esmOut = parseJson((await run(process.execPath, ["imports.mjs"], { cwd: project, env })).stdout, "import results");
   for (const [spec, value] of Object.entries(esmOut)) if (typeof value === "string" && value.startsWith("ERROR")) list.push(`import("${spec}"): ${value}`); else if (value === 0) list.push(`import("${spec}") has no exports`);
-  // require(esm) works unflagged on every Node the engines field allows (>= 22.12); nothing may need top-level await.
+  // Public entry points and their static dependencies must load synchronously for require() on all supported Node versions.
   const cjs = `const out = {};\nfor (const s of ${JSON.stringify(specs)}) { try { out[s] = Object.keys(require(s)).length; } catch (e) { out[s] = "ERROR " + (e.code ?? e.message); } }\nconsole.log(JSON.stringify(out));\n`;
   writeFileSync(join(project, "requires.cjs"), cjs);
   const cjsOut = parseJson((await run(process.execPath, ["--no-warnings", "requires.cjs"], { cwd: project, env })).stdout, "require results");
@@ -761,37 +801,295 @@ const claudePayload = (event, cwd, extra = {}, session = HOOK_SESSION) => JSON.s
   ...extra,
 });
 
-/** Feed SessionStart, PreToolUse (allow, deny, protected, read-only, unmapped), PostToolUse, Stop and SessionEnd through `command`. */
-async function hookSession(label, command, project, env, session) {
-  const hook = (event, extra = {}, codes = [0]) => run("/bin/sh", ["-c", `${command} claude-code ${event}`], { cwd: project, env, input: claudePayload(event, project, extra, session), codes });
-  const config = JSON.parse(readFileSync(join(project, "irontrellis-hook.json"), "utf8"));
+/**
+ * A Claude Code session through one way of starting the hook: SessionStart, PreToolUse (allow, deny, protected, read-only,
+ * unmapped, malformed), Stop and SessionEnd. start(event, input, codes) runs the entry for that event. On macOS and Linux
+ * only an installed, recorded entry answers these (MR-545), so this runs in the confirmed-install mode alone.
+ * grantedWrite: the Write is inside the project the grant names (false for a user-scope entry working in another folder).
+ */
+async function claudeSession(label, start, project, history, session, grantedWrite) {
+  const hook = (event, extra = {}, codes = [0]) => start(event, claudePayload(event, project, extra, session), codes);
   const list = [];
   // A deny is exit 2 with the reason on stderr and nothing on stdout; ask and allow are JSON at exit 0; no output is no decision.
   const decision = (r) => (r.code === 2 && r.stdout.trim() === "" ? "deny" : r.stdout.trim() === "" ? "none" : JSON.parse(r.stdout).hookSpecificOutput?.permissionDecision);
-  const start = await hook("SessionStart", { source: "startup" });
-  const context = start.stdout.trim() ? JSON.parse(start.stdout).hookSpecificOutput : undefined;
-  if (context?.hookEventName !== "SessionStart" || !/IronTrellis: session/.test(context.additionalContext ?? "")) list.push(`${label}: SessionStart answered ${tail(start.stdout || start.stderr, 3)}`);
-  const write = await hook("PreToolUse", { tool_name: "Write", tool_input: { file_path: join(project, "notes", "a.txt"), content: "hello\n" } });
-  if (decision(write) !== "none") list.push(`${label}: PreToolUse Write (granted) answered ${write.stdout.trim()} instead of no decision`);
+  const begun = await hook("SessionStart", { source: "startup" }, [0, 1, 2]);
+  let context;
+  try { context = begun.stdout.trim() ? JSON.parse(begun.stdout).hookSpecificOutput : undefined; } catch { context = undefined; }
+  if (begun.code !== 0 || context?.hookEventName !== "SessionStart" || !/IronTrellis: session/.test(context.additionalContext ?? "")) list.push(label + ": SessionStart answered exit " + begun.code + " " + tail(begun.stdout || begun.stderr, 3));
+  const write = await hook("PreToolUse", { tool_name: "Write", tool_input: { file_path: join(project, "notes", "a.txt"), content: "hello\n" } }, [0, 2]);
+  if (grantedWrite && decision(write) !== "none") list.push(label + ": PreToolUse Write (granted) answered exit " + write.code + " " + (write.stdout.trim() || tail(write.stderr, 2)) + " instead of no decision");
   const bash = await hook("PreToolUse", { tool_name: "Bash", tool_input: { command: "npm test", description: "Run the tests" } }, [0, 2]);
-  if (decision(bash) !== "deny" || !/^\nIronTrellis · DENY: .*ACTION_NOT_ALLOWED/.test(bash.stderr)) list.push(`${label}: PreToolUse Bash (not granted) answered exit ${bash.code} ${bash.stdout.trim() || bash.stderr.trim() || "nothing"}`);
-  const key = await hook("PreToolUse", { tool_name: "Read", tool_input: { file_path: `${config.history}.owner-key.json` } }, [0, 2]);
-  if (decision(key) !== "deny" || !/^\nIronTrellis · DENY: .*PROTECTED_PATH/.test(key.stderr)) list.push(`${label}: PreToolUse Read of the owner key answered exit ${key.code} ${key.stdout.trim() || key.stderr.trim() || "nothing"}`);
-  const read = await hook("PreToolUse", { tool_name: "Read", tool_input: { file_path: join(project, "package.json") } });
-  if (decision(read) !== "none") list.push(`${label}: PreToolUse Read (read-only) answered ${read.stdout.trim()}`);
-  const unknown = await hook("PreToolUse", { tool_name: "Deploy", tool_input: { target: "prod" } });
-  if (decision(unknown) !== "ask") list.push(`${label}: PreToolUse of an unmapped tool answered ${unknown.stdout.trim() || "nothing"} instead of ask`);
-  const post = await hook("PostToolUse", { tool_name: "Write", tool_input: { file_path: join(project, "notes", "a.txt"), content: "hello\n" }, tool_response: { filePath: join(project, "notes", "a.txt"), success: true } });
-  if (post.stdout.trim() !== "") list.push(`${label}: PostToolUse answered ${post.stdout.trim()}`);
-  const broken = await run("/bin/sh", ["-c", `${command} claude-code PreToolUse`], { cwd: project, env, input: "not json", codes: [0, 1, 2] });
-  if (broken.code !== 2) list.push(`${label}: a malformed PreToolUse exited ${broken.code}, not 2 (fail closed)`);
-  await hook("Stop", { stop_hook_active: false });
-  const handover = join(`${config.history}.handovers`, `${createHash("sha256").update(session).digest("hex")}.json`);
-  if (!existsSync(handover) || JSON.parse(readFileSync(handover, "utf8")).final !== false) list.push(`${label}: Stop wrote no interim handover record`);
-  await hook("SessionEnd", { reason: "prompt_input_exit" });
-  if (!existsSync(handover) || JSON.parse(readFileSync(handover, "utf8")).final !== true) list.push(`${label}: SessionEnd wrote no final handover record`);
+  if (decision(bash) !== "deny" || !/^\nIronTrellis · DENY: .*ACTION_NOT_ALLOWED/.test(bash.stderr)) list.push(label + ": PreToolUse Bash (not granted) answered exit " + bash.code + " " + (bash.stdout.trim() || bash.stderr.trim() || "nothing"));
+  const key = await hook("PreToolUse", { tool_name: "Read", tool_input: { file_path: history + ".owner-key.json" } }, [0, 2]);
+  if (decision(key) !== "deny" || !/^\nIronTrellis · DENY: .*PROTECTED_PATH/.test(key.stderr)) list.push(label + ": PreToolUse Read of the owner key answered exit " + key.code + " " + (key.stdout.trim() || key.stderr.trim() || "nothing"));
+  const read = await hook("PreToolUse", { tool_name: "Read", tool_input: { file_path: join(project, "package.json") } }, [0, 2]);
+  if (decision(read) !== "none") list.push(label + ": PreToolUse Read (read-only) answered exit " + read.code + " " + read.stdout.trim());
+  const unknown = await hook("PreToolUse", { tool_name: "Deploy", tool_input: { target: "prod" } }, [0, 2]);
+  if (decision(unknown) !== "ask") list.push(label + ": PreToolUse of an unmapped tool answered " + (unknown.stdout.trim() || "nothing") + " instead of ask");
+  const broken = await start("PreToolUse", "not json", [0, 1, 2]);
+  if (broken.code !== 2) list.push(label + ": a malformed PreToolUse exited " + broken.code + ", not 2 (fail closed)");
+  await hook("Stop", { stop_hook_active: false }, [0, 1, 2]);
+  const handover = join(history + ".handovers", createHash("sha256").update(session).digest("hex") + ".json");
+  if (!existsSync(handover) || JSON.parse(readFileSync(handover, "utf8")).final !== false) list.push(label + ": Stop wrote no interim handover record");
+  await hook("SessionEnd", { reason: "prompt_input_exit" }, [0, 1, 2]);
+  if (!existsSync(handover) || JSON.parse(readFileSync(handover, "utf8")).final !== true) list.push(label + ": SessionEnd wrote no final handover record");
   return list;
 }
+
+// ------------------------------------------------------------------ hooks on macOS and Linux (MR-545): discovery, preview, installed events
+//
+// Two kinds of evidence, kept apart in the table (sections "discover" and "events") and in --json ("evidence"):
+//   discover  a way of FINDING the CLI (node_modules/.bin, npx, pnpm exec, the global PATH) starts the packed command.
+//             It proves no installed hook: a host event started this way, without the entry form install writes, is refused.
+//   events    a host event through the entry a real, confirmed install wrote, on a recorded account (--confirmed-install only).
+
+const ACCOUNT_REFUSAL_TEXT = "could not verify this project's hook configuration";
+const ACCOUNT_REINSTALL_TEXT = "needs a new hook installation for this account";
+const SETTINGS_OF = { "claude-code": ".claude/settings.json", codex: ".codex/hooks.json", cursor: ".cursor/hooks.json" };
+/** Every event install writes an entry for, per host (packages/hooks/bin/guard-events.mjs HOOK_TIMEOUTS; a dependency-free module). */
+const { HOOK_TIMEOUTS: HOST_TIMEOUT_EVENTS } = await import(new URL("../packages/hooks/bin/guard-events.mjs", import.meta.url).href);
+
+/** CLI discovery: the command is found and is the packed version; a host event without the installed entry form is refused. Reads no account file. */
+async function cliDiscovery(label, command, project, env) {
+  const list = [];
+  const sh = (words, input) => run("/bin/sh", ["-c", command + " " + words], { cwd: project, env, input, codes: [0, 1, 2, 126, 127] });
+  const version = await sh("--version", "");
+  if (version.code !== 0 || version.stdout.trim() !== VERSION) list.push(label + ": --version exited " + version.code + " and printed " + tail(version.stdout || version.stderr, 2));
+  const tool = await sh("claude-code PreToolUse", claudePayload("PreToolUse", project, { tool_name: "Bash", tool_input: { command: "npm test", description: "Run the tests" } }));
+  if (tool.code !== 2 || tool.stdout.trim() !== "" || !tool.stderr.includes(ACCOUNT_REFUSAL_TEXT)) list.push(label + ": PreToolUse without the installed entry form answered exit " + tool.code + " " + tail(tool.stdout || tool.stderr, 2) + " instead of the fixed refusal (exit 2)");
+  const begun = await sh("claude-code SessionStart", claudePayload("SessionStart", project, { source: "startup" }));
+  if (begun.code === 0 || /IronTrellis: session/.test(begun.stdout) || !begun.stderr.includes(ACCOUNT_REINSTALL_TEXT)) list.push(label + ": SessionStart without the installed entry form answered exit " + begun.code + " " + tail(begun.stdout || begun.stderr, 2) + " instead of the reinstall notice");
+  return list;
+}
+
+/** The read-only preview of a project-scope install: what it proposes, and that it writes nothing. It reads the account home. */
+async function installPreview(bin, host, project, env, argv = ["install", host, "--scope", "project", "--dir", project]) {
+  const settings = join(project, SETTINGS_OF[host]);
+  const before = existsSync(settings) ? readFileSync(settings, "utf8") : undefined;
+  const shown = await run(bin, argv, { cwd: project, env });
+  const preview = parseJson(shown.stdout, "the install preview");
+  const proposed = preview.proposed ?? {};
+  expect(preview.written === false && proposed.host === host && proposed.scope === "project" && proposed.route === "hook" && proposed.token === "1.project",
+    "the preview proposes " + JSON.stringify({ written: preview.written, host: proposed.host, scope: proposed.scope, route: proposed.route, token: proposed.token }));
+  expect(proposed.project?.path === project && proposed.settings === settings, "the preview names project " + proposed.project?.path + " and settings " + proposed.settings);
+  expect(proposed.selectors?.failOpen === false && preview.errorPolicy === "Refuse on errors for this route.", "a new entry does not default to refuse: " + preview.errorPolicy);
+  expect(Array.isArray(preview.changes) && preview.changes.length > 0 && /^[0-9a-f]{64}$/.test(preview.review ?? ""), "the preview lists no changes or no review digest");
+  if (host === "claude-code") expect(String(preview.entryScript?.path).endsWith("/.irontrellis/guard/claude-entry"), "the preview names no entry script: " + JSON.stringify(preview.entryScript));
+  expect(shown.stderr.includes("Preview only."), "the preview did not say it is a preview: " + tail(shown.stderr, 2));
+  expect((existsSync(settings) ? readFileSync(settings, "utf8") : undefined) === before, "the preview changed " + settings);
+  return preview;
+}
+
+/** install --write with no terminal on stdin is refused before anything is read or written. */
+async function writeNeedsTerminal(bin, argv, project, host, env) {
+  const settings = join(project, SETTINGS_OF[host]);
+  const before = existsSync(settings) ? readFileSync(settings, "utf8") : undefined;
+  const refusedWrite = await run(bin, argv, { cwd: project, env, codes: [0, 1, 2] });
+  expect(refusedWrite.code === 1 && refusedWrite.stderr.includes("Run install --write in your own terminal outside the host session."), "install --write without a terminal exited " + refusedWrite.code + ": " + tail(refusedWrite.stderr || refusedWrite.stdout, 2));
+  expect((existsSync(settings) ? readFileSync(settings, "utf8") : undefined) === before, "install --write without a terminal changed " + settings);
+}
+
+// ------------------------------------------------------------------ the confirmed-install mode (MR-545 addenda 03, 12 and 14)
+
+/**
+ * The terminal driver: runs a command on a real pseudo-terminal (python3 pty.fork: stdin, stdout and stderr of the command are
+ * the terminal), waits for the product's own prompt "Type <phrase> to confirm this change.", and types the phrase only when
+ * it matches what the caller expects (anything else gets an empty line, which cancels). No seam and no bypass: the product
+ * sees a terminal because there is one. Prints { code, typed, output } as JSON.
+ */
+const PTY_DRIVER_FILE = join(TMP, "terminal-driver.py");
+async function typedCommand(argv, expectPattern, { cwd, env }) {
+  if (!existsSync(PTY_DRIVER_FILE)) writeFileSync(PTY_DRIVER_FILE, PTY_DRIVER);
+  const out = await run("python3", [PTY_DRIVER_FILE, expectPattern, "180", ...argv], { cwd, env, timeout: 240_000 });
+  return parseJson(out.stdout, "the terminal driver's report");
+}
+
+/** Host payloads as each host sends them (the protocol modules' own notes), and the events used per host. */
+const hostPayload = (host, event, cwd, session, extra = {}) => (host === "claude-code" ? claudePayload(event, cwd, extra, session)
+  : host === "codex" ? JSON.stringify({ session_id: session, transcript_path: null, cwd, hook_event_name: event, model: "gpt-5.2-codex", ...(event === "PreToolUse" ? { permission_mode: "default", turn_id: "turn-verify-install-1", tool_use_id: "call_VerifyInstall0000000001" } : {}), ...extra })
+    : JSON.stringify({ conversation_id: session, generation_id: "gen-verify-install-1", model: "default", hook_event_name: event, cursor_version: "0.0.0-verify-install", workspace_roots: [cwd], user_email: null, transcript_path: null, cwd, ...extra }));
+const HOST_EVENTS = {
+  "claude-code": { start: ["SessionStart", { source: "startup" }], shell: ["PreToolUse", { tool_name: "Bash", tool_input: { command: "npm test", description: "Run the tests" } }], end: ["SessionEnd", { reason: "prompt_input_exit" }] },
+  codex: { start: ["SessionStart", { source: "startup" }], shell: ["PreToolUse", { tool_name: "shell", tool_input: { command: "npm test" } }], end: ["SessionEnd", { reason: "exit" }] },
+  cursor: { start: ["sessionStart", { is_background_agent: false, composer_mode: "agent" }], shell: ["beforeShellExecution", { command: "npm test" }], end: ["sessionEnd", { reason: "completed" }] },
+};
+/** The verdict a host would read from a tool reply. */
+function verdictOf(host, r) {
+  let body;
+  try { body = r.stdout.trim() ? JSON.parse(r.stdout) : undefined; } catch { body = undefined; }
+  if (host === "cursor") return { verdict: body?.permission ?? (r.code === 2 ? "deny" : "none"), reason: String(body?.user_message ?? r.stderr) };
+  const out = body?.hookSpecificOutput;
+  return { verdict: out?.permissionDecision ?? (r.code === 2 ? "deny" : "none"), reason: String(out?.permissionDecisionReason ?? r.stderr) };
+}
+/** The policy decided: a deny that names ACTION_NOT_ALLOWED (the history was read and the grant checked). */
+const policyDeny = (host, r) => { const v = verdictOf(host, r); return v.verdict === "deny" && /ACTION_NOT_ALLOWED/.test(v.reason) && (host === "claude-code" ? r.code === 2 : r.code === 0 || r.code === 2); };
+/** The entry refused without deciding: exit 2, reason bytes, and no policy outcome. */
+const refusedUnverified = (r) => r.code === 2 && !/ACTION_NOT_ALLOWED/.test(r.stdout + r.stderr) && (r.stdout + r.stderr).trim().length >= 20;
+const said = (r) => "exit " + r.code + " " + tail(r.stdout.trim() || r.stderr.trim() || "nothing", 2).slice(0, 300);
+
+/** The IronTrellis handler install wrote for one event of a host settings file: { command, args? }, or undefined. */
+function installedHandler(host, settingsFile, event) {
+  if (!existsSync(settingsFile)) return undefined;
+  const groups = JSON.parse(readFileSync(settingsFile, "utf8")).hooks?.[event];
+  if (!Array.isArray(groups)) return undefined;
+  const handlers = groups.flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : [group]));
+  const ours = handlers.filter((h) => typeof h?.command === "string" && (h.command.endsWith("/.irontrellis/guard/claude-entry") || h.command.includes("/bin/irontrellis-hook.mjs")));
+  expect(ours.length <= 1, settingsFile + " has " + ours.length + " IronTrellis handlers for " + event);
+  return ours[0];
+}
+
+const CONFIRMED = OPT.confirmed ? (() => {
+  const home = userInfo().homedir, guard = join(home, ".irontrellis", "guard");
+  return { home, guard, account: join(guard, "account.json"), base: join(home, "irontrellis-verify-confirmed-" + process.pid), entriesAtStart: undefined };
+})() : undefined;
+/** The operator's environment for install: the caller's, with no IRONTRELLIS_* at all (nothing to capture) and the layout's bin first. */
+const operatorEnv = (binDirs) => { const env = envWith(binDirs); delete env.IRONTRELLIS_HOME; return env; };
+/** What a host passes to a hook: its own environment, with values a project could set. The entry must ignore every one of them. */
+const hostEnvFor = (project) => ({ PATH: BASE_ENV.PATH, HOME: CONFIRMED.home, CLAUDE_PROJECT_DIR: project, IRONTRELLIS_HOME: "/nonexistent/verify-install", IRONTRELLIS_HOOK_CONFIG: "/nonexistent/verify-install/irontrellis-hook.json", IRONTRELLIS_HISTORY: "/nonexistent/verify-install/history.jsonl", NODE_OPTIONS: "--no-such-option-verify-install" });
+const dispatch = (handler, cwd, input, codes = [0, 1, 2]) => (handler.args
+  ? run(handler.command, handler.args, { cwd, env: hostEnvFor(cwd), input, codes })
+  : run("/bin/sh", ["-c", handler.command], { cwd, env: hostEnvFor(cwd), input, codes }));
+function accountFile() {
+  const text = readFileSync(CONFIRMED.account, "utf8"), st = lstatSync(CONFIRMED.account, { bigint: true });
+  return { text, doc: JSON.parse(text), mode: Number(st.mode & 0o7777n), mtimeNs: st.mtimeNs, regular: st.isFile() && st.nlink === 1n };
+}
+const mtimeNs = (path) => lstatSync(path, { bigint: true }).mtimeNs;
+
+/**
+ * One entry, end to end, on the real account: init, the read-only preview, install --write confirmed by typing the phrase on a
+ * terminal, the account record and host settings it wrote, real hook calls through the written entry (with the decision
+ * checked), the refusal paths on the real account file, then install --remove (previewed, typed) and what it leaves.
+ */
+async function confirmedEntry(layout, host, scope) {
+  const label = layout.name + " " + host + " " + scope, list = [], done = [];
+  const dir = join(CONFIRMED.base, layout.name, host, scope);
+  const project = join(dir, scope === "project" ? "project" : "seed"), work = scope === "project" ? project : join(dir, "work");
+  for (const made of [project, work]) mkdirSync(made, { recursive: true, mode: 0o700 });
+  await run(layout.bin, ["init", "--agent", host, "--dir", project, "--allow", "write-file", "--expires", "+7d"], { cwd: project, env: layout.env });
+  let policyFile = join(project, "irontrellis-hook.json");
+  if (scope === "user") {
+    // The account policy: the file init wrote, moved out of any project folder (a user policy may not sit in a project or in the call's folder).
+    mkdirSync(join(dir, "policy"), { mode: 0o700 });
+    renameSync(policyFile, join(dir, "policy", "account-policy.json"));
+    policyFile = join(dir, "policy", "account-policy.json");
+  }
+  const history = JSON.parse(readFileSync(policyFile, "utf8")).history;
+  const location = scope === "project" ? project : policyFile;
+  const scopeArgs = scope === "project" ? ["--scope", "project", "--dir", project] : ["--scope", "user", "--account-policy", policyFile];
+  const before = existsSync(CONFIRMED.account) ? accountFile().doc.entries.length : 0;
+
+  // 1. The read-only preview.
+  const shown = await run(layout.bin, ["install", host, ...scopeArgs], { cwd: work, env: layout.env });
+  const preview = parseJson(shown.stdout, label + ": the install preview");
+  expect(preview.written === false && preview.proposed?.host === host && preview.proposed?.scope === scope && preview.proposed?.selectors?.failOpen === false && /^[0-9a-f]{64}$/.test(preview.review ?? ""), label + ": the preview proposes " + tail(shown.stdout, 6));
+  expect((existsSync(CONFIRMED.account) ? accountFile().doc.entries.length : 0) === before, label + ": the preview changed account.json");
+
+  // 2. The confirmed install: the phrase the product asks for is the one the preview's review digest gives.
+  const phrase = "install " + preview.review.slice(0, 12);
+  const typed = await typedCommand([layout.bin, "install", host, ...scopeArgs, "--write"], "install [0-9a-f]{12}", { cwd: work, env: layout.env });
+  expect(typed.code === 0 && typed.typed === phrase && typed.output.includes("Installation saved."), label + ": install --write on a terminal exited " + typed.code + " after typing " + JSON.stringify(typed.typed) + " (the preview's phrase: " + phrase + "): " + tail(typed.output, 4));
+  const account = accountFile();
+  expect(account.mode === 0o600 && account.regular && (statSync(CONFIRMED.guard).mode & 0o7777) === 0o700, label + ": account.json mode " + account.mode.toString(8) + ", guard folder mode " + (statSync(CONFIRMED.guard).mode & 0o7777).toString(8));
+  const rows = account.doc.entries.filter((e) => e.host === host && e.scope === scope && e.route === "hook" && (e.project?.path ?? e.defaults?.path) === location);
+  expect(rows.length === 1 && account.doc.entries.length === before + 1, label + ": account.json holds " + rows.length + " matching entries of " + account.doc.entries.length + " (before: " + before + ")");
+  const row = rows[0];
+  expect(row.selectors.failOpen === false, label + ": the recorded entry is fail-open");
+  expect(row.launcher.path === layout.launcher(), label + ": the recorded launcher " + row.launcher.path + " is not this layout's " + layout.launcher());
+  expect(account.doc.uid === userInfo().uid && account.doc.home === CONFIRMED.home, label + ": account.json names uid " + account.doc.uid + " and home " + account.doc.home);
+  const settingsFile = row.settings;
+  const expectedSettings = join(scope === "project" ? project : CONFIRMED.home, SETTINGS_OF[host]);
+  expect(settingsFile === expectedSettings && existsSync(settingsFile), label + ": the entry was written to " + settingsFile + ", expected " + expectedSettings);
+  // install publishes the record before the host entry (the reverse of removal).
+  expect(account.mtimeNs <= mtimeNs(settingsFile), label + ": account.json was written after the host settings");
+  const ev = HOST_EVENTS[host];
+  const handler = (event) => { const h = installedHandler(host, settingsFile, event); expect(h !== undefined, label + ": " + settingsFile + " has no IronTrellis handler for " + event); return h; };
+  const form = handler(ev.shell[0]);
+  if (host === "claude-code") expect(Array.isArray(form.args) && form.command === join(CONFIRMED.guard, "claude-entry") && (statSync(form.command).mode & 0o7777) === 0o700, label + ": the Claude Code entry is " + JSON.stringify(form).slice(0, 200));
+  done.push("installed (typed " + phrase + "; " + (form.args ? "exec form" : "command-string form") + " in " + settingsFile.replace(CONFIRMED.home, "~") + ")");
+
+  // 3. Real hook calls through the written entry, and the decision.
+  const session = "verify-install-" + layout.name + "-" + host + "-" + scope;
+  const send = (name, cwd, id, extra) => dispatch(handler(name), cwd, hostPayload(host, name, cwd, id, extra));
+  if (host === "claude-code") list.push(...await claudeSession(label, (event, input, codes) => dispatch(handler(event), work, input, codes), work, history, session, scope === "project"));
+  else {
+    const begun = await send(ev.start[0], work, session, ev.start[1]);
+    if (begun.code !== 0 || !/IronTrellis/.test(begun.stdout)) list.push(label + ": " + ev.start[0] + " answered " + said(begun));
+    const denied = await send(ev.shell[0], work, session, ev.shell[1]);
+    if (!policyDeny(host, denied)) list.push(label + ": " + ev.shell[0] + " (not granted) answered " + said(denied) + " instead of a deny naming ACTION_NOT_ALLOWED");
+    await send(ev.end[0], work, session, ev.end[1]);
+  }
+  if (list.length === 0) done.push("dispatched (session admitted; the ungranted shell call denied: ACTION_NOT_ALLOWED)");
+
+  // 4. The refusal paths, on the real account file and the real bound files. Every change is undone, then the policy must decide again.
+  const second = session + "-refusals";
+  await send(ev.start[0], work, second, ev.start[1]);
+  const tool = (cwd = work) => send(ev.shell[0], cwd, second, ev.shell[1]);
+  const decides = async (when) => { const r = await tool(); if (!policyDeny(host, r)) list.push(label + ": " + when + ": expected the policy's deny (ACTION_NOT_ALLOWED), got " + said(r)); };
+  const refuses = async (what, cwd) => { const r = await tool(cwd); if (refusedUnverified(r)) done.push("refused: " + what); else list.push(label + ": " + what + ": expected a refusal (exit 2, no decision), got " + said(r)); };
+  await decides("before the refusal rows");
+  const original = readFileSync(CONFIRMED.account), moved = CONFIRMED.account + ".verify-install-moved";
+  try {
+    chmodSync(CONFIRMED.account, 0o640);
+    await refuses("account.json group-readable (0640)");
+    chmodSync(CONFIRMED.account, 0o600);
+    writeFileSync(CONFIRMED.account, Buffer.concat([original, Buffer.from(" ")]));
+    await refuses("account.json with one byte appended (tamper)");
+    writeFileSync(CONFIRMED.account, original);
+    renameSync(CONFIRMED.account, moved);
+    await refuses("account.json missing");
+    symlinkSync(moved, CONFIRMED.account);
+    await refuses("account.json replaced by a symbolic link to the same bytes");
+    unlinkSync(CONFIRMED.account);
+    renameSync(moved, CONFIRMED.account);
+  } finally {
+    // Whatever happened above, leave the account file as install wrote it.
+    if (existsSync(moved)) { try { unlinkSync(CONFIRMED.account); } catch { /* absent */ } renameSync(moved, CONFIRMED.account); }
+    if (!readFileSync(CONFIRMED.account).equals(original)) writeFileSync(CONFIRMED.account, original);
+    chmodSync(CONFIRMED.account, 0o600);
+  }
+  const bound = readFileSync(policyFile);
+  try {
+    writeFileSync(policyFile, Buffer.concat([bound, Buffer.from("\n")]));
+    await refuses("the bound " + (scope === "project" ? "project config" : "account policy") + " changed by one byte (tamper)");
+  } finally { writeFileSync(policyFile, bound); }
+  if (scope === "project") {
+    const nested = join(project, "verify-install-nested"), outside = join(dir, "unregistered");
+    mkdirSync(nested, { mode: 0o700 });
+    writeFileSync(join(nested, "irontrellis-hook.json"), bound, { mode: 0o600 });
+    await refuses("CONFIGURED-UNREGISTERED: an unbound irontrellis-hook.json nearer than the bound one", nested);
+    rmSync(nested, { recursive: true, force: true });
+    mkdirSync(outside, { mode: 0o700 });
+    await refuses("a folder no entry records", outside);
+  } else {
+    writeFileSync(join(work, "irontrellis-hook.json"), bound, { mode: 0o600 });
+    await refuses("CONFIGURED-UNREGISTERED: an unbound irontrellis-hook.json in a folder the user entry would cover");
+    unlinkSync(join(work, "irontrellis-hook.json"));
+  }
+  await decides("after every file was put back");
+  await send(ev.end[0], work, second, ev.end[1]);
+
+  // 5. install --remove: previewed, typed, the host entry first and then the record; account.json stays.
+  const stale = handler(ev.shell[0]);
+  const removalShown = await run(layout.bin, ["install", host, "--remove", ...scopeArgs], { cwd: work, env: layout.env });
+  const removal = parseJson(removalShown.stdout, label + ": the removal preview");
+  expect(removal.written === false && removal.action === "remove" && removal.removed?.host === host && removal.remaining === before, label + ": the removal preview says " + tail(removalShown.stdout, 6));
+  expect(accountFile().text === account.text && installedHandler(host, settingsFile, ev.shell[0]) !== undefined, label + ": the removal preview changed something");
+  const removed = await typedCommand([layout.bin, "install", host, "--remove", ...scopeArgs, "--write"], "remove " + host + " " + scope, { cwd: work, env: layout.env });
+  expect(removed.code === 0 && removed.typed === "remove " + host + " " + scope, label + ": install --remove --write on a terminal exited " + removed.code + " after typing " + JSON.stringify(removed.typed) + ": " + tail(removed.output, 4));
+  expect(existsSync(CONFIRMED.account), label + ": account.json was deleted by the removal");
+  const after = accountFile();
+  expect(after.mode === 0o600 && after.doc.entries.length === before && !after.doc.entries.some((e) => e.host === host && e.scope === scope && (e.project?.path ?? e.defaults?.path) === location), label + ": after removal account.json holds " + after.doc.entries.length + " entries (expected " + before + ")");
+  if (existsSync(settingsFile)) {
+    for (const event of Object.keys(HOST_TIMEOUT_EVENTS[host])) expect(installedHandler(host, settingsFile, event) === undefined, label + ": " + settingsFile + " still has the handler for " + event);
+    // The host entry is removed first, then the record: the settings file is never newer than account.json.
+    expect(mtimeNs(settingsFile) <= after.mtimeNs, label + ": the host settings were written after account.json during removal");
+  }
+  const late = await dispatch(stale, work, hostPayload(host, ev.shell[0], work, second, ev.shell[1]));
+  if (!refusedUnverified(late)) list.push(label + ": the removed entry's command still answered " + said(late));
+  else done.push("removed (typed remove " + host + " " + scope + "; " + after.doc.entries.length + " entries left; the old command now refuses)");
+  return problems(list, done.join("; "));
+}
+
 
 async function mcpFlows(project, bin, env, label) {
   const list = [];
@@ -889,7 +1187,7 @@ const didPack = await check("pack", packTitle, async () => {
     for (const file of expected) cpSync(join(OPT.tarballs, file), join(dirs.tarballs, file));
   }
   for (const { dir, manifest } of workspace) {
-    if (OPT.tarballs === undefined) await run("pnpm", ["pack", "--pack-destination", dirs.tarballs], { cwd: dir, env: { ...BASE_ENV, TMPDIR: tmpdir() }, timeout: 180_000 });
+    if (OPT.tarballs === undefined) await run("pnpm", ["pack", "--config.pnpmfile=" + join(ROOT, "scripts", "pack-hooks.cjs"), "--pack-destination", dirs.tarballs], { cwd: dir, env: { ...BASE_ENV, TMPDIR: tmpdir() }, timeout: 180_000 });
     const file = join(dirs.tarballs, tarballName(manifest.name, manifest.version));
     if (!existsSync(file)) { list.push(`${manifest.name}: ${posix.basename(file)} was not written`); continue; }
     const data = readFileSync(file);
@@ -906,6 +1204,11 @@ const didPack = await check("pack", packTitle, async () => {
   state.tarballs = [...packed.values()].map(({ file, bytes, integrity }) => ({ file: posix.basename(file), bytes, integrity }));
   return problems(list, [...packed.values()].map(({ file, bytes, integrity }) => `${posix.basename(file)} ${(bytes / 1024).toFixed(0)} KiB ${integrity}`).join(", "));
 }, built);
+
+await check("tarball", "release archives omit test bindings and keep the ordinary client results", async () => {
+  await run(process.execPath, [join(ROOT, "scripts", "check-release-seams.mjs"), dirs.tarballs]);
+  return "five inert release maps, three modes and exact client outputs";
+}, didPack);
 
 for (const name of byName.keys()) {
   const ok = didPack && packed.has(name);
@@ -942,7 +1245,7 @@ const npmInstalled = await check("npm", "npm install <tarball files> (no registr
 
 await check("npm", "every bin: --help and --version", () => binsRespond(join(npmProject, "node_modules", ".bin"), npmEnv), npmInstalled);
 await check("npm", "ESM import and require() of every public subpath", () => importsWork(npmProject, npmEnv), npmInstalled);
-await check("npm", "test seams fail closed: the test condition cannot load a packed install (TEST-SEAMS-01)", () => testSeamsFailClosed(npmProject, npmEnv), npmInstalled);
+await check("npm", "public imports stay inert and test-only exports stay closed in all three modes", () => testSeamsFailClosed(npmProject, npmEnv), npmInstalled);
 await check("npm", "consumer type-check (tsc --noEmit)", () => typesResolve(npmProject, npmEnv), npmInstalled);
 
 // A ranged peer is tested at both ends: above at the version the workspace tests with, here at the range's floor
@@ -1192,48 +1495,55 @@ await check("cli", "demo, and the follow-up commands it prints", async () => {
   return `demo and its ${followUps.length} printed commands ran (history under TMPDIR)`;
 }, npmInstalled);
 
-// Hooks: the quickstart, then realistic payloads through the command the host would run.
-await check("hooks", "README quickstart: init, install --write, check", async () => {
+// Hooks: the quickstart's preparation and read-only preview, then discovery of the CLI. Windows keeps its earlier entry
+// contract (this script does not run there). Real installs and installed events: the confirmed-install mode, further down.
+const PREVIEW_SKIPPED = "--no-account-preview: the preview reads this account's ~/.irontrellis/guard";
+await check("hooks", "README quickstart: init, the install lines as documented, --write refused without a terminal, check", async () => {
   const doc = "packages/hooks/README.md";
   const project = npmProject;
   const init = docLine(doc, "irontrellis-hook init --agent claude-code --allow write-file --expires +7d");
   await run(npmBin("irontrellis-hook"), argvOf(init).slice(1), { cwd: project, env: npmEnv });
-  const install = docLine(doc, "irontrellis-hook install claude-code --write");
-  await run(npmBin("irontrellis-hook"), argvOf(install).slice(1), { cwd: project, env: npmEnv });
-  const settings = JSON.parse(readFileSync(join(project, ".claude", "settings.json"), "utf8"));
-  const command = settings.hooks?.PreToolUse?.[0]?.hooks?.[0]?.command;
-  // install claude-code writes /bin/sh -c '<wrapper>' <node> <launcher>, both by absolute path (no PATH lookup when the hook runs).
-  const absolute = /^\/bin\/sh -c '[^']+' ('?)(\/[^']*\bnode(?:\.exe)?)\1 ('?)(\/[^']*\/bin\/irontrellis-hook\.mjs)\3 claude-code PreToolUse$/.exec(command ?? "");
-  expect(absolute !== null && existsSync(absolute[2]) && existsSync(absolute[4]), `settings.json PreToolUse command is ${JSON.stringify(command)}`);
-  const allowed = docLine(doc, `irontrellis-hook check claude-code Write --input '{"file_path":"/work/app/a.txt"}'`);
+  // The documented pair: the preview line, then the same line with --write (MR-545 addendum 05 item 3).
+  state.hooksPreviewLine = docLine(doc, "irontrellis-hook install claude-code --scope project --dir /work/app");
+  const install = docLine(doc, "irontrellis-hook install claude-code --scope project --dir /work/app --write");
+  // --write needs the operator's own terminal: with stdin a pipe it is refused, and nothing is written.
+  await writeNeedsTerminal(npmBin("irontrellis-hook"), substitute(argvOf(install), { "/work/app": project }).slice(1), project, "claude-code", npmEnv);
+  // The legacy --command override is outside the macOS and Linux grammar (addendum 05 item 3): a usage error, no settings.
+  const legacy = await run(npmBin("irontrellis-hook"), ["install", "claude-code", "--dir", project, "--command", "npx --no-install irontrellis-hook"], { cwd: project, env: npmEnv, codes: [0, 1, 2] });
+  expect(legacy.code === 1 && /usage error: unknown option --command/.test(legacy.stderr) && legacy.stdout === "", "install --command exited " + legacy.code + ": " + tail(legacy.stderr || legacy.stdout, 2));
+  const bare = await run(npmBin("irontrellis-hook"), ["install", "claude-code", "--write"], { cwd: project, env: npmEnv, codes: [0, 1, 2] });
+  expect(bare.code === 1 && /install requires --scope project or --scope user/.test(bare.stderr), "install claude-code --write (the earlier syntax) exited " + bare.code + ": " + tail(bare.stderr || bare.stdout, 2));
+  expect(!existsSync(join(project, ".claude", "settings.json")), "a refused install wrote .claude/settings.json");
+  const allowed = docLine(doc, "irontrellis-hook check claude-code Write --input '{\"file_path\":\"/work/app/a.txt\"}'");
   const ok = await run(npmBin("irontrellis-hook"), substitute(argvOf(allowed), { "/work/app": project }).slice(1), { cwd: project, env: npmEnv });
-  expect(/^DEFER\s+IronTrellis · ALLOW/.test(ok.stdout), `check Write printed ${tail(ok.stdout, 2)}`);
-  const denied = docLine(doc, `irontrellis-hook check claude-code Bash --input '{"command":"npm test"}'`);
+  expect(/^DEFER\s+IronTrellis · ALLOW/.test(ok.stdout), "check Write printed " + tail(ok.stdout, 2));
+  const denied = docLine(doc, "irontrellis-hook check claude-code Bash --input '{\"command\":\"npm test\"}'");
   const no = await run(npmBin("irontrellis-hook"), argvOf(denied).slice(1), { cwd: project, env: npmEnv, codes: [2] });
-  expect(/^DENY\s+IronTrellis · DENY: .*\(ACTION_NOT_ALLOWED[;)]/.test(no.stdout), `check Bash printed ${tail(no.stdout, 2)}`);
+  expect(/^DENY\s+IronTrellis · DENY: .*\(ACTION_NOT_ALLOWED[;)]/.test(no.stdout), "check Bash printed " + tail(no.stdout, 2));
   state.hooksReady = true;
-  const settingsEvents = Object.keys(settings.hooks).join(", ");
-  return `init + install --write (${settingsEvents}); check Write DEFER, check Bash DENY ACTION_NOT_ALLOWED (exit 2)`;
+  return "init; the documented install lines; --write without a terminal refused, --command and the earlier syntax are usage errors, nothing written; check Write DEFER, check Bash DENY ACTION_NOT_ALLOWED (exit 2)";
 }, npmInstalled);
 
-await check("hooks", "Claude Code payloads via the settings command, npx --no-install and npx", async () => {
+await check("hooks", "README quickstart: the install preview, as documented (read-only)", async () => {
   const project = npmProject;
-  const settings = JSON.parse(readFileSync(join(project, ".claude", "settings.json"), "utf8"));
-  const base = settings.hooks.PreToolUse[0].hooks[0].command.replace(/ claude-code PreToolUse$/, "");
-  const list = await hookSession("settings command", base, project, npmEnv, HOOK_SESSION);
-  // The README's alternative for hosts whose PATH lacks the bin: --command "npx --no-install irontrellis-hook".
-  const npx = docLine("packages/hooks/README.md", 'Use `--command "npx --no-install irontrellis-hook"`').match(/"(npx[^"]+)"/)[1];
-  // Printed for a project without settings yet (install merges and never rewrites an entry that already runs the hook).
-  const fresh = join(TMP, "npx-settings");
-  mkdirSync(fresh);
-  const printed = await run(npmBin("irontrellis-hook"), ["install", "claude-code", "--dir", fresh, "--command", npx], { cwd: project, env: npmEnv });
-  expect(printed.stdout.includes(`"${npx} claude-code PreToolUse"`), `install --command printed ${tail(printed.stdout, 4)}`);
+  const preview = await installPreview(npmBin("irontrellis-hook"), "claude-code", project, npmEnv, substitute(argvOf(state.hooksPreviewLine), { "/work/app": project }).slice(1));
+  // The entry the preview proposes is the exec form: an absolute launcher script of the account as the command, the rest as args.
+  expect(preview.entryScript.sha256 !== undefined && preview.proposed.runtime.startsWith("/") && preview.proposed.launcher.path.endsWith("/bin/irontrellis-hook.mjs") && existsSync(preview.proposed.launcher.path), "the preview proposes " + JSON.stringify({ entryScript: preview.entryScript, runtime: preview.proposed.runtime, launcher: preview.proposed.launcher }));
+  return "proposes one project entry for " + preview.changes.length + " events (exec form through " + preview.entryScript.path.replace(/^.*\/\.irontrellis\//, "~/.irontrellis/") + "), refuse on errors; nothing written";
+}, npmInstalled && (state.hooksReady ?? false) && OPT.accountPreview, OPT.accountPreview ? undefined : PREVIEW_SKIPPED);
+
+await check("discover", "npm project: the CLI through node_modules/.bin, npx --no-install and npx; a host event without the installed entry is refused", async () => {
+  const project = npmProject;
+  const list = await cliDiscovery("node_modules/.bin", npmBin("irontrellis-hook"), project, npmEnv);
+  // The README's spelling for a PATH that lacks the bin (its Windows paragraph): npx --no-install irontrellis-hook.
+  const npx = docLine("packages/hooks/README.md", 'use `--command "npx --no-install irontrellis-hook"`').match(/"(npx[^"]+)"/)[1];
   const npxEnv = { ...npmEnv, PATH: BASE_ENV.PATH }; // no node_modules/.bin on PATH: npx must find the local bin itself
-  list.push(...await hookSession("npx --no-install", npx, project, npxEnv, "verify-install-session-2"));
-  // Plain `npx irontrellis-hook` finds the project's own bin first (outside such a project it would fetch the unscoped npm name irontrellis-hook, which is not ours).
-  list.push(...await hookSession("npx", "npx irontrellis-hook", project, { ...npxEnv, npm_config_registry: "http://127.0.0.1:9/", npm_config_fetch_retries: "0" }, "verify-install-session-3"));
-  return problems(list, "SessionStart (context), PreToolUse Write (no decision), Bash (deny ACTION_NOT_ALLOWED), owner key (deny PROTECTED_PATH), Read (no decision), unmapped (ask), malformed (exit 2), PostToolUse (ignored), Stop and SessionEnd (handover record) — via the settings command, npx --no-install and npx");
-}, npmInstalled && (state.hooksReady ?? false));
+  list.push(...await cliDiscovery("npx --no-install", npx, project, npxEnv));
+  // Plain npx finds the project's own bin first (outside such a project it would fetch the unscoped npm name irontrellis-hook, which is not ours).
+  list.push(...await cliDiscovery("npx", "npx irontrellis-hook", project, { ...npxEnv, npm_config_registry: "http://127.0.0.1:9/", npm_config_fetch_retries: "0" }));
+  return problems(list, "each prints " + VERSION + "; PreToolUse without the installed entry form: the fixed refusal, exit 2, nothing on stdout; SessionStart: the reinstall notice, no session");
+}, npmInstalled);
+
 
 await check("mcp", "gateway and evidence servers: README quickstarts and a real MCP client over stdio", () => mcpFlows(npmProject, npmBin, npmEnv, "npm"), npmInstalled);
 
@@ -1263,7 +1573,7 @@ if (OPT.python) {
       how = `python -m build --no-isolation (wheel built from the sdist; pinned ${versions})`;
     } else {
       mkdirSync(pythonDist);
-      const script = "import sys, setuptools.build_meta as b; print(b.build_sdist(sys.argv[1])); print(b.build_wheel(sys.argv[1]))";
+      const script = "import sys, setuptools.build_meta as b; dest=sys.argv[1]; print(b.build_sdist(dest)); print(b.build_wheel(dest))";
       await run(PYTHON, ["-c", script, pythonDist], { cwd: source, timeout: 300_000 });
       how = "the project's setuptools backend (UNPINNED: the pinned build frontend could not be installed, offline?; a CI run fails instead)";
     }
@@ -1386,16 +1696,25 @@ const pnpmInstalled = await check("pnpm", "pnpm add <every package>@next (strict
   if (copies.length !== 1) list.push(`${copies.length} copies of the core in node_modules/.pnpm: ${copies.join(", ")}`);
   return problems(list, `${packed.size} packages with the packed tarballs' integrity; workspace:* resolved to the one packed core (${copies[0]})`);
 }, registryUp);
+await check("pnpm", "public imports stay inert and test-only exports stay closed in all three modes", () => installedSeams(pnpmProject, pnpmEnv), pnpmInstalled);
 await check("pnpm", "every bin: --help and --version", () => binsRespond(join(pnpmProject, "node_modules", ".bin"), pnpmEnv), pnpmInstalled);
 await check("pnpm", "ESM import and require() of every public subpath", () => importsWork(pnpmProject, pnpmEnv), pnpmInstalled);
 await check("pnpm", "consumer type-check (tsc --noEmit)", () => typesResolve(pnpmProject, pnpmEnv), pnpmInstalled);
-await check("pnpm", "CLI demo, hooks through pnpm exec, MCP servers", async () => {
+await check("pnpm", "CLI demo, hooks init, MCP servers", async () => {
   await run(pnpmBin("irontrellis"), ["demo", "--quiet"], { env: pnpmEnv });
   await run(pnpmBin("irontrellis-hook"), ["init", "--agent", "claude-code", "--allow", "write-file", "--expires", "+7d"], { cwd: pnpmProject, env: pnpmEnv });
-  const list = await hookSession("pnpm exec", "pnpm exec irontrellis-hook", pnpmProject, { ...pnpmEnv, PATH: BASE_ENV.PATH }, "verify-install-session-pnpm");
-  problems(list);
-  return `demo; hooks via pnpm exec; ${await mcpFlows(pnpmProject, pnpmBin, pnpmEnv, "pnpm")}`;
+  state.pnpmHooksReady = true;
+  return `demo; hooks init; ${await mcpFlows(pnpmProject, pnpmBin, pnpmEnv, "pnpm")}`;
 }, pnpmInstalled);
+await check("pnpm", "hooks: the install preview (read-only)", async () => {
+  const preview = await installPreview(pnpmBin("irontrellis-hook"), "claude-code", realpathSync(pnpmProject), pnpmEnv);
+  expect(preview.proposed.launcher.path.startsWith(realpathSync(pnpmProject) + "/node_modules/.pnpm/"), `the preview's launcher ${preview.proposed.launcher.path} is not the strict pnpm layout's`);
+  return `proposes one project entry for ${preview.changes.length} events; launcher in node_modules/.pnpm; nothing written`;
+}, pnpmInstalled && (state.pnpmHooksReady ?? false) && OPT.accountPreview, OPT.accountPreview ? undefined : PREVIEW_SKIPPED);
+await check("discover", "pnpm project: the CLI through pnpm exec; a host event without the installed entry is refused", async () => {
+  await writeNeedsTerminal(pnpmBin("irontrellis-hook"), ["install", "claude-code", "--scope", "project", "--dir", pnpmProject, "--write"], pnpmProject, "claude-code", pnpmEnv);
+  return problems(await cliDiscovery("pnpm exec", "pnpm exec irontrellis-hook", pnpmProject, { ...pnpmEnv, PATH: BASE_ENV.PATH }), `prints ${VERSION}; PreToolUse without the installed entry form: the fixed refusal, exit 2; --write without a terminal refused`);
+}, pnpmInstalled && (state.pnpmHooksReady ?? false));
 
 // The install commands of the docs, verbatim, against the local registry.
 const globalPrefix = join(TMP, "global");
@@ -1417,14 +1736,12 @@ const globalInstalled = await check("global", `the docs' ${docInstalls.length} '
   return `${allBins().length} commands on the prefix's PATH`;
 }, registryUp && VERSION.includes("-"));
 await check("global", "every global bin: --help and --version", () => binsRespond(globalBin, globalEnv), globalInstalled);
-await check("global", "irontrellis demo; irontrellis-hook from PATH (the command install writes); witness serve; gateway and evidence setup", async () => {
+await check("global", "irontrellis demo; irontrellis-hook init from PATH; witness serve; gateway and evidence setup", async () => {
   await run("irontrellis", ["demo", "--quiet"], { env: globalEnv });
   const project = join(TMP, "global-hook-project");
   mkdirSync(project);
   await run("irontrellis-hook", ["init", "--agent", "claude-code", "--allow", "write-file", "--expires", "+7d"], { cwd: project, env: globalEnv });
-  await run("irontrellis-hook", ["install", "claude-code", "--write"], { cwd: project, env: globalEnv });
-  const command = JSON.parse(readFileSync(join(project, ".claude", "settings.json"), "utf8")).hooks.PreToolUse[0].hooks[0].command.replace(/ claude-code PreToolUse$/, "");
-  problems(await hookSession("global", command, project, globalEnv, "verify-install-session-global"));
+  state.globalHookProject = realpathSync(project);
   const data = join(TMP, "global-witness");
   await run("irontrellis-witness", ["init", "--data", data, "--name", "global.test"], { env: globalEnv });
   const served = await start(join(globalBin, "irontrellis-witness"), ["serve", "--data", data, "--listen", "127.0.0.1:0"], { env: globalEnv, ready: (line) => { try { const entry = JSON.parse(line); return entry.msg === "listening" ? entry.url : undefined; } catch { return undefined; } } });
@@ -1439,8 +1756,17 @@ await check("global", "irontrellis demo; irontrellis-hook from PATH (the command
   expect(demo.stdout.includes('"RECONCILIATION_ONLY"'), "the global evidence demo did not reconcile");
   const probeOut = await probe(npmProject, { command: join(globalBin, "irontrellis-mcp-gateway"), args: ["--config", join(TMP, "global-gateway-case", "gateway.json")], calls: [{ name: "read_incident", arguments: { document: "incident" } }] }, globalEnv);
   expect(probeOut.calls[0].structuredContent?.status === "RESPONSE_RETAINED", `global gateway answered ${probeOut.calls[0].text.slice(0, 200)}`);
-  return "demo; hook session via PATH; witness serve/healthz/SIGTERM; gateway setup + MCP call; evidence setup + demo";
+  return "demo; hooks init via PATH; witness serve/healthz/SIGTERM; gateway setup + MCP call; evidence setup + demo";
 }, globalInstalled);
+await check("global", "hooks: the install preview from PATH (read-only)", async () => {
+  const preview = await installPreview("irontrellis-hook", "claude-code", state.globalHookProject, globalEnv);
+  expect(preview.proposed.launcher.path.startsWith(realpathSync(globalPrefix) + "/lib/node_modules/"), `the preview's launcher ${preview.proposed.launcher.path} is not under the global prefix`);
+  return `proposes one project entry for ${preview.changes.length} events; launcher under the global prefix; nothing written`;
+}, globalInstalled && state.globalHookProject !== undefined && OPT.accountPreview, OPT.accountPreview ? undefined : PREVIEW_SKIPPED);
+await check("discover", "global prefix: irontrellis-hook from PATH; a host event without the installed entry is refused", async () => {
+  await writeNeedsTerminal("irontrellis-hook", ["install", "claude-code", "--scope", "project", "--dir", state.globalHookProject, "--write"], state.globalHookProject, "claude-code", globalEnv);
+  return problems(await cliDiscovery("PATH", "irontrellis-hook", state.globalHookProject, globalEnv), `prints ${VERSION}; PreToolUse without the installed entry form: the fixed refusal, exit 2; --write without a terminal refused`);
+}, globalInstalled && state.globalHookProject !== undefined);
 
 await check("global", "npm i -g <cli tarball> into a temporary prefix", async () => {
   const prefix = join(TMP, "global-tarball");
@@ -1451,6 +1777,64 @@ await check("global", "npm i -g <cli tarball> into a temporary prefix", async ()
   await run(join(prefix, "bin", "irontrellis"), ["demo", "--quiet"], { env });
   return `irontrellis ${VERSION}; its core dependency resolved from the registry to the packed tarball; demo runs`;
 }, registryUp && packed.has("irontrellis"));
+
+// ---------------------------------------------------------------- confirmed installs and installed events (--confirmed-install)
+
+if (OPT.confirmed) {
+  const hooksLauncher = ["@ramex-labs", "irontrellis-hooks", "bin", "irontrellis-hook.mjs"];
+  const layouts = [
+    { name: "npm", what: "npm project (node_modules)", ready: () => npmInstalled, bin: npmBin("irontrellis-hook"), env: operatorEnv([join(npmProject, "node_modules", ".bin")]), launcher: () => realpathSync(join(npmProject, "node_modules", ...hooksLauncher)) },
+    { name: "pnpm", what: "pnpm project (strict node_modules/.pnpm)", ready: () => pnpmInstalled, bin: pnpmBin("irontrellis-hook"), env: operatorEnv([join(pnpmProject, "node_modules", ".bin")]), launcher: () => realpathSync(join(pnpmProject, "node_modules", ...hooksLauncher)) },
+    { name: "global", what: "global prefix (npm install -g)", ready: () => globalInstalled, bin: join(globalBin, "irontrellis-hook"), env: operatorEnv([globalBin]), launcher: () => realpathSync(join(globalPrefix, "lib", "node_modules", ...hooksLauncher)) },
+  ];
+  const accountReady = await check("events", "disposable account: the terminal driver runs, and account.json holds no entries", async () => {
+    const python = await run("python3", ["--version"], { codes: [0] });
+    // The driver itself, on a command that asks the same way and never touches the account: the right phrase is typed, a wrong one is not.
+    const asker = join(TMP, "terminal-driver-check.mjs");
+    writeFileSync(asker, 'import { createInterface } from "node:readline/promises";\nif (process.stdin.isTTY !== true) { console.error("no terminal"); process.exit(3); }\nconst prompt = createInterface({ input: process.stdin, output: process.stderr, terminal: true });\nconst reply = await prompt.question("{\\n  \\"review\\": \\"0123456789abcdef\\"\\n}\\nType install 0123456789ab to confirm this change. ");\nprompt.close();\nconsole.log(reply === "install 0123456789ab" ? "CONFIRMED" : "CANCELED");\nprocess.exit(reply === "install 0123456789ab" ? 0 : 1);\n');
+    const yes = await typedCommand([process.execPath, asker], "install [0-9a-f]{12}", { cwd: TMP, env: BASE_ENV });
+    expect(yes.code === 0 && yes.typed === "install 0123456789ab" && yes.output.includes("CONFIRMED"), "the terminal driver did not confirm: " + JSON.stringify(yes).slice(0, 300));
+    const no = await typedCommand([process.execPath, asker], "remove codex user", { cwd: TMP, env: BASE_ENV });
+    expect(no.code === 1 && no.typed === "" && no.output.includes("CANCELED"), "the terminal driver typed a phrase it was not asked for: " + JSON.stringify(no).slice(0, 300));
+    CONFIRMED.entriesAtStart = existsSync(CONFIRMED.account) ? accountFile().doc.entries.length : 0;
+    expect(CONFIRMED.entriesAtStart === 0, CONFIRMED.account + " already holds " + CONFIRMED.entriesAtStart + " entries: start from an account with none (remove them, or use a fresh account)");
+    mkdirSync(CONFIRMED.base, { mode: 0o700 });
+    return python.stdout.trim() + "; home " + CONFIRMED.home + " (uid " + userInfo().uid + "); this run's own stdin " + (process.stdin.isTTY ? "is" : "is not") + " a terminal; account.json " + (existsSync(CONFIRMED.account) ? "present with no entries" : "absent") + "; work under " + CONFIRMED.base;
+  });
+  for (const layout of layouts) {
+    const ready = accountReady && layout.ready();
+    await check("events", layout.name + ": the entry form with no record is refused (" + layout.what + ")", async () => {
+      // The form install writes, started by hand before anything is recorded: exit 2 and no decision.
+      const r = await run("/usr/bin/env", ["-i", "PATH=/usr/bin:/bin", "LC_ALL=C", process.execPath, layout.launcher(), "claude-code", "PreToolUse", "--entry=1.project"], { cwd: CONFIRMED.base, env: hostEnvFor(CONFIRMED.base), input: claudePayload("PreToolUse", CONFIRMED.base, HOST_EVENTS["claude-code"].shell[1]), codes: [0, 1, 2] });
+      expect(refusedUnverified(r), "answered " + said(r));
+      return (existsSync(CONFIRMED.account) ? "account.json with no entries" : "no account.json") + ": " + said(r).split("\n").pop().slice(0, 140);
+    }, ready);
+    for (const host of ["claude-code", "codex", "cursor"]) {
+      for (const scope of ["project", "user"]) {
+        await check("events", layout.name + ": " + host + ", " + scope + " scope: confirmed install, hook calls, refusal paths, removal", () => confirmedEntry(layout, host, scope), ready);
+      }
+    }
+    await check("events", layout.name + ": --client is refused (not offered in this release); --plugin enrolls nothing unless the plugin is enabled", async () => {
+      const project = join(CONFIRMED.base, layout.name, "routes");
+      mkdirSync(project, { recursive: true, mode: 0o700 });
+      await run(layout.bin, ["init", "--agent", "claude-code", "--dir", project, "--allow", "write-file", "--expires", "+7d"], { cwd: project, env: layout.env });
+      const before = existsSync(CONFIRMED.account) ? accountFile().text : undefined;
+      const client = await run(layout.bin, ["install", "claude-code", "--client", "--scope", "project", "--dir", project], { cwd: project, env: layout.env, codes: [0, 1, 2] });
+      expect(client.code === 1 && /--client is not available in this release/.test(client.stderr), "install --client exited " + client.code + ": " + tail(client.stderr || client.stdout, 2));
+      const plugin = await run(layout.bin, ["install", "claude-code", "--plugin", "--scope", "project", "--dir", project], { cwd: project, env: layout.env, codes: [0, 1, 2] });
+      // With the plugin enabled by a real Claude Code this preview succeeds, and the confirmed plugin rows are run by hand (the README): this verifier does not stage a marketplace install.
+      expect(plugin.code === 1 && plugin.stderr.trim() !== "" && plugin.stdout.trim() === "", plugin.code === 0 ? "the plugin is enabled on this account: run the confirmed plugin rows by hand; this verifier covers the plugin only where it is not enabled" : "install --plugin exited " + plugin.code + ": " + tail(plugin.stderr || plugin.stdout, 2));
+      expect((existsSync(CONFIRMED.account) ? accountFile().text : undefined) === before, "a refused route changed account.json");
+      return "--client: usage error; --plugin (plugin not enabled here): \"" + tail(plugin.stderr, 1).slice(0, 160) + "\"; account.json unchanged. The confirmed PLUGIN install was NOT exercised";
+    }, ready);
+  }
+  await check("events", "after every removal account.json is kept, owner-only, with no entries", () => {
+    const account = accountFile();
+    expect(account.mode === 0o600 && account.regular && Array.isArray(account.doc.entries) && account.doc.entries.length === 0, "account.json: mode " + account.mode.toString(8) + ", " + account.doc.entries?.length + " entries");
+    if (!OPT.keep) rmSync(CONFIRMED.base, { recursive: true, force: true });
+    return account.text.trim().slice(0, 160);
+  }, accountReady && existsSync(CONFIRMED.account));
+}
 
 await check("docs", "'npx irontrellis@next demo', npx -p <hooks>, 'npm install @ramex-labs/irontrellis@next'", async () => {
   const empty = join(TMP, "npx");
@@ -1494,7 +1878,15 @@ results.forEach((result, index) => {
 for (const result of results.filter((entry) => entry.status === "FAIL")) console.log(`\nFAIL ${result.section} / ${result.name}\n  ${result.detail.split("\n").join("\n  ")}`);
 const verdict = counts.FAIL === 0 && counts.SKIP === 0 ? "PASS" : "FAIL";
 console.log(`\nverify-install ${verdict}: ${counts.PASS} passed, ${counts.FAIL} failed, ${counts.SKIP} skipped (${packed.size} packages at ${VERSION}, node ${process.version}, ${process.platform})`);
-if (OPT.json) writeFileSync(OPT.json, JSON.stringify({ verdict, version: VERSION, node: process.version, platform: process.platform, tarballs: state.tarballs ?? [], results }, null, 2) + "\n");
+// Hook evidence, kept apart (MR-545 addendum 12): finding the CLI is one thing, an installed entry answering events another.
+const evidence = {
+  cliDiscovery: results.filter((result) => result.section === "discover"),
+  installedEvents: results.filter((result) => result.section === "events"),
+  confirmedInstall: OPT.confirmed ? { ran: true, home: CONFIRMED.home, uid: userInfo().uid, stdinIsTerminal: process.stdin.isTTY === true } : { ran: false },
+};
+const tally = (rows) => `${rows.filter((row) => row.status === "PASS").length}/${rows.length} passed`;
+console.log(`\nhook evidence: CLI discovery (npx, pnpm exec, PATH) ${tally(evidence.cliDiscovery)}; installed events (confirmed install, dispatch, removal) ${OPT.confirmed ? tally(evidence.installedEvents) : "NOT RUN (needs --confirmed-install on a disposable account)"}`);
+if (OPT.json) writeFileSync(OPT.json, JSON.stringify({ verdict, version: VERSION, node: process.version, platform: process.platform, tarballs: state.tarballs ?? [], evidence, results }, null, 2) + "\n");
 if (OPT.keep) console.log(`kept ${[TMP, ...socketDirs].join(", ")}`);
 cleanup();
 process.exit(verdict === "PASS" ? 0 : 1);

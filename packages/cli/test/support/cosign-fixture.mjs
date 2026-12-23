@@ -26,8 +26,9 @@ const run = (args, json = true) => {
  * process group past START_LIMIT_MS (above the longest --cosign-timeout these tests give, 5 min); `done` then rejects naming
  * the command. A test that stops it itself (child.kill) sees it end as before. */
 const START_LIMIT_MS = 360_000;
-const start = (args) => {
-  const child = spawnBounded(process.execPath, [BIN, ...args, "--json"], { env: ENV, stdio: ["ignore", "pipe", "pipe"] }, { limitMs: START_LIMIT_MS });
+/** `nodeArgs` and `env` are for the child alone (a test's preload). */
+const start = (args, { nodeArgs = [], env = {} } = {}) => {
+  const child = spawnBounded(process.execPath, [...nodeArgs, BIN, ...args, "--json"], { env: { ...ENV, ...env }, stdio: ["ignore", "pipe", "pipe"] }, { limitMs: START_LIMIT_MS });
   let stdout = "", stderr = "";
   child.stdout.on("data", (d) => { stdout += d; });
   child.stderr.on("data", (d) => { stderr += d; });
@@ -49,7 +50,7 @@ const waitFor = async (what, check, job, ms = 30_000) => {
 const preparedFiles = (dir) => readdirSync(dir).filter((n) => n.endsWith(".prepared.json")).sort();
 const stemOf = (name) => name.slice(0, -".prepared.json".length);
 /** The n-th prepared file (1-based) once it appears. */
-const nthPrepared = (dir, n = 1, job) => waitFor(`prepared file ${n}`, () => { const p = preparedFiles(dir); return p.length >= n ? join(dir, p[n - 1]) : undefined; }, job);
+const nthPrepared = (dir, n = 1, job, ms) => waitFor(`prepared file ${n}`, () => { const p = preparedFiles(dir); return p.length >= n ? join(dir, p[n - 1]) : undefined; }, job, ms);
 /** The first prepared file not in `seen` (then added to it): files are found by creation, not by name order. */
 const nextPrepared = (dir, seen, job) => waitFor("the next prepared file", () => { const n = preparedFiles(dir).find((x) => !seen.has(x)); if (n !== undefined) seen.add(n); return n === undefined ? undefined : join(dir, n); }, job);
 const events = history => {

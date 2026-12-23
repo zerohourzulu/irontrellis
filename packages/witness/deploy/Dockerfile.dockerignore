@@ -1,8 +1,8 @@
 # Build context rules for packages/witness/deploy/Dockerfile (the context is the repository root).
 # BuildKit reads <Dockerfile>.dockerignore beside the Dockerfile in place of a root .dockerignore.
 #
-# An allowlist: the image needs the workspace manifests, the lockfile and two packages. Everything
-# else stays out of the context, including local histories, owner keys and witness data directories
+# An allowlist: the image needs the workspace manifests, the lockfile, a packing hook and
+# two packages. Everything else stays out, including histories, owner keys and witness data
 # a developer may have lying around (*.owner-key.json, witness-key.json), .git and host node_modules.
 *
 
@@ -11,6 +11,7 @@
 !pnpm-workspace.yaml
 !.npmrc
 !tsconfig.base.json
+!scripts/pack-hooks.cjs
 
 # The packages the image is built from. The build installs with --filter, so pnpm checks only these
 # two importers against the lockfile; the other workspace packages need not be in the context.

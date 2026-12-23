@@ -10,7 +10,7 @@
 // every spelling: C:\, C:/ and Git Bash's /c/), and a POSIX contrast where the POSIX reading must not change.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "./support/spawn-guard.mjs";
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { configProtection, protection, validateConfig } from "../dist/index.js";
 import * as protect from "../dist/protect.js";
 import { tracked } from "./support/tmp.mjs";
-import { homeEnv } from "./support/home-env.mjs";
+import { homeEnv } from "./support/home-env.mjs"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs"; import { FORCED_WIN32_ARM, FORCED_WIN32_SKIP } from "./support/forced-win32-skip.mjs";
 
 const WINDOWS = process.platform === "win32";
 const POSIX = !WINDOWS;
@@ -75,7 +75,7 @@ for (const [label, tool, input, , why] of CASES) {
   });
 }
 
-test("MR-458 (b) forced win32: the same cases through protection() are PROTECTED_PATH, and the PowerShell tool is a shell (control commands)", async (t) => {
+test("MR-458 (b) forced win32: the same cases through protection() are PROTECTED_PATH, and the PowerShell tool is a shell (control commands)", { skip: FORCED_WIN32_SKIP }, async (t) => {
   const w = world(t);
   await asPlatform("win32", () => {
     for (const [label, tool, input] of CASES) {
@@ -100,7 +100,7 @@ test("MR-458 (b) forced win32: Windows path spellings: separators, case, Git Bas
   });
 });
 
-test("MR-458 (b) forced win32: rule 1 keeps working (IronTrellis's own state, in Windows spellings, from a shell and an MCP tool)", async (t) => {
+test("MR-458 (b) forced win32: rule 1 keeps working (IronTrellis's own state, in Windows spellings, from a shell and an MCP tool)", { skip: FORCED_WIN32_SKIP }, async (t) => {
   const w = world(t);
   await asPlatform("win32", () => {
     for (const [tool, input] of [["Bash", { command: `type ${back(w.history)}` }], ["PowerShell", { command: `Get-Content ${back(w.history)}` }], ["mcp__fs__read_file", { path: back(w.history) }],

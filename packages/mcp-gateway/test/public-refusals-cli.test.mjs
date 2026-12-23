@@ -475,7 +475,7 @@ for (const [format, seed, limit] of [
 }
 
 // ---------------------------------------------------------------- f21 (SPEC-F21-02): tests 24, 26 and test 5's CLI half (Windows)
-const winOnly = {skip: WIN ? false : 'needs Windows and an NTFS disk: runs in the Windows gateway suite at the final head (skips-01 PLAN.md, run W-GW, receipt win-gw/pkg-mcp-gateway.tap)'};
+const winOnly = {skip: WIN ? false : 'needs Windows and an NTFS disk; docs/TESTING.md says when it last ran'};
 const CAUSES = {
   ENOTSUP: {detail: "This command keeps part of its working data in a private temporary file, and removes that file's name before it writes any data. The disk that holds the temporary directory could not remove the name, so no data was written to the file.",
     nextStep: 'The temporary directory must be on an NTFS disk on this computer, not on a FAT or exFAT disk or a network share. Set TEMP (or TMP, if TEMP is not set) to a directory in your own user profile on an NTFS disk, and run the command again.'},

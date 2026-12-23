@@ -593,11 +593,30 @@ test("f22 parity (enforcing): every packed-loader finding names the same finding
 /** The judgments a row fails, as letters ("" when it passes a-e). */
 export const failing = (row) => ["a", "b", "c", "d", "e"].filter((k) => row[k] === false).join("");
 const siteFile = (row) => (row.firstSite ?? "").replace(/:\d+$/, "");
+// Core's directory deadline is promoted from INVALID_INPUT to the CLI's COSIGN_TIMEOUT.
+// Require the actual deadline explanation, the existing possible-write warning and the retry step.
+const directoryDeadline = (r) => r.source === "scan" && r.variant === "as-thrown" && r.package === "core" &&
+  r.class === "IronTrellisError" && siteFile(r) === "packages/core/src/owner.ts" && r.sites === 1 &&
+  r.code === "INVALID_INPUT" && r.reason === "COSIGN_TIMEOUT" && r.mayHaveCommitted === false &&
+  r.exit === 1 && r.publicCode === "COSIGN_TIMEOUT" && r.renderedEffect === "possible" &&
+  r.rendered.includes("The co-signing deadline passed before the operation could finish.") &&
+  r.nextStep?.includes("--cosign-timeout") && r.e === true && !r.eReview;
+const directoryDeadlineSingle = (r) => directoryDeadline(r) && r.expectedEffect === "none" &&
+  ["status", "verify", "grant", "doctor"].includes(r.operation);
 /**
  * f22 step 6 (LAYER-DESIGN-02 §8.2): the rows that may fail, each with its reason and an asserted count. Every other row
  * passes a-e. A row matches by surface, code, site file and the judgments it fails, never by line.
  */
 export const ACCEPTED_ROWS = Object.freeze([
+  { id: "directory-deadline-rotation-text", count: 1, fails: "b",
+    reason: "The CLI promotes the Core reason to the public code. The bracket names the requester's elapsed budget (MR-194) instead of repeating COSIGN_TIMEOUT.",
+    match: (r) => r.surface === "cli:text" && r.operation === "owner rotate-key" && r.errorReason === "DEADLINE_PASSED" && directoryDeadline(r) },
+  { id: "directory-deadline-single-text", count: 4, fails: "bd",
+    reason: "The Core reason is the public code and the bracket names the requester's deadline. The comparison uses INVALID_INPUT for the effect. A co-signing deadline can follow a completed step, so the CLI keeps the COSIGN_TIMEOUT warning.",
+    match: (r) => r.surface === "cli:text" && r.errorReason === "DEADLINE_PASSED" && directoryDeadlineSingle(r) },
+  { id: "directory-deadline-single-json", count: 4, fails: "d",
+    reason: "The comparison uses the original INVALID_INPUT effect on these operations. The CLI keeps the possible-write warning of COSIGN_TIMEOUT because an earlier step can have completed. JSON preserves the Core reason.",
+    match: (r) => r.surface === "cli:json" && r.errorReason === "COSIGN_TIMEOUT" && directoryDeadlineSingle(r) },
   // FABLE-REVIEW-01 H3: + 2 (COMMITTED_WITH_FINDING {ROLLBACK_DETECTED, WITNESS_SPLIT_VIEW}, the recorded revocation's findings).
   // f24: 392 (READ_UNAVAILABLE with ROTATION_PUBLICATION_BLOCKED, the Windows rotation publication refusal, on the mcp and
   // evidence-tool surfaces: closed to the agent like every other Core subreason).

@@ -2,21 +2,30 @@
  * The resident guard (EXPERIMENTAL, src/daemon.ts) against the hook, as a release gate: one sequence of host events played
  * through `irontrellis-hook <agent> <event>` and through `irontrellis-hook-client <agent> <event>` with a running daemon,
  * each pass from the same saved project and state, must give the same replies byte for byte (stdout, stderr, exit code),
- * and the daemon must have answered them itself (not sent them back to the hook). The sequence covers allow, deny and
+ * with 19 accounted declines and two direct routes until the Core binding (MR-539 addendum 02). The sequence covers allow, deny and
  * ask; the protective rules; malformed input; owner changes made outside the guard (a grant, a revoke, a large grant set
  * past the evidence bound); a file tool's path that is not a string; an anchor log that cannot be read under failOpen; a
- * second host; and an unknown agent (sent back to the hook by design). Build first (pnpm -r build): the bins run dist/.
+ * second host; and an unknown agent (local by design). Build first (pnpm -r build): the bins run dist/.
+ *
+ * MR-570 (19 Dec 2026): in this edition that agreement cannot be played on Linux or macOS. The launcher refuses every public
+ * client host call before any daemon contact, so the agreement row is replaced by the early-refusal row below (the 21 calls
+ * kept, call for call), and the rows that counted hand-backs count none. The agreement row, its third pass through a compiled
+ * C client (IRONTRELLIS_TEST_C_CLIENT) and support/step1b-counts.mjs come back if the client route is enabled.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { UNSEAMED_START_SKIP, spawnSync, withTestCondition } from "./support/spawn-guard.mjs";
 import { runBounded, spawnBounded } from "./support/bounded-child.mjs";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openLocalOwner } from "@ramex-labs/irontrellis";
 import { CLIENT_ENV, ENGINE_ENV, startDaemon } from "../dist/daemon.js";
+import { PROTOCOLS, runHook } from "../dist/index.js";
+import { ACCOUNT_REFUSAL, ACCOUNT_REINSTALL } from "../dist/guard-entry.js";
+import { accountLocation } from "../dist/guard-account-reader.js";
+import * as seams from "#test-seams";
 import { tracked } from "./support/tmp.mjs";
 import { homeEnv } from "./support/home-env.mjs";
 
@@ -28,9 +37,6 @@ const noHang = (r, what) => { assert.notEqual(r.error?.code, "ETIMEDOUT", `the h
 const hookSync = (command, args, options) => noHang(spawnSync(command, args, { ...options, timeout: HANG_MS }), (command === process.execPath ? args : [command, ...args]).join(" "));
 const CLIENT = resolve(fileURLToPath(new URL("../bin/irontrellis-hook-client.mjs", import.meta.url)));
 const C_CLIENT = resolve(fileURLToPath(new URL("../contrib/irontrellis-hook-client.c", import.meta.url)));
-/** A compiled contrib/irontrellis-hook-client.c, when the gate built one: the agreement test then plays a third pass through it. */
-const C_BINARY = process.env.IRONTRELLIS_TEST_C_CLIENT;
-const DAY = 86_400_000;
 const RISK = "--i-understand-same-user-risk";
 const unix = process.platform !== "win32";
 
@@ -49,8 +55,12 @@ const socketDir = (t) => {
 };
 // MR-475 item 3: the daemon child is bound to its test: killed with its process group past 120 s (it lives for one test,
 // stopped by stopChild); the waits then reject naming the command.
+// Fable review A545-06 M3 (K3), A545-07 N5: this child is started with the test condition directly, so it also gets the
+// runner's marker, passed on from this run (never written here): without it the live seam modules refuse to load (Hooks
+// test/support/seams-live.mjs, Core test/support/seams-live.mjs).
+const RUNNER_MARK = process.env.IRONTRELLIS_TEST_RUN === undefined ? {} : { IRONTRELLIS_TEST_RUN: process.env.IRONTRELLIS_TEST_RUN };
 const startChild = (env, socket) => new Promise((resolveStart, reject) => {
-  const child = spawnBounded(process.execPath, [BIN, "daemon", "--socket", socket], { env, stdio: ["ignore", "pipe", "pipe"] }, { limitMs: 120_000 });
+  const child = spawnBounded(process.execPath, ["--conditions=irontrellis-test", BIN, "daemon", "--socket", socket], { env: { ...env, ...RUNNER_MARK }, stdio: ["ignore", "pipe", "pipe"] }, { limitMs: 120_000 });
   child.ended.catch(reject); // the bound reached before it listened
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; if (out.includes("listening")) resolveStart({ child, stderr: () => err }); });
@@ -62,12 +72,29 @@ const stopChild = ({ child, stderr }) => new Promise((done, fail) => { child.rem
 /** This process's engine settings (ENGINE_ENV), for a client of a daemon started in this process (startDaemon). */
 const engineEnv = () => Object.fromEntries(ENGINE_ENV.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
 
-test("both clients' lists of variables are the daemon's (CLIENT_ENV)", () => {
-  for (const [file, start, end] of [[CLIENT, "const CLIENT_ENV", "]);"], [C_CLIENT, "CLIENT_ENV[] = {", "};"]]) {
-    const text = readFileSync(file, "utf8"), at = text.indexOf(start);
-    assert.ok(at >= 0, file);
-    assert.deepEqual([...text.slice(at, text.indexOf(end, at)).matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]), [...CLIENT_ENV], file);
+// 19 Dec 2026 (Astra direct 109 and 110; Builder LANE-ROWS-02): the generated Node client (bin/irontrellis-hook-client.mjs) no longer
+// carries a list of its own. It hands its arguments to hook-launch.mjs (launchClient), and the request path that launcher keeps
+// (dist/guard-request.js), the hand-back check (dist/guard-handback.js) and the daemon all read ONE list, CLIENT_ENV of
+// src/guard-limits.ts. MR-571: the C client (contrib) only refuses and carries no list; this row checks that. This row reads files only: it
+// starts no process and asserts no refusal.
+test("the clients' lists of variables are the daemon's (CLIENT_ENV): the daemon, the request path and the hand-back check read the one shared list of guard-limits; the Node client file and hook-launch.mjs carry no list of their own; the C client, which only refuses (MR-571), carries no list", async () => {
+  const limits = await import("../dist/guard-limits.js");
+  assert.equal(limits.CLIENT_ENV, CLIENT_ENV, "the daemon exports the shared list itself, not a copy of it");
+  assert.ok(Object.isFrozen(CLIENT_ENV) && CLIENT_ENV.length > 0, "the shared list is frozen and not empty");
+  const textOf = (relative) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
+  for (const name of ["daemon.js", "guard-request.js", "guard-handback.js"]) {
+    const text = textOf("../dist/" + name);
+    assert.match(text, /^import \{[^}]*\bCLIENT_ENV\b[^}]*\} from "\.\/guard-limits\.js";$/m, "dist/" + name + " takes the list from guard-limits");
+    assert.doesNotMatch(text, /\b(?:const|let|var)\s+CLIENT_ENV\b/, "dist/" + name + " defines no list of its own");
   }
+  const client = readFileSync(CLIENT, "utf8");
+  assert.doesNotMatch(client, /CLIENT_ENV/, "the Node client file carries no list of its own: " + CLIENT);
+  assert.match(client, /import\("\.\.\/hook-launch\.mjs"\)/, "the Node client file loads hook-launch.mjs");
+  assert.match(client, /^await startHost\("launchClient"\);$/m, "the Node client file enters through launchClient");
+  assert.doesNotMatch(textOf("../hook-launch.mjs"), /CLIENT_ENV/, "hook-launch.mjs carries no list of its own");
+  // MR-571: the C client only refuses; it has no sender path and no list of variables.
+  const c = readFileSync(C_CLIENT, "utf8");
+  assert.doesNotMatch(c, /CLIENT_ENV/, "the C client carries no list of variables: " + C_CLIENT);
 });
 
 test("startDaemon refuses a socket directory others can reach, and a socket a live daemon already answers on", { skip: !unix }, async (t) => {
@@ -80,146 +107,216 @@ test("startDaemon refuses a socket directory others can reach, and a socket a li
   await assert.rejects(startDaemon(join(dir, "s.sock")), /already answers/);
 });
 
+// MR-570 (Coordinator, 19 Dec 2026), B1, B2, B3 and point (i), with Astra's index 76. On Linux and macOS in this edition no
+// paired account client is qualified: launchClient (hook-launch.mjs) answers every public client host call with the
+// unverified-entry refusal before any account lookup or transport, so a daemon never sees the call. What the refusal is:
+// - the reason is fixed per event (src/guard-entry.ts unverifiedEntryMessage): the reinstall guidance for an exact unversioned
+//   session opening (SessionStart, Cursor's sessionStart), the plain refusal for every other event;
+// - the exit code is the writer's: 2 for a tool event, 1 for a session event;
+// - the bytes are each host's own form of that reason (its protocol's replyError), so they differ between hosts.
+// The two texts are written out here: a changed text is a finding, not a silent pass.
+const FIXED_REFUSAL = "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.";
+const FIXED_REINSTALL = "IronTrellis needs a new hook installation for this account. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.";
+const SESSION_OPENING = { "claude-code": "SessionStart", codex: "SessionStart", cursor: "sessionStart" };
+const TOOL_EVENTS = { "claude-code": ["PreToolUse"], codex: ["PreToolUse"], cursor: ["beforeShellExecution", "beforeMCPExecution", "preToolUse"] };
+/** What a public host call that is not in the account form must give: {status, stdout, stderr}, and the reason behind it. */
+function unverifiedReply(host, event) {
+  assert.deepEqual([ACCOUNT_REFUSAL, ACCOUNT_REINSTALL], [FIXED_REFUSAL, FIXED_REINSTALL], "the two fixed reasons of src/guard-entry.ts");
+  const tool = TOOL_EVENTS[host].includes(event);
+  const reason = !tool && SESSION_OPENING[host] === event ? FIXED_REINSTALL : FIXED_REFUSAL;
+  const reply = PROTOCOLS[host].replyError(reason, tool);
+  assert.equal(reply.exitCode, tool ? 2 : 1, host + " " + event + ": the host form's own exit code");
+  return { status: tool ? 2 : 1, stdout: reply.stdout, stderr: reply.stderr.endsWith("\n") ? reply.stderr : reply.stderr + "\n", reason };
+}
+/** The reply is the unverified-entry refusal of its event, whole and alone: the exit code, both streams, and the reason's own words. */
+function assertUnverified(r, host, event, what) {
+  const want = unverifiedReply(host, event);
+  assert.deepEqual({ status: r.status, stdout: r.stdout, stderr: r.stderr }, { status: want.status, stdout: want.stdout, stderr: want.stderr }, what + ": the unverified-entry refusal of " + host + " " + event + " in the host's form");
+  const words = want.reason === FIXED_REINSTALL ? "needs a new hook installation for this account" : "could not verify this project's hook configuration";
+  assert.ok((r.stdout + r.stderr).includes(words), what + ": the reason of this event (" + words + ")");
+  assert.doesNotMatch(r.stdout + r.stderr, /"permissionDecision"\s*:\s*"allow"|"permission"\s*:\s*"allow"/, what + ": no allow form");
+}
+
 // MR-473: an async spawn here is bounded only by this test's own timeout (pnpm test passes no --test-timeout); ~3x its Mac time, at least 60 s.
-test("a socket directory under a directory others can write: the daemon refuses it, and a client finding one turns to the hook", { skip: !unix || process.getuid?.() === 0, timeout: 60_000 }, async (t) => {
+// MR-570 B1: before, the safe directory showed one hand-back ([0, 1]) and the title ended "and a client finding one turns to the
+// hook". Kept: exit 2 on the safe directory, the unsafe run equal to the safe run, and startDaemon's own refusal.
+test("a socket directory under a directory others can write: the daemon refuses it, and a public client host call is refused before any daemon contact in either directory", { skip: !unix || process.getuid?.() === 0, timeout: 60_000 }, async (t) => {
   const dir = socketDir(t), parent = join(dir, "..");
   const daemon = await startDaemon(join(dir, "s.sock"));
   t.after(() => daemon.close());
-  // The daemon runs in this process, so it keeps this process's engine settings (ENGINE_ENV), and it sends a client with
-  // other values to the hook by design. macOS sets SSH_AUTH_SOCK for every login session, so the client must carry the
-  // same values or the "safe directory" run is a fallback, not an answer.
-  // MR-464 (real-home rule): the client's own home and IronTrellis home (neither is in ENGINE_ENV, so the daemon's match is the same);
-  // its fallback to the hook records its refusal there, never in the account's real ~/.irontrellis.
-  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(join(dir, "home")), IRONTRELLIS_HOME: join(dir, "ith"), NO_COLOR: "1", IRONTRELLISD_SOCKET: join(dir, "s.sock"), ...engineEnv() };
+  // MR-464 (real-home rule): the client's own home and IronTrellis home (neither is in ENGINE_ENV).
+  const env = withTestCondition({ PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(join(dir, "home")), IRONTRELLIS_HOME: join(dir, "ith"), NO_COLOR: "1", IRONTRELLISD_SOCKET: join(dir, "s.sock"), ...engineEnv() });
   // Asynchronous, so this process's daemon could answer if the client (wrongly) connected.
   const client = () => runBounded(process.execPath, [CLIENT, "claude-code", "PreToolUse"], { env, stdio: ["pipe", "pipe", "pipe"] }, { input: "not json", limitMs: HANG_MS })
-    .then(({ code, stderr }) => ({ status: code, stderr }));
+    .then(({ code, stdout, stderr }) => ({ status: code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") }));
   const trustedRun = await client();
   assert.equal(trustedRun.status, 2);
-  assert.equal(daemon.stats.answered, 1, "a safe directory: the daemon answers");
+  assert.match(trustedRun.stderr, /could not verify this project's hook configuration/, "the reason on the same reply");
+  assertUnverified(trustedRun, "claude-code", "PreToolUse", "a safe directory");
+  assert.deepEqual([daemon.stats.answered, daemon.stats.fallbacks], [0, 0], "a safe directory: the daemon saw nothing (no answer, no hand-back)");
   chmodSync(parent, 0o777);
   try {
     const unsafeRun = await client();
-    assert.deepEqual([unsafeRun.status, unsafeRun.stderr], [trustedRun.status, trustedRun.stderr], "the hook's own answer");
-    assert.equal(daemon.stats.answered, 1, "the client did not use the daemon");
+    assert.deepEqual([unsafeRun.status, unsafeRun.stderr], [trustedRun.status, trustedRun.stderr], "the same refusal as in the safe directory");
+    assert.deepEqual([daemon.stats.answered, daemon.stats.fallbacks], [0, 0], "an unsafe directory: the client did not use the daemon");
     await assert.rejects(startDaemon(join(dir, "t.sock")), /is writable by others \(mode 777\)/);
   } finally { chmodSync(parent, 0o700); }
 });
 
 // MR-473: an async spawn here is bounded only by this test's own timeout (pnpm test passes no --test-timeout); ~3x its Mac time, at least 60 s.
-test("a client whose engine settings (ENGINE_ENV) differ from the daemon's is sent to the hook; with the same settings the daemon answers", { skip: !unix || process.getuid?.() === 0, timeout: 60_000 }, async (t) => {
-  // Whatever this host sets (macOS sets SSH_AUTH_SOCK for every login session; Linux runners often do not), a client with
-  // another SSH_AUTH_SOCK is a fallback and a client with this process's engine settings is answered.
+// MR-570 B2 (the retitle variant; the row is kept): before, "malformed input is handed back both with different and with matching
+// engine settings", with one hand-back after each call ([0, 1], then [0, 2]). Exit 2 is kept for both calls.
+test("a public client host call with malformed input is refused before any daemon contact, with different and with matching engine settings", { skip: !unix || process.getuid?.() === 0 || UNSEAMED_START_SKIP, timeout: 60_000 }, async (t) => {
   const dir = socketDir(t);
   const daemon = await startDaemon(join(dir, "s.sock"));
   t.after(() => daemon.close());
   const base = { PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(join(dir, "home")), IRONTRELLIS_HOME: join(dir, "ith"), NO_COLOR: "1", IRONTRELLISD_SOCKET: join(dir, "s.sock") }; // MR-464: own homes
   const client = (env) => runBounded(process.execPath, [CLIENT, "claude-code", "PreToolUse"], { env, stdio: ["pipe", "pipe", "pipe"] }, { input: "not json", limitMs: HANG_MS })
-    .then(({ code }) => code);
-  assert.equal(await client({ ...base, ...engineEnv(), SSH_AUTH_SOCK: `${process.env.SSH_AUTH_SOCK ?? ""}/differs` }), 2);
-  assert.deepEqual([daemon.stats.answered, daemon.stats.fallbacks], [0, 1], "another SSH_AUTH_SOCK: sent to the hook");
-  assert.equal(await client({ ...base, ...engineEnv() }), 2);
-  assert.deepEqual([daemon.stats.answered, daemon.stats.fallbacks], [1, 1], "the same engine settings: the daemon answers");
+    .then(({ code, stdout, stderr }) => ({ status: code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") }));
+  const differs = await client({ ...base, ...engineEnv(), SSH_AUTH_SOCK: (process.env.SSH_AUTH_SOCK ?? "") + "/differs" });
+  assert.equal(differs.status, 2);
+  assert.match(differs.stderr, /could not verify this project's hook configuration/, "the reason on the same reply");
+  assertUnverified(differs, "claude-code", "PreToolUse", "another SSH_AUTH_SOCK");
+  assert.deepEqual([daemon.stats.answered, daemon.stats.fallbacks], [0, 0], "malformed input with another SSH_AUTH_SOCK: the daemon saw nothing");
+  const matches = await client({ ...base, ...engineEnv() });
+  assert.equal(matches.status, 2);
+  assert.match(matches.stderr, /could not verify this project's hook configuration/, "the reason on the same reply");
+  assertUnverified(matches, "claude-code", "PreToolUse", "the same engine settings");
+  assert.deepEqual([daemon.stats.answered, daemon.stats.fallbacks], [0, 0], "the same engine settings: the daemon saw nothing");
 });
 
 // MR-473: an async spawn here is bounded only by this test's own timeout (pnpm test passes no --test-timeout); ~3x its Mac time, at least 60 s.
-// P16: this budget bounds the TEST'S DURATION only (a hang), not a product latency. Measured: 22.2 s on 4 CPUs (machine 1, Node 22.23.5);
-// over 62 s on GitHub's 4-vCPU ubuntu runner (CI run 48682754588, timed out at 60 s); the runner is about 3.5x slower here, so 2x that: 180 s.
-test("agreement (release gate): the daemon answers a host-event sequence byte for byte as the hook does, from the same saved state", { skip: !unix, timeout: 180_000 }, async (t) => {
+// MR-570 B3: this row replaces "agreement (release gate): each client gives the hook's bytes from the same saved state, with the
+// cold route accounted for". That row comes back if the client route is enabled: its sequence of 21 calls is kept here, call for
+// call, and support/step1b-counts.mjs (the 19 declines and two direct routes it expected) is left in place.
+// What is asserted now, with a daemon running as a child that writes one receipt for each request it sees:
+// - each of the 20 host calls of the sequence gives the fixed refusal of its event in its host's form (18 Claude Code tool calls
+//   and one Codex tool call: exit 2; the Claude Code SessionEnd: exit 1);
+// - call 15 (gemini PreToolUse) names no host this edition knows. MR-577 M3 (Astra's change 079601e8; addendum 23, the B3 row):
+//   the public Node client fails closed for it with the concrete outcome, asserted here: exit 2, empty stdout, and exactly
+//   ACCOUNT_REFUSAL plus one line feed on stderr (no host form). Before M3 this row asserted "what the hook itself gives" (the
+//   launcher's usage error, exit 1) and "no account refusal"; both are replaced by the ruled outcome, not kept beside it.
+//   Its own independent check of no daemon contact: the same call again with IRONTRELLISD_SOCKET naming a listener this test
+//   makes, which counts every connection (and is first shown to count one); the client must reach it zero times. And no
+//   receipt: none in the daemon's folder, and the project's history and the state folder are byte for byte as before the call;
+// - three session openings after the sequence (Astra's index 76: the reason depends on the event) give the reinstall guidance, exit 1;
+// - the daemon wrote no receipt after any call or at its stop, and its stop lines count nothing.
+// Not here: the C client (contrib). By reading, its source has no account refusal, so a pass through it is not this row's claim.
+test("a public client host call is refused early (MR-570 B3; before: the agreement release gate): each host call of the 21-call sequence through the Node client gives the fixed unverified-entry refusal of its event in its host's form, exit 2 for a tool event and 1 for a session event, and the daemon writes no receipt. Run under the test condition (MR-586 addendum 11): the client refuses before the account entry seam is consulted (hook-launch.mjs launchClient), so the unverified-entry form is still the cause reached; the three session openings get the reinstall sentence, which only that form gives", { skip: !unix, timeout: 180_000 }, async (t) => {
   const root = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-daemon-"))));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, "app"), state = join(root, "state");
   mkdirSync(project); mkdirSync(state);
   const socket = join(socketDir(t), "irontrellisd.sock");
-  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(process.env.HOME ?? root), NO_COLOR: "1", IRONTRELLIS_HOME: state, CLAUDE_PROJECT_DIR: project, IRONTRELLISD_SOCKET: socket };
-  const cli = (args) => hookSync(process.execPath, [BIN, ...args], { cwd: project, env, encoding: "utf8" });
-  assert.equal(cli(["init", "--allow", "run-shell", "--expires", "+1d", RISK]).status, 0);
+  const env = withTestCondition({ PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(process.env.HOME ?? root), NO_COLOR: "1", IRONTRELLIS_HOME: state, CLAUDE_PROJECT_DIR: project, IRONTRELLISD_SOCKET: socket });
+  // A real project (init is an operator call, which the launcher runs): a client that wrongly went on would find one.
+  assert.equal(hookSync(process.execPath, [BIN, "init", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: project, env, encoding: "utf8" }).status, 0);
   const config = JSON.parse(readFileSync(join(project, "irontrellis-hook.json"), "utf8"));
   const history = resolve(project, config.history);
-  const ownerOf = () => openLocalOwner({ historyFile: history, domain: config.domain, owner: config.owner, controller: config.controller, now: () => Date.now() });
-  const base = { session_id: "cc-1", transcript_path: `${project}/.claude/t.jsonl`, cwd: project, permission_mode: "default" };
-  assert.equal(hookSync(process.execPath, [BIN, "claude-code", "SessionStart"], { cwd: project, env, input: JSON.stringify({ ...base, hook_event_name: "SessionStart", source: "startup" }), encoding: "utf8" }).status, 0);
-  const saved = join(root, "saved");
-  cpSync(project, join(saved, "app"), { recursive: true }); cpSync(state, join(saved, "state"), { recursive: true });
-  const restore = () => {
-    rmSync(project, { recursive: true, force: true }); rmSync(state, { recursive: true, force: true });
-    cpSync(join(saved, "app"), project, { recursive: true }); cpSync(join(saved, "state"), state, { recursive: true });
-  };
+  const base = { session_id: "cc-1", transcript_path: project + "/.claude/t.jsonl", cwd: project, permission_mode: "default" };
   let n = 0;
-  const tool = (tool_name, tool_input, session = "cc-1") => ["claude-code", "PreToolUse", JSON.stringify({ ...base, session_id: session, hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: `toolu_${(n += 1)}` })];
-  // The sequence: [agent, event, stdin] calls, with owner changes between them (made outside the guard, alike in both passes).
-  const sequence = async (call) => {
-    n = 0;
-    const r = [];
-    const play = (agent, event, stdin) => r.push(call(agent, event, stdin));
-    play(...tool("Bash", { command: "ls" }));                                                 // ALLOW: no decision
-    play(...tool("Read", { file_path: `${project}/a.txt` }));                                  // read-only
-    play(...tool("Deploy", { target: "prod" }));                                               // unmapped: ask
-    play(...tool("Write", { file_path: history, content: "" }));                               // protective: the history
-    play(...tool("Write", { file_path: join(project, "irontrellis-hook.json"), content: "{}" })); // protective: the config
-    play(...tool("Bash", { command: "irontrellis grant g --to claude-code --actions write-file" })); // protective: a control command
-    play(...tool("Write", { file_path: [join(project, ".claude", "settings.json")], content: "{}" })); // a path that is not a string
-    play(...tool("Write", { file_path: `${project}/a.txt`, content: "x" }));                    // no grant: DENY
-    play(...tool("Bash", { command: "ls" }, "cc-unknown"));                                    // no session
-    play("claude-code", "PreToolUse", "not json");
-    play("claude-code", "PreToolUse", "");
-    play("claude-code", "PreToolUse", "[1,2]");
-    play("claude-code", "PreToolUse", JSON.stringify({ ...base, hook_event_name: "PreToolUse", tool_input: {} }));
-    play("codex", "PreToolUse", JSON.stringify({ session_id: "thr-1", cwd: project, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "call_1" }));
-    play("gemini", "PreToolUse", "{}");                                                        // unknown agent: the hook's own answer
-    let owner = ownerOf();
-    await owner.grant({ id: "grant:write", to: "claude-code", actions: ["write-file"], resources: [`repo:${project}`], expiresAt: Date.now() + DAY });
-    play(...tool("Write", { file_path: `${project}/a.txt`, content: "x" }));                    // granted outside the guard: ALLOW
-    await owner.revoke("grant:write");
-    play(...tool("Write", { file_path: `${project}/a.txt`, content: "x" }));                    // revoked: DENY REVOKED
-    owner = ownerOf();
-    for (let i = 0; i < 80; i += 1) await owner.grant({ id: `grant:server-${i}`, to: "claude-code", actions: ["call-mcp"], resources: [`mcp:server-${i}`], expiresAt: Date.now() + DAY });
-    play(...tool("mcp__github__create_issue", { title: "x" }));                                 // past the evidence bound: refused, recorded
-    play(...tool("Bash", { command: "ls" }));                                                 // still ALLOW on the large grant set
-    writeFileSync(join(project, "irontrellis-hook.json"), JSON.stringify({ ...config, failOpen: true }));
-    writeFileSync(`${history}.anchors`, "not an anchor log entry\n");
-    play(...tool("Bash", { command: "ls" }));                                                 // a finding: refused even with failOpen
-    play("claude-code", "SessionEnd", JSON.stringify({ ...base, hook_event_name: "SessionEnd", reason: "other" }));
-    return r;
+  const tool = (tool_name, tool_input, session = "cc-1") => ["claude-code", "PreToolUse", JSON.stringify({ ...base, session_id: session, hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: "toolu_" + (n += 1) })];
+  // The sequence of the agreement row: [agent, event, stdin]. The owner changes it made between calls are gone: no call gets that far.
+  const sequence = [
+    tool("Bash", { command: "ls" }),
+    tool("Read", { file_path: project + "/a.txt" }),
+    tool("Deploy", { target: "prod" }),
+    tool("Write", { file_path: history, content: "" }),
+    tool("Write", { file_path: join(project, "irontrellis-hook.json"), content: "{}" }),
+    tool("Bash", { command: "irontrellis grant g --to claude-code --actions write-file" }),
+    tool("Write", { file_path: [join(project, ".claude", "settings.json")], content: "{}" }),
+    tool("Write", { file_path: project + "/a.txt", content: "x" }),
+    tool("Bash", { command: "ls" }, "cc-unknown"),
+    ["claude-code", "PreToolUse", "not json"],
+    ["claude-code", "PreToolUse", ""],
+    ["claude-code", "PreToolUse", "[1,2]"],
+    ["claude-code", "PreToolUse", JSON.stringify({ ...base, hook_event_name: "PreToolUse", tool_input: {} })],
+    ["codex", "PreToolUse", JSON.stringify({ session_id: "thr-1", cwd: project, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "call_1" })],
+    ["gemini", "PreToolUse", "{}"],
+    tool("Write", { file_path: project + "/a.txt", content: "x" }),
+    tool("Write", { file_path: project + "/a.txt", content: "x" }),
+    tool("mcp__github__create_issue", { title: "x" }),
+    tool("Bash", { command: "ls" }),
+    tool("Bash", { command: "ls" }),
+    ["claude-code", "SessionEnd", JSON.stringify({ ...base, hook_event_name: "SessionEnd", reason: "other" })],
+  ];
+  assert.equal(sequence.length, 21, "the 21 calls of the agreement row");
+  const openings = [
+    ["claude-code", "SessionStart", JSON.stringify({ ...base, hook_event_name: "SessionStart", source: "startup" })],
+    ["codex", "SessionStart", JSON.stringify({ session_id: "thr-1", cwd: project, hook_event_name: "SessionStart", source: "startup" })],
+    ["cursor", "sessionStart", JSON.stringify({ conversation_id: "conv-1", session_id: "conv-1", hook_event_name: "sessionStart", workspace_roots: [project] })],
+  ];
+  const run = (program, [agent, event, stdin]) => {
+    const x = hookSync(process.execPath, [program, agent, event], { cwd: project, env: { ...env, IRONTRELLISD_FALLBACK: BIN }, input: stdin, encoding: "utf8" });
+    return { status: x.status, stdout: x.stdout, stderr: x.stderr };
   };
-  const run = (command) => (agent, event, stdin) => {
-    const x = hookSync(command[0], [...command.slice(1), agent, event], { cwd: project, env: { ...env, IRONTRELLISD_FALLBACK: BIN }, input: stdin, encoding: "utf8" });
-    return { agent, event, status: x.status, stdout: x.stdout, stderr: x.stderr };
-  };
-  const viaHook = await sequence(run([process.execPath, BIN]));
-  const through = async (command) => {
-    restore();
-    const daemon = await startChild(env, socket);
-    let replies, stopped;
-    try { replies = await sequence(run(command)); } finally { stopped = await stopChild(daemon); }
-    return { replies, stopped };
-  };
-  const { replies: viaDaemon, stopped } = await through([process.execPath, CLIENT]);
-  assert.equal(viaDaemon.length, viaHook.length);
-  for (let i = 0; i < viaHook.length; i += 1) assert.deepEqual(viaDaemon[i], viaHook[i], `call ${i + 1} (${viaHook[i].agent} ${viaHook[i].event})`);
-  if (C_BINARY !== undefined && C_BINARY !== "") {
-    const viaC = await through([C_BINARY]);
-    for (let i = 0; i < viaHook.length; i += 1) assert.deepEqual(viaC.replies[i], viaHook[i], `C client, call ${i + 1} (${viaHook[i].agent} ${viaHook[i].event})`);
-    assert.match(viaC.stopped, new RegExp(`stopped \\(${viaHook.length - 1} answered, 1 sent to the hook;`), viaC.stopped);
-  }
-  // The replies cover what the sequence means to show (so a hook change cannot make the comparison vacuous).
-  const codes = viaHook.map((r) => r.status);
-  assert.ok(codes.filter((c) => c === 2).length >= 8, `refusals: ${codes}`);
-  assert.match(viaHook[6].stderr, /file_path is not a string/);
-  assert.match(viaHook[17].stderr, /OUTPUT_LIMIT_EXCEEDED; INDETERMINATE/);
-  assert.match(viaHook[19].stderr, /ANCHOR_LOG_UNREADABLE/);
-  // The daemon answered every call itself but the unknown agent's, which it sends back to the hook.
-  assert.match(stopped, new RegExp(`stopped \\(${viaHook.length - 1} answered, 1 sent to the hook;`), stopped);
+  // One private folder of receipts for this daemon: looked at after every completed client, and again after the stop.
+  const folder = mkdtempSync(join(root, "counts-"));
+  const daemon = await startChild({ ...env, IRONTRELLIS_TEST_GUARD_COUNTS: folder }, socket);
+  let stopped;
+  const afterEach = [], codes = [];
+  // Call 15's independent witness: a listener of this test's own that counts connections. Premise: it counts one when probed.
+  const witnessPath = join(socketDir(t), "w.sock");
+  let reached = 0;
+  const witness = createServer((c) => { reached += 1; c.destroy(); });
+  await new Promise((ok, fail) => { witness.once("error", fail); witness.listen(witnessPath, ok); });
+  t.after(() => new Promise((done) => witness.close(() => done())));
+  await new Promise((ok, fail) => { const probe = createConnection(witnessPath); probe.once("error", fail); probe.once("close", ok); });
+  assert.equal(reached, 1, "call 15's witness listener counts a connection (the probe)");
+  const treeOf = (dir) => readdirSync(dir, { recursive: true }).map(String).sort().map((name) => { const s = statSync(join(dir, name)); return [name, s.isFile() ? readFileSync(join(dir, name)).toString("base64") : "dir"]; });
+  try {
+    for (const [i, call] of [...sequence, ...openings].entries()) {
+      const [agent, event] = call, which = "call " + (i + 1) + " (" + agent + " " + event + ")";
+      const r = run(CLIENT, call);
+      afterEach.push(readdirSync(folder).length);
+      codes.push(r.status);
+      if (agent === "gemini") {
+        // MR-577 M3, B3 (addendum 23): the concrete outcome, whole and alone.
+        assert.equal(i, 14, "the gemini call is call 15");
+        assert.deepEqual(r, { status: 2, stdout: "", stderr: ACCOUNT_REFUSAL + "\n" }, which + ": exit 2, empty stdout, and exactly ACCOUNT_REFUSAL plus one line feed on stderr");
+        assert.equal(r.stderr, FIXED_REFUSAL + "\n", which + ": the refusal's words, written out");
+        assert.equal(afterEach.at(-1), 0, which + ": no receipt in the daemon's folder");
+        // Independent of the daemon child: the same call against the witness listener, asynchronously, so a connection would be
+        // accepted and counted while the client runs; then a wait for anything still on its way.
+        const stateBefore = treeOf(state), historyBefore = readFileSync(history);
+        const again = await runBounded(process.execPath, [CLIENT, agent, event], { cwd: project, env: { ...env, IRONTRELLISD_FALLBACK: BIN, IRONTRELLISD_SOCKET: witnessPath }, stdio: ["pipe", "pipe", "pipe"] }, { input: call[2], limitMs: HANG_MS });
+        assert.deepEqual({ status: again.code, stdout: String(again.stdout ?? ""), stderr: String(again.stderr ?? "") }, r, which + ": the same outcome with the witness listener in the daemon's place");
+        await new Promise((next) => setTimeout(next, 250));
+        assert.equal(reached, 1, which + ": no daemon contact (the witness listener saw the probe and nothing else)");
+        assert.ok(readFileSync(history).equals(historyBefore), which + ": the history is byte for byte as before (no receipt, no record)");
+        assert.deepEqual(treeOf(state), stateBefore, which + ": the state folder is as before (nothing recorded)");
+        assert.equal(readdirSync(folder).length, 0, which + ": still no receipt in the daemon's folder");
+        continue;
+      }
+      assertUnverified(r, agent, event, which);
+    }
+  } finally { stopped = await stopChild(daemon); }
+  // The exit code per event: 2 for the 19 tool calls, 1 for the session end and the three openings (call 15 apart: 2, MR-577 M3).
+  assert.equal(codes[14], 2, "call 15 (gemini PreToolUse): exit 2");
+  assert.equal(reached, 1, "the witness listener saw no connection from any call of the row");
+  const hostCodes = codes.filter((_, i) => i !== 14);
+  assert.deepEqual(hostCodes, [...Array.from({ length: 19 }, () => 2), 1, 1, 1, 1], "exit 2 for each tool event, 1 for each session event: " + codes);
+  assert.deepEqual(afterEach, afterEach.map(() => 0), "no receipt after any client call");
+  assert.deepEqual(readdirSync(folder), [], "the daemon wrote no receipt: it saw none of the " + afterEach.length + " calls");
+  assert.deepEqual(stopped.trimEnd().split("\n"), [
+    "irontrellis-hook daemon: stopped (0 answered, 0 sent to the hook; 0 opens, 0 warm)",
+    "declines CLIENT_VERSION=0 MALFORMED_INPUT=0 PROTECTIVE=0 WITNESS_POLICY=0 NO_VERIFIED_HANDLE=0 | withdrawals CHANGED_DURING_DECISION=0",
+  ], "the daemon's stop lines count nothing");
   assert.equal(existsSync(socket), false, "the socket is removed at stop");
 });
 
-test("with no daemon the client is the hook: the same reply, through the hook", { skip: !unix }, (t) => {
+// MR-570 (i): the row is kept and retitled. Before: "with no daemon the client is the hook: the same reply, through the hook". It
+// showed a fallback from the client to the hook; at this head neither program gets that far for a host event that is not in the
+// account form: each gives the unverified-entry refusal itself (exit 2 was asserted before; the refusal's bytes are asserted now).
+test("with no daemon, the client and the hook both refuse an unverified entry", { skip: !unix || UNSEAMED_START_SKIP }, (t) => {
   const root = realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-daemon-none-"))));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(root), NO_COLOR: "1", IRONTRELLIS_HOME: join(root, "state"), IRONTRELLISD_SOCKET: join(root, "missing", "s.sock") };
   for (const program of [BIN, CLIENT]) {
     const r = hookSync(process.execPath, [program, "claude-code", "PreToolUse"], { cwd: root, env, input: "not json", encoding: "utf8" });
-    assert.equal(r.status, 2, `${program}: ${r.stderr}`);
+    assert.equal(r.status, 2, program + ": " + r.stderr);
+    assert.match(r.stderr, /could not verify this project's hook configuration/, program + ": the reason on the same reply");
+    assertUnverified(r, "claude-code", "PreToolUse", program);
   }
   const hook = hookSync(process.execPath, [BIN, "--version"], { env, encoding: "utf8" }), client = hookSync(process.execPath, [CLIENT, "--version"], { env, encoding: "utf8" });
   assert.deepEqual([client.status, client.stdout], [hook.status, hook.stdout]);
@@ -236,7 +333,7 @@ test("a same-size history edit that identity can't see still forces the verifyin
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, "app"), state = join(root, "state");
   mkdirSync(project); mkdirSync(state);
-  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(process.env.HOME ?? root), NO_COLOR: "1", IRONTRELLIS_HOME: state, CLAUDE_PROJECT_DIR: project };
+  const env = withTestCondition({ PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(process.env.HOME ?? root), NO_COLOR: "1", IRONTRELLIS_HOME: state, CLAUDE_PROJECT_DIR: project });
   assert.equal(hookSync(process.execPath, [BIN, "init", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: project, env, encoding: "utf8" }).status, 0);
   const config = loadConfigFile(join(project, "irontrellis-hook.json"));
   const history = resolve(project, config.history);
@@ -266,16 +363,46 @@ test("a same-size history edit that identity can't see still forces the verifyin
   assert.equal(cache.stats.hits, hits, "the warm handle was not reused after a same-size pin edit");
 });
 
+// LANE-ROWS-04 (19 Dec 2026), fixture only. On Linux and macOS the protective rules name the account guard directory as a
+// protected path on every tool call (src/protect.ts observedTargets), and they ask the account reader for it
+// (src/guard-account-reader.ts accountLocation). In a process run with the test condition the reader takes the home from the live
+// seam alone (test/support/seams-live.mjs ACCOUNT_START.home), which throws while no checkout account home is bound in the
+// process. This file bound none, so every PreToolUse that answerRequest passed to runHook was refused by the protective rules
+// (UNCHECKABLE_INPUT, exit 2, "the account guard directory cannot be determined") before runHook asked the cache for an owner:
+// rows 11, 24, 26, 27, 28 and 29 never reached the cache operation they measure (lane-mac-01 and lane-bt19, n22 and n24).
+// On macOS the fixture now binds one private checkout account home in this process, once, the way account-status.test.mjs does
+// (MR-560 (b), MR-567): a folder under the test's own temporary directory, never the real home. Nothing is published in it: the
+// rows need the location only. No assertion is changed. On Linux the binding refuses (packages/core/test/support/seams-live.mjs
+// testRoot, macOS only; MR-570 (ii) rules a Linux binding out). MR-572 then ruled the six rows macOS-only at this checkpoint: on
+// Linux they are skipped with a named reason (MAC_ONLY_MR572 below), reported as skipped, never as passed.
+let checkoutAccount;
+const boundCheckoutAccount = () => {
+  if (process.platform !== "darwin" || seams.SEAMS_LIVE !== true) return undefined;
+  if (checkoutAccount === undefined) {
+    const directory = tracked(mkdtempSync(join(realpathSync.native(tmpdir()), "itd-account-")));
+    checkoutAccount = seams.createAccountHomeForTests(directory);
+  }
+  assert.equal(accountLocation().home, checkoutAccount.home, "the fixture's checkout account home is the one the account reader gives");
+  return checkoutAccount;
+};
+
 // GUARD-FIX-02 (9 Nov 2026, Astra-Sec's read of 8061c08). A project with a started session, for the tests below.
-const startedProject = (t, prefix) => {
+const startedProject = async (t, prefix) => {
   const root = realpathSync(tracked(mkdtempSync(join(tmpdir(), prefix))));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, "app"), state = join(root, "state");
   mkdirSync(project); mkdirSync(state);
-  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(process.env.HOME ?? root), NO_COLOR: "1", IRONTRELLIS_HOME: state, CLAUDE_PROJECT_DIR: project };
+  const env = withTestCondition({ PATH: process.env.PATH ?? "/usr/bin:/bin", ...homeEnv(process.env.HOME ?? root), NO_COLOR: "1", IRONTRELLIS_HOME: state, CLAUDE_PROJECT_DIR: project });
   assert.equal(hookSync(process.execPath, [BIN, "init", "--allow", "run-shell", "--expires", "+1d", RISK], { cwd: project, env, encoding: "utf8" }).status, 0);
   const base = { session_id: "cc-1", transcript_path: `${project}/.claude/t.jsonl`, cwd: project, permission_mode: "default" };
-  assert.equal(hookSync(process.execPath, [BIN, "claude-code", "SessionStart"], { cwd: project, env, input: JSON.stringify({ ...base, hook_event_name: "SessionStart", source: "startup" }), encoding: "utf8" }).status, 0);
+  boundCheckoutAccount(); // LANE-ROWS-04: macOS, the account location the protective rules need (see above)
+  // LANE-ROWS-02 (19 Dec 2026), fixture only: the session is started in this process through runHook, the entry answerRequest
+  // itself calls for every event below. Before, it was started through the launcher (bin/irontrellis-hook.mjs claude-code
+  // SessionStart); on Linux and macOS at this head the launcher refuses a host event that is not in the account form
+  // (hook-launch.mjs, the account check of launch), so no test below reached its first assertion. The rows below judge the
+  // daemon's own code (answerRequest, OwnerCache, the digests); none of their assertions is changed.
+  const started = await runHook(PROTOCOLS["claude-code"], "SessionStart", { ...base, hook_event_name: "SessionStart", source: "startup" }, { env, cwd: project, now: () => Date.now(), protectEnv: env });
+  assert.equal(started.exitCode, 0, "the session start of the fixture: " + started.stdout + started.stderr);
   const configPath = join(project, "irontrellis-hook.json"), config = JSON.parse(readFileSync(configPath, "utf8"));
   let n = 0;
   const request = (tool_name = "Bash", tool_input = { command: "ls" }) => ({ v: 1, protocol: "claude-code", event: "PreToolUse", cwd: project, env,
@@ -289,14 +416,47 @@ const sameSizeEdit = (path) => {
   writeFileSync(path, edited);
 };
 
+// MR-572 (Coordinator, 19 Dec 2026), point 2 (LANE-ROWS-04 B-04-2). "Served" means the guard answered the event itself AND the
+// answer is an allow: a reply with a stdout field and exit code 0. Before, a reply with a stdout field alone counted, and a
+// refusal has one too: in lane-mac-01 and lane-bt19 rows 8, 12, 13, 14, 15 and 22 met their "served" lines with the
+// UNCHECKABLE_INPUT refusal (exit 2). Every request these lines send is the fixture's allowed call (Bash "ls" under run-shell).
+const assertServed = (reply, what = "served") => {
+  assert.ok("stdout" in reply, what);
+  assert.equal(reply.exitCode, 0, what + ": served means an allow, exit code 0 (MR-572); the reply was exit " + reply.exitCode + ", stderr " + JSON.stringify(reply.stderr));
+};
+// MR-572, point 1 (LANE-ROWS-04 B-04-1): rows 11, 24, 26, 27, 28 and 29 of this file are macOS-only at this checkpoint. On Linux
+// no checkout account home can be bound in a test process (the binding is macOS only; MR-570 (ii) rules a Linux one out), so the
+// protective rules refuse every tool call before the cache is asked for an owner and the rows cannot reach what they measure.
+// There they are skipped with this reason. A skip is reported as a skip; it is not a pass, and Linux does not cover these rows.
+const MR572_LINUX_SKIP = "MR-572: macOS-only at this checkpoint. On Linux no checkout account home can be bound in a test process, so this row cannot reach the cache operation it measures. Skipped, not passed: Linux does not cover this row.";
+const MAC_ONLY_MR572 = { skip: !unix ? true : process.platform === "linux" ? MR572_LINUX_SKIP : false };
+
+// MR-573 (Coordinator, 19 Dec 2026), B-05-1 of LANE-ROWS-05: rows 8, 12, 13, 14, 15 and 22 of this file have two halves. Their
+// refusal half (SYMLINKED_PATH, PENDING_KEY_OR_ROTATION_FILE, UNKNOWN_SIDE_FILE, TOO_MANY_SIDE_FILES, DIRECTORY_TOO_LARGE,
+// OWNER_KEY_UNREADABLE, and the cache's own counts) needs no account and runs on Linux and macOS, unchanged. Their "served" half
+// (the assertServed lines) is macOS-only at this checkpoint, for the premise of MR-572 point 1: on Linux no checkout account home
+// can be bound in a test process, so the protective rules refuse the fixture's allowed call (UNCHECKABLE_INPUT, exit 2) before
+// the cache is asked for an owner. On Linux each served line is therefore reported as a skipped subtest with the reason below:
+// skipped, not passed. The call itself is still made on Linux, in the same place, so the refusal half sees the same sequence.
+// On macOS (and anywhere else that is not Linux) servedHalf is assertServed and nothing else: no subtest, no change.
+// The skip states its premise and checks it: if Linux ever answers one of these calls with anything but that refusal, the row
+// fails and says the skip is stale, instead of going on skipping a half that could now be measured.
+const MR573_LINUX_SKIP = "MR-573: the served half of this row is macOS-only at this checkpoint. On Linux no checkout account home can be bound in a test process, so the fixture's allowed call is refused (UNCHECKABLE_INPUT) before the cache is asked for an owner. Skipped, not passed: Linux does not cover this served half. The refusal half of this row runs on Linux.";
+const servedHalf = async (t, reply, what = "served") => {
+  if (process.platform !== "linux") { assertServed(reply, what); return; }
+  assert.equal(reply.exitCode, 2, what + ": MR-573's premise on Linux is the account refusal (exit 2) for this call; the reply was " + JSON.stringify(reply) + ". If Linux can serve it now, the skip is stale: measure the served half");
+  assert.match(reply.stderr, /the account guard directory cannot be determined[^\n]*\(UNCHECKABLE_INPUT\)/, what + ": the reason on the same reply (MR-573's premise)");
+  await t.test("served half, macOS-only (MR-573): " + what, { skip: MR573_LINUX_SKIP }, () => {});
+};
+
 test("a history reached through a symbolic link is never served from the cache: the daemon sends the event to the hook, and the cache opens afresh every time", { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest, cacheEligible } = await import("../dist/daemon.js");
   const { loadConfigFile } = await import("../dist/config.js");
-  const p = startedProject(t, "irontrellis-daemon-link-");
+  const p = await startedProject(t, "irontrellis-daemon-link-");
   const cache = new OwnerCache();
   t.after(() => cache.close());
   // The warm path still works on the real path (so the fallback below is caused by the link, not by the setup).
-  assert.ok("stdout" in await answerRequest(cache, p.request(), {}));
+  await servedHalf(t, await answerRequest(cache, p.request(), {}));
   // The same history through a directory symlink, as a config may name it.
   const alias = join(p.root, "alias");
   symlinkSync(dirname(p.history), alias);
@@ -319,7 +479,7 @@ test("a history reached through a symbolic link is never served from the cache: 
 
 test("a witness policy reached through a symbolic link: the daemon sends the event to the hook", { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest, cacheEligible } = await import("../dist/daemon.js");
-  const p = startedProject(t, "irontrellis-daemon-policy-");
+  const p = await startedProject(t, "irontrellis-daemon-policy-");
   const real = join(p.root, "policy.json"), link = join(p.root, "policy-link.json");
   writeFileSync(real, JSON.stringify({ minimum: 0 })); symlinkSync(real, link);
   assert.equal(cacheEligible(p.history, { IRONTRELLIS_WITNESS_POLICY: real }), true);
@@ -335,7 +495,7 @@ test("a witness policy reached through a symbolic link: the daemon sends the eve
 test("bounded digest reads: a huge sparse file, a FIFO in place of a regular file and a file growing while read never block or run unbounded; nothing is cached then", { skip: !unix, timeout: 60_000 }, async (t) => {
   const { OwnerCache, historyContentDigest, DIGEST_CAPS } = await import("../dist/daemon.js");
   const { loadConfigFile } = await import("../dist/config.js");
-  const p = startedProject(t, "irontrellis-daemon-bounded-");
+  const p = await startedProject(t, "irontrellis-daemon-bounded-");
   assert.equal(typeof historyContentDigest(p.history, {}), "string");
   const timed = (fn) => { const t0 = process.hrtime.bigint(); const v = fn(); return { v, ms: Number(process.hrtime.bigint() - t0) / 1e6 }; };
   // Huge and sparse: over the side-file cap, refused from its size alone (no read).
@@ -365,9 +525,9 @@ test("bounded digest reads: a huge sparse file, a FIFO in place of a regular fil
   assert.ok(calls > 0 && worst < 2000, `${calls} calls, worst ${worst} ms`);
 });
 
-test("a history whose identity changes during the decision: the cached entry is dropped and the allow is not sent (the hook decides)", { skip: !unix }, async (t) => {
+test("a history whose identity changes during the decision: the cached entry is dropped and the allow is not sent (the hook decides)", MAC_ONLY_MR572, async (t) => {
   const { OwnerCache, answerRequest } = await import("../dist/daemon.js");
-  const p = startedProject(t, "irontrellis-daemon-race-");
+  const p = await startedProject(t, "irontrellis-daemon-race-");
   // A deterministic seam: the real fingerprint, plus a marker that can change between the reuse check and the re-check.
   let armed = false, marker = 0;
   const { historyFingerprint } = await import("../dist/daemon.js");
@@ -388,6 +548,7 @@ test("a history whose identity changes during the decision: the cached entry is 
   armed = true;
   const denied = await answerRequest(cache, p.request("Write", { file_path: `${p.project}/a.txt`, content: "x" }), {});
   assert.equal(denied.exitCode, 2, JSON.stringify(denied));
+  assert.match(denied.stderr, /^\nIronTrellis · DENY: claude-code may not write files in app \(ACTION_NOT_ALLOWED; /, "the refusal is sent as decided: " + denied.stderr);
 });
 
 // GUARD-FIX-03 (9 Nov 2026, Astra-Sec's read of 422dcca). A fresh open reconciles a crashed rotation and staged or retired
@@ -398,13 +559,13 @@ const RECONCILED_FAMILIES = [".rotation.pending.json", ".owner-key.pending.json"
 for (const suffix of RECONCILED_FAMILIES) test(`a history with ${suffix} beside it (a pending rotation or a staged key) is never served from the cache`, { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest } = await import("../dist/daemon.js");
   const { loadConfigFile } = await import("../dist/config.js");
-  const p = startedProject(t, "irontrellis-daemon-family-");
+  const p = await startedProject(t, "irontrellis-daemon-family-");
   const config = loadConfigFile(p.configPath);
   {
     const frozen = () => "frozen"; // identity can't see anything: only the eligibility rule can refuse reuse
     const cache = new OwnerCache({ fingerprint: frozen });
     t.after(() => cache.close());
-    assert.ok("stdout" in await answerRequest(cache, p.request(), {}), `${suffix}: served while absent`);
+    await servedHalf(t, await answerRequest(cache, p.request(), {}), `${suffix}: served while absent`);
     writeFileSync(`${p.history}${suffix}`, "{}", { mode: 0o600 });
     assert.deepEqual(await answerRequest(cache, p.request(), {}), { fallback: "PENDING_KEY_OR_ROTATION_FILE" }, suffix);
     // The cache itself, frozen identity and all: the warm handle is not reused while the file is there. (That fresh open
@@ -413,13 +574,13 @@ for (const suffix of RECONCILED_FAMILIES) test(`a history with ${suffix} beside 
     cache.ownerFor(config, () => Date.now(), () => {});
     assert.deepEqual([cache.stats.opens - opens, cache.stats.hits - hits], [1, 0], `${suffix}: a fresh open, no reuse`);
     rmSync(`${p.history}${suffix}`, { force: true });
-    assert.ok("stdout" in await answerRequest(cache, p.request(), {}), `${suffix}: served again once it is gone`);
+    await servedHalf(t, await answerRequest(cache, p.request(), {}), `${suffix}: served again once it is gone`);
   }
 });
 
 test("an unknown side file, too many side files or too large a directory: the hook decides; the walk stays bounded", { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest, NAMESPACE_CAPS } = await import("../dist/daemon.js");
-  const p = startedProject(t, "irontrellis-daemon-walk-");
+  const p = await startedProject(t, "irontrellis-daemon-walk-");
   const cache = new OwnerCache();
   t.after(() => cache.close());
   const timed = async (request) => { const t0 = process.hrtime.bigint(); const r = await answerRequest(cache, request, {}); return { r, ms: Number(process.hrtime.bigint() - t0) / 1e6 }; };
@@ -430,7 +591,7 @@ test("an unknown side file, too many side files or too large a directory: the ho
   // The count is checked before any name is judged.
   assert.deepEqual((await timed(p.request())).r, { fallback: "TOO_MANY_SIDE_FILES" });
   for (const name of readdirSync(dirname(p.history))) if (name.startsWith(`${basename(p.history)}.writer-lock`)) rmSync(join(dirname(p.history), name));
-  assert.ok("stdout" in (await timed(p.request())).r, "served again");
+  await servedHalf(t, (await timed(p.request())).r, "served again");
   for (let i = 0; i < NAMESPACE_CAPS.entries + 1; i += 1) writeFileSync(join(dirname(p.history), `zz-${i}`), "");
   const large = await timed(p.request());
   assert.deepEqual(large.r, { fallback: "DIRECTORY_TOO_LARGE" });
@@ -440,7 +601,7 @@ test("an unknown side file, too many side files or too large a directory: the ho
 test("the side-file budget counts names OTHER than the history: exactly 64 others pass the count, the 65th trips it (Astra-Sec, vm-final-01 review)", { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest, NAMESPACE_CAPS } = await import("../dist/daemon.js");
   assert.equal(NAMESPACE_CAPS.ordinarySideFiles, 64);
-  const p = startedProject(t, "irontrellis-daemon-sidecap-");
+  const p = await startedProject(t, "irontrellis-daemon-sidecap-");
   const cache = new OwnerCache();
   t.after(() => cache.close());
   const dir = dirname(p.history), base = basename(p.history);
@@ -460,7 +621,7 @@ test("the side-file budget counts names OTHER than the history: exactly 64 other
 
 test("the pin is never read whole outside the bounded digest: a huge pin, or a pin that is a link, sends the event to the hook", { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest, historyFingerprint, DIGEST_CAPS } = await import("../dist/daemon.js");
-  const p = startedProject(t, "irontrellis-daemon-pin-");
+  const p = await startedProject(t, "irontrellis-daemon-pin-");
   const cache = new OwnerCache();
   t.after(() => cache.close());
   const pin = readFileSync(`${p.history}.head`);
@@ -486,7 +647,7 @@ for (const [label, signerOf, variable] of [
   ["a Vault Transit reference (ambient token)", () => ({ kind: "vault-transit", address: "https://vault.invalid:8200", key: "irontrellis-owner" }), "VAULT_TOKEN"],
 ]) for (const side of ["the daemon", "the client"]) test(`${label}, the signing variable set only for ${side}: the hook decides, before any open or signature`, { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest } = await import("../dist/daemon.js");
-  const p = startedProject(t, "irontrellis-daemon-keyref-");
+  const p = await startedProject(t, "irontrellis-daemon-keyref-");
   const marker = join(p.root, "signed.marker");
   keyReferenceFile(p.history, signerOf(marker));
   const before = sideFilesOf(p.history);
@@ -505,16 +666,16 @@ const sideFilesOf = (history) => Object.fromEntries(readdirSync(dirname(history)
 
 test("a plain local owner key file is served from the cache; an unreadable one goes to the hook", { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest } = await import("../dist/daemon.js");
-  const p = startedProject(t, "irontrellis-daemon-localkey-");
+  const p = await startedProject(t, "irontrellis-daemon-localkey-");
   const cache = new OwnerCache();
   t.after(() => cache.close());
-  assert.ok("stdout" in await answerRequest(cache, p.request(), {}), "a local key: served");
+  await servedHalf(t, await answerRequest(cache, p.request(), {}), "a local key: served");
   const key = readFileSync(`${p.history}.owner-key.json`);
   writeFileSync(`${p.history}.owner-key.json`, "{ not json", { mode: 0o600 });
   assert.deepEqual(await answerRequest(cache, p.request(), {}), { fallback: "OWNER_KEY_UNREADABLE" });
   writeFileSync(`${p.history}.owner-key.json`, key, { mode: 0o600 });
   writeFileSync(`${p.history}.refusals.rendered.log`, "{}\n", { mode: 0o600 });
-  assert.ok("stdout" in await answerRequest(cache, p.request(), {}), "the rendered refusal side log is a known non-trust file: still served");
+  await servedHalf(t, await answerRequest(cache, p.request(), {}), "the rendered refusal side log is a known non-trust file: still served");
 });
 
 // Astra-Sec's integration note on 5a7b6e2: beside the hand-written records, a schema-valid Vault Transit reference built
@@ -522,7 +683,7 @@ test("a plain local owner key file is served from the cache; an unreadable one g
 test("a schema-valid Vault Transit owner key reference (built and loaded by core) goes to the hook before any open", { skip: !unix }, async (t) => {
   const { OwnerCache, answerRequest } = await import("../dist/daemon.js");
   const { keyReference, keyReferenceText, loadOwnerKeyFile } = await import("@ramex-labs/irontrellis");
-  const p = startedProject(t, "irontrellis-daemon-vaultref-");
+  const p = await startedProject(t, "irontrellis-daemon-vaultref-");
   const local = JSON.parse(readFileSync(`${p.history}.owner-key.json`, "utf8"));
   const reference = keyReference({ keyId: local.keyId, publicKey: local.credential, signer: { kind: "vault-transit", address: "https://vault.invalid:8200", mount: "transit", key: "irontrellis-owner", keyVersion: 1 } });
   writeFileSync(`${p.history}.owner-key.json`, keyReferenceText(reference), { mode: 0o600 });
@@ -546,14 +707,14 @@ const flipByte = (path) => { const b = readFileSync(path); b[Math.floor(b.length
 // ROTATED-RESUME-01 (core f7f301b): a key change writes a checkpoint signed by the new key, so an open with the owner key
 // loaded resumes from it instead of replaying and rewriting the snapshot (new inodes) every time, which kept the identity
 // check from ever letting the handle be kept. This test was expected red (todo) until that fix; it is a real test now.
-test("a rotated history (retired owner key files beside it) is served from the cache and answers as a fresh hook does", { skip: !unix }, async (t) => {
+test("a rotated history (retired owner key files beside it) is served from the cache and answers as a fresh hook does", MAC_ONLY_MR572, async (t) => {
   const { OwnerCache, answerRequest } = await import("../dist/daemon.js");
   const { loadConfigFile } = await import("../dist/config.js");
   const { openOwner } = await import("../dist/hook.js");
-  const p = startedProject(t, "irontrellis-daemon-rotated-");
+  const p = await startedProject(t, "irontrellis-daemon-rotated-");
   const cache = new OwnerCache();
   t.after(() => cache.close());
-  assert.ok("stdout" in await answerRequest(cache, p.request(), {}), "served before the rotation");
+  assertServed(await answerRequest(cache, p.request(), {}), "served before the rotation");
   // Another handle rotates the owner key: the history gains the rotation, the old key file is archived as retired.
   const other = openOwner(loadConfigFile(p.configPath), () => Date.now());
   const rotated = await other.rotateOwnerKey({ reason: "test rotation" });
@@ -563,14 +724,17 @@ test("a rotated history (retired owner key files beside it) is served from the c
   const opens = cache.stats.opens, hits = cache.stats.hits;
   const request = p.request();
   const viaDaemon = await answerRequest(cache, request, {});
-  assert.ok("stdout" in viaDaemon, `served after the rotation, not sent to the hook: ${JSON.stringify(viaDaemon)}`);
+  assertServed(viaDaemon, `served after the rotation, not sent to the hook: ${JSON.stringify(viaDaemon)}`);
   assert.equal(cache.stats.opens, opens + 1, "the rotation reopened the history");
-  // The same event through the ordinary hook gives the same reply.
-  const viaHook = hookSync(process.execPath, [BIN, "claude-code", "PreToolUse"], { cwd: p.project, env: p.env, input: request.stdin, encoding: "utf8" });
-  assert.deepEqual([viaDaemon.exitCode, viaDaemon.stdout], [viaHook.status, viaHook.stdout]);
+  // The same event through a fresh hook gives the same reply. LANE-ROWS-02 (19 Dec 2026), fixture only: the fresh hook is runHook in
+  // this process with no cache (its own verifying open), not the launcher: at this head the launcher refuses a host event that is
+  // not in the account form on Linux and macOS, which would compare the daemon's answer with the account refusal. The comparison
+  // itself (exit code and standard output, equal) is unchanged.
+  const viaHook = await runHook(PROTOCOLS["claude-code"], "PreToolUse", JSON.parse(request.stdin), { env: p.env, cwd: p.project, now: () => Date.now(), protectEnv: p.env });
+  assert.deepEqual([viaDaemon.exitCode, viaDaemon.stdout], [viaHook.exitCode, viaHook.stdout]);
   // Then it is served from the cache. (The first open after a rotation rewrites the snapshot, so that handle isn't kept and
   // the next event opens once more, as for any open that rewrites the snapshot; after that, hits.)
-  for (let i = 0; i < 3; i += 1) assert.ok("stdout" in await answerRequest(cache, p.request(), {}));
+  for (let i = 0; i < 3; i += 1) assertServed(await answerRequest(cache, p.request(), {}));
   assert.ok(cache.stats.opens <= opens + 2, `at most one more open: ${cache.stats.opens - opens}`);
   assert.ok(cache.stats.hits >= hits + 2, `served from the cache: ${cache.stats.hits - hits} hits`);
 });
@@ -579,7 +743,7 @@ test("a retired key file's bytes, or the set of retired key files, changed under
   const { OwnerCache } = await import("../dist/daemon.js");
   const { loadConfigFile } = await import("../dist/config.js");
   const { openOwner } = await import("../dist/hook.js");
-  const p = startedProject(t, "irontrellis-daemon-retired-edit-");
+  const p = await startedProject(t, "it-rk-edit-");
   const config = loadConfigFile(p.configPath);
   const other = openOwner(config, () => Date.now()); await other.rotateOwnerKey({ reason: "test rotation" }); other.close();
   const [retired] = retiredFiles(p.history);
@@ -601,9 +765,9 @@ test("a retired key file's bytes, or the set of retired key files, changed under
   }
 });
 
-test("retired key files the cache can't trust safely go to the hook: 257 of them, a link, a name outside the grammar", { skip: !unix }, async (t) => {
+test("retired key files the cache can't trust safely go to the hook: 257 of them, a link, a name outside the grammar", MAC_ONLY_MR572, async (t) => {
   const { OwnerCache, answerRequest } = await import("../dist/daemon.js");
-  const p = startedProject(t, "irontrellis-daemon-retired-bounds-");
+  const p = await startedProject(t, "it-rk-bounds-");
   const cache = new OwnerCache();
   t.after(() => cache.close());
   const key = readFileSync(`${p.history}.owner-key.json`);
@@ -617,7 +781,7 @@ test("retired key files the cache can't trust safely go to the hook: 257 of them
   for (let i = 0; i < 257; i += 1) writeFileSync(`${p.history}.owner-key.k${i}.retired.json`, key, { mode: 0o600 });
   assert.deepEqual(await answerRequest(cache, p.request(), {}), { fallback: "TOO_MANY_RETIRED_KEYS" }, "257 retired files");
   rmSync(`${p.history}.owner-key.k256.retired.json`);
-  assert.ok("stdout" in await answerRequest(cache, p.request(), {}), "256 retired files: served");
+  assertServed(await answerRequest(cache, p.request(), {}), "256 retired files: served");
   assert.equal(cache.stats.opens, 1, "nothing was opened for the refused events");
 });
 
@@ -625,11 +789,11 @@ test("retired key files the cache can't trust safely go to the hook: 257 of them
 // budget is per family. Production-shaped: one real rotation gives a real retired file and a real bundle; 256 of each (as
 // 256 rotations leave) are served; one more of either family goes to the hook, naming that family. With one shared cap of
 // 320 names (the code before), the 512 names went to the hook.
-test("side-file budget per family: 256 retired key files and 256 key-event bundles (256 rotations) are served; a 257th of either goes to the hook", { skip: !unix }, async (t) => {
+test("side-file budget per family: 256 retired key files and 256 key-event bundles (256 rotations) are served; a 257th of either goes to the hook", MAC_ONLY_MR572, async (t) => {
   const { OwnerCache, answerRequest } = await import("../dist/daemon.js");
   const { loadConfigFile } = await import("../dist/config.js");
   const { openOwner } = await import("../dist/hook.js");
-  const p = startedProject(t, "irontrellis-daemon-family-caps-");
+  const p = await startedProject(t, "irontrellis-daemon-family-caps-");
   const owner = openOwner(loadConfigFile(p.configPath), () => Date.now());
   await owner.rotateOwnerKey({ reason: "test rotation" });
   const exported = await owner.exportKeyEvents();
@@ -646,7 +810,7 @@ test("side-file budget per family: 256 retired key files and 256 key-event bundl
   const cache = new OwnerCache();
   t.after(() => cache.close());
   // The behavior first: 256 + 256 (and the ordinary side files) are served from the cache.
-  for (let i = 0; i < 3; i += 1) assert.ok("stdout" in await answerRequest(cache, p.request(), {}), `served with 256 retired files and 256 bundles (${i})`);
+  for (let i = 0; i < 3; i += 1) assertServed(await answerRequest(cache, p.request(), {}), `served with 256 retired files and 256 bundles (${i})`);
   assert.ok(cache.stats.hits >= 1, `from the cache: ${cache.stats.hits} hits`);
   writeFileSync(`${p.history}.key-event-9999.bundle.json`, bundleBytes);
   assert.deepEqual(await answerRequest(cache, p.request(), {}), { fallback: "TOO_MANY_KEY_EVENT_BUNDLES" }, "257 bundles");
@@ -655,9 +819,9 @@ test("side-file budget per family: 256 retired key files and 256 key-event bundl
   assert.deepEqual(await answerRequest(cache, p.request(), {}), { fallback: "TOO_MANY_RETIRED_KEYS" }, "257 retired files");
 });
 
-test("a retired key file that appears between the reuse check and the post-decision re-check: no allow is sent", { skip: !unix }, async (t) => {
+test("a retired key file that appears between the reuse check and the post-decision re-check: no allow is sent", MAC_ONLY_MR572, async (t) => {
   const { OwnerCache, answerRequest, historyFingerprint } = await import("../dist/daemon.js");
-  const p = startedProject(t, "irontrellis-daemon-retired-race-");
+  const p = await startedProject(t, "it-rk-race-");
   let armed = false;
   const key = readFileSync(`${p.history}.owner-key.json`);
   // The real fingerprint; when armed, a retired key file is written right after the reuse check took its sample.
@@ -669,7 +833,7 @@ test("a retired key file that appears between the reuse check and the post-decis
   armed = true;
   assert.deepEqual(await answerRequest(cache, p.request(), {}), { fallback: "CHANGED_DURING_DECISION" });
   const opens = cache.stats.opens;
-  assert.ok("stdout" in await answerRequest(cache, p.request(), {}));
+  assertServed(await answerRequest(cache, p.request(), {}));
   assert.equal(cache.stats.opens, opens + 1, "the next event reopens with the new retired file in the digest");
 });
 
@@ -677,12 +841,12 @@ test("a retired key file that appears between the reuse check and the post-decis
 // with the history's other trusted files (bounded, non-blocking, no-follow, at its own 1 MiB cap): any change to it means a
 // fresh open; a link, a non-regular file or one over the cap is never hashed, so nothing is reused; unchanged, the warm
 // handle is reused. It is never UNKNOWN_SIDE_FILE.
-test("the reader-pin cache: absent/present, same-size mutation and rename-over change the digest; a symlink, a FIFO and an over-cap file are never reused; unchanged, the warm handle is", { skip: !unix }, async (t) => {
+test("the reader-pin cache: absent/present, same-size mutation and rename-over change the digest; a symlink, a FIFO and an over-cap file are never reused; unchanged, the warm handle is", MAC_ONLY_MR572, async (t) => {
   const { OwnerCache, answerRequest, historyContentDigest, DIGEST_CAPS, TRUSTED_SUFFIXES } = await import("../dist/daemon.js");
   const { loadConfigFile } = await import("../dist/config.js");
   assert.ok(TRUSTED_SUFFIXES.includes(".reader-pins"));
   assert.equal(DIGEST_CAPS.readerPins, 1024 * 1024);
-  const p = startedProject(t, "irontrellis-daemon-pins-");
+  const p = await startedProject(t, "irontrellis-daemon-pins-");
   const cache = new OwnerCache();
   t.after(() => cache.close());
   const config = loadConfigFile(p.configPath);
@@ -695,7 +859,7 @@ test("the reader-pin cache: absent/present, same-size mutation and rename-over c
   writeFileSync(pins, "a".repeat(64) + "\n", { mode: 0o600 });
   const present = historyContentDigest(p.history, {});
   assert.notEqual(present, absent, "absent -> present changes the digest");
-  assert.ok("stdout" in await answerRequest(cache, p.request(), {}), "a present cache is a known side file (never UNKNOWN_SIDE_FILE)");
+  assertServed(await answerRequest(cache, p.request(), {}), "a present cache is a known side file (never UNKNOWN_SIDE_FILE)");
   assert.deepEqual(warm(), [0, 1], "present, unchanged: reused");
   writeFileSync(pins, "b".repeat(64) + "\n", { mode: 0o600 });
   assert.notEqual(historyContentDigest(p.history, {}), present, "same size, other bytes: another digest");

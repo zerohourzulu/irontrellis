@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const runAuthorized = process.env.RELAY_PAIRED200_RUN === '1';
 
 test('AT049 paired200: one frozen kill plan, relay-on and relay-off, exact base artifact delta',
-  { skip: runAuthorized ? false : 'opt-in soak on a quiet machine (RELAY_PAIRED200_RUN=1 with RELAY_SOAK_PARITY_EVIDENCE and RELAY_PAIRED200_SOURCE_ID): runs at the final head in skips-01 PLAN.md run S (receipt scale/at049-paired200/)', timeout: 2_500_000 }, async () => {
+  { skip: runAuthorized ? false : 'opt-in soak on a quiet machine (RELAY_PAIRED200_RUN=1 with RELAY_SOAK_PARITY_EVIDENCE and RELAY_PAIRED200_SOURCE_ID): docs/TESTING.md says when it last ran', timeout: 2_500_000 }, async () => {
     assert.ok(process.env.RELAY_SOAK_PARITY_EVIDENCE, 'explicit private evidence destination required');
     assert.match(process.env.RELAY_PAIRED200_SOURCE_ID ?? '', /^[0-9a-f]{40}$/, 'root-pinned final source required');
     const directory = resolve(process.env.RELAY_SOAK_PARITY_EVIDENCE);

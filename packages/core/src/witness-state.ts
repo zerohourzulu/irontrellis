@@ -48,6 +48,8 @@
  */
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, statSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { hookAccountSettings } from "./hook-account-settings.ts";
 import { openNewFileAtName, isFullyQualifiedPath, openRegularFileSync, ownerOnlyModeEnforced, readRegularFileSync, replaceFileSync, syncDirectorySync, windowsInoExact, writeAllSync } from "./platform.ts";
 import { acquireWitnessLock, acquireWitnessLockAsync, acquisitionOutcomeOf, cancelledReleaseUnconfirmed, releaseUnconfirmed, releaseWitnessLock, witnessLockHeld, type WitnessLockReleaseReason, type WitnessLockTenure } from "./witness-state-lock.ts";
 import { profileHandleRefusal, profilePathRefusal, profileRuleApplies } from "./custody/profile.ts";
@@ -511,7 +513,8 @@ const policyTrustWhy = (r: WitnessPolicyRefusal): readonly [string, string] =>
  * operator's minimum is never dropped silently.
  */
 export function minimumWitnessPolicy(env: Readonly<Record<string, string | undefined>> = process.env): MinimumWitnessPolicy | undefined {
-  const path = env[WITNESS_POLICY_ENV];
+  const settings = hookAccountSettings();
+  const path = settings ? settings.minimum?.path : env[WITNESS_POLICY_ENV];
   if (path === undefined || path === "") return undefined;
   const refuse = (why: string, cause?: string): never => {
     throw new EngineError("WITNESS_UNREADABLE", `the witness policy file named by ${WITNESS_POLICY_ENV} (${path}) ${why}; stores refuse to open without the operator's minimum witness policy`,
@@ -546,6 +549,8 @@ export function minimumWitnessPolicy(env: Readonly<Record<string, string | undef
     const bytes = Buffer.alloc(Number(info.size));
     let off = 0;
     while (off < bytes.length) { const n = readSync(opened.fd, bytes, off, bytes.length - off, off); if (n === 0) break; off += n; }
+    if (settings && createHash("sha256").update(bytes.subarray(0, off)).digest("hex") !== settings.minimum?.sha256)
+      refuse("does not match the approved minimum policy for this hook");
     text = bytes.toString("utf8", 0, off);
     const after = fstatSync(opened.fd, { bigint: true });
     let named: ReturnType<typeof statSync> | undefined;
@@ -780,7 +785,8 @@ function parseInspectWitnessDocument(text: string | undefined, path: string, out
 }
 
 export function inspectMinimumPolicyPath(env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
-  const path = env[WITNESS_POLICY_ENV];
+  const settings = hookAccountSettings();
+  const path = settings ? settings.minimum?.path : env[WITNESS_POLICY_ENV];
   if (path === undefined || path === "") return undefined;
   const refuse = (why: string, cause?: string): never => {
     throw new EngineError("WITNESS_UNREADABLE", `the witness policy file named by ${WITNESS_POLICY_ENV} (${path}) ${why}; stores refuse to open without the operator's minimum witness policy`,
@@ -809,6 +815,10 @@ export function parseInspectMinimumPolicy(text: string, path: string): MinimumWi
     throw new EngineError("WITNESS_UNREADABLE", `the witness policy file named by ${WITNESS_POLICY_ENV} (${path}) ${why}; stores refuse to open without the operator's minimum witness policy`,
       { reason: "WITNESS_POLICY_UNREADABLE", policyPath: path, ...(cause === undefined ? {} : { cause }) });
   };
+  const settings = hookAccountSettings();
+  if (settings && (settings.minimum?.path !== path ||
+      createHash("sha256").update(text, "utf8").digest("hex") !== settings.minimum.sha256))
+    refuse("does not match the approved minimum policy for this hook");
   let raw: unknown;
   try { raw = JSON.parse(text); } catch (error) { return refuse(`is not JSON: ${messageOf(error)}`); }
   let policy: ResolvedWitnessPolicy;

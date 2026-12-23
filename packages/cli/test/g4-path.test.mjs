@@ -7,12 +7,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tracked } from "./support/tmp.mjs";
-import { isolateHome } from "./support/home-env.mjs";
+import { homeEnv, isolateHome } from "./support/home-env.mjs"; import { macAccountEnvironment, macProjectHome } from "../../hooks/test/support/step1-account.mjs"; import { LINUX_ACCOUNT_SKIP } from "../../hooks/test/support/linux-account-skip.mjs";
 // MR-464 (the suite guard): this file's CLIs, hooks and servers run with their own home, never the real profile.
 isolateHome();
 
@@ -107,15 +107,25 @@ test("G4: init → grant → budget declare → authorize → refusal recorded �
   assert.equal(migrated.json.kind, "NATIVE_FORMAT_2");
 });
 
-test("G4: one hook dry-run on a format-2 history the hook created (no opt-in in its config)", (t) => {
-  const dir = scratch(t), project = join(dir, "project"), home = join(dir, "home");
+const hookProject = (t, account) => {
+  const dir = realpathSync(scratch(t)), project = join(dir, "project");
   mkdirSync(project, { recursive: true }); // MR-464: not the mkdir program, which Windows does not have
   assert.ok(existsSync(project), "the premise: the project folder exists");
-  const env = { IRONTRELLIS_HOME: home };
+  const home = account ? macProjectHome(dir) : undefined;
+  const env = home ? macAccountEnvironment(home, { ...process.env, ...homeEnv(home.user), IRONTRELLIS_HOME: home.home }) : { IRONTRELLIS_HOME: join(dir, "home") };
   ok(spawn(HOOK, ["init", "--allow", "run-shell", "--expires", "+1d", "--i-understand-same-user-risk"], { cwd: project, env }));
-  const config = JSON.parse(readFileSync(join(project, "irontrellis-hook.json"), "utf8"));
+  return { project, env, config: JSON.parse(readFileSync(join(project, "irontrellis-hook.json"), "utf8")) };
+};
+
+test("G4: the hook's init creates a format-2 history, with no opt-in in its config", (t) => {
+  const { config } = hookProject(t, false);
   assert.equal(config.enforceFromReadOnlyHistory, undefined);
   assert.equal(core.openHistoryStore(config.history).format, "irontrellis-event/2");
+});
+
+// The check protects the account's guard folder, so it needs an account home. A checkout test can bind one on macOS only.
+test("G4: one hook dry-run on a format-2 history the hook created", { skip: LINUX_ACCOUNT_SKIP }, (t) => {
+  const { project, env } = hookProject(t, process.platform === "darwin");
   const allowed = spawn(HOOK, ["check", "claude-code", "Bash", "--input", JSON.stringify({ command: "npm test" })], { cwd: project, env });
   ok(allowed);
   assert.match(allowed.stdout + allowed.stderr, /ALLOW/);
