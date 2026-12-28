@@ -1,6 +1,6 @@
 # Migrating from Continuity
 
-Move from Continuity to IronTrellis 1.0.0-rc.4 in two independent steps.
+Move from Continuity to IronTrellis 1.0.0-rc.5 in two independent steps.
 
 - **Code.** Rename packages and update calls (sections 1 and 2).
 - **Histories.** Package and domain changes leave signed histories under their original rules. IronTrellis reads older formats without writing them. Conversion requires an explicit, signed migration (section 3).
@@ -15,7 +15,7 @@ The challenge profile determines what sessions sign. Format 2 defaults to `g3`. 
 
 ## An example first
 
-Compare unpinned `team.jsonl` with a trusted copy first. The migration prompts for a reason. With redirected input, supply `--reason`.
+Compare unpinned `team.jsonl` with a trusted copy first. The first run prompts for a reason; without a terminal, supply `--reason`. Repeating a planned migration takes the reason from its plan.
 
 ```sh
 irontrellis migrate --status --history team.jsonl
@@ -31,7 +31,7 @@ irontrellis --history team-v2.jsonl verify
 
 ## 1. Moving your code
 
-| Continuity | IronTrellis 1.0.0-rc.4 |
+| Continuity | IronTrellis 1.0.0-rc.5 |
 |---|---|
 | `@ramex-labs/continuity`: the local owner, runtime and execution APIs | `@ramex-labs/irontrellis/local` and the documented core entry points |
 | The Continuity engine and store | The core's root entry point and `/store`, under the supported history profile |
@@ -44,7 +44,7 @@ irontrellis --history team-v2.jsonl verify
 
 The gateway's `/http`, `/cooperative`, `/tasks` and `/access-http` entry points are part of this release. The MCP client and server libraries are pinned to **2.3.0**.
 
-If you build, fork or repackage these packages, keep their workspace dependencies, `publishConfig`, the `default` export entries and the full `1.0.0-rc.4` version spelling. Keep the repository's NOTICE and the required third-party notices too. An older suggestion to discard dependency notices doesn't apply to this package set.
+If you build, fork or repackage these packages, keep their workspace dependencies, `publishConfig`, the `default` export entries and the full `1.0.0-rc.5` version spelling. Keep the repository's NOTICE and the required third-party notices too. An older suggestion to discard dependency notices doesn't apply to this package set.
 
 ## 2. Changing callers
 
@@ -63,12 +63,9 @@ Change callers deliberately; not every habit from Continuity carries over.
 
 Each of these changes an answer in a specific case; outside them, the differential tests and the legacy vectors compare answers with the frozen reference.
 
-* `RESPONSIBLE` answers instead of throwing on unsorted grants.
 * In format 2, declared limits (`maxEvents`, `maxStateRecords`) and the capacity reserve never refuse a control event (revocation, termination, unappointment, epoch advance); the hard limits (1,048,576 state records, 1 GiB) refuse every event, control events included.
-* On an owner handle, `observe()` defaults to the handle's `now` clock, where the reference used the head's time; the decision methods already used that clock, and now also accept `at`.
-* The 128-event cap on administrative producers is gone; the 1 MiB input bound remains.
-* Denials in format 1 and format 2 cite only the evidence relevant to the request, except `INVALID_DELEGATION`; legacy histories keep the reference's whole-history evidence.
-* Outside legacy histories, receipt creation, record admission and verification from a state have no history-length bound; portable receipt verification keeps the reference's 4,096-event bound for legacy histories only.
+
+The other departures are in the [migration and store reference](reference/api-migration-store.md#other-departures-from-continuity-core-022).
 
 ## 3. Converting a history
 

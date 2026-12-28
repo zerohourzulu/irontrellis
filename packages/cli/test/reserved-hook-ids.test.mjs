@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

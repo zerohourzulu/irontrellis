@@ -1,4 +1,4 @@
-import {chargeAppend} from './support/mem52/charged-append.mjs';
+import "../../../scripts/test-runner-only.mjs"; import {chargeAppend} from './support/mem52/charged-append.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 const {OwnerMemoryLedger} = await import('../src/owner-memory-ledger.ts');

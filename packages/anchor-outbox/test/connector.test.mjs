@@ -121,3 +121,22 @@ test('transport type checks refuse coercion and getter callbacks before request'
  const x={signedTransaction:f.signedTransaction};Object.defineProperty(x,'transactionHash',{enumerable:true,get(){calls++;return f.transactionHash;}});
  await assert.rejects(()=>sender.submitOnce(x),e=>e.code==='INVALID_INPUT');assert.equal(calls,0);
 });
+// ---------------------------------------------------------------- the nonce went to another kind of transaction of the same account
+const otherHash='0x'+'dd'.repeat(32),base=()=>{const {gasPrice,...x}=rpc(f.signedTransaction);return {...x,hash:otherHash,to:p.publisher,input:'0x'};};
+const kinds={'type 2 (EIP-1559)':()=>({...base(),type:'0x2',maxFeePerGas:'0x9',maxPriorityFeePerGas:'0x0',accessList:[],yParity:'0x0',v:'0x0'}),
+ 'type 1 (EIP-2930)':()=>({...base(),type:'0x1',gasPrice:'0x9',accessList:[],yParity:'0x0',v:'0x0'}),'a contract creation':()=>({...base(),type:'0x0',gasPrice:'0x9',to:null,input:'0x00'})};
+const clearanceRead=c=>c.reconcileClearance({namespaceId:p.trustRoot.namespaceId,publisher:p.publisher,nonce:0,attemptId:f.attemptId,transactionHash:f.transactionHash,signedTransaction:f.signedTransaction,statementDigest:f.identity.statementDigest,destination:p.destination});
+function taken(tx){const s=setup();s.controls.byHash=null;s.controls.index=tx;s.controls.receipt={...s.controls.receipt,transactionHash:otherHash};return s;}
+for(const [name,kind] of Object.entries(kinds)){
+ test('our nonce used by '+name+' is CONSUMED_BY_OTHER, and the clearance read agrees',async()=>{
+  const s=taken(kind());assert.equal((await s.connector.reconcile(submission)).status,'CONSUMED_BY_OTHER');
+  const r=JSON.parse(Buffer.from(await clearanceRead(s.connector)).toString());assert.deepEqual([r.accountNonce,r.txAtNonce,r.bytesMatchOurs,r.includedStatementDigest,r.l1Level],[1,otherHash,false,null,77]);assert.equal(s.counts.fetch,0);
+ });
+ for(const [what,change] of [['another sender',{from:'0x'+'ee'.repeat(20)}],['another nonce',{nonce:'0x1'}],['no block yet',{blockHash:null,blockNumber:null}],['no hash',{hash:null}],['our own hash',{hash:f.transactionHash}],['another block than its receipt',{blockHash:'0x'+'ee'.repeat(32)}]])
+  test(name+' with '+what+' stays UNKNOWN',async()=>{
+   const s=taken({...kind(),...change});assert.equal((await s.connector.reconcile(submission)).status,'UNKNOWN');await assert.rejects(()=>clearanceRead(s.connector),e=>e.code==='READ_OBSERVATION_INCOMPLETE');
+  });
+ test(name+' stays UNKNOWN while the node gives no transaction, no receipt or an unused nonce',async()=>{
+  for(const change of [{index:null},{receipt:null},{nonce:0}]){const s=taken(kind());Object.assign(s.controls,change);assert.equal((await s.connector.reconcile(submission)).status,'UNKNOWN');}
+ });
+}

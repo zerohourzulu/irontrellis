@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -26,7 +26,7 @@ import { tracked } from './support/tmp.mjs';
 
 const cli = fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
-const CHECK_PACK = 'Some files may have been written; check irontrellis-mcp-ops inspect --config <gateway.json>.';
+const CHECK_PACK = 'Some files may have been written; check the packed files and indexes in the record directory with irontrellis-mcp-ops inspect --config <gateway.json>.';
 const NOTHING = /\bnothing (was|is) [a-z]+|\bno call is sent/i;
 
 /** A case with one dispatched call, closed and packed (as snapshot2.test.mjs builds it). */
@@ -72,7 +72,7 @@ test('MR-182 pack: its recovery removes a temporary, then the agreement check re
   assert.equal(view.reason, 'STORAGE_UNAVAILABLE');
   assert.equal(view.errorReason, 'RECORD_HEAD_MISMATCH');
   assert.ok(typeof view.nextStep === 'string' && view.nextStep.length > 0);
-  assert.doesNotMatch(JSON.stringify(view), /"(effect|possible|recorded|none)"/, 'the effect token never leaves (MR-175)');
+  assert.doesNotMatch(JSON.stringify(view), /"(effect|possible|recorded|none)"/, 'the effect token never leaves (MR-175)'); sameProblemShown(f, packed);
 });
 
 const sink = () => { const chunks = []; return { stream: new Writable({ write(c, _e, cb) { chunks.push(Buffer.from(c)); cb(); } }), text: () => Buffer.concat(chunks).toString('utf8') }; };
@@ -102,4 +102,17 @@ for (const [code, site, sentence, written] of [
       assert.ok(typeof view.nextStep === 'string' && view.nextStep.length > 0);
     });
   }
+}
+/** The command the refused pack's sentence names shows the same problem, with the file, and changes nothing. (At the end: scripts/check-test-asserts-baseline.txt names lines above.) */
+function sameProblemShown(f, packed) {
+  const before = readdirSync(packed).sort();
+  const inspected = spawnSync(process.execPath, [cli, 'inspect', '--config', f.configFile], { encoding: 'utf8' });
+  assert.ifError(inspected.error);
+  assert.equal(inspected.status, 2, inspected.stderr);
+  assert.equal(inspected.stdout, '');
+  assert.match(inspected.stderr, /"errorReason": *"RECORD_HEAD_MISMATCH"/);
+  const shown = JSON.parse(inspected.stderr);
+  assert.equal(shown.errorReason, 'RECORD_HEAD_MISMATCH');
+  assert.match(shown.detail, /seg-00000001\.removal-1\.json/);
+  assert.deepEqual(readdirSync(packed).sort(), before);
 }

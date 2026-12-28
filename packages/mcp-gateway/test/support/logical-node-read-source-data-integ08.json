@@ -1,0 +1,4406 @@
+{
+  "schema": "e05-mem-assembly-source-data/integ08",
+  "status": "SUCCESSOR_CANDIDATE_PENDING_ASTRA_REVIEW",
+  "acceptedE05Binding": false,
+  "productSourceBasis": {
+    "kind": "git-commit",
+    "gitHead": "9571c9624f269402a26aaf751434cfc8dcb9b249",
+    "gitTree": "8ea033eb3b6d9a156ff7ae171c99a28eb0615ea2",
+    "scope": "The source that this test-only edition was made on. No whole-program coverage claim."
+  },
+  "rawContext": [
+    {
+      "path": "packages/core/package.json",
+      "bytes": 4018,
+      "sha256": "e3001c359f575b2e81708f9c4b5209f3ea53deb2c928192af3e6c6e9fc3a65b7",
+      "gitBlob": "4459f172ea9882bf510d4ad9b244178f84f0748f"
+    },
+    {
+      "path": "packages/core/src/adapter.ts",
+      "bytes": 5245,
+      "sha256": "22cb2becb378d2d9018713045b78d6f762faf08768b2611b36dc4b8491aefb27",
+      "gitBlob": "e07d8d2b8742cac802c2a9046da939d4f85f7eb0"
+    },
+    {
+      "path": "packages/core/src/canonical.ts",
+      "bytes": 40038,
+      "sha256": "35d840a4b17d9008ee738b669512fbe9779515883c7dc49835baceaca70ce705",
+      "gitBlob": "cddc743df593cc2d074f27229a795cbb95216865"
+    },
+    {
+      "path": "packages/core/src/crypto/keccak.ts",
+      "bytes": 6947,
+      "sha256": "aa233992e517fc113c9914afc44be189888de5b6a910926838e099d77e68d12a",
+      "gitBlob": "d3c7e7d56015ad5972276fb09c9f1b0887b0e769"
+    },
+    {
+      "path": "packages/core/src/execution.ts",
+      "bytes": 117855,
+      "sha256": "9cfab11549e9f77cbbe1d880b7d994b121d78f786c6f977ed4fe54b21939e845",
+      "gitBlob": "57ade514ed2fb5aac0faf2d19e9ce9a78015d6ce"
+    },
+    {
+      "path": "packages/core/src/hash.ts",
+      "bytes": 17992,
+      "sha256": "4cf22e563a34b84f9bae6ed5a0a15f3845f6f0b007bd0294118c9c7543daee15",
+      "gitBlob": "44e4625a160a4b3fd3a515c6170af9201d3638d9"
+    },
+    {
+      "path": "packages/core/src/history-read-observation.ts",
+      "bytes": 2443,
+      "sha256": "63d81f20c21eb8de04b9652938d36829500919d56a79340b29101687e31e9bcd",
+      "gitBlob": "86b36c6a6e8d22e51e940aec309baf629b2348ca"
+    },
+    {
+      "path": "packages/core/src/index.ts",
+      "bytes": 41512,
+      "sha256": "7c39a4a5970a0cc8257382b617d9c487b421f5ee864a43b74c386fed20d62c01",
+      "gitBlob": "71793f249fda46292914272804e415d226710f4f"
+    },
+    {
+      "path": "packages/core/src/input.ts",
+      "bytes": 14013,
+      "sha256": "ca43224c32770280eb3de55683cfd6a6a826d420e82403c089668f6429cf3274",
+      "gitBlob": "d2899b926ea6b28535b93554a479a86ca2570b46"
+    },
+    {
+      "path": "packages/core/src/migrate.ts",
+      "bytes": 86534,
+      "sha256": "7fb4dea8bb9509e93a874c33ed7f1cbb639079ed783a6d0567ce87a144ec96b6",
+      "gitBlob": "01a54561c4ec88c64c52d28413c0e313a14f8400"
+    },
+    {
+      "path": "packages/core/src/owner.ts",
+      "bytes": 607824,
+      "sha256": "75dcb81b3a52b211d2705472d2decf07b6753f0fd472aa64dadd68e8677f0818",
+      "gitBlob": "52fbf198e8fcd591f9485ac491c20905f8b39c91"
+    },
+    {
+      "path": "packages/core/src/packed-item-facts.ts",
+      "bytes": 11265,
+      "sha256": "c6157c73bd12b5a223ac30beb4dad4cb06cbffbc99f41bb289a80e0d1e6f4ebf",
+      "gitBlob": "e126c084bdefa2a7cc3906fd136a6252b22f055d"
+    },
+    {
+      "path": "packages/core/src/platform.ts",
+      "bytes": 96627,
+      "sha256": "97ceed39fbee6666020434034df9f5c26a3d674f58aa78634b91e60dc79dc10e",
+      "gitBlob": "1cbbfe22557b0db70e0491714833b06e0d0096de"
+    },
+    {
+      "path": "packages/core/src/record-read-facts.ts",
+      "bytes": 12634,
+      "sha256": "e2190092ca97f50191a9c441e3fb57aed3342434c179bd575ae89b64cec5a5e4",
+      "gitBlob": "0b7c9377b9590fdae4bbb0435616720a5aa0a4fc"
+    },
+    {
+      "path": "packages/core/src/relay-operator.ts",
+      "bytes": 8275,
+      "sha256": "5fdd9261d1c62a906fc273ac0b427f3e739c94932f669d8d8b72ad1c8607d202",
+      "gitBlob": "1d6d8ded50db58a7db9e1777dd8e10ddb05c7e9f"
+    },
+    {
+      "path": "packages/core/src/seam-read.ts",
+      "bytes": 647,
+      "sha256": "95afa4977a9cc7fef7b24635df08fb91a6bcaf2f966bf4a64126d4b22a11388a",
+      "gitBlob": "e2092d93f340b91191046c082cb5a7e711f0d940"
+    },
+    {
+      "path": "packages/core/src/session-writes.ts",
+      "bytes": 65614,
+      "sha256": "22df242657a50e7f5bf78fe22f0da120dc0b2da5393fc65d45908b64dd2c4b1d",
+      "gitBlob": "22c5bbf8b49653bd9dd0c7aebb57f7aea59fb9d9"
+    },
+    {
+      "path": "packages/core/src/snapshot.ts",
+      "bytes": 14490,
+      "sha256": "7df9bb96c2be9e897a9e084e6f733a69447dee335aff5a72fc2114254e60b03a",
+      "gitBlob": "61d56bd8d4cc32869b7b0de095271cf5d1cebf87"
+    },
+    {
+      "path": "packages/core/src/state.ts",
+      "bytes": 186462,
+      "sha256": "e3b318b3678db434d5084da2ec15bd19cc8effd721af2b82446adeb99a88a097",
+      "gitBlob": "ab8e0b3413490278c38c9e38801ff2c01042960b"
+    },
+    {
+      "path": "packages/core/src/store.ts",
+      "bytes": 352389,
+      "sha256": "df79c16e1bdf6a25444df98ee68572707548b07bf9c8138b99473486b7611084",
+      "gitBlob": "5b85bfb8b42a4d23969977173fd6f52117efd2fe"
+    },
+    {
+      "path": "packages/core/src/types.ts",
+      "bytes": 45198,
+      "sha256": "4abf2de4fd95527f6ae24504680239ecfb323f423c094be4705dca4b4621f325",
+      "gitBlob": "b7ee1284f9ba9f73af8fb523fedf00f0928b1a4f"
+    },
+    {
+      "path": "packages/core/test/support/seams-live.mjs",
+      "bytes": 37402,
+      "sha256": "b88f171e37449efad86d042f1b11c12f103758ae2bcfe34f28c5bf8f8e5e1d3f",
+      "gitBlob": "2c85421e42ee3ed1482d6093adac0483a8add85e"
+    },
+    {
+      "path": "packages/mcp-gateway/package.json",
+      "bytes": 2752,
+      "sha256": "03e47e2a6431c4fb0d09fe7458280662064bb8ce351bbe463b16e673e288efa8",
+      "gitBlob": "a714a73156381eddce244121a1afb6c9fe1c915b"
+    },
+    {
+      "path": "packages/mcp-gateway/src/anchored-walk.ts",
+      "bytes": 31482,
+      "sha256": "50168b2cfe8d1ad9730cdbbefeab1ef3839a3e3aed28ca139fa584adbabbb124",
+      "gitBlob": "ed3d3a376da87f508b2023d9a22d37652629885d"
+    },
+    {
+      "path": "packages/mcp-gateway/src/cli.ts",
+      "bytes": 22576,
+      "sha256": "6909762afdb258e5100fa35c8c06bca855b7565eb4610b734768014ddcd9cdb2",
+      "gitBlob": "85beeda959cf8fc82f70aabec9017c078d86e3d1"
+    },
+    {
+      "path": "packages/mcp-gateway/src/config.ts",
+      "bytes": 27096,
+      "sha256": "725fbeeead4d7dc9ea0e99af940b2b83780f952ff7042b52a4c5c6a125c3c2d4",
+      "gitBlob": "4b8d1e8b0d352ec5e1da490626e5d77cee04b669"
+    },
+    {
+      "path": "packages/mcp-gateway/src/data.ts",
+      "bytes": 28736,
+      "sha256": "34c43f6f8a1c4c487b835c413aadf9931d86c64fe4796a85572630597adefbf4",
+      "gitBlob": "6317d2302daaecd1d7a7031b2f6ebaa42eefed95"
+    },
+    {
+      "path": "packages/mcp-gateway/src/dispatch-files.ts",
+      "bytes": 23812,
+      "sha256": "d662f17a1b80ac1c485c8007d8f2381a67ff5b23aa48260da0130ae71164a125",
+      "gitBlob": "e3e5326901b9cc076b00ff730517aedda0e77b02"
+    },
+    {
+      "path": "packages/mcp-gateway/src/eligibility.ts",
+      "bytes": 7724,
+      "sha256": "aa6085277712cc84ada0b484e59ecabd8828503c5249956715efc6456e3dc59f",
+      "gitBlob": "b8954ddd49cbe117935332be3942336b5c7c7561"
+    },
+    {
+      "path": "packages/mcp-gateway/src/gateway.ts",
+      "bytes": 178357,
+      "sha256": "47376400645c4dbf4cd3f7c5db51c7542429a7a73d9a8af5232ab5fca8b23603",
+      "gitBlob": "e5a61b15d1ec5db7601706a242da0cef6e5fdcd5"
+    },
+    {
+      "path": "packages/mcp-gateway/src/h2-trace.ts",
+      "bytes": 1473,
+      "sha256": "468dbb6f30cf41b2a797d220c541cc5ac9ec40d1179d281cb905f10c5f674263",
+      "gitBlob": "e09d6aacc57dc1ad73fc283d0d12f5d716990592"
+    },
+    {
+      "path": "packages/mcp-gateway/src/history-read-observation.ts",
+      "bytes": 2195,
+      "sha256": "80ed57d48d8767de2ec68e9e8fd00131364544d80a4a35c98d24fc8ec9d0a514",
+      "gitBlob": "692e1faf93ce865e42c0fa5fd41448668828792c"
+    },
+    {
+      "path": "packages/mcp-gateway/src/operations.ts",
+      "bytes": 3380,
+      "sha256": "342878c6331d235d0ef166148f4017106c9f9444ca8caeff54b9d3b1d786f2f7",
+      "gitBlob": "b4cdab7c7721b0245151a20a4cf2340a3a0bd1df"
+    },
+    {
+      "path": "packages/mcp-gateway/src/outbox-relay.ts",
+      "bytes": 17752,
+      "sha256": "a604df306a7a4cd1d23d2b0a907cae53ad529173cf784367086cbd235b1ea4ab",
+      "gitBlob": "52dbffe775e0beb7d114549d35019b3e07e7182e"
+    },
+    {
+      "path": "packages/mcp-gateway/src/pack-format.ts",
+      "bytes": 21228,
+      "sha256": "bd945d19426f4b02a947ee6739d9bae0682d58bbc1955a35ed55329b08303a0e",
+      "gitBlob": "0332048c6cf5cee5d7e507ca1958a6e9cd94bc36"
+    },
+    {
+      "path": "packages/mcp-gateway/src/pack.ts",
+      "bytes": 47634,
+      "sha256": "37327ad5b10b3716ea14213e2b3996041229c154ed52fc7909d0af3c087fa896",
+      "gitBlob": "dc9dc51ec270919f91d922cc02a8587dc8a24696"
+    },
+    {
+      "path": "packages/mcp-gateway/src/packed-namespace.ts",
+      "bytes": 28063,
+      "sha256": "cdabf2f3b1e55cd5a3c22193a0cde56c71e6a0059f2c5fc0a8e0efa6c1be6125",
+      "gitBlob": "286527543b43c8e54434ea9f05bf6c440f1d42dd"
+    },
+    {
+      "path": "packages/mcp-gateway/src/record-lookup.ts",
+      "bytes": 32011,
+      "sha256": "29cd09346de62ced25b1fea8a0bb2f8eb32e4274984398344e6fd4548c9c1043",
+      "gitBlob": "bf0dca7c2fe6c79ba4d704dc95c94656e151d8f5"
+    },
+    {
+      "path": "packages/mcp-gateway/src/records.ts",
+      "bytes": 30264,
+      "sha256": "32af98090b6c57daaa2c9af032dc0e61229d85082f26fc1cff7bf82b9ec71a5e",
+      "gitBlob": "e51308e63ea9e84e56bf9bcdd498cf7578082eac"
+    },
+    {
+      "path": "packages/mcp-gateway/src/recovery-permit.ts",
+      "bytes": 7597,
+      "sha256": "d30c4304183e317b0c567140957e93cf451c45e840d3e4ca7837ef7ecf0b6bbc",
+      "gitBlob": "343f8b574380f9585626094d093ae19ace9a1df6"
+    },
+    {
+      "path": "packages/mcp-gateway/src/relay-queue.ts",
+      "bytes": 10383,
+      "sha256": "668f936356f89cc5bc752e1b8e41d0670837646acde4e96b24b15030a81101cf",
+      "gitBlob": "6b2f0fa405e7b69149930793ba505d33fb13d0d7"
+    },
+    {
+      "path": "packages/mcp-gateway/src/retained-request.ts",
+      "bytes": 13437,
+      "sha256": "1a91d2a1ae5a472c2261c84d5fffa1d3d6852114297e05397d45b6101f264640",
+      "gitBlob": "5142eefcb46689a1ae9b6c2f82f7185baeedfbb5"
+    },
+    {
+      "path": "packages/mcp-gateway/src/server.ts",
+      "bytes": 8600,
+      "sha256": "4296a948c03a911ca09afcfd28f76127cb9ed4a0058f80363734988e4ee014e9",
+      "gitBlob": "eaf44d0870c4a622730bbc2593da6f9527ffdbc5"
+    },
+    {
+      "path": "packages/mcp-gateway/src/shared-snapshot.ts",
+      "bytes": 14852,
+      "sha256": "c04423071037de3ace73737040f8400f43c90f9b90a82c1c365192704391e6e7",
+      "gitBlob": "64857c16cd7bc8ecedb8cb09aa84422a6eee95b9"
+    },
+    {
+      "path": "packages/mcp-gateway/src/snapshot2.ts",
+      "bytes": 68501,
+      "sha256": "a5ce365911ae171370869b0c710fbf497c3052aedd275899960c05e26ba37755",
+      "gitBlob": "f907601e3ec5c732080e986dd6ed4357899d55c4"
+    },
+    {
+      "path": "packages/mcp-gateway/src/stdio.ts",
+      "bytes": 17038,
+      "sha256": "b0400701ec88e97f8d95668eff5d09aaadd820492fa19afb3460ddcfb57062b1",
+      "gitBlob": "598bd31dddeb29d63554c9d5cea10c0efd348484"
+    },
+    {
+      "path": "packages/mcp-gateway/src/stopping-files.ts",
+      "bytes": 9948,
+      "sha256": "059b7e54d0d87461c8e8929d695b8d32bfe01b8e77446a975aa88e54b5183f5c",
+      "gitBlob": "3ace3d802987d21772ec1f6c978ad202fd7aa924"
+    },
+    {
+      "path": "packages/mcp-gateway/src/storage-census.ts",
+      "bytes": 11829,
+      "sha256": "86b37d4130eb1952c955370fe9dcb3fda0ce8c7ce1554af49228722896be3fc9",
+      "gitBlob": "e17dba6d33881073e85fd01e74db780b963838fd"
+    },
+    {
+      "path": "packages/mcp-gateway/src/storage-generation.ts",
+      "bytes": 25759,
+      "sha256": "f6e9f8bf24e8dce4958895f411a3e9a034a5e427d41614a9090248493dc72dc2",
+      "gitBlob": "918fead8f5f6529a6129169926a9f30cec881897"
+    },
+    {
+      "path": "packages/mcp-gateway/src/strict-json.ts",
+      "bytes": 4444,
+      "sha256": "f1214f5ad28bce691a106c09c6c9adb17a7789b77d7ebb0b1c70a1cee7e03d69",
+      "gitBlob": "71d29c2147a046b3e0b51a6395ef9866606d905c"
+    },
+    {
+      "path": "packages/mcp-gateway/src/upstream.ts",
+      "bytes": 16286,
+      "sha256": "53cea5c4737e255c9769f1e0af3fb457d3c43adfc46499528aaa61723b1ab443",
+      "gitBlob": "2b7538dba0c5a5345422f24809a9de67efb2b28c"
+    },
+    {
+      "path": "packages/mcp-gateway/src/verify-family.ts",
+      "bytes": 23288,
+      "sha256": "ec594095e6aed79b5a5566b6c602144b00a2e760cdff45efd3215f46ca1a408d",
+      "gitBlob": "171fa4c5dd2656cad0cfda9224fea4ca4e9f4977"
+    },
+    {
+      "path": "packages/mcp-gateway/test/e05-merged-source-v2.test.mjs",
+      "bytes": 38502,
+      "sha256": "a7f14fbbc5a74f493696276e406d11c2907092f3bf233e4b73937f4b82e9d49e",
+      "gitBlob": "578965f8af8b9fda974391f6b42392c479786d5b"
+    },
+    {
+      "path": "packages/mcp-gateway/test/relay-host-history-boundary.test.mjs",
+      "bytes": 27521,
+      "sha256": "74f6a4f3d059bba5775de193e87b9e0e7f93f52d1c2c2b7a6a210e48d7bc3d60",
+      "gitBlob": "ad489255898d939f9fb7d0c2b248f7d0eec737fa"
+    },
+    {
+      "path": "packages/mcp-gateway/test/relay-host-history-counter.test.mjs",
+      "bytes": 15904,
+      "sha256": "2dc1d57a2b1f139e9a5c073340c7f9b523cf52dd381d00e8bb0b03a87f83e285",
+      "gitBlob": "6c61304f0595c347e7207274a94dffcd398e4773"
+    },
+    {
+      "path": "packages/mcp-gateway/test/support/logical-node-read-observer-v2.mjs",
+      "bytes": 28924,
+      "sha256": "55ee00bdefe6c8aff2e4c05a55e8fc34496436b4aac223ef2d6dbf170a89edc5",
+      "gitBlob": "eda0405be7564d2ab3995a21dd54e54d148dcc61"
+    },
+    {
+      "path": "packages/mcp-gateway/test/support/relay-storage-fixture.mjs",
+      "bytes": 13328,
+      "sha256": "1ddbf0525598a43fcc349165462363efb7c3d552440bd1cda7d6a8377c53684a",
+      "gitBlob": "348e9b157739e054666c2efec65351e2d41431e0"
+    },
+    {
+      "path": "packages/mcp-gateway/test/support/seams-live.mjs",
+      "bytes": 2861,
+      "sha256": "34891d719e781af94eb3f4c015cdc1860479cb73f1ace507c1ada8d39c1a5663",
+      "gitBlob": "a3ccbaa04579541d4b370bf835bc75e067e3ac12"
+    },
+    {
+      "path": "packages/mcp-gateway/src/close-budget.ts",
+      "bytes": 3353,
+      "sha256": "accbea1ceb19e11acb5b9a87575079e4df41dbdc70463dd3408e0ffea54a4e31",
+      "gitBlob": "e42f49eaa12b6fcd990fe50fee84ca98ccc42914"
+    },
+    {
+      "path": "packages/mcp-gateway/src/seams-inert.ts",
+      "bytes": 7880,
+      "sha256": "8224dcd8b5085e92df3e31128d3375bfe2a36f79fac1491311090d0fb74983f1",
+      "gitBlob": "cdf211eb8050e57dd4e938d803eb37e916f3763e"
+    },
+    {
+      "path": "packages/mcp-gateway/src/operations-relay.ts",
+      "bytes": 35437,
+      "sha256": "97f8a616d64463233d04bebf737ff0ce2f2ce040428bddbd18720e01380adbff",
+      "gitBlob": "e94c480985d65c4663ba2cbd21d460924639a547"
+    },
+    {
+      "path": "packages/mcp-gateway/src/operations-lease.ts",
+      "bytes": 103433,
+      "sha256": "10dc6bbb8c063cea9df12d5e90ad7aa33750f7735d7f4635a38bbbdebebe97aa",
+      "gitBlob": "10f82085e5ab64ba61bd9b32ed7d8cf852396e01"
+    },
+    {
+      "path": "packages/mcp-gateway/src/operations-pack.ts",
+      "bytes": 10211,
+      "sha256": "103d22c1181f7c1c8c4bf9191863a79d0042afd34658c35f85144f76494b1790",
+      "gitBlob": "ffa79abccafb0b7c5f6ca811d4f97aa0bfe0f7d7"
+    },
+    {
+      "path": "packages/mcp-gateway/src/operations-case.ts",
+      "bytes": 4492,
+      "sha256": "ad55501f8e181b23aff5b725fd26eba05db278f1ce9dc1d5cea55a1f0b5299ce",
+      "gitBlob": "5a68abb3ba2f7089e273aa404a2a42f71da83877"
+    },
+    {
+      "path": "packages/mcp-gateway/src/operations-seam.ts",
+      "bytes": 661,
+      "sha256": "dba02f43ec1b867a054e81af1ce9c2cb908bf4b325150b51abf049661dd117bf",
+      "gitBlob": "a610179462a5288f41eff9dc9754cf50b6301e52"
+    },
+    {
+      "path": "packages/mcp-gateway/src/gateway-public-error.ts",
+      "bytes": 21319,
+      "sha256": "1610c20e785daed26f9ec293ccac350fa5d0a958d0cf9ce3d16b28972ff47308",
+      "gitBlob": "99d21ea5392e4141c5e30ef1552ae53c80a1bb2a"
+    }
+  ],
+  "rawBeforeInvoke": [
+    {
+      "path": "packages/core/src/before-invoke-failure.ts",
+      "bytes": 1609,
+      "sha256": "94a9ebded44edf04ab03731612b478c62a8cb94323c6c33e71465724adb694f8",
+      "gitBlob": "63919f046e34d0df91d8e471ca38b082a9cc1bb8"
+    },
+    {
+      "path": "packages/mcp-gateway/src/before-invoke-failure.ts",
+      "bytes": 5148,
+      "sha256": "165b52a87bc0934f8a1348fec20e4e694cce75b58546723719705b97225c24ff",
+      "gitBlob": "8d0a8df5dae931e762a901f97210133773f39353"
+    }
+  ],
+  "candidateCodeFiles": [
+    {
+      "path": "packages/mcp-gateway/test/support/logical-node-read-legacy-access-final44b-v1.mjs",
+      "bytes": 64658,
+      "sha256": "c96c1a5bd4b5750beefd198d2e8d045da8762a87cb25d14ae7614a115d8138e1",
+      "gitBlob": "290f1f689754483f29a92db821fd028d150b6a13"
+    },
+    {
+      "path": "packages/mcp-gateway/test/support/logical-node-read-owner-closure-final44b-v2.mjs",
+      "bytes": 19806,
+      "sha256": "47f4941ffa684306702226dea36483b26c936b624f5bee8c56213a2aa537f6f8",
+      "gitBlob": "72ad69e7632d6fc4f2d431d9e35177ee3f3da9ed"
+    }
+  ],
+  "nativeErrorSource": {
+    "path": "packages/core/src/errors.ts",
+    "bytes": 882,
+    "sha256": "8e230e8f0d94b4eabbf63f3b1cfc45cc1623e61135db45ead88bafbdec628390",
+    "gitBlob": "102336bcfaca6e02a1b2b1e1c1ef1448190fb08e",
+    "scope": "Pure EngineError and history-size refusal construction; no host acquisition. Outside raw60."
+  },
+  "gateCalleeSources": [
+    {
+      "path": "packages/core/src/staging-buffer.ts",
+      "bytes": 6254,
+      "sha256": "bb1c7094dce9e2c32f8104e114ec6997a234d7ace2a504da78bb0445006e3edf",
+      "gitBlob": "1ae39614a3ba14496a86a89679bd690087dd61c7",
+      "names": [
+        "dedicatedRead",
+        "dedicatedBytes",
+        "stagingBuffer"
+      ],
+      "closureUses": [
+        "packages/mcp-gateway/src/operations-lease.ts:classifyLease:@ramex-labs/irontrellis/internal-memory/gateway#dedicatedRead",
+        "packages/mcp-gateway/src/data.ts:captureData:@ramex-labs/irontrellis/internal-memory/gateway#permissionSnapshotLimit",
+        "packages/mcp-gateway/src/data.ts:captureData:@ramex-labs/irontrellis/internal-memory/gateway#permissionSnapshotLimit",
+        "packages/mcp-gateway/src/data.ts:readPrivate:@ramex-labs/irontrellis/internal-memory/gateway#dedicatedRead",
+        "packages/mcp-gateway/src/record-lookup.ts:readIndexFile:@ramex-labs/irontrellis/internal-memory/gateway#dedicatedRead",
+        "packages/mcp-gateway/src/record-lookup.ts:readMember:@ramex-labs/irontrellis/internal-memory/gateway#dedicatedBytes",
+        "packages/mcp-gateway/src/pack.ts:family:@ramex-labs/irontrellis/internal-memory/gateway#dedicatedBytes",
+        "packages/mcp-gateway/src/pack.ts:reencodeIndex:@ramex-labs/irontrellis/internal-memory/gateway#stagingBuffer",
+        "packages/mcp-gateway/src/pack.ts:readLinkedFinal:@ramex-labs/irontrellis/internal-memory/gateway#dedicatedRead",
+        "packages/mcp-gateway/src/config.ts:keyFileBytes:@ramex-labs/irontrellis/internal-memory/gateway#dedicatedRead"
+      ],
+      "reachedThrough": "@ramex-labs/irontrellis/internal-memory/gateway = packages/core/dist/internal-memory-gateway.js, re-exported from ./staging-buffer.ts in packages/core/src/internal-memory-gateway.ts",
+      "scope": "Separately pinned staging-buffer callee. The node:crypto Hash and ledger types are erased at emit. The selected gateway reads still reach the three named functions through the same bridge."
+    }
+  ],
+  "otherMemoryUses": [
+    {
+      "use": "packages/mcp-gateway/src/data.ts:captureData:@ramex-labs/irontrellis/internal-memory/gateway#permissionSnapshotLimit",
+      "source": "packages/core/src/input.ts"
+    }
+  ],
+  "diagnosticCallees": {
+    "sources": [
+      {
+        "path": "packages/core/src/refusal-shape.ts",
+        "bytes": 8729,
+        "sha256": "14b7535ce7b9388cbad7d5e12055edf7dce0d2870a4a8c9ecb0f0d335239c373",
+        "gitBlob": "cb3c814d7f3a6ebbcffe3ae80da39c3c3bd3bf97"
+      },
+      {
+        "path": "packages/core/src/internal-memory-gateway.ts",
+        "bytes": 4519,
+        "sha256": "1d19546340c7c948f95ec2983d22f192676fba0f7e6405dbac3a7c46c7b9070d",
+        "gitBlob": "14d00ecb99d6453d5ddf07eb11ad77d4770aac52"
+      }
+    ],
+    "closureUses": [
+      "packages/mcp-gateway/src/before-invoke-failure.ts:diagnostic:@ramex-labs/irontrellis/internal-memory/gateway#refusalShape"
+    ]
+  },
+  "currentSelections": {
+    "schema": 1,
+    "status": "PROPOSED_FINAL44BAD_PENDING_PARSER_AND_ROOT_REVIEW",
+    "preservedOldSelections": [
+      {
+        "path": "packages/mcp-gateway/src/operations.ts",
+        "names": [
+          "relayHostCheck",
+          "relayQueue",
+          "relayOperatorDecision",
+          "executeRelayOperatorCommand",
+          "runRelayOperatorCommand"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/outbox-relay.ts",
+        "names": [
+          "relayDispatchNotStarted",
+          "createRelayBinding",
+          "confirmRelayFolder",
+          "retainedRelayRequest"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/history-read-observation.ts",
+        "names": [
+          "observeRelayHost",
+          "own"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/storage-generation.ts",
+        "names": [
+          "checkStorageGeneration",
+          "paths",
+          "directoryIdentity",
+          "readPairFile",
+          "validPair",
+          "requireVersionSet",
+          "recordedGeneration",
+          "refuse"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/dispatch-files.ts",
+        "names": [
+          "readDispatchRequest",
+          "dispatchPaths",
+          "dispatchStarted",
+          "stem"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/data.ts",
+        "names": [
+          "privateDirectory",
+          "readPrivate",
+          "openPrivate",
+          "privateFileProblem",
+          "isPrivateMode",
+          "octal",
+          "hash",
+          "same",
+          "data",
+          "captureData",
+          "check",
+          "fail",
+          "codeOf",
+          "describeError",
+          "exact"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/strict-json.ts",
+        "names": [
+          "parseStrictJson",
+          "StrictJsonError"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/canonical.ts",
+        "names": [],
+        "all": true
+      },
+      {
+        "path": "packages/core/src/hash.ts",
+        "names": [
+          "hashCanonical",
+          "hashBytes",
+          "sha256Hex",
+          "toContentHash",
+          "bytesToHex"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/crypto/keccak.ts",
+        "names": [],
+        "all": true
+      },
+      {
+        "path": "packages/core/src/platform.ts",
+        "names": [
+          "ownerOnlyModeEnforced",
+          "platformOf"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/record-read-facts.ts",
+        "names": [
+          "captureRecordReadSelector",
+          "recordReadSelectorFor",
+          "collectRecordReadFamily",
+          "compact",
+          "projectRecordReadFacts",
+          "projectRelayHostFacts"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/execution.ts",
+        "names": [
+          "gatewaySharedCoreForStore"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/session-writes.ts",
+        "names": [
+          "relayWrites"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/relay-operator.ts",
+        "names": [
+          "relayOperatorForStore"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/packed-item-facts.ts",
+        "names": [
+          "packedItemFacts",
+          "capturePackedItemRequest"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/state.ts",
+        "names": [
+          "storageGenerationView"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/retained-request.ts",
+        "names": [
+          "recordReadBudget",
+          "selectorData",
+          "beginRecordReadOperation",
+          "openRetainedRequestReader",
+          "readRetainedEvidence",
+          "openCompletedHistoryRequestReader"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/record-lookup.ts",
+        "names": [
+          "openRecordLookup",
+          "load",
+          "resolveIn",
+          "unavailable",
+          "readLiveFamily"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/verify-family.ts",
+        "names": [
+          "factsView",
+          "stateView",
+          "verifyFamily",
+          "verifyItem"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/gateway.ts",
+        "names": [
+          "openRuntime",
+          "recordedExecution",
+          "relayBindingFor",
+          "relayQueueFor"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/relay-queue.ts",
+        "names": [
+          "buildRelayQueue",
+          "buildRelayQueueInner"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/packed-namespace.ts",
+        "names": [
+          "loadNamespace",
+          "checkAgreement",
+          "readHighWater"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/input.ts",
+        "names": [
+          "captureData",
+          "record",
+          "identifier",
+          "contentHash",
+          "time",
+          "requireCondition",
+          "IronTrellisError",
+          "ContinuityError"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "names": [
+          "appendEvent",
+          "currentState"
+        ],
+        "all": false
+      }
+    ],
+    "proposedSelections": [
+      {
+        "path": "packages/mcp-gateway/src/operations-relay.ts",
+        "names": [
+          "relayHostCheck",
+          "relayQueue",
+          "relayOperatorDecision",
+          "executeRelayOperatorCommand",
+          "runRelayOperatorCommand"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/operations-lease.ts",
+        "names": [
+          "acquireHostLease"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/operations-pack.ts",
+        "names": [
+          "packCase",
+          "packCaseWithLease",
+          "packTarget",
+          "bindOwnedHistory",
+          "packChecked",
+          "provePackedAtOpen",
+          "packAtCloseWithLease",
+          "PACK_AT_CLOSE_BUDGET_MS",
+          "packUnitsChecked"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/outbox-relay.ts",
+        "names": [
+          "relayDispatchNotStarted",
+          "createRelayBinding",
+          "confirmRelayFolder",
+          "retainedRelayRequest"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/history-read-observation.ts",
+        "names": [
+          "observeRelayHost",
+          "own"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/storage-generation.ts",
+        "names": [
+          "checkStorageGeneration",
+          "paths",
+          "directoryIdentity",
+          "readPairFile",
+          "validPair",
+          "requireVersionSet",
+          "recordedGeneration",
+          "refuse",
+          "requireStorageGeneration"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/dispatch-files.ts",
+        "names": [
+          "readDispatchRequest",
+          "dispatchPaths",
+          "dispatchStarted",
+          "stem",
+          "openBarrierIndex"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/data.ts",
+        "names": [
+          "privateDirectory",
+          "readPrivate",
+          "openPrivate",
+          "privateFileProblem",
+          "isPrivateMode",
+          "octal",
+          "hash",
+          "same",
+          "data",
+          "captureData",
+          "check",
+          "fail",
+          "codeOf",
+          "describeError",
+          "exact"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/strict-json.ts",
+        "names": [
+          "parseStrictJson",
+          "StrictJsonError"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/canonical.ts",
+        "names": [],
+        "all": true
+      },
+      {
+        "path": "packages/core/src/hash.ts",
+        "names": [
+          "hashCanonical",
+          "hashBytes",
+          "sha256Hex",
+          "toContentHash",
+          "bytesToHex"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/crypto/keccak.ts",
+        "names": [],
+        "all": true
+      },
+      {
+        "path": "packages/core/src/platform.ts",
+        "names": [
+          "ownerOnlyModeEnforced",
+          "platformOf"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/record-read-facts.ts",
+        "names": [
+          "captureRecordReadSelector",
+          "recordReadSelectorFor",
+          "collectRecordReadFamily",
+          "compact",
+          "projectRecordReadFacts",
+          "projectRelayHostFacts"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/execution.ts",
+        "names": [
+          "gatewaySharedCoreForStore"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/session-writes.ts",
+        "names": [
+          "relayWrites"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/relay-operator.ts",
+        "names": [
+          "relayOperatorForStore"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/packed-item-facts.ts",
+        "names": [
+          "packedItemFacts",
+          "capturePackedItemRequest"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/state.ts",
+        "names": [
+          "storageGenerationView"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/retained-request.ts",
+        "names": [
+          "recordReadBudget",
+          "selectorData",
+          "beginRecordReadOperation",
+          "openRetainedRequestReader",
+          "readRetainedEvidence",
+          "openCompletedHistoryRequestReader"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/record-lookup.ts",
+        "names": [
+          "openRecordLookup",
+          "load",
+          "resolveIn",
+          "unavailable",
+          "readLiveFamily"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/verify-family.ts",
+        "names": [
+          "factsView",
+          "stateView",
+          "verifyFamily",
+          "verifyItem"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/gateway.ts",
+        "names": [
+          "openRuntime",
+          "recordedExecution",
+          "relayBindingFor",
+          "relayQueueFor",
+          "createGateway",
+          "createExactlyOnceGateway",
+          "createPerCallGateway",
+          "gatewayDrain",
+          "closeRuntime"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/relay-queue.ts",
+        "names": [
+          "buildRelayQueue",
+          "buildRelayQueueInner"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/packed-namespace.ts",
+        "names": [
+          "loadNamespace",
+          "checkAgreement",
+          "readHighWater"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/input.ts",
+        "names": [
+          "captureData",
+          "record",
+          "identifier",
+          "contentHash",
+          "time",
+          "requireCondition",
+          "IronTrellisError",
+          "ContinuityError"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "names": [
+          "appendEvent",
+          "currentState"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/cli.ts",
+        "names": [],
+        "all": true
+      },
+      {
+        "path": "packages/mcp-gateway/src/pack.ts",
+        "names": [],
+        "all": true
+      },
+      {
+        "path": "packages/mcp-gateway/src/config.ts",
+        "names": [
+          "readGatewayConfig",
+          "loadGatewayConfig",
+          "storageBindingOf"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/eligibility.ts",
+        "names": [
+          "eligibility",
+          "checkFinalReference"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/recovery-permit.ts",
+        "names": [
+          "readUsedRecoveryPermit"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/h2-trace.ts",
+        "names": [
+          "h2Await"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/shared-snapshot.ts",
+        "names": [
+          "createGatewayStorageInspector"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/upstream.ts",
+        "names": [
+          "connectUpstream"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/stdio.ts",
+        "names": [],
+        "all": true
+      },
+      {
+        "path": "packages/mcp-gateway/src/server.ts",
+        "names": [
+          "serveGateway"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/records.ts",
+        "names": [
+          "createRecorder"
+        ],
+        "all": false
+      },
+      {
+        "path": "packages/mcp-gateway/src/close-budget.ts",
+        "names": [],
+        "all": true
+      },
+      {
+        "path": "packages/mcp-gateway/src/storage-census.ts",
+        "names": [
+          "storageCensus",
+          "countingTree"
+        ],
+        "all": false
+      }
+    ],
+    "moduleExecutableRecords": [
+      {
+        "path": "packages/mcp-gateway/src/cli.ts",
+        "moduleExecutableStatements": true,
+        "reason": "Top-level try39.. and nested closeOnce101..118/closing121..125 are absent from old top-declaration-only inventory; record all executable top-level statements and nested calls."
+      }
+    ],
+    "ASTReference": {
+      "status": "NOT_COMPUTED_NOT_WRITTEN"
+    },
+    "doesNotClaimWholeProgramClosure": true,
+    "rawContextNotSelectedAsOwnModule": [
+      "packages/core/src/types.ts",
+      "packages/mcp-gateway/src/anchored-walk.ts",
+      "packages/mcp-gateway/src/operations.ts",
+      "packages/mcp-gateway/src/operations-case.ts",
+      "packages/mcp-gateway/src/operations-seam.ts",
+      "packages/mcp-gateway/src/gateway-public-error.ts"
+    ],
+    "beforeInvokeSelections": [
+      {
+        "path": "packages/core/src/before-invoke-failure.ts",
+        "all": true,
+        "names": []
+      },
+      {
+        "path": "packages/mcp-gateway/src/before-invoke-failure.ts",
+        "all": true,
+        "names": []
+      }
+    ]
+  },
+  "currentClosureReference": {
+    "hashKind": "sha256(JSON.stringify({records,executable}))",
+    "sha256": "951f19a7a5c79c92118b3fca1962f700d9066119fecbb9d7af2d133f8ca534ff",
+    "records": 42,
+    "declarationEntries": 1075,
+    "executableModules": 1,
+    "CLIStatements": 7,
+    "meaning": "Ordered final44b-v2 owner records followed by both complete diagnostic declaration records and the unchanged CLI executable record. Source only."
+  },
+  "rawH": {
+    "path": "packages/mcp-gateway/src/outbox-relay.ts",
+    "baselineSha256": "a604df306a7a4cd1d23d2b0a907cae53ad529173cf784367086cbd235b1ea4ab",
+    "mutantSha256": "0af3247bd7b5986a0f3f2bfc937557f12ab756419d8cbce282990b7eef726c52",
+    "mutantBytes": 17802,
+    "exactOriginalTransformAndNormalization": true,
+    "transformUnchanged": true
+  },
+  "typescriptSha256": "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
+  "observerSha256": "55ee00bdefe6c8aff2e4c05a55e8fc34496436b4aac223ef2d6dbf170a89edc5",
+  "semanticVirtualNegativesExpected": 22,
+  "sourceOnlyCandidateNoExecution": true,
+  "rebinding": {
+    "priorEdition": "integ07",
+    "reason": "The product moved since integ07: every pin was compared with the source it was made on, by a script that names each moved row with its commit; rows of declarations, call sites and facts were read and accepted one by one (accepted).",
+    "changes": [
+      {
+        "before": {
+          "path": "packages/core/package.json",
+          "bytes": 4018,
+          "sha256": "2ef6688ae1f8e24183a830a4f4e491dd7771143f75a2d7002b01b33a340ac4bb",
+          "gitBlob": "90a793780f4c8a5ab2fb050a66d9d4006f8413a9"
+        },
+        "after": {
+          "path": "packages/core/package.json",
+          "bytes": 4018,
+          "sha256": "e3001c359f575b2e81708f9c4b5209f3ea53deb2c928192af3e6c6e9fc3a65b7",
+          "gitBlob": "4459f172ea9882bf510d4ad9b244178f84f0748f"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/adapter.ts",
+          "bytes": 5181,
+          "sha256": "9819107e0056f5e4bfdbcfc17d3a2dff63f4c74efd560bddd53d9a6af1270860",
+          "gitBlob": "75a407a4e92ad42f9725f2195f4cf907f10d8ecd"
+        },
+        "after": {
+          "path": "packages/core/src/adapter.ts",
+          "bytes": 5245,
+          "sha256": "22cb2becb378d2d9018713045b78d6f762faf08768b2611b36dc4b8491aefb27",
+          "gitBlob": "e07d8d2b8742cac802c2a9046da939d4f85f7eb0"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/execution.ts",
+          "bytes": 113559,
+          "sha256": "509ee3c0b1881d421b342add67f1299fe3550919b00bce0d511661bc2cdde713",
+          "gitBlob": "87546d91fb076792b9c4ca8141c8cd7ad606d8ea"
+        },
+        "after": {
+          "path": "packages/core/src/execution.ts",
+          "bytes": 117855,
+          "sha256": "9cfab11549e9f77cbbe1d880b7d994b121d78f786c6f977ed4fe54b21939e845",
+          "gitBlob": "57ade514ed2fb5aac0faf2d19e9ce9a78015d6ce"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/index.ts",
+          "bytes": 40770,
+          "sha256": "36d95e0b1be22f4b533c837645b0b5679a983ef33aaa497351bd1bc6510ab823",
+          "gitBlob": "753c4875b07b31fca5c886ddb8baae26f9f7a4d1"
+        },
+        "after": {
+          "path": "packages/core/src/index.ts",
+          "bytes": 41512,
+          "sha256": "7c39a4a5970a0cc8257382b617d9c487b421f5ee864a43b74c386fed20d62c01",
+          "gitBlob": "71793f249fda46292914272804e415d226710f4f"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/input.ts",
+          "bytes": 13544,
+          "sha256": "5eaade1228dd487cef0db111ee192172c07a6af2a93626d9442a5df9cffd3071",
+          "gitBlob": "208bd0a5884169125eafa1218521ec0f9a8ed2d9"
+        },
+        "after": {
+          "path": "packages/core/src/input.ts",
+          "bytes": 14013,
+          "sha256": "ca43224c32770280eb3de55683cfd6a6a826d420e82403c089668f6429cf3274",
+          "gitBlob": "d2899b926ea6b28535b93554a479a86ca2570b46"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/migrate.ts",
+          "bytes": 85162,
+          "sha256": "c0ac4a99cafccf34080e4fd01153a477f43a20faea5379e8993e640567fd43b9",
+          "gitBlob": "e41ee6fb3148a1675ed75ffddd363de03d16751c"
+        },
+        "after": {
+          "path": "packages/core/src/migrate.ts",
+          "bytes": 86534,
+          "sha256": "7fb4dea8bb9509e93a874c33ed7f1cbb639079ed783a6d0567ce87a144ec96b6",
+          "gitBlob": "01a54561c4ec88c64c52d28413c0e313a14f8400"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/owner.ts",
+          "bytes": 583233,
+          "sha256": "e0eb95f028e29349bef6f80cdacd61cdca498f3a159ec084241c160b294aeba3",
+          "gitBlob": "3ea5c059ecc774ad3204e82da0f404567e659f2b"
+        },
+        "after": {
+          "path": "packages/core/src/owner.ts",
+          "bytes": 607824,
+          "sha256": "75dcb81b3a52b211d2705472d2decf07b6753f0fd472aa64dadd68e8677f0818",
+          "gitBlob": "52fbf198e8fcd591f9485ac491c20905f8b39c91"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/session-writes.ts",
+          "bytes": 65933,
+          "sha256": "c4128e55342c77db2505abc97447c60601898f6e3c60f3d4db4743f694b61eaf",
+          "gitBlob": "47cc0958f063a6bb20d0507ab60fa4c31392d10e"
+        },
+        "after": {
+          "path": "packages/core/src/session-writes.ts",
+          "bytes": 65614,
+          "sha256": "22df242657a50e7f5bf78fe22f0da120dc0b2da5393fc65d45908b64dd2c4b1d",
+          "gitBlob": "22c5bbf8b49653bd9dd0c7aebb57f7aea59fb9d9"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/state.ts",
+          "bytes": 186279,
+          "sha256": "5c4f1f069b329748d96d733a0cb8791d353925ad4c41a814cf12ca8c4eccc45b",
+          "gitBlob": "4d10639b0a6f5304b3d9fc044869505de7772324"
+        },
+        "after": {
+          "path": "packages/core/src/state.ts",
+          "bytes": 186462,
+          "sha256": "e3b318b3678db434d5084da2ec15bd19cc8effd721af2b82446adeb99a88a097",
+          "gitBlob": "ab8e0b3413490278c38c9e38801ff2c01042960b"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/store.ts",
+          "bytes": 330629,
+          "sha256": "5928d2df064b85750f594bf55405ea63b4993837118cf9a1af54f9e0dbbe349e",
+          "gitBlob": "363fc1d857db342763c73be094db9fc1bc9e8a17"
+        },
+        "after": {
+          "path": "packages/core/src/store.ts",
+          "bytes": 352389,
+          "sha256": "df79c16e1bdf6a25444df98ee68572707548b07bf9c8138b99473486b7611084",
+          "gitBlob": "5b85bfb8b42a4d23969977173fd6f52117efd2fe"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/types.ts",
+          "bytes": 45085,
+          "sha256": "31a59cd3295cc233b73035d237f5ac95f3e1f8e1ad32b2f0847776c5fda471bd",
+          "gitBlob": "d3d8794dc0392cd0d2d3adec0f55b55f322fe9a1"
+        },
+        "after": {
+          "path": "packages/core/src/types.ts",
+          "bytes": 45198,
+          "sha256": "4abf2de4fd95527f6ae24504680239ecfb323f423c094be4705dca4b4621f325",
+          "gitBlob": "b7ee1284f9ba9f73af8fb523fedf00f0928b1a4f"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/test/support/seams-live.mjs",
+          "bytes": 32811,
+          "sha256": "a08bf8bdbfe6dac8e3f1d54cd8a0be277036eaf2b6c79950490f9739989bd055",
+          "gitBlob": "1e86ed8453a6fc997d25084a1b18dd31ffa79902"
+        },
+        "after": {
+          "path": "packages/core/test/support/seams-live.mjs",
+          "bytes": 37402,
+          "sha256": "b88f171e37449efad86d042f1b11c12f103758ae2bcfe34f28c5bf8f8e5e1d3f",
+          "gitBlob": "2c85421e42ee3ed1482d6093adac0483a8add85e"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/package.json",
+          "bytes": 2725,
+          "sha256": "e53ca97e904740eee8e2bf433ab4cede93f8f7b942e3be976e3e6c36a31fecc8",
+          "gitBlob": "d8fbcff1e3f264f61bfc42a65d057ca187fff8a6"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/package.json",
+          "bytes": 2752,
+          "sha256": "03e47e2a6431c4fb0d09fe7458280662064bb8ce351bbe463b16e673e288efa8",
+          "gitBlob": "a714a73156381eddce244121a1afb6c9fe1c915b"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/anchored-walk.ts",
+          "bytes": 29712,
+          "sha256": "a61502b1d2bdc715f75b7a403f1cdb659329c7c3d3fef8182ea22a6ec6e0370d",
+          "gitBlob": "8ff7521948a2a5fed1ea73ebca86762a084e93f0"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/anchored-walk.ts",
+          "bytes": 31482,
+          "sha256": "50168b2cfe8d1ad9730cdbbefeab1ef3839a3e3aed28ca139fa584adbabbb124",
+          "gitBlob": "ed3d3a376da87f508b2023d9a22d37652629885d"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/cli.ts",
+          "bytes": 16430,
+          "sha256": "9d806600a0740366a8de917c14eab757c7d4e2100fbb3fa4d211a89c382ae877",
+          "gitBlob": "22200c265426e59a8a0d5500b86850843fcd1b68"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/cli.ts",
+          "bytes": 22576,
+          "sha256": "6909762afdb258e5100fa35c8c06bca855b7565eb4610b734768014ddcd9cdb2",
+          "gitBlob": "85beeda959cf8fc82f70aabec9017c078d86e3d1"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/config.ts",
+          "bytes": 14489,
+          "sha256": "98c9b778eaffa322c4e4c3ba01ddf277daaf9382a06657be2db54c1003bd0b94",
+          "gitBlob": "d3e04fa1e773bd779d5588e35e233f591c0d0054"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/config.ts",
+          "bytes": 27096,
+          "sha256": "725fbeeead4d7dc9ea0e99af940b2b83780f952ff7042b52a4c5c6a125c3c2d4",
+          "gitBlob": "4b8d1e8b0d352ec5e1da490626e5d77cee04b669"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/data.ts",
+          "bytes": 25506,
+          "sha256": "bc71bb363ce98dfe79d237dff63c2b6b842f9577d46136dbe85468f9e1c5f5fd",
+          "gitBlob": "a6a87165caa7f5bf3f473d87693ac330ac8ceb41"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/data.ts",
+          "bytes": 28736,
+          "sha256": "34c43f6f8a1c4c487b835c413aadf9931d86c64fe4796a85572630597adefbf4",
+          "gitBlob": "6317d2302daaecd1d7a7031b2f6ebaa42eefed95"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/dispatch-files.ts",
+          "bytes": 22344,
+          "sha256": "d33d2a1d0fcb091fc8b7b06e99a37fa659a56479e07810633b8bfe6691d7b99a",
+          "gitBlob": "ab54e8a866835960361ec5288bfe9abab05f0cda"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/dispatch-files.ts",
+          "bytes": 23812,
+          "sha256": "d662f17a1b80ac1c485c8007d8f2381a67ff5b23aa48260da0130ae71164a125",
+          "gitBlob": "e3e5326901b9cc076b00ff730517aedda0e77b02"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/gateway.ts",
+          "bytes": 148765,
+          "sha256": "a8af8b35cb4b0ab35e01c77ffb9e71b503873450a1dadf30fecaf93f9a479e9b",
+          "gitBlob": "537787a55b21af0e1c7f15d6d132e1aab542ff48"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/gateway.ts",
+          "bytes": 178357,
+          "sha256": "47376400645c4dbf4cd3f7c5db51c7542429a7a73d9a8af5232ab5fca8b23603",
+          "gitBlob": "e5a61b15d1ec5db7601706a242da0cef6e5fdcd5"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/operations.ts",
+          "bytes": 224429,
+          "sha256": "57a2534099ee06ac4991a37cf3b7beea61dcc2a0770b4ee89d79d38e78958469",
+          "gitBlob": "3ce54c2ee41e3b9b99aeadb23acb5ee7832eb8fa"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/operations.ts",
+          "bytes": 3380,
+          "sha256": "342878c6331d235d0ef166148f4017106c9f9444ca8caeff54b9d3b1d786f2f7",
+          "gitBlob": "b4cdab7c7721b0245151a20a4cf2340a3a0bd1df"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/outbox-relay.ts",
+          "bytes": 17685,
+          "sha256": "cfa56833f7655a635fc9051ed684d72c8bf372d91ba395b0c31cdf3e1be449a6",
+          "gitBlob": "027f83260a0f7f625dddac63f522e3d567548b51"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/outbox-relay.ts",
+          "bytes": 17752,
+          "sha256": "a604df306a7a4cd1d23d2b0a907cae53ad529173cf784367086cbd235b1ea4ab",
+          "gitBlob": "52dbffe775e0beb7d114549d35019b3e07e7182e"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/pack.ts",
+          "bytes": 46346,
+          "sha256": "b25176a656e8e7840d0ae95ece9fb01a56cb08b78e3e6d74b336a8bac588ce9a",
+          "gitBlob": "551ddb02aeba2e031fecc45e47117272a18079e6"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/pack.ts",
+          "bytes": 47634,
+          "sha256": "37327ad5b10b3716ea14213e2b3996041229c154ed52fc7909d0af3c087fa896",
+          "gitBlob": "dc9dc51ec270919f91d922cc02a8587dc8a24696"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/packed-namespace.ts",
+          "bytes": 27652,
+          "sha256": "5d5e06023be65833b0b2d88dbf0d1ff9b5182c019bbf2321bef32e4020f69d09",
+          "gitBlob": "84ec209d5ba2a09032203dcdb1678712b9081fd3"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/packed-namespace.ts",
+          "bytes": 28063,
+          "sha256": "cdabf2f3b1e55cd5a3c22193a0cde56c71e6a0059f2c5fc0a8e0efa6c1be6125",
+          "gitBlob": "286527543b43c8e54434ea9f05bf6c440f1d42dd"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/record-lookup.ts",
+          "bytes": 30877,
+          "sha256": "6def06ae3ab0a51bfb61d7715bf1ac38deb957591221cbaf95c180fc2c4221bf",
+          "gitBlob": "9cd5a81782c930bebda1b53a47ccc625d9e572d2"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/record-lookup.ts",
+          "bytes": 32011,
+          "sha256": "29cd09346de62ced25b1fea8a0bb2f8eb32e4274984398344e6fd4548c9c1043",
+          "gitBlob": "bf0dca7c2fe6c79ba4d704dc95c94656e151d8f5"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/records.ts",
+          "bytes": 30219,
+          "sha256": "13e03fc9021abf4cda90d2797cbd5c04d3bc8a77752d30a437414ee4fa607faa",
+          "gitBlob": "fead5266187e1750b711c075317eeefbee86f94f"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/records.ts",
+          "bytes": 30264,
+          "sha256": "32af98090b6c57daaa2c9af032dc0e61229d85082f26fc1cff7bf82b9ec71a5e",
+          "gitBlob": "e51308e63ea9e84e56bf9bcdd498cf7578082eac"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/recovery-permit.ts",
+          "bytes": 6737,
+          "sha256": "534d89a72a186061ef3901450dedab5f23484136cf8fd481607fa34e3583b44c",
+          "gitBlob": "e6942d1aa4541af02752ca9361a1088c4ef8187c"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/recovery-permit.ts",
+          "bytes": 7597,
+          "sha256": "d30c4304183e317b0c567140957e93cf451c45e840d3e4ca7837ef7ecf0b6bbc",
+          "gitBlob": "343f8b574380f9585626094d093ae19ace9a1df6"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/relay-queue.ts",
+          "bytes": 10058,
+          "sha256": "292a61caf8cbdf68f40bbc707158ec162e80559c33ca6ca263f523c06f9b1d7b",
+          "gitBlob": "8ea532c0d2c840abb855e3916ab55e0a5a7cef3f"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/relay-queue.ts",
+          "bytes": 10383,
+          "sha256": "668f936356f89cc5bc752e1b8e41d0670837646acde4e96b24b15030a81101cf",
+          "gitBlob": "6b2f0fa405e7b69149930793ba505d33fb13d0d7"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/server.ts",
+          "bytes": 8007,
+          "sha256": "21921e02c8445815c2364a762db9d30dd7dcc75bd14805f9b8fdfe3618dc2767",
+          "gitBlob": "9083ed405dabe3065df37d8c963010390278a679"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/server.ts",
+          "bytes": 8600,
+          "sha256": "4296a948c03a911ca09afcfd28f76127cb9ed4a0058f80363734988e4ee014e9",
+          "gitBlob": "eaf44d0870c4a622730bbc2593da6f9527ffdbc5"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/shared-snapshot.ts",
+          "bytes": 14718,
+          "sha256": "1089801e6b78a656b4fb130b6bf14783a7344428808e491452981681fe0e500a",
+          "gitBlob": "167ac704c3315563a0c69fe8743cade23ba36533"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/shared-snapshot.ts",
+          "bytes": 14852,
+          "sha256": "c04423071037de3ace73737040f8400f43c90f9b90a82c1c365192704391e6e7",
+          "gitBlob": "64857c16cd7bc8ecedb8cb09aa84422a6eee95b9"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/snapshot2.ts",
+          "bytes": 65481,
+          "sha256": "7fa32d45430beae5fad48559e18c796e5bf0b128b738d6023d47687428151f3c",
+          "gitBlob": "e2c44d1e597d8e884471ba134a23ed3d548b514c"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/snapshot2.ts",
+          "bytes": 68501,
+          "sha256": "a5ce365911ae171370869b0c710fbf497c3052aedd275899960c05e26ba37755",
+          "gitBlob": "f907601e3ec5c732080e986dd6ed4357899d55c4"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/stdio.ts",
+          "bytes": 11810,
+          "sha256": "9a4316c73eadb8bb9bc11b9f2a7952de3ae97c390e348a6ce7a8c3af9c54d072",
+          "gitBlob": "538b5b134a1f29c0dd6d86fa201d1591c92458c4"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/stdio.ts",
+          "bytes": 17038,
+          "sha256": "b0400701ec88e97f8d95668eff5d09aaadd820492fa19afb3460ddcfb57062b1",
+          "gitBlob": "598bd31dddeb29d63554c9d5cea10c0efd348484"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/storage-generation.ts",
+          "bytes": 23120,
+          "sha256": "7715e7bfdabffe17caad5d8ab1ecc1b6d15ce6408d78085b8b610f7f8814a098",
+          "gitBlob": "5083cefe13420e5e5be68172ec970ab1edd4de63"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/storage-generation.ts",
+          "bytes": 25759,
+          "sha256": "f6e9f8bf24e8dce4958895f411a3e9a034a5e427d41614a9090248493dc72dc2",
+          "gitBlob": "918fead8f5f6529a6129169926a9f30cec881897"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/upstream.ts",
+          "bytes": 8412,
+          "sha256": "e492752b8abfee3f829b791f7c9428e099fa99371e31f0ff994676ecf28eed15",
+          "gitBlob": "c975d15cc5448f423a17fea6b34e9b276cc3f2d8"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/upstream.ts",
+          "bytes": 16286,
+          "sha256": "53cea5c4737e255c9769f1e0af3fb457d3c43adfc46499528aaa61723b1ab443",
+          "gitBlob": "2b7538dba0c5a5345422f24809a9de67efb2b28c"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/test/e05-merged-source-v2.test.mjs",
+          "bytes": 38274,
+          "sha256": "ca0f7da56fc0dab86453f1ecbd7e2ac8a60c8a325c491cfbbd25e8c62729c9bd",
+          "gitBlob": "cd4127a9b1e3d233993aa53799a6e4647dff0de2"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/test/e05-merged-source-v2.test.mjs",
+          "bytes": 38502,
+          "sha256": "a7f14fbbc5a74f493696276e406d11c2907092f3bf233e4b73937f4b82e9d49e",
+          "gitBlob": "578965f8af8b9fda974391f6b42392c479786d5b"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/test/relay-host-history-boundary.test.mjs",
+          "bytes": 27509,
+          "sha256": "081e94da9f591caf5954fef595aeeffcdfbe4f4fc14d512b4caa9cd020f4e577",
+          "gitBlob": "d3285c4a2c441302656efa1a185ce0424e3680c8"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/test/relay-host-history-boundary.test.mjs",
+          "bytes": 27521,
+          "sha256": "74f6a4f3d059bba5775de193e87b9e0e7f93f52d1c2c2b7a6a210e48d7bc3d60",
+          "gitBlob": "ad489255898d939f9fb7d0c2b248f7d0eec737fa"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/test/support/relay-storage-fixture.mjs",
+          "bytes": 13036,
+          "sha256": "d561134ab084566cb85f36cddd4c0d70a2ce15032f93c98f79764a27337f3098",
+          "gitBlob": "0dfdf428cabac574aecd8f54a5d9bbbf22b0fff2"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/test/support/relay-storage-fixture.mjs",
+          "bytes": 13328,
+          "sha256": "1ddbf0525598a43fcc349165462363efb7c3d552440bd1cda7d6a8377c53684a",
+          "gitBlob": "348e9b157739e054666c2efec65351e2d41431e0"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/seams-inert.ts",
+          "bytes": 7830,
+          "sha256": "1274c245a859c5a0984adf93a8b3e716691d77870854ea320655ebc18008d7e1",
+          "gitBlob": "4902cce90c80c08d679877333132f6b00307c728"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/seams-inert.ts",
+          "bytes": 7880,
+          "sha256": "8224dcd8b5085e92df3e31128d3375bfe2a36f79fac1491311090d0fb74983f1",
+          "gitBlob": "cdf211eb8050e57dd4e938d803eb37e916f3763e"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/before-invoke-failure.ts",
+          "bytes": 1330,
+          "sha256": "49f4c353597660575b82688fcaa3eb900e3868d84ef82cd4cfba4c9c082e2be2",
+          "gitBlob": "8bbc85ea193de8756319c87fda923c330fbe5654"
+        },
+        "after": {
+          "path": "packages/core/src/before-invoke-failure.ts",
+          "bytes": 1609,
+          "sha256": "94a9ebded44edf04ab03731612b478c62a8cb94323c6c33e71465724adb694f8",
+          "gitBlob": "63919f046e34d0df91d8e471ca38b082a9cc1bb8"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/src/before-invoke-failure.ts",
+          "bytes": 2537,
+          "sha256": "27426c43a5e9f35b31ea27edb048a8deb91f6de31a13b6d59b0da862f8e8f5f8",
+          "gitBlob": "129f8bcb995828bf2b00f57308203c55246b0127"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/src/before-invoke-failure.ts",
+          "bytes": 5148,
+          "sha256": "165b52a87bc0934f8a1348fec20e4e694cce75b58546723719705b97225c24ff",
+          "gitBlob": "8d0a8df5dae931e762a901f97210133773f39353"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/test/support/logical-node-read-legacy-access-final44b-v1.mjs",
+          "bytes": 64622,
+          "sha256": "797def534674b63d6ebc28d0eee5b138849f158d85320de1ddcb5ea6f882d1e8",
+          "gitBlob": "3e20a389b13a7af5ef8c18ea9b3f054a8e337cc4"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/test/support/logical-node-read-legacy-access-final44b-v1.mjs",
+          "bytes": 64658,
+          "sha256": "c96c1a5bd4b5750beefd198d2e8d045da8762a87cb25d14ae7614a115d8138e1",
+          "gitBlob": "290f1f689754483f29a92db821fd028d150b6a13"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/mcp-gateway/test/support/logical-node-read-owner-closure-final44b-v2.mjs",
+          "bytes": 19645,
+          "sha256": "203bfadf3ea45b2c1c6e4aedaf117d34083276afd4c00ebe6506cc737b96f990",
+          "gitBlob": "a09c057760b159037f5577f7393c6161fa992e78"
+        },
+        "after": {
+          "path": "packages/mcp-gateway/test/support/logical-node-read-owner-closure-final44b-v2.mjs",
+          "bytes": 19806,
+          "sha256": "47f4941ffa684306702226dea36483b26c936b624f5bee8c56213a2aa537f6f8",
+          "gitBlob": "72ad69e7632d6fc4f2d431d9e35177ee3f3da9ed"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/refusal-shape.ts",
+          "bytes": 7437,
+          "sha256": "7fd6e872f9a67e5758cea77c491bd20dfb6b8b901e20f8c5c253d2f39e09d31c",
+          "gitBlob": "1142e30819f369a5d47d88b30bcbc71ebac0269e"
+        },
+        "after": {
+          "path": "packages/core/src/refusal-shape.ts",
+          "bytes": 8729,
+          "sha256": "14b7535ce7b9388cbad7d5e12055edf7dce0d2870a4a8c9ecb0f0d335239c373",
+          "gitBlob": "cb3c814d7f3a6ebbcffe3ae80da39c3c3bd3bf97"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/internal-memory-gateway.ts",
+          "bytes": 4465,
+          "sha256": "0d4c681ae558b29ff4f0e2c74e9373e5839893ec30e7b67f579381d18e6ae8c1",
+          "gitBlob": "2649cc3a01f7bd59228942ab3ccbbf17a530fa5d"
+        },
+        "after": {
+          "path": "packages/core/src/internal-memory-gateway.ts",
+          "bytes": 4519,
+          "sha256": "1d19546340c7c948f95ec2983d22f192676fba0f7e6405dbac3a7c46c7b9070d",
+          "gitBlob": "14d00ecb99d6453d5ddf07eb11ad77d4770aac52"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/core/src/operator-records.ts",
+          "bytes": 79786,
+          "sha256": "7dca5bc59e756d8700859c53bdf92225ea8f1e2108b251e4f2123e507e979c2c",
+          "gitBlob": "f5266be1318a8459333094a751bee4745d545485"
+        },
+        "after": {
+          "path": "packages/core/src/operator-records.ts",
+          "bytes": 81935,
+          "sha256": "a6a6e739af414b18cd661e7932b235d8d8b2216d0f44ac6d1ee072dc34c0c24c",
+          "gitBlob": "24f322fd378f3d3c539e9479a44ee405135ebb38"
+        }
+      },
+      {
+        "before": {
+          "path": "packages/cli/src/doctor.ts",
+          "bytes": 127486,
+          "sha256": "bcf3ec5b751f83bd65cf2bfdec834679a0606a26d24de63c2eb466544e952be7",
+          "gitBlob": "bf8198d7021b2cd679064f6355d0d6f7c01b38c3"
+        },
+        "after": {
+          "path": "packages/cli/src/doctor.ts",
+          "bytes": 169403,
+          "sha256": "2fb937ade04ddd0cc7819e0d1af340682da0869f1345fc4fa4268fe7f4db8bfc",
+          "gitBlob": "064d72499c4ca28f06b901bd9a31619b640cedf5"
+        }
+      }
+    ],
+    "added": [
+      "packages/mcp-gateway/src/operations-relay.ts",
+      "packages/mcp-gateway/src/operations-lease.ts",
+      "packages/mcp-gateway/src/operations-pack.ts",
+      "packages/mcp-gateway/src/operations-case.ts",
+      "packages/mcp-gateway/src/operations-seam.ts",
+      "packages/mcp-gateway/src/gateway-public-error.ts"
+    ],
+    "harnessBeforeImport": "d240b9f814e46555cd4390ae0d070028f124285e504441b4b375209d0a196ca1",
+    "closure": {
+      "before": {
+        "hashKind": "sha256(JSON.stringify({records,executable}))",
+        "sha256": "4fd1632de609011fffd02cd7254740e7b08c685f7cf0377e56392a47f4bffbc1",
+        "records": 40,
+        "declarationEntries": 1006,
+        "executableModules": 1,
+        "CLIStatements": 7,
+        "meaning": "Ordered final44b-v2 owner records followed by both complete diagnostic declaration records and the unchanged CLI executable record. Source only."
+      },
+      "after": {
+        "hashKind": "sha256(JSON.stringify({records,executable}))",
+        "sha256": "951f19a7a5c79c92118b3fca1962f700d9066119fecbb9d7af2d133f8ca534ff",
+        "records": 42,
+        "declarationEntries": 1075,
+        "executableModules": 1,
+        "CLIStatements": 7,
+        "meaning": "Ordered final44b-v2 owner records followed by both complete diagnostic declaration records and the unchanged CLI executable record. Source only."
+      }
+    },
+    "accepted": [
+      {
+        "id": "file:packages/mcp-gateway/test/e05-merged-source-v2.test.mjs",
+        "before": "ca0f7da56fc0dab86453f1ecbd7e2ac8a60c8a325c491cfbbd25e8c62729c9bd",
+        "after": "d240b9f814e46555cd4390ae0d070028f124285e504441b4b375209d0a196ca1",
+        "commit": "9571c9624f269402a26aaf751434cfc8dcb9b249"
+      },
+      {
+        "id": "file:packages/mcp-gateway/src/operations-relay.ts",
+        "before": null,
+        "after": "97f8a616d64463233d04bebf737ff0ce2f2ce040428bddbd18720e01380adbff",
+        "commit": "8f40330d9614d88c4d7905112ba1edb98e394dae"
+      },
+      {
+        "id": "file:packages/mcp-gateway/src/operations-lease.ts",
+        "before": null,
+        "after": "10dc6bbb8c063cea9df12d5e90ad7aa33750f7735d7f4635a38bbbdebebe97aa",
+        "commit": "9b3d5f485f85aced0fde82dc7eecf239a8ad314c"
+      },
+      {
+        "id": "file:packages/mcp-gateway/src/operations-pack.ts",
+        "before": null,
+        "after": "103d22c1181f7c1c8c4bf9191863a79d0042afd34658c35f85144f76494b1790",
+        "commit": "e56afdccec7395ed878881141e5c79e587f2a5ef"
+      },
+      {
+        "id": "file:packages/mcp-gateway/src/operations-case.ts",
+        "before": null,
+        "after": "ad55501f8e181b23aff5b725fd26eba05db278f1ce9dc1d5cea55a1f0b5299ce",
+        "commit": "0a604b1bdf4cc8d1f910a891fae1abb32bad113e"
+      },
+      {
+        "id": "file:packages/mcp-gateway/src/operations-seam.ts",
+        "before": null,
+        "after": "dba02f43ec1b867a054e81af1ce9c2cb908bf4b325150b51abf049661dd117bf",
+        "commit": "7c2c8abbd272896108b2720bbbf1fccf02fd6d6a"
+      },
+      {
+        "id": "file:packages/mcp-gateway/src/gateway-public-error.ts",
+        "before": null,
+        "after": "1610c20e785daed26f9ec293ccac350fa5d0a958d0cf9ce3d16b28972ff47308",
+        "commit": "77eefdc3669f0fb465ef28b6ec311e911e21cb7c"
+      },
+      {
+        "id": "text:packages/core/src/owner.ts#appendEvent",
+        "before": "a8c5a43bda9b4f6dbf36ada814975a195260c8ccc81bed56daea24066299b5ee",
+        "after": "d9f8e713df4b529785b08545efece69f4ab760e4bf095ba949d4ca7f436882f1",
+        "commit": "217c702c2ee0311b5e28c2d8074160a0271e3f33"
+      },
+      {
+        "id": "text:packages/core/src/owner.ts#currentState",
+        "before": "e18f2e27826537035cda2cda4736d9f8600b2c2012fd6276ea967e7cf6c7e38e",
+        "after": "60fa481516e62866d8c5952945934542b3d2f0365d805e4858e3d5b1a84eed27",
+        "commit": "e12b788e124c84e8ed703a5eec4d0351935272f8"
+      },
+      {
+        "id": "text:packages/core/src/owner.ts#configurationSeed",
+        "before": "f332c4f0444fb7b805c38dd94c6f0adbc7adb7e1c7d7e50953297423f703e954",
+        "after": "e485b3353bbeb43d88a04ffdae835822e562d2a1acfb97bffab52e3acfb137c7",
+        "commit": "f9129caddfce802a3f293846ca2e42de48454980"
+      },
+      {
+        "id": "site:doctor-calls:packages/cli/src/doctor.ts:openHistoryStore:11b11d74b6bc",
+        "before": "1 time(s)",
+        "after": "2 time(s)",
+        "commit": "66e7aacf001beae9eb5b6c5502f09585548157fc"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations.ts#ownSeam",
+        "before": "247a029cfbd236aafcb412c65ad0bbb454735f80c18737debad653e3471546ad",
+        "after": null,
+        "commit": "7c2c8abbd272896108b2720bbbf1fccf02fd6d6a"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations.ts#MAX_HISTORY_BYTES",
+        "before": "0a0179f98a8c063bf007cf3643d9081f5e2b8bec282d8a9d7682bbc594cfd2c8",
+        "after": null,
+        "commit": "5984ba6683ddc27e6847f51f9532e0f4868373b0"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations.ts#historyLimit",
+        "before": "4f4a2d4f662fbf96775198ca25c29fa55a3318a5e497b49d1421170a14ea1801",
+        "after": null,
+        "commit": "5984ba6683ddc27e6847f51f9532e0f4868373b0"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations.ts#openCaseHistory",
+        "before": "0b3cddf4fb2a2ee0a84ea75d44881eed55423d423176caf39c85b7f90909414f",
+        "after": null,
+        "commit": "5984ba6683ddc27e6847f51f9532e0f4868373b0"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#hostPlace",
+        "before": "8e7e8b2a0d1ce96ba15a6cdbdc70d96272671a7e0a966854f856b8c1c963584f",
+        "after": "e3b4478825f3b36f0f3bd2127bc7fa11abb501516df13bde148c49f1daecd0e3",
+        "commit": "ed59be6e2d35ba7a6bd67b3d12497afc36e1268c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#replaceOfOpenFileRefused",
+        "before": "f095d86d488cfdaf698fd7a5abfc85bc8a3b0a84348154509eb3322b5a5d9906",
+        "after": "033a9d9582988e0f17c3c4cfa17cfcb1f86baccb8754c7b8ccc912efdf04c7ad",
+        "commit": "ed59be6e2d35ba7a6bd67b3d12497afc36e1268c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#removeEndedLease",
+        "before": "e8e0a418d15a16731d446ab601ca2af7c9decad50f99232be380fcc208c2710f",
+        "after": "d5ce9eda66c595e9fbb20dc233444e9e3a40dc7ab4dcd7d04b3d8d55743e26d7",
+        "commit": "ed59be6e2d35ba7a6bd67b3d12497afc36e1268c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#linkBack",
+        "before": "4c376f2a210a4a67c23e07b29383c59eb82b042b082fdc6def02efd58ffb3c17",
+        "after": "28890d3610bd5a9977b44a478a057492c5142acb89685a304dbd88d1beca6a9f",
+        "commit": "ed59be6e2d35ba7a6bd67b3d12497afc36e1268c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#HOST_OWNED_NEXT_STEP_OTHER_HOST",
+        "before": "0b9b13a76ddf4d447edd7da3ae7c6310a6948d6956b7aeed9e26ed5aa9b59fc6",
+        "after": "38b5b663fb66a0fe4f77045bd71170982e88f63e8b026524dc49c80eb906219a",
+        "commit": "9b3d5f485f85aced0fde82dc7eecf239a8ad314c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#clearLeftoverLeaseFiles",
+        "before": "b4b1e2c1a4cc0f2b84fc50c2dbbd8e042dfd6af6745dfc9ce482b1c402358917",
+        "after": "ec894ed3dc834be1596136aa98132e7572687a47fe5b064a0af9eb65d3abf14f",
+        "commit": "ed59be6e2d35ba7a6bd67b3d12497afc36e1268c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#hostAlreadyOwned",
+        "before": "9769bdee40f0b53b002127acb403fd6dbb672a2caab619b94cbd902754d16da7",
+        "after": "d8062b720c69a3829e14e23e577182c26b1cd28c49d51beb888c03ddd9c6c6a3",
+        "commit": "53e4cd72ff33786aeb9569ac91f4162d14447fc3"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#syncAfterRemoval",
+        "before": "af0d15b8aa7168860a34c5671419c3f64dc1948b12fc453b83b59e90c3ff1a27",
+        "after": "fcc2be589e1b5b69e7dfd6616abc4de514b330e541f45c2f7e7e71c0607a2936",
+        "commit": "ed59be6e2d35ba7a6bd67b3d12497afc36e1268c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#acquireHostLease",
+        "before": "768d876f3a582baa6e15f8f06d3eedd23a982867bef6ae4e6fe395d75a394b7b",
+        "after": "5f159c9b8f83324f2da4087d16552ebd04a13634f65fbdd35a1423fbf1b6ad4d",
+        "commit": "ed59be6e2d35ba7a6bd67b3d12497afc36e1268c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-pack.ts#packCase",
+        "before": "55c942cd43d2e88cd798539aa917f89d45bd632faf309a79a83cb763f36f7239",
+        "after": "70885b3e82011276a3d39e7cfa42d943e09fbee6a8f73d18785adc1dee5e512f",
+        "commit": "e56afdccec7395ed878881141e5c79e587f2a5ef"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-pack.ts#packCaseWithLease",
+        "before": "26c0a8515fb726dceeef7ba9f72a4273118d6705cbc59cd790a66be0877561fc",
+        "after": "6a105edd47b8821ec15cd8c4e0ddba88de6f79faa026fbffc2f412241c29997d",
+        "commit": "75983b27f4e63967a6bcad16f657ca0281363e19"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-pack.ts#packTarget",
+        "before": "f6184005660a75176efeddc5e9d62d3f14cf576ce327ec87e920e757e109787b",
+        "after": "601ec924582aff5f700c851ec09efda15adca0e6301c5977e492d76f00d85d35",
+        "commit": "e56afdccec7395ed878881141e5c79e587f2a5ef"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-pack.ts#packUnitsChecked",
+        "before": "6bb44c79e71bd8586ba70e88707d0041764fc89229512da4cba51dcfa3d5c961",
+        "after": "b1ef776fc17aec67f0d1431ad6c082ebe1ec2a3a5389beb4c203da7b5d7c668d",
+        "commit": "e56afdccec7395ed878881141e5c79e587f2a5ef"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-pack.ts#provePackedAtOpen",
+        "before": "87e918bdac583e887ca0079be265b2c5d0b27f66d3acefcb25f1496acea7a8b3",
+        "after": "69611d9150f6f8523031a2c327942db8aa785731e19073fd254c97dd91d83a94",
+        "commit": "e56afdccec7395ed878881141e5c79e587f2a5ef"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#relayRowStorage",
+        "before": "fde2b943f07371f31f4076b6ec6f552b3cc2594fe7b14a2c0ce242a3a5c13459",
+        "after": "4e0e3536dccdf852aa6561219b06af477cb64ddc51ac2ac99b00d89c41c7e381",
+        "commit": "096d00200bdecbf92bf99fcdffd8bfaab7115c6d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#relayQueue",
+        "before": "b75c9f2ea7b4b709d50eb33f3f47152a26bb2bacf3ff4de6ed897f64d28fe44c",
+        "after": "3a45840a82e4632bf44f74f3c0ec6a20b12a13a7cc4012a6d90d97cad622b7c6",
+        "commit": "1d34c9df29290292cd17b83963858fb46b2d54da"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#relayOperatorSigner",
+        "before": "8ff59b60707e842f9444954d9f23df609f0a11929e1b0936b33bed44b447acff",
+        "after": "6ac40cb2af2a5a9f8e692ad8ddffc86507da52e8225a1011cebbb94d5846bde2",
+        "commit": "1d34c9df29290292cd17b83963858fb46b2d54da"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#RelayWriteDecision",
+        "before": "69687068035f4dfe16415711e8245e9256c6debba4f7111c41e9e93317144ce7",
+        "after": "5eaa8c5c06192bfd217a0f2b99b6c04242c993a2b18e9330025c8a4ee4c581dd",
+        "commit": "096d00200bdecbf92bf99fcdffd8bfaab7115c6d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#relayOperatorDecision",
+        "before": "03f193182094856125e870dd58d2cba6d66137995fe49b3097ba7ec5447f424f",
+        "after": "3c0737f65683ef313d8f6ba81b6bb9cc4aa1569d591653926f3b14f380b8d30c",
+        "commit": "096d00200bdecbf92bf99fcdffd8bfaab7115c6d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#relayRecordedRow",
+        "before": "58a2687be9cdacd4a39c9a44b9f70635736c4e36c73b37e26100b300b294a645",
+        "after": "62c46c0772efcaaac0f9e09ebf4f6eb91fc91a6e309cbf2265e00b036a6539d5",
+        "commit": "096d00200bdecbf92bf99fcdffd8bfaab7115c6d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#relayRecordedReceipt",
+        "before": "3036f0f537c507dbfac8100f1fadbc1c45019b5a83f82632e0ab63a7f66e5dd7",
+        "after": "c576f3f8aa25dcf482880d1c3b30dafe5779f29ca270d33e67f8afdbf6cd2591",
+        "commit": "096d00200bdecbf92bf99fcdffd8bfaab7115c6d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#executeRelayOperatorCommand",
+        "before": "0f9f8535d6a6696f2462d8bf480978b6d0e6ad3df7d6ae2142cb2cb65f4c068e",
+        "after": "8e3b9aada27932676bb939070c62fdfa89b35d9bf2eb785b606363f96fe73d75",
+        "commit": "8f40330d9614d88c4d7905112ba1edb98e394dae"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-relay.ts#OPERATOR_SESSION_ENDED",
+        "before": null,
+        "after": "d6d485b178efde6b1866307be105457fbfedd97783bddf38fceb91cf7dea9269",
+        "commit": "8f40330d9614d88c4d7905112ba1edb98e394dae"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#onlyBootDiffers",
+        "before": null,
+        "after": "433781b1769a26f066dd3e2feb1ed7b205541c7b672217d7776ef17fbe7befa1",
+        "commit": "53e4cd72ff33786aeb9569ac91f4162d14447fc3"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#HOST_OWNED_NEXT_STEP_OTHER_BOOT",
+        "before": null,
+        "after": "24467cb933ce4211d250c679f35d9612088dfb38ee0d04ba43b66c6a8ca569d9",
+        "commit": "964a3d07913e6c54197b622bb6ce06d79402be1d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/operations-lease.ts#OTHER_HOST_WAY_OUT",
+        "before": null,
+        "after": "8db7b748c7708cf420c766b4f52dcbc6d2efe16224fb955cc407e43aca293890",
+        "commit": "9b3d5f485f85aced0fde82dc7eecf239a8ad314c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/outbox-relay.ts#relayLiveReasons",
+        "before": "ca171e1512e2b94d5452be446a91b6ac0d219c5bdf9c9141f92327847a405ca1",
+        "after": "1384c7f806f38e60b5ff33fc609d20bbbd6aea4a7cbb590b1b5a313f21775f4e",
+        "commit": "f47742efa4749be2ee9687597de14e891f7a0282"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/outbox-relay.ts#createRelayBinding",
+        "before": "27a9a0d0ad62e4406ee4f9341dc53f53b99d0c12e607b35afa459a4fdcaba87b",
+        "after": "6b5b2ffa6259e54da6bf0afc90bead1a9ee9383cb0428c93421ff6fd2e432671",
+        "commit": "096d00200bdecbf92bf99fcdffd8bfaab7115c6d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/storage-generation.ts#STORAGE_REMEDIES",
+        "before": "d9568bf7955ab966e5d67179b5d05f14c2db1ab496f435a69467fc4aa05aa47d",
+        "after": "8e39f87a762ddb86abbfb664740a47b9b11e93f8dec4a42a4162fa8f58ba20c4",
+        "commit": "3bd45e88d90ddf4057773d9a3921696fbf3602c5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/storage-generation.ts#checkStorageGeneration",
+        "before": "941d94b63d1e260f4fe9061c129a928fa6bf345f4d3b30c55229ebdd92dda754",
+        "after": "ccb6b503ae0d3bb90cc1b697814fbfe0a3a0dead15a31ed27ab91169cb56c3bb",
+        "commit": "595df63a0016eccf303159b65f9105565b5bf370"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/storage-generation.ts#DEVICE_ONLY_STEP",
+        "before": null,
+        "after": "f9b81eb19c572e5ef67441931923737dff8e8954389858cf37686760c0d4936d",
+        "commit": "595df63a0016eccf303159b65f9105565b5bf370"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/storage-generation.ts#refuseDirectory",
+        "before": null,
+        "after": "69b460f86eb3935c04e4753e63a208b0b56fae50825b2058051d1964b6378dba",
+        "commit": "595df63a0016eccf303159b65f9105565b5bf370"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/data.ts#captureData",
+        "before": "c6ab09f2cc7a91ea24e2ac37f6fe4ed53afb52adc7365472a35c5f768d9500b5",
+        "after": "5b0a38596ffd8c11a5982dd9491768e04b2bfd6261a9ac039b6617cb6f09a4dd",
+        "commit": "19f3d610627c9bd5f9e98b9f738c1c1f5d1ee206"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/data.ts#readPrivate",
+        "before": "d12121093e31f2287f03753c294d586e83994940881caf5de1246f1d14a8ac43",
+        "after": "a64b4ca54a15fb834a3342741679a601a2b2b6eafa51117ea8b5895b16d094ec",
+        "commit": "a11a6d9ba86fe0829aecaf806d7cf9ce761cc59c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/data.ts#withOperatorStep",
+        "before": null,
+        "after": "916da0b363dea06070443b84a0d0331f22d91893601a558b8c20bb4ce760498b",
+        "commit": "a11a6d9ba86fe0829aecaf806d7cf9ce761cc59c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/data.ts#OWNER_ONLY_FILE_STEP",
+        "before": null,
+        "after": "dc724ce79ec63c4903388d051c972a9c6de509bda112e3dc254f8c091a22c827",
+        "commit": "a11a6d9ba86fe0829aecaf806d7cf9ce761cc59c"
+      },
+      {
+        "id": "declaration:packages/core/src/execution.ts#LocalExecutionDispatchHooks",
+        "before": "6b0b35a6aeee0ee1ce968988d913f90ca832bff8ed2543283863a5ddd9cbe742",
+        "after": "2d16c7a6e143245b2f4f291858330733f8ea3282bef63a2ebaca32cb9b8a7ba5",
+        "commit": "5f353ec0bc84eb451334adba03ca428908cb0b03"
+      },
+      {
+        "id": "declaration:packages/core/src/execution.ts#localExecutionWithHooks",
+        "before": "bad7ddf84f308828aa49f5e8fd4a9890cdd90e9fb1c6765ec44437f44762e1c1",
+        "after": "b98f9c60a7df76174a30a754badc9cd1ccc12695dd2e156ac1c5b9f408cde72d",
+        "commit": "7a2cae05ec97ae2e504dd61aa26c49261a91b6ef"
+      },
+      {
+        "id": "declaration:packages/core/src/execution.ts#nonCurrentSessionCode",
+        "before": "a86b81c8bb1f2438838e209dd8703ae8ed89fe0aa8ba5fe555f85c99ecc2ee82",
+        "after": "a95d73c55c9602be111148fa9dd506dc26f506461202e6923a06dfc92324310c",
+        "commit": "a2f133f6b7a0ffdf0c2d8ca2b578c254bb597434"
+      },
+      {
+        "id": "declaration:packages/core/src/execution.ts#gatewaySharedCoreForStore",
+        "before": "af01bed637f2910bb157ac3a274c9408dc47e98b2b31b1dc577ee51876e20336",
+        "after": "98dd7a093735c71e8573cf2063aeeb57b5b9366253a5338406673e8be35eb063",
+        "commit": "a2f133f6b7a0ffdf0c2d8ca2b578c254bb597434"
+      },
+      {
+        "id": "declaration:packages/core/src/execution.ts#executionProfile",
+        "before": null,
+        "after": "ad38f5e13361ed45aaf22f08f875d01dcf249c88947e318f04cb27df438f5262",
+        "commit": "09e94774079082491148ae3e8ef8663f4fc25fae"
+      },
+      {
+        "id": "declaration:packages/core/src/execution.ts#captureInspectionFacts",
+        "before": null,
+        "after": "06e8ed2b07178d22b47f59591871b4d6212e82ec32413f680629a6ff17efd405",
+        "commit": "19f3d610627c9bd5f9e98b9f738c1c1f5d1ee206"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/record-lookup.ts#Registry",
+        "before": "0df8d5974a340b9897907ed1479808dde1901adcc6834c8e50bf77eb76018ea4",
+        "after": "62ac282f90d3386f26cc1b7bd982890f63c98258170b91a4939780f9c2dbb941",
+        "commit": "18b5a65fc1ad1b11afd8ffd24fe0c061944a8996"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/record-lookup.ts#LookupOptions",
+        "before": "45827ecd978693d0c501931135e71ec58c0b72540b8c064d2ec22ecd7bd1a464",
+        "after": "66adacc23bc66babb6d1be7bfebfdc7a9ff0e7ea7690396b11a9ae7e400e47a0",
+        "commit": "18b5a65fc1ad1b11afd8ffd24fe0c061944a8996"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/record-lookup.ts#openRecordLookup",
+        "before": "85a3bf053354b9c5b510ed054ba69bb908122030fc0f9e0084cf7f463a5582e7",
+        "after": "75d633b8fa462d7ce92ae0d12ea126d7b0147a23dfcf4518ac0aba3997af3b4f",
+        "commit": "18b5a65fc1ad1b11afd8ffd24fe0c061944a8996"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/record-lookup.ts#strayLine",
+        "before": null,
+        "after": "4be8ec8e60e6c90ca2b9572cca814e1e10703e29b0b9385cac6d29cc0dda384a",
+        "commit": "18b5a65fc1ad1b11afd8ffd24fe0c061944a8996"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#Job",
+        "before": "6cfc492c64feef9399f535f82f1b746fbdb36f525066e108bfa3dabb5283ed13",
+        "after": "adb15373c52a91059595d1ee2385e81b86e09c514ce2913761e753f71a7bbbe8",
+        "commit": "a8a43763e84b55580d6017499dde3a1871beff9b"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#PerCallTool",
+        "before": "7f972cf050682d8d47cdfe50f42f307577686bcb2507bf9498959d4c482812df",
+        "after": "0df565aa765fa597b444f5277e62500d50e215303536a15b34c37ee4900424ca",
+        "commit": "a8a43763e84b55580d6017499dde3a1871beff9b"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#GatewayResult",
+        "before": "8b8a985f4596946db34e6bc2a758b7f2a1fcb2778a51885ec6083129a72fdb0d",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#PER_CALL_UNKNOWN_NOTICE",
+        "before": "92aca210f203e40e0c4fa44aebf89e29742686097bbc6430677c7b27ec0ecd66",
+        "after": "f4cd9df66817137a621cef57085a7ae000d057d61a7fcee66aaae5243acf9010",
+        "commit": "baae57c7b70c8b467bfbb7bdea11e86c8ab57b01"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#RATE_LIMIT_BEFORE_DISPATCH",
+        "before": "0a197ef99ab4e7a65be80f1a099223b815726388dc1443fffd2532005b712e46",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#ATTEMPT_PRESENT_NOTICE",
+        "before": "ede7751de83112660f370749567014880fb42ae6ede35bed531fda09dc681cdd",
+        "after": "78b0323627ade2e911ada77eb9460fe4a841cfe85bfce09011f457b2a8399e68",
+        "commit": "baae57c7b70c8b467bfbb7bdea11e86c8ab57b01"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#SAFE_CODES",
+        "before": "f5629d74fca23f039e9cc3466e18ba65efea46845e6cdfb5fafba4246fe3e988",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#CORE_REFUSALS",
+        "before": "62fc2f70a287183f46edb9504fccc131671b7646444a3a4b866b76d686d9cd96",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#CLIENT_ERROR_REASON",
+        "before": "ac3500156619e78151c1417cba25182bf2aaa131ca55e2ef743e7d8d85e94b0f",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#RECORDED_CODES",
+        "before": "4bfd61458f8c391b83380f44f8d61483847b2cc917ef1ef01a81e75dc6211257",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#DispatchState",
+        "before": "5633c0e0ab50797fba6985ad9b3e5e5501f283c5570134dc7e92faffef47077b",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#NOTHING_DISPATCHED",
+        "before": "e9e9063da50410f215695e713bc6f4abb2efddc28addd3aefc7c9fc809482a12",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#DISPATCHED_OUTCOME",
+        "before": "b81b171b70ba022dedbc6dbfbb04812c80076e787d8b1962f4374a7d5e6c5dcc",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#POSSIBLE_OUTCOME",
+        "before": "a536b9f8a74ce0e7a87ebf85109ebfda525407b07032127b3f3acb65583be9d0",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#NO_REPEAT_STEP",
+        "before": "ed116c0ce9119c608d89e44d9973507cb489d37381763e1d53d142db7188963b",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#clientOutcome",
+        "before": "a4b6f3511fa31d59fb4ae2ad4bfa9e9b7c1f0619df45776274321b34fd3c21c8",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#clientStepFor",
+        "before": "29e346a952efdddc800dd86d2f37605bd9cb5de4054c0582440e50ffa5cd8b47",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#historyRefusal",
+        "before": "44794b7aa14fd1559f48ffbda3209b1713b061cf0c1b0eba55a26ac804d820c4",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#lineRefusalOf",
+        "before": "b8c63c5176d4d58da98600208f1ac0e22659596a3361278051f61041d1125bb1",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#publicError",
+        "before": "ddadfb4b928b626c44091e346f4b201e9be77e442f6752c773292e6001d87a83",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#READ_ONLY_REMEDY",
+        "before": "48f9402ba53bab1fe0aa161acd0b2fcd6e1fea59ba17b3f97efc49145543835d",
+        "after": null,
+        "commit": "da4c1aca64bbd0a80de84d5865e6078f1ad24378"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#openRuntime",
+        "before": "26357d12b2aee005998461f9330b6b4ddbfdce28f14697460d71b067aab08c8b",
+        "after": "40c9b9a7bdfd6a6daf10ad192f17c9370491386a82cabfe8f797b1cfd078562f",
+        "commit": "0a604b1bdf4cc8d1f910a891fae1abb32bad113e"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#readState",
+        "before": "6c3cf1f2f71fdc06dfe95acca922c7c02f79640642fa9eadbed4a82e91b6d654",
+        "after": "58222f51982bdf5fe9fbd8a6518250608ace1ae8f08072fb058a4681711e6253",
+        "commit": "e56afdccec7395ed878881141e5c79e587f2a5ef"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#upstreamPool",
+        "before": "66d7fe93f69089ef3248218533479906e6b97a50f62761fd3f70afc849a9ecef",
+        "after": "3a514cf48ca256e744ed8600765612117f036031476b00675e555ee8b4bc350d",
+        "commit": "dda8aa82f861e289e1090a384233df8c5ce1bff1"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#RecordedCall",
+        "before": "dc6013b3e618524be809faa1da87e2e7c166878a1015730f0ac05a0620fb7519",
+        "after": "70a281de3181eb3b60566d08c699f1a57fc5a295b9b2ff5f2c9028a6b86081a2",
+        "commit": "47e9c35db84d80341051d744f7ad03fbd5a7bd75"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#recordedExecution",
+        "before": "a08aacd7edbd3ec4f945ca09ae130422939355e59ac5ca59d9471f33c2fdb291",
+        "after": "830a95b22890f83016a74c475c8a9253d58b4ee56294a7911fe6716dc42e84c7",
+        "commit": "18b5a65fc1ad1b11afd8ffd24fe0c061944a8996"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#prepareJobs",
+        "before": "60a34d723c12575ae0a8eb1b6954316d0123e69b26a3adc968af13dc7daa13d1",
+        "after": "a2c44577ef4c20893c4191752ae27f7b11a35fd0ad7aba1bb1c414646a2aa82d",
+        "commit": "a8a43763e84b55580d6017499dde3a1871beff9b"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#relayQueueFor",
+        "before": "3e67dddf529a3fa1dd5e6590baa83c4a47776eaf08c87726dd49c8d51c635b8b",
+        "after": "ed84591bd451ed33309867e651370ee996660f00fb01b4cf7b2e143eb46164f7",
+        "commit": "ae4907a7c32fdee67d775c9f37f5af3143ebb510"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#createExactlyOnceGateway",
+        "before": "d9f2504172a05961deb131ef27597d6ba26acf8406e9da1581a9b3d24b9aba0b",
+        "after": "3fc53eaaf52aae979539c88703e54fa6221c83e4eecab2815c458b206f234bc9",
+        "commit": "6d41bc36acbf1aff8b0c69b923b791cd8b3a6b39"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#prepareTools",
+        "before": "810baacb2038e29d6b0d4cd2531e2159b44ecd8c0acc1c834023895db2cb85a0",
+        "after": "eafcf9e37e46d917f42b9eb26541203cabae45882ee5298b2985d1d288c39669",
+        "commit": "a8a43763e84b55580d6017499dde3a1871beff9b"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#createPerCallGateway",
+        "before": "353840cab80de38a233278810f641bb07ae2ca05535f556e842b469d3811cfe6",
+        "after": "f5656a3bc9fadbb27369e0e76689fd40bd9032df3e365cc98feb796d1b36f6fb",
+        "commit": "9e9cf9738826552a0b69357a4da804cd86a22ea3"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#createGateway",
+        "before": "602ed792baeffae3ee6ed1048e6e45be1da82b0902df0ab102ec0fbb9d9c6690",
+        "after": "c91a005a3a0e47ae2252464d2d678b7e6665ee15136a431e61b22b00872dfdfb",
+        "commit": "899066575a7194d21ac1c147b3a385bdbc21df64"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#synchronousGuard",
+        "before": null,
+        "after": "3aaa9f9a52fe2fe7a88bc5e96806702f489dd49cf65673cb6f89498221d09a84",
+        "commit": "9dd559e8dc9ae648e457d84cc92c174050fc43af"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#BUSY_STEP",
+        "before": null,
+        "after": "0bbe796a7f51865dcc4a893e00c243cbad28a6f87df21a6130fef4639df4b1bb",
+        "commit": "6d41bc36acbf1aff8b0c69b923b791cd8b3a6b39"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#REQUEST_LOST_NOTICE",
+        "before": null,
+        "after": "21539fbe54946cc87a30f4c178eb4f7b8ace5aac189aee9d96be72dabb9c2838",
+        "commit": "da41ffb776bd2e1ecf50f896291820ffef909f01"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#PERMIT_INVALID_NOTICE",
+        "before": null,
+        "after": "d5e5efdc0267090f7bd3c167aeadcf0b05af117a70c2bb0ed75033fb4b939806",
+        "commit": "2c1de2ccabc707d056f7984bd9aac0785bbbe3d3"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#outcomeUnknown",
+        "before": null,
+        "after": "20123c188f80311d60c778e7fc1d875016e0981b8f966f06bdcd0404c2704f75",
+        "commit": "5de641839932515d84e42e6428882292fc4b3402"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#LastSend",
+        "before": null,
+        "after": "523da2edeb4891f6f22ef7d0a5450605bada20e2d99b431d43e6c0cf0da93750",
+        "commit": "204c4283e431f9a4b54550dcea68a58dad6927be"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#sentHere",
+        "before": null,
+        "after": "cd2c65e90386ab7e6f1f346707fd7b22e1a01780d99b9eed84bbd9a56352a8dc",
+        "commit": "204c4283e431f9a4b54550dcea68a58dad6927be"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#runs",
+        "before": null,
+        "after": "a7999c7b53b7869af723ac3f3ead5b66ca734a82f7f9c251e3892f067a7a18cd",
+        "commit": "feec852789ce10135201aebd0738c6f3aa864cc6"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#permitsSeen",
+        "before": null,
+        "after": "cc87af6d3018801509df18e641af0981d7125c170879a3971e37d1b54f6b5e84",
+        "commit": "204c4283e431f9a4b54550dcea68a58dad6927be"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#beingSent",
+        "before": null,
+        "after": "31ffa74ab7c4ebd8d03e06b2628e1add1b39461eda2032c301a8016d1ffbb443",
+        "commit": "204c4283e431f9a4b54550dcea68a58dad6927be"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#sentInThisProcess",
+        "before": null,
+        "after": "6a628153ddccd413016b4a06322df9af9bccfff41c89de207c7c3dd897549067",
+        "commit": "204c4283e431f9a4b54550dcea68a58dad6927be"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#sendKey",
+        "before": null,
+        "after": "dfaea5d22d2a6f069580f41a5c8c4a8e8dc346cf75c3013439c0bb25256de27b",
+        "commit": "204c4283e431f9a4b54550dcea68a58dad6927be"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#givenAfterSend",
+        "before": null,
+        "after": "7d664f591f5ec839cf197d41ac0c811b1e21798ae3681d50dfe04cecf4394d10",
+        "commit": "204c4283e431f9a4b54550dcea68a58dad6927be"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#tracePresent",
+        "before": null,
+        "after": "a732010859c187814f5550bbbc6d39be2eb8b862de7d8340d6675b133d80b0fd",
+        "commit": "096d00200bdecbf92bf99fcdffd8bfaab7115c6d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#olderTrace",
+        "before": null,
+        "after": "c0a9d6c879670360de071ee1920d313988c8553a71aa75dc318e4cd1f0c7c72a",
+        "commit": "2a22308a6bfe44d893f867f4242d79644285c0a2"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#PERMIT_REQUIRED_NOTICE",
+        "before": null,
+        "after": "bc6f3aef60a4ca1f76af7f96a1088c3061fe6c3b6b62cfadbb6f8b643d5b0c83",
+        "commit": "2c1de2ccabc707d056f7984bd9aac0785bbbe3d3"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#PERMIT_SPENT_NOTICE",
+        "before": null,
+        "after": "92a012bef3b5fcb18fed541120e6e6424564a2d604805ec8a67c26dfadfd4621",
+        "commit": "14e278da5977dd00aacf22cc71f41e008dbfbb4a"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#PERMIT_KEPT_NOTICE",
+        "before": null,
+        "after": "142bd07f3e704923a1f7459c11228ddff9e48e6cadf5b0e80a809f9659b610f0",
+        "commit": "1c7d66b72bb65574eca61e6481f712771679ab43"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#permitNotice",
+        "before": null,
+        "after": "c4e8d27310b166278eebc6a1bcfea06e79364e49e8fd2b5639a62a9a502ad836",
+        "commit": "14e278da5977dd00aacf22cc71f41e008dbfbb4a"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#PERMIT_READY_NOTICE",
+        "before": null,
+        "after": "64345bf5bafb33388b7b88899e6b06b204352a59a9ab69643eb1943541edbfe9",
+        "commit": "4d9b5ac47e589a6074cae4c6e8f6978155a42d75"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#priorJobRefusal",
+        "before": null,
+        "after": "28bfb11e50e33d457a70409a9c106626e9ac44782d4757104a0ceaeb2ed52015",
+        "commit": "92990f4c9d5b4024d020dfe6bed3f0b91e69a835"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#publishedSchema",
+        "before": null,
+        "after": "ec74e8fbc9ec4199dd7b2120904b956e3172cc2ebd71b65aff4980d6f5c75fdd",
+        "commit": "a8a43763e84b55580d6017499dde3a1871beff9b"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#perCallListing",
+        "before": null,
+        "after": "4508ab6bc5170fc2d52fcc6aedc6515a55f6687785dc9ec36d08bb3f82a0866a",
+        "commit": "a8a43763e84b55580d6017499dde3a1871beff9b"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#WRITER_BUSY_WAIT_MS",
+        "before": null,
+        "after": "1152fb07a11c38c246709e4b3f109a32fc148044851670873526d53624020199",
+        "commit": "9cd2f812c8708e3be0cf8129003e73ef378d1eff"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#writerBusyPause",
+        "before": null,
+        "after": "4881b54026551d17e509c31ead514abb3d6ffffd443e0ae16237a5cea332fcb1",
+        "commit": "9cd2f812c8708e3be0cf8129003e73ef378d1eff"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#whenWriterFree",
+        "before": null,
+        "after": "18f2fc48bff7587892d1d13d8182af4d7e0caa91bc454b3f8744d0f434def600",
+        "commit": "878213d6d0ee7d03c62167d19d9775e7fff4b5ff"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#WriterWaitBudget",
+        "before": null,
+        "after": "83daf24f5207a5c2eb9990f0b08be4edc42265021273025c2709ecdb02a40b87",
+        "commit": "878213d6d0ee7d03c62167d19d9775e7fff4b5ff"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#writerWaitBudget",
+        "before": null,
+        "after": "b03f62757057cb4e96b07bcbec1747d80ac6e01be68fbdddb94a0b6f817f8aed",
+        "commit": "878213d6d0ee7d03c62167d19d9775e7fff4b5ff"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#WRITER_BUSY_AFTER_RUN_MS",
+        "before": null,
+        "after": "b5c3cde984c15a9ec187ed86a7570ce3edb47ab70e9c86c14a47fbb0ed453303",
+        "commit": "5108f9a742b429fd3e0c02ce69ccfb3ba6e4db29"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#upstreamNotConnected",
+        "before": null,
+        "after": "659cb36a8e926c4cdfa43f9f6cbc9f7b45767433be3d272daebab4a139a41d82",
+        "commit": "a11a6d9ba86fe0829aecaf806d7cf9ce761cc59c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/gateway.ts#tellReportsMissing",
+        "before": null,
+        "after": "4a4d05c4d36e3ee135f56a73a526c429ec7da9d65b61c3a36910ccc8d8d15fc4",
+        "commit": "47e9c35db84d80341051d744f7ad03fbd5a7bd75"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/relay-queue.ts#RelayQueueSource",
+        "before": "3c90fac01756173c87faa357c98f198d439377fd75756659681da8779158e07e",
+        "after": "ca01584971f4e176d29f97aaada5442b66de27f5bd5898e0a5aca6f3c4a6b3c2",
+        "commit": "ebb99430f90209030282b2d7e5e3ca1584bb74cf"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/relay-queue.ts#buildRelayQueueInner",
+        "before": "763d201e7555bb787bb3e674d6c67616b0158657fc2a21a5b2f7f1d8a51d0870",
+        "after": "b12169ceb2edeaab51f87322f61116f3786221507786ecb135a18640c22eb531",
+        "commit": "ebb99430f90209030282b2d7e5e3ca1584bb74cf"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/packed-namespace.ts#loadNamespace",
+        "before": "69e7b6077e4eebf73f0d7253b3380a9776c961a01e380488d03cf6a87208daf1",
+        "after": "6c8423c8d9c9d7f8f6ccde60214854d013ea752fa08a895e0bf71e6354a66fc6",
+        "commit": "18b5a65fc1ad1b11afd8ffd24fe0c061944a8996"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/packed-namespace.ts#NOT_A_PACKED_NAME",
+        "before": null,
+        "after": "b325e8455462561a0917415582a8d0980946b8b491f463ebf3905f7daae8e81f",
+        "commit": "18b5a65fc1ad1b11afd8ffd24fe0c061944a8996"
+      },
+      {
+        "id": "declaration:packages/core/src/input.ts#IronTrellisErrorCode",
+        "before": "e53b4559fe10e26aa6ec70b7a10dc78eac63beb2dbb529f98ddeded77ee06b8b",
+        "after": "341e9f5250f978394f5216978e8febbe750fce7bb71e1b6faf5619b3b007ef43",
+        "commit": "00fb5e0bb27de499d9239a88cd09f2cdf38c93cf"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#WitnessChange",
+        "before": "578b5a6733e8e7cc1a47582f43ae7faa2b25da225ce26b60aaae3ba84ad7455e",
+        "after": "965275e716d75ff2e1b2ab9156b422eee12579f575fa9bbe4af4cb8014b4e10a",
+        "commit": "687631107dfec3e5f798eb25a600b5b20242843c"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#OwnerKeyRotationResult",
+        "before": "94dd039a2479d90f3699285d8c8eadf9c9f721a4fcecedf32e8daf3f69fde33a",
+        "after": "e234311945b591d35efb88e62b20b1125320262e3ab3f28c6bd3130b12ca4dd4",
+        "commit": "63e59f029a341bf5a7bbff475bc74e04efe44a61"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#ControlAuthorizer",
+        "before": "61a50a88099e4b9c2025a3fbf0eb978eba5872eca434ffb1cd32a9c193323bae",
+        "after": "57399768b7aac2d8b1586d0c8c761135b0d38d6297d6dff8ccd2e6505608e943",
+        "commit": "863eefd6daf93a3a9332d907c3350db7bb7131dd"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#OwnerKeyStatus",
+        "before": "82ef7aec6fc403533f669f4b5709b9a1c4e8778397ab065f0f983345e3a042c8",
+        "after": "9f3d082d7438120abd9fa20778ac76c06b3c0be69e4a4b6c03e3e1413d87c553",
+        "commit": "46e8b6fd562cf4f7a0c4e2afdf50bd932d9b398c"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#LocalOwner",
+        "before": "8586c2e9380e96f220edbf774c4dbcdba59ee2b33184f36fbafff6cb74ab2fef",
+        "after": "d015024d7512abf099f7bb122867ef314abc0ada32c11f8a44dfccc730b694e8",
+        "commit": "e579133b87e386ceed1fec53daa6e63ca994de85"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#currentState",
+        "before": "b8d565e51172f052539e623a8bb874a99ffb50ba29bb54c6f8b3be10c4f6cd3e",
+        "after": "8989a50b46e2e2bc85325cac89b6a651b72d3fe83ca113993114bda78feb957e",
+        "commit": "e12b788e124c84e8ed703a5eec4d0351935272f8"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#appendEvent",
+        "before": "213892ddce2d92885b7ffb2984ad542e59893308e49430f629f78894e26da075",
+        "after": "7320900db190759724510053fc6a118afd2ddccfd1092d9a1976040f243f1996",
+        "commit": "217c702c2ee0311b5e28c2d8074160a0271e3f33"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#witnessAfterWrite",
+        "before": "090d851494d2d33531b602f6725125518c24a84816d2b77c20cba86a163ef44d",
+        "after": "d9b62c0fe77b8556fe66808ff65823e7be4326fc6ced28f768b34fce0eab04fa",
+        "commit": "d02a81475e384bc4ad2355fe9aab66a5398b1817"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#successionBlockFailure",
+        "before": "8566bb7de68f95d67970ba2d4adeef06423e9f952c260a68167cda4d98b12b13",
+        "after": "95fbdbcd3fe7a554b6f3206b92767fb1671d37f7555bda266617cff22805066d",
+        "commit": "94a959c4bc294db2105d848fefd8d71e3e5e34e2"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#assertNoSuccessionBlock",
+        "before": "07e353fb67028125d032b5d23118353c16408448e9552bb1ad703c8b42aeac03",
+        "after": "6ea3b0c47426ae2bdb139d162b5580a6e827cc1f457ac5e1f215fa8d81a2c0af",
+        "commit": "04befaa9add244d400ddd38f52a6d6bb20ca2d78"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#archiveCounter",
+        "before": "5fb02681494828d0ed7fd151f41aa6c6ee6b2ee0e75b73e3ee99fcebcf9b9e4c",
+        "after": "ec2fec1076a57ddd8573f29de8c9237703c50d47b87b74c54d3e042c17f1f27b",
+        "commit": "30538cbfbdbf7597e1ea264337b9e967770b5d70"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#outstandingRotation",
+        "before": "e24ba156e5bd42709e8ce785b86f9bd3c904c354f6790d45be68edfd5b7d4a39",
+        "after": "0c0f1503775a014d271e6e02d17ddf6a3674ca0fe88fb9420b36033da160fffe",
+        "commit": "5c63aaff878ea3baa4185cbd98589806aa2d21cd"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#dropSettledRecord",
+        "before": "3e46f799a8f57cd2d391047b3618afb4448aa89fc91259a145a93c499ee078d3",
+        "after": "ed04da55c5643ed8073c81b961fbe4153a5ffe359283b7f9dc4fcb863fe22a3a",
+        "commit": "5c63aaff878ea3baa4185cbd98589806aa2d21cd"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#ownerKeyStatusOf",
+        "before": "a48f764daa7052384b41b55cb3e59b9865e63ffe437348ff8f7a6b078b1aef51",
+        "after": "3a292ca88facec0687627d239a8fcc9bf580e2f882129f1afb31d78444cd6c3b",
+        "commit": "9bd602a1cd95fddc4b471531adc8ffd9d15e5cbb"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#custodyOf",
+        "before": "1b669e74600a4c083d2d22db246f03330e6c35b755bc03c45142a9fe4894e9a2",
+        "after": "2e54967d8c164ac38b5832cc3f9f0f4257558b8894aab7d8d674f3c2013b5278",
+        "commit": "096efd28a9c97932a1fb68a834497a01864ff333"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#attach",
+        "before": "d21c8e7767d03d92da03a70dd111e1adde2f062974eb9f5b4fe21743ba7b5f9b",
+        "after": "4866a4cccca9f0f9d492f927a349b30e72a73f31738b8f02024467773b601965",
+        "commit": "57f95a24622d2105147fe06bc4a1f94dd09dc73c"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#PROFILE_MISMATCHES",
+        "before": null,
+        "after": "1529d7fd779c974fb9bb4b721b7e849b282eaee6b961449494d1171fcba3a634",
+        "commit": "e12b788e124c84e8ed703a5eec4d0351935272f8"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#profileMismatch",
+        "before": null,
+        "after": "2cdaabc31b89e6899c6b0337bb2db3f3e7a0b3a01955ec3617d951518dbc4227",
+        "commit": "e56afdccec7395ed878881141e5c79e587f2a5ef"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#missingCosignature",
+        "before": null,
+        "after": "08dcd7b44a57574d638902548d8a73ede56a920d91a9077495971fcff876cd26",
+        "commit": "c5c04381c11a609eef01bf4884e50b81ac0ccafe"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#requireNotBeforeHead",
+        "before": null,
+        "after": "74522b6759010ba3eeef7a37b4c8afff26a4a3fac427f558fc3aa742228c4020",
+        "commit": "217c702c2ee0311b5e28c2d8074160a0271e3f33"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#PREPARE_AGAIN",
+        "before": null,
+        "after": "c1af889ec533d43798f7e9e5ddd6cf0e711005bb53418a540beef46e779b80d7",
+        "commit": "dc78dc6ba6e8b58352c482e755bb60d7d974aec3"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#recordsStop",
+        "before": null,
+        "after": "4cfb0e64001525044b80a7801320d3cd89afccfd4a581ff1fbec163b4f9b04e5",
+        "commit": "dc78dc6ba6e8b58352c482e755bb60d7d974aec3"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#recordedLossOf",
+        "before": null,
+        "after": "1789d049344df1738f1462a575e163670ab17a4c64bb81cc213a287204b4e667",
+        "commit": "687631107dfec3e5f798eb25a600b5b20242843c"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#prohibitionMisses",
+        "before": null,
+        "after": "7998923a6e3fb08725e05e59fd5addc1953f7b886660e32c929c1e6139ee5e70",
+        "commit": "d6fe4358a2f313d377f742ebafdd3ad5289c0247"
+      },
+      {
+        "id": "declaration:packages/core/src/owner.ts#refusedKeyFile",
+        "before": null,
+        "after": "e15e66c1e67ea349d4a41de7b5773fc8296e142800ec5cc438475f569dee9bc3",
+        "commit": "98293c8d5934e14081ab91fae7139f07d3680fc5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/cli.ts#USAGE",
+        "before": "2cbde29f498532a8902a79c75b47b905ed8744eecf91f3d4951931ba15f6967f",
+        "after": "59f1dbf00a75dbb456eac2f3074217d11cd6bdf1842e346b8f4a5acc52f7f43d",
+        "commit": "dbde4a129014a56ed8ff12124afb2a331fd4d6d4"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/cli.ts#ownSeam",
+        "before": "a0a4f469fb51f85093ad7fcb39f874ad069d936779bcd4f4087317be9a0344c8",
+        "after": "247a029cfbd236aafcb412c65ad0bbb454735f80c18737debad653e3471546ad",
+        "commit": "f932965cfe03e9299981d7672d84d5349dee259d"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/cli.ts#beforeFirstSessionFrame",
+        "before": "d3334f314118db8994960accf255754e1d75e6c0a32961c02e2caa3f3664fa75",
+        "after": "f6dbc904bcef918d66b5f0fd927c04aee42e146966e1fbd87ccc84dabba1537f",
+        "commit": "726aab5ca67826099d34c7444a17f0351f05a0fe"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/pack.ts#PackReport",
+        "before": "6d2882201888a487032278db131f4d50d6204c12966f838a32b9ee0c815b8b67",
+        "after": "46ddcec47099937ae110d72e017467a8acc4602909d08723dba7bf933ff37cf3",
+        "commit": "9cc8dafc8f003a8bf67752e23f9ab2a550fa1e4c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/pack.ts#Recovery",
+        "before": "1c7848a3ebbdc4d5835c27f88ce13b8f2649df1690b0281fdb0838d0234a7aa5",
+        "after": "45316a628b9c1adee928faf42cfe1b9edd9c7660869cde1dd001fd15e92f208f",
+        "commit": "9cc8dafc8f003a8bf67752e23f9ab2a550fa1e4c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/pack.ts#recover",
+        "before": "25617e084e8b9e3b3bb342f118811ec3cc996fd5b0e098387e1efc4d7cbd7208",
+        "after": "79f4d846fbd2fa9a7eab866e580a8ea1421186aa94a9ff998c72893553846143",
+        "commit": "9cc8dafc8f003a8bf67752e23f9ab2a550fa1e4c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/pack.ts#packUnits",
+        "before": "8103797fcb2bb18532fd1ae233a6836c55643045c54a677aa89bb2bfa4681954",
+        "after": "4be60d6216aafcfd674ec9c7554e9f3378acb061bd41110447fb6ef2a1365398",
+        "commit": "9cc8dafc8f003a8bf67752e23f9ab2a550fa1e4c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/pack.ts#HELD_STEP",
+        "before": null,
+        "after": "fa1e2ec9edcb97a1585e40f3177ca108a952d77a0581aa79b2bee6c6af43e1ce",
+        "commit": "9cc8dafc8f003a8bf67752e23f9ab2a550fa1e4c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#LoadedConfig",
+        "before": "1c780d7fcaf04d966f7d593b2c4ed3e75f5b052c731176a6793b61c4435ef53e",
+        "after": "6e1c9b841c15ab078861ed44cb8a8520ffc67b96b6f127d811b9c4d5d87e4525",
+        "commit": "22433b55b268dddd4261561ca6c0ada32df23be7"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#readKeyFile",
+        "before": "8d297df7caa18e8c29d8e6d8af8e9f7dc259eb7202ae98bcc9500e1768d5c68f",
+        "after": null,
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#loadGatewayConfig",
+        "before": "43a2d5ed851d46b725e1f079a89991bffa4a390195e5a474a41d51ed48d1da8a",
+        "after": "81a4676ce11fc3fe1808833bfb496de90dc55e41cdc470318bea5f355c68587f",
+        "commit": "bf0fd97fa1242e425db7d36293180175daad5d37"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#SESSION_KEY_FORM_STEP",
+        "before": null,
+        "after": "7a61c9f13499838081c17b264f9a7518539024003e2171f4b557319fbe70f561",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#SESSION_KEY_VERSION",
+        "before": null,
+        "after": "5652830586ca2a52ea9a5438f9e8e7f49e28e9c2506c59a140df0af24120b30d",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#SESSION_KEY_FIELDS",
+        "before": null,
+        "after": "008d75ae8e9362d7180b73aa1ea3e2764da68e7ac8f9c9e8d12817f814f3fef3",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#BARE_KEY_BYTES",
+        "before": null,
+        "after": "3dbb56c66c638f5ada0952fd7e008f437ca1b75118de037945f747e44e9f4b6b",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#SESSION_KEY_BYTES",
+        "before": null,
+        "after": "8030612bf333992cfb8f23b8a9886ef054113f466246071334279cf780d6a2ca",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#BARE_KEY",
+        "before": null,
+        "after": "99bbc34436ba161ca652ef16f76b8db71d204a4d2654f9eadf2e753fb22eea31",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#refuseKeyFile",
+        "before": null,
+        "after": "ad74aee6a18e79c4003cbf49733d1852e3a145598c7de3dc267aa693e48f7181",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#keyFileBytes",
+        "before": null,
+        "after": "861e95d4928044d40ed20b0389c60ab17ad21aa05f2350d8d74841bf65bc844e",
+        "commit": "edfedfbc8be8f90d74d28d9508478765dd3babaf"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#bareKey",
+        "before": null,
+        "after": "cc6fc52d8175108d137ee4abbac5344c9fa002922756feef64006d3d4f3661fb",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#AdmittedKey",
+        "before": null,
+        "after": "94d52d1b5300a3658b77973f655999530484d96452ad26a758d3ed21b67411d1",
+        "commit": "fd794cc0a74c9c7b476e6ef4e6d7eb5227781ee5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#sessionKeyPair",
+        "before": null,
+        "after": "e7c4af0afe344e1a8082b691bea66c8ff27920342cb451b848e011a0ca681caa",
+        "commit": "34514292d17a33e4c65ddfa9a1f146b605b4d804"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#HISTORY_LABEL",
+        "before": null,
+        "after": "320651b3cfc1918340fe5c6ed9e984db8eb0b7714557437058ef77e958ab3daf",
+        "commit": "0a604b1bdf4cc8d1f910a891fae1abb32bad113e"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#openConfigured",
+        "before": null,
+        "after": "e2874582bd3a0c68fa53bc329db94fc0b145fc0cd4284bf724e442a1eb550e25",
+        "commit": "0a604b1bdf4cc8d1f910a891fae1abb32bad113e"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#unmetWitnessMinimum",
+        "before": null,
+        "after": "c376fce2c39e669ef37d1af35b35dae874490dda619abe51458bd5df9e855a39",
+        "commit": "df4ede7cbcd4cd8f6d2ad97d19f5e211140a01d7"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#amountCapsWithoutEffect",
+        "before": null,
+        "after": "da6b0b04be899619c3a1773037259e9de8c382209bacc62d10617ccf414051c0",
+        "commit": "737db03b5ede117e25990334bbbbd2a433a1b855"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/config.ts#bindSessions",
+        "before": null,
+        "after": "36e1c0157e221d6dbd7df06ff84f9b20e838fdb19e9bb9153eb045967ed58602",
+        "commit": "77463b0cf8927b75e288bbcdc24107c2b9906ef1"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/shared-snapshot.ts#createGatewayStorageInspector",
+        "before": "d0fa22d961c2ecde847646a69949e03451014189143e065ed360c37e119af2dd",
+        "after": "2648e075e59feca69bb0f8a5ead71eb5fb814d0fbe5f15be9dc985e826200370",
+        "commit": "18b5a65fc1ad1b11afd8ffd24fe0c061944a8996"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/upstream.ts#UpstreamConnection",
+        "before": "02c37f18bd92bb74407366ae0d840a36943fae1a89a4a787a9a015def9ecf2c2",
+        "after": "a5837780506d5c53c08357c6a1d0d7314c997bdf7d74c30ec8c0d3613f86471e",
+        "commit": "d0d6a2b42a4878b9be4cc8e627cac5ccb3b417cf"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/upstream.ts#connectUpstream",
+        "before": "d172ecfd1f114a97756265e797fa51e49d6314f0704ef20e26c1b903c5447695",
+        "after": "cf59280561fe6511f94569f4d3ecfbaee846e52223ea0aa91fc38b0d13452abf",
+        "commit": "edc95b623b8f2427ee0617085578ef031a3418ff"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/upstream.ts#causeOfCall",
+        "before": null,
+        "after": "38760f37686997ad50597c554096331b46cafaba4c8ae52230c82202e672c6dd",
+        "commit": "45d6841b7e77f1b5a48c4511d83202961dfe67d3"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/upstream.ts#HUNG_END_MS",
+        "before": null,
+        "after": "8c0df2b7540f5b4c6317be1a82e8126150103c664e02e182181b841047857441",
+        "commit": "48a33d7b2489849c55c9dd7d3d9b0971410f2c56"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/upstream.ts#LEFT_ALONE_LINE_MS",
+        "before": null,
+        "after": "2149becad358c19f269179853013bce2eb4dbe4a51447b08c21c3a9a328824b8",
+        "commit": "edc95b623b8f2427ee0617085578ef031a3418ff"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/upstream.ts#notAnswering",
+        "before": null,
+        "after": "5a3549d8eaf10db4c93a218474c0cc31fd9e44c2e84ed394d4043b4d1091a81a",
+        "commit": "06f9027643690ceeba6621629b65188dc3c9da5e"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/stdio.ts#UpstreamConfig",
+        "before": "d3855965d39327d4fb7b18f67835fff67824f8cfa74ef2e99b9912c9e02c9cbe",
+        "after": "f2f34335b35b6cb30d83b8f7ae4183189cce5198d53e3603655518fd6f0b78a4",
+        "commit": "329db06ee7258105a5c17c5741ebeaafc9ce0682"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/stdio.ts#UpstreamFrameWindow",
+        "before": "4c63c2463edd6bb93425afd40c1ad6de342473357f06f1f749e83c71e0479dc9",
+        "after": "45dde364ae3434f081ab4a56c9034d74ad73906bbf776bd392b977655a3ebad7",
+        "commit": "5410faed1cc15dae4a0d61ef0c45b3ff57906aa1"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/stdio.ts#ProtectedStdioTransport",
+        "before": "db1eef1e3ae9b2c7fb7c5f15fb9e9c0f8384301ce7b183e82f747d8ebdcbabff",
+        "after": "080dfeb288a0f6bac2c424dc319a5a052eb25f8dc4c0ae944c12b74dc3c402be",
+        "commit": "06f9027643690ceeba6621629b65188dc3c9da5e"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/stdio.ts#OUTPUT_END_STEP_MS",
+        "before": null,
+        "after": "e31d1a243cb515d3d3e67285dc050b2cecfcec7565e7d5cba36d6e93dcd4d692",
+        "commit": "76e36a4c2e5bb4a186b4de266b58f30f771f8823"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/stdio.ts#OUTPUT_END_STEPS",
+        "before": null,
+        "after": "6197d5cc83c26cea0440bc582df40d59bbba85c55915f782cde5634e4a64b9eb",
+        "commit": "76e36a4c2e5bb4a186b4de266b58f30f771f8823"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/stdio.ts#mayStillRun",
+        "before": null,
+        "after": "14f99cecac7fcba789cf28d24b0c4ac52c6185a9b1f87ad996bfa9dedb96cc26",
+        "commit": "76e36a4c2e5bb4a186b4de266b58f30f771f8823"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/stdio.ts#MAX_OPEN_CALLS",
+        "before": null,
+        "after": "6ddc6edfa48019fb564817130cc6ed072bb4e6138cdefe381034fb2e02ede1c1",
+        "commit": "48a33d7b2489849c55c9dd7d3d9b0971410f2c56"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/stdio.ts#callsUncounted",
+        "before": null,
+        "after": "bb846034c763b0b61689fb54d1638ca5d644174f059c659be44dfa68853cf70f",
+        "commit": "48a33d7b2489849c55c9dd7d3d9b0971410f2c56"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/server.ts#gatewayServer",
+        "before": "331b9a706c48fdaa079b2c79232ea1e7c9003b54dd1f6be34f7b585d299ae4b2",
+        "after": "702432b316d0f3d90f861b747ef899ba60177ed37610e93152c8b667cf280cd4",
+        "commit": "a11a6d9ba86fe0829aecaf806d7cf9ce761cc59c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/server.ts#serveGateway",
+        "before": "11b8b2bafddda83f4fa5605a9cd8ee298f55afd8fb6829080e47ccd12426ffb4",
+        "after": "5468594c5db77111076797d92b26aff22f6e6a7aae0ac9d5211c61fd9b4ec737",
+        "commit": "f47742efa4749be2ee9687597de14e891f7a0282"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/server.ts#JOB_STEP",
+        "before": null,
+        "after": "d2a1b54749174e4f1d1cd2fd150b47715f096512807a370e90060848410ee50c",
+        "commit": "a11a6d9ba86fe0829aecaf806d7cf9ce761cc59c"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/records.ts#createRecorder",
+        "before": "7467df60a645d9e428a0a995c61f2da8236d06e8fa11323b4c724e25472ecf58",
+        "after": "0df50afef92c5ca926789be70dadc70920d8cd55f77b7c3f7178486c016c3d71",
+        "commit": "f47742efa4749be2ee9687597de14e891f7a0282"
+      },
+      {
+        "id": "declaration:packages/core/src/before-invoke-failure.ts#coreBeforeInvokeReason",
+        "before": "8b5ff1ad137ff9a38aa8d088cd80f9d9d58095157739fa4029ab2a5aa249d817",
+        "after": "6ea4ca3eb8ccc3812da5b36933eb90d7d095d5506657f889fc08574cd7a81e99",
+        "commit": "f47742efa4749be2ee9687597de14e891f7a0282"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#diagnostic",
+        "before": "5fd18c970206cdb23ada07fe3e81824f58f93d41b7a87bdce61d8488b6b7a471",
+        "after": "6847165f55f61cb503484de6b35305514df8bd8ee343e1f814ddfd36cd958ca9",
+        "commit": "353ce001f9539d6833251bf3d3b9c8d216f7cb89"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#recordPolicyFailure",
+        "before": "4b2baed130ff54c4a652de4b5b73002595b7b1ceac88e0a28a44d5b6b8604255",
+        "after": "d325d4b5f6b4a5b708a4205f45cfd51078ea8e46800faac477f4e0cd3eae11ea",
+        "commit": "1dede9a8f0ae07d990c2dfdc4f529dab193ee7ef"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#closedReason",
+        "before": "5fbe1aca921de6a24ed9ad7404e282be5ea8a337bc36f07617fa3f0e9c93c68b",
+        "after": "28d734de9e577a3bf4efe0549214f177ba82c29277774de075336d9bbc5b86ca",
+        "commit": "8fcc1abd573a4986e3b3103435d00dba3ef50944"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#reported",
+        "before": null,
+        "after": "9ae1b0cd32bdf32598a1add220772c5b72f703b9ae6877eef03b27a98c2a481f",
+        "commit": "6dbcf9faedd2172a3b92875465e0f8c33693d10a"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#EXTRA",
+        "before": null,
+        "after": "85efed94e4b94a675c0604f92d6b1c2b9836828ccf7f33699f528640ad7edcc2",
+        "commit": "0b0ebaf201681338ec69c0132856edf7845c91d5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#NoticeStage",
+        "before": null,
+        "after": "079002303de5362acf6e501bacedd793e8545021b0a88653fef45b5445471a66",
+        "commit": "6dbcf9faedd2172a3b92875465e0f8c33693d10a"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#recordAnchoredFailure",
+        "before": null,
+        "after": "a1fc94d5c0361dd101ca9b98f5d9f7e6e6dc1212b0ae9c8a7357fb157db70a21",
+        "commit": "6dbcf9faedd2172a3b92875465e0f8c33693d10a"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#ALARMS",
+        "before": null,
+        "after": "0f3a19129be7d5ba3347bc250016df6a175bf35ce8141fce6a7f800d69d0e1c9",
+        "commit": "0b0ebaf201681338ec69c0132856edf7845c91d5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#historyAlarm",
+        "before": null,
+        "after": "44e2dfd1a1bbc909f45c3faf14cdc0fade3e3cf314ebae24478c4e5208883a93",
+        "commit": "0b0ebaf201681338ec69c0132856edf7845c91d5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#recordHistoryAlarm",
+        "before": null,
+        "after": "1af717ff15f65b2bc0b3f2bfed838607b540e3d3901cc422206c17760a55867a",
+        "commit": "0b0ebaf201681338ec69c0132856edf7845c91d5"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#ranOut",
+        "before": null,
+        "after": "10351321f501795df803f58dc476108a69f0261e4dbb1188c6928d7f43eb123f",
+        "commit": "1dede9a8f0ae07d990c2dfdc4f529dab193ee7ef"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#answerRanOut",
+        "before": null,
+        "after": "ba875dcd140f7eaa3a142673d1fb0384fff37fe59eaff7ed84b89895adb3b136",
+        "commit": "1dede9a8f0ae07d990c2dfdc4f529dab193ee7ef"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#byServer",
+        "before": null,
+        "after": "05ee323f719a2d897978377f21ece97613840a49e88962e1190d35db316ee6fa",
+        "commit": "48a33d7b2489849c55c9dd7d3d9b0971410f2c56"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#serverFailure",
+        "before": null,
+        "after": "17e9e677defd78bbef821d4286193acd95b14f67149d474b3c6c480d4e983687",
+        "commit": "48a33d7b2489849c55c9dd7d3d9b0971410f2c56"
+      },
+      {
+        "id": "declaration:packages/mcp-gateway/src/before-invoke-failure.ts#isServerFailure",
+        "before": null,
+        "after": "ad3b1f7ed5b94f379ad62e0da54f86f884713fde6041648376b83eb14c537e88",
+        "commit": "48a33d7b2489849c55c9dd7d3d9b0971410f2c56"
+      },
+      {
+        "id": "statement:packages/mcp-gateway/src/cli.ts:1",
+        "before": "be6a409267c3abf34d31b711dc1376623a23c7fcf3b1e84a91af521293e94ffb",
+        "after": "e2f9a3129f7104485c2e7fad54ce5cd473cccf25e61e4b248dd0664703095149",
+        "commit": "dbde4a129014a56ed8ff12124afb2a331fd4d6d4"
+      },
+      {
+        "id": "statement:packages/mcp-gateway/src/cli.ts:4",
+        "before": "aa3dc3d4647da074ef249813b923c4a43b510e979ba5172a6096da49a7f02957",
+        "after": "2300e7651bcc5803050efc1a4be3f35e040638e650dbbbbd23d5b7c4e55eff44",
+        "commit": "f932965cfe03e9299981d7672d84d5349dee259d"
+      },
+      {
+        "id": "statement:packages/mcp-gateway/src/cli.ts:7",
+        "before": "424eb22d1bcdcd1c623437769f59e13a9eecc4b8454fedd9aed17dbe5c5d2b25",
+        "after": "4e0364d077adc3dbc15d3a5086177108bea0cc0c0e3aa210251ca44ae2cfc1df",
+        "commit": "22433b55b268dddd4261561ca6c0ada32df23be7"
+      },
+      {
+        "id": "fact:memory-uses",
+        "before": "d34dbd7205db702ed30a7d644fdd69fe1e91b3c55e7b172fbb8429b39f2ef289",
+        "after": "5bb20fed54f7a08a30a6a0513a34b36bf85eb4d2ebc1f1e4d82be446ffb4c7e6",
+        "commit": ""
+      },
+      {
+        "id": "rule:memory-bridge:packages/mcp-gateway/src/data.ts:captureData:@ramex-labs/irontrellis/internal-memory/gateway#permissionSnapshotLimit",
+        "before": null,
+        "after": "packages/core/src/input.ts",
+        "commit": "19f3d610627c9bd5f9e98b9f738c1c1f5d1ee206"
+      },
+      {
+        "id": "text:packages/core/src/store.ts#openGatewaySharedCore (supplement)",
+        "before": "d7976738f9b119078b9e3f1df1d0567897d0a7145a4ad6793aba058cb9f02619",
+        "after": "91ebef87c3b09badff136130f5414e016c1e60aa08b44bccd65c0ed9db802a7a",
+        "commit": "5c63aaff878ea3baa4185cbd98589806aa2d21cd"
+      },
+      {
+        "id": "text:packages/core/src/store.ts##validateOpenedSideFiles (supplement)",
+        "before": "5daf4c6a1e5b1c52728e1eb0c56bc6bb5bf3a4d5dd8d0ccb6e91dbc3aa35569c",
+        "after": "fd203c1b1c7ab7b138709c4753ac69ad1be2aeaf4cf4edf3fbdae031e010029d",
+        "commit": "389e10ad009dda979ad2b701c1a9fab3e1164bd2"
+      },
+      {
+        "id": "text:packages/core/src/store.ts##lockedRepin (supplement)",
+        "before": "ea4d818c4ff5400fca4c1a997e6cd17f84bd57f1b43e17ccb2edbd42e1d66ba7",
+        "after": "ec64be479c3d5a149b6e9c4ad93b3fb4524f1d0623f7693fe761c2ac6f6ce0d9",
+        "commit": "389e10ad009dda979ad2b701c1a9fab3e1164bd2"
+      }
+    ],
+    "preservedFiles": [
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-integ07.json",
+        "bytes": 80044,
+        "sha256": "265a625b76e73e1466104d8babdf2a3dc4b86aff72fd5b940b448d9163b1778c",
+        "gitBlob": "9307d0bf70531d0344d4edd014a5bf6115518295"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ07.mjs",
+        "bytes": 42115,
+        "sha256": "7a5ea2a30909c3f35bd6051d15732be1c283e02295f5e94ab3908240b226cc7e",
+        "gitBlob": "cbe15bcf073095350a9a335da6a1504713462a1b"
+      }
+    ]
+  },
+  "history": {
+    "note": "The older editions, no longer in the tree. Each is in Git at its lastCommit (or the one named here) under its path, and its blob name finds it in any clone that has that commit. Nothing reads this list.",
+    "lastCommit": "5be14adaf4e7575a6b2ede09ff9e2281f9f9c6be",
+    "files": [
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-v2.mjs",
+        "bytes": 60911,
+        "sha256": "1c4f1c077ee63005f2f0f43a36054258fadf9c08e91dfb065fb6d0e8d14daa83",
+        "gitBlob": "d3cdf1fbec8f89e5d8d6b7d889a8a89f5044479b"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-final44b-v1.json",
+        "bytes": 50716,
+        "sha256": "ca49197a956104ce7a92922cc0dbe3f961e3b11026500a5bd54fa6e5d283540f",
+        "gitBlob": "8bcb4cbd12be806a70a06341946931064d9226f5"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-final44b-v1.mjs",
+        "bytes": 7375,
+        "sha256": "1c282085932c9db3aa79b483d28e2e088a4bc5c33dd79297df6115b622957490",
+        "gitBlob": "fde353c6d94c9befeb03ed8edfa979de6c28298b"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-mem43.json",
+        "bytes": 50126,
+        "sha256": "dc473167ddc5a00bd01af16bf16dfaac0cd819482dfce00df180fb9ee39721a9",
+        "gitBlob": "acc81e6215fc5216b17094fdd2bc6fa4ccdd1b80"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-mem43.mjs",
+        "bytes": 8270,
+        "sha256": "3a4dbb8cb4a8111160ef663393d111b14679173607b810f5231bbdf0b66deb73",
+        "gitBlob": "955ce11c6b091b2d875488747c354ca0b3842638"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-integ01.json",
+        "bytes": 53522,
+        "sha256": "7677e92fcf55d3b84618da849c824c22609d54a40d0864e3bcdaf262fe0f30c1",
+        "gitBlob": "94ee4a118c7a7c139b4ba76e13ccbf27b5015717"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ01.mjs",
+        "bytes": 8577,
+        "sha256": "10b6a36bdc35f79700f193a3d1eb09aac053b3b20bbcbceae9459c8606757110",
+        "gitBlob": "efd252e1b393db13eaeda62d71e39e80435e94bc"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-integ02.json",
+        "bytes": 63222,
+        "sha256": "1d812a2c78506b439070574382a26091b756642395e5001ba1d0095f0385e254",
+        "gitBlob": "55fe1e98a06ffe0c57e6f7d0597738b37795ca09"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ02.mjs",
+        "bytes": 12179,
+        "sha256": "c96cbbe31a4f00e479a7f99aa6e592a82f040a31a5ad8047e0ec432390518888",
+        "gitBlob": "3196004cd4c2bcc62bba7823dcc3493ff72550ab"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-integ03.json",
+        "bytes": 56584,
+        "sha256": "2564018e2e33de5ce1357a194ad8c6676d1575e95d30197561f5c6a3c1987b5d",
+        "gitBlob": "cff58201ddf0f14246098f7a14810ed33db1f96b"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ03.mjs",
+        "bytes": 12179,
+        "sha256": "e0758122d9de429adff4dcbd743a18a7d367679d8177dca6e8993717afedf162",
+        "gitBlob": "9bbae27d992cc6c77f85ac2af02470e4ead49954"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-integ04.json",
+        "bytes": 57287,
+        "sha256": "8ef4d53e38d2dcd9e398a5fbb1847cf0b23dc25c19dc972a1de79901ca87ae42",
+        "gitBlob": "7cb9fbd71548e465441031b8cef3dcdc63c9a417"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ04.mjs",
+        "bytes": 12179,
+        "sha256": "2a94c8e85384201123d749a72cef453f2b04241fa27249351a7bf8b16e4b7f9c",
+        "gitBlob": "2eec65dc49f5b67fdb45ab5de81b5676b4842df9"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-integ05.json",
+        "bytes": 483792,
+        "sha256": "5f81325bae2781a77ccabc3690703d62af61cab1522bdfb7c6829edd824e4063",
+        "gitBlob": "8d83b1e5309a4a9558ef8caf3e366dd8980fe00b"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ05.mjs",
+        "bytes": 17716,
+        "sha256": "2580dbaf86fe92f486006354c858cd58a14e02a568a5d6375da1b06912aafb5d",
+        "gitBlob": "25cb45ef0567094ce7e74868a1bd39da5da32882"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-integ06.json",
+        "bytes": 553046,
+        "sha256": "0f3063c67a8cb07ba5a3a6e5f6d96aab31c841cb5082d55db0331b6a10491eff",
+        "gitBlob": "f76c1f3a06a0d7915006edd6d276229b67a0bbd5",
+        "lastCommit": "9571c9624f269402a26aaf751434cfc8dcb9b249"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ06.mjs",
+        "bytes": 43460,
+        "sha256": "8c2bd316bacc8e75a8ab5501867b4e21401d70f28823c4c3d443f253d2e6f9bb",
+        "gitBlob": "ecb5db5497e66b9a27fe9f25a23a260d7fd613e8",
+        "lastCommit": "9571c9624f269402a26aaf751434cfc8dcb9b249"
+      }
+    ]
+  },
+  "additions": {
+    "directInputs": [
+      {
+        "path": "packages/core/package.json",
+        "bytes": 4018,
+        "sha256": "e3001c359f575b2e81708f9c4b5209f3ea53deb2c928192af3e6c6e9fc3a65b7",
+        "gitBlob": "4459f172ea9882bf510d4ad9b244178f84f0748f",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/adapter.ts",
+        "bytes": 5245,
+        "sha256": "22cb2becb378d2d9018713045b78d6f762faf08768b2611b36dc4b8491aefb27",
+        "gitBlob": "e07d8d2b8742cac802c2a9046da939d4f85f7eb0",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/canonical.ts",
+        "bytes": 40038,
+        "sha256": "35d840a4b17d9008ee738b669512fbe9779515883c7dc49835baceaca70ce705",
+        "gitBlob": "cddc743df593cc2d074f27229a795cbb95216865",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/crypto/keccak.ts",
+        "bytes": 6947,
+        "sha256": "aa233992e517fc113c9914afc44be189888de5b6a910926838e099d77e68d12a",
+        "gitBlob": "d3c7e7d56015ad5972276fb09c9f1b0887b0e769",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/execution.ts",
+        "bytes": 117855,
+        "sha256": "9cfab11549e9f77cbbe1d880b7d994b121d78f786c6f977ed4fe54b21939e845",
+        "gitBlob": "57ade514ed2fb5aac0faf2d19e9ce9a78015d6ce",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/hash.ts",
+        "bytes": 17992,
+        "sha256": "4cf22e563a34b84f9bae6ed5a0a15f3845f6f0b007bd0294118c9c7543daee15",
+        "gitBlob": "44e4625a160a4b3fd3a515c6170af9201d3638d9",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/history-read-observation.ts",
+        "bytes": 2443,
+        "sha256": "63d81f20c21eb8de04b9652938d36829500919d56a79340b29101687e31e9bcd",
+        "gitBlob": "86b36c6a6e8d22e51e940aec309baf629b2348ca",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/index.ts",
+        "bytes": 41512,
+        "sha256": "7c39a4a5970a0cc8257382b617d9c487b421f5ee864a43b74c386fed20d62c01",
+        "gitBlob": "71793f249fda46292914272804e415d226710f4f",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/input.ts",
+        "bytes": 14013,
+        "sha256": "ca43224c32770280eb3de55683cfd6a6a826d420e82403c089668f6429cf3274",
+        "gitBlob": "d2899b926ea6b28535b93554a479a86ca2570b46",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/migrate.ts",
+        "bytes": 86534,
+        "sha256": "7fb4dea8bb9509e93a874c33ed7f1cbb639079ed783a6d0567ce87a144ec96b6",
+        "gitBlob": "01a54561c4ec88c64c52d28413c0e313a14f8400",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "bytes": 607824,
+        "sha256": "75dcb81b3a52b211d2705472d2decf07b6753f0fd472aa64dadd68e8677f0818",
+        "gitBlob": "52fbf198e8fcd591f9485ac491c20905f8b39c91",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/packed-item-facts.ts",
+        "bytes": 11265,
+        "sha256": "c6157c73bd12b5a223ac30beb4dad4cb06cbffbc99f41bb289a80e0d1e6f4ebf",
+        "gitBlob": "e126c084bdefa2a7cc3906fd136a6252b22f055d",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/platform.ts",
+        "bytes": 96627,
+        "sha256": "97ceed39fbee6666020434034df9f5c26a3d674f58aa78634b91e60dc79dc10e",
+        "gitBlob": "1cbbfe22557b0db70e0491714833b06e0d0096de",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/record-read-facts.ts",
+        "bytes": 12634,
+        "sha256": "e2190092ca97f50191a9c441e3fb57aed3342434c179bd575ae89b64cec5a5e4",
+        "gitBlob": "0b7c9377b9590fdae4bbb0435616720a5aa0a4fc",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/relay-operator.ts",
+        "bytes": 8275,
+        "sha256": "5fdd9261d1c62a906fc273ac0b427f3e739c94932f669d8d8b72ad1c8607d202",
+        "gitBlob": "1d6d8ded50db58a7db9e1777dd8e10ddb05c7e9f",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/seam-read.ts",
+        "bytes": 647,
+        "sha256": "95afa4977a9cc7fef7b24635df08fb91a6bcaf2f966bf4a64126d4b22a11388a",
+        "gitBlob": "e2092d93f340b91191046c082cb5a7e711f0d940",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/session-writes.ts",
+        "bytes": 65614,
+        "sha256": "22df242657a50e7f5bf78fe22f0da120dc0b2da5393fc65d45908b64dd2c4b1d",
+        "gitBlob": "22c5bbf8b49653bd9dd0c7aebb57f7aea59fb9d9",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/snapshot.ts",
+        "bytes": 14490,
+        "sha256": "7df9bb96c2be9e897a9e084e6f733a69447dee335aff5a72fc2114254e60b03a",
+        "gitBlob": "61d56bd8d4cc32869b7b0de095271cf5d1cebf87",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/state.ts",
+        "bytes": 186462,
+        "sha256": "e3b318b3678db434d5084da2ec15bd19cc8effd721af2b82446adeb99a88a097",
+        "gitBlob": "ab8e0b3413490278c38c9e38801ff2c01042960b",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "bytes": 352389,
+        "sha256": "df79c16e1bdf6a25444df98ee68572707548b07bf9c8138b99473486b7611084",
+        "gitBlob": "5b85bfb8b42a4d23969977173fd6f52117efd2fe",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/types.ts",
+        "bytes": 45198,
+        "sha256": "4abf2de4fd95527f6ae24504680239ecfb323f423c094be4705dca4b4621f325",
+        "gitBlob": "b7ee1284f9ba9f73af8fb523fedf00f0928b1a4f",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/test/support/seams-live.mjs",
+        "bytes": 37402,
+        "sha256": "b88f171e37449efad86d042f1b11c12f103758ae2bcfe34f28c5bf8f8e5e1d3f",
+        "gitBlob": "2c85421e42ee3ed1482d6093adac0483a8add85e",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/package.json",
+        "bytes": 2752,
+        "sha256": "03e47e2a6431c4fb0d09fe7458280662064bb8ce351bbe463b16e673e288efa8",
+        "gitBlob": "a714a73156381eddce244121a1afb6c9fe1c915b",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/anchored-walk.ts",
+        "bytes": 31482,
+        "sha256": "50168b2cfe8d1ad9730cdbbefeab1ef3839a3e3aed28ca139fa584adbabbb124",
+        "gitBlob": "ed3d3a376da87f508b2023d9a22d37652629885d",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/cli.ts",
+        "bytes": 22576,
+        "sha256": "6909762afdb258e5100fa35c8c06bca855b7565eb4610b734768014ddcd9cdb2",
+        "gitBlob": "85beeda959cf8fc82f70aabec9017c078d86e3d1",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/config.ts",
+        "bytes": 27096,
+        "sha256": "725fbeeead4d7dc9ea0e99af940b2b83780f952ff7042b52a4c5c6a125c3c2d4",
+        "gitBlob": "4b8d1e8b0d352ec5e1da490626e5d77cee04b669",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/data.ts",
+        "bytes": 28736,
+        "sha256": "34c43f6f8a1c4c487b835c413aadf9931d86c64fe4796a85572630597adefbf4",
+        "gitBlob": "6317d2302daaecd1d7a7031b2f6ebaa42eefed95",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/dispatch-files.ts",
+        "bytes": 23812,
+        "sha256": "d662f17a1b80ac1c485c8007d8f2381a67ff5b23aa48260da0130ae71164a125",
+        "gitBlob": "e3e5326901b9cc076b00ff730517aedda0e77b02",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/eligibility.ts",
+        "bytes": 7724,
+        "sha256": "aa6085277712cc84ada0b484e59ecabd8828503c5249956715efc6456e3dc59f",
+        "gitBlob": "b8954ddd49cbe117935332be3942336b5c7c7561",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/gateway.ts",
+        "bytes": 178357,
+        "sha256": "47376400645c4dbf4cd3f7c5db51c7542429a7a73d9a8af5232ab5fca8b23603",
+        "gitBlob": "e5a61b15d1ec5db7601706a242da0cef6e5fdcd5",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/h2-trace.ts",
+        "bytes": 1473,
+        "sha256": "468dbb6f30cf41b2a797d220c541cc5ac9ec40d1179d281cb905f10c5f674263",
+        "gitBlob": "e09d6aacc57dc1ad73fc283d0d12f5d716990592",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/history-read-observation.ts",
+        "bytes": 2195,
+        "sha256": "80ed57d48d8767de2ec68e9e8fd00131364544d80a4a35c98d24fc8ec9d0a514",
+        "gitBlob": "692e1faf93ce865e42c0fa5fd41448668828792c",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/operations.ts",
+        "bytes": 3380,
+        "sha256": "342878c6331d235d0ef166148f4017106c9f9444ca8caeff54b9d3b1d786f2f7",
+        "gitBlob": "b4cdab7c7721b0245151a20a4cf2340a3a0bd1df",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/outbox-relay.ts",
+        "bytes": 17752,
+        "sha256": "a604df306a7a4cd1d23d2b0a907cae53ad529173cf784367086cbd235b1ea4ab",
+        "gitBlob": "52dbffe775e0beb7d114549d35019b3e07e7182e",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/pack-format.ts",
+        "bytes": 21228,
+        "sha256": "bd945d19426f4b02a947ee6739d9bae0682d58bbc1955a35ed55329b08303a0e",
+        "gitBlob": "0332048c6cf5cee5d7e507ca1958a6e9cd94bc36",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/pack.ts",
+        "bytes": 47634,
+        "sha256": "37327ad5b10b3716ea14213e2b3996041229c154ed52fc7909d0af3c087fa896",
+        "gitBlob": "dc9dc51ec270919f91d922cc02a8587dc8a24696",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/packed-namespace.ts",
+        "bytes": 28063,
+        "sha256": "cdabf2f3b1e55cd5a3c22193a0cde56c71e6a0059f2c5fc0a8e0efa6c1be6125",
+        "gitBlob": "286527543b43c8e54434ea9f05bf6c440f1d42dd",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/record-lookup.ts",
+        "bytes": 32011,
+        "sha256": "29cd09346de62ced25b1fea8a0bb2f8eb32e4274984398344e6fd4548c9c1043",
+        "gitBlob": "bf0dca7c2fe6c79ba4d704dc95c94656e151d8f5",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/records.ts",
+        "bytes": 30264,
+        "sha256": "32af98090b6c57daaa2c9af032dc0e61229d85082f26fc1cff7bf82b9ec71a5e",
+        "gitBlob": "e51308e63ea9e84e56bf9bcdd498cf7578082eac",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/recovery-permit.ts",
+        "bytes": 7597,
+        "sha256": "d30c4304183e317b0c567140957e93cf451c45e840d3e4ca7837ef7ecf0b6bbc",
+        "gitBlob": "343f8b574380f9585626094d093ae19ace9a1df6",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/relay-queue.ts",
+        "bytes": 10383,
+        "sha256": "668f936356f89cc5bc752e1b8e41d0670837646acde4e96b24b15030a81101cf",
+        "gitBlob": "6b2f0fa405e7b69149930793ba505d33fb13d0d7",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/retained-request.ts",
+        "bytes": 13437,
+        "sha256": "1a91d2a1ae5a472c2261c84d5fffa1d3d6852114297e05397d45b6101f264640",
+        "gitBlob": "5142eefcb46689a1ae9b6c2f82f7185baeedfbb5",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/server.ts",
+        "bytes": 8600,
+        "sha256": "4296a948c03a911ca09afcfd28f76127cb9ed4a0058f80363734988e4ee014e9",
+        "gitBlob": "eaf44d0870c4a622730bbc2593da6f9527ffdbc5",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/shared-snapshot.ts",
+        "bytes": 14852,
+        "sha256": "c04423071037de3ace73737040f8400f43c90f9b90a82c1c365192704391e6e7",
+        "gitBlob": "64857c16cd7bc8ecedb8cb09aa84422a6eee95b9",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/snapshot2.ts",
+        "bytes": 68501,
+        "sha256": "a5ce365911ae171370869b0c710fbf497c3052aedd275899960c05e26ba37755",
+        "gitBlob": "f907601e3ec5c732080e986dd6ed4357899d55c4",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/stdio.ts",
+        "bytes": 17038,
+        "sha256": "b0400701ec88e97f8d95668eff5d09aaadd820492fa19afb3460ddcfb57062b1",
+        "gitBlob": "598bd31dddeb29d63554c9d5cea10c0efd348484",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/stopping-files.ts",
+        "bytes": 9948,
+        "sha256": "059b7e54d0d87461c8e8929d695b8d32bfe01b8e77446a975aa88e54b5183f5c",
+        "gitBlob": "3ace3d802987d21772ec1f6c978ad202fd7aa924",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/storage-census.ts",
+        "bytes": 11829,
+        "sha256": "86b37d4130eb1952c955370fe9dcb3fda0ce8c7ce1554af49228722896be3fc9",
+        "gitBlob": "e17dba6d33881073e85fd01e74db780b963838fd",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/storage-generation.ts",
+        "bytes": 25759,
+        "sha256": "f6e9f8bf24e8dce4958895f411a3e9a034a5e427d41614a9090248493dc72dc2",
+        "gitBlob": "918fead8f5f6529a6129169926a9f30cec881897",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/strict-json.ts",
+        "bytes": 4444,
+        "sha256": "f1214f5ad28bce691a106c09c6c9adb17a7789b77d7ebb0b1c70a1cee7e03d69",
+        "gitBlob": "71d29c2147a046b3e0b51a6395ef9866606d905c",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/upstream.ts",
+        "bytes": 16286,
+        "sha256": "53cea5c4737e255c9769f1e0af3fb457d3c43adfc46499528aaa61723b1ab443",
+        "gitBlob": "2b7538dba0c5a5345422f24809a9de67efb2b28c",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/verify-family.ts",
+        "bytes": 23288,
+        "sha256": "ec594095e6aed79b5a5566b6c602144b00a2e760cdff45efd3215f46ca1a408d",
+        "gitBlob": "171fa4c5dd2656cad0cfda9224fea4ca4e9f4977",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/e05-merged-source-v2.test.mjs",
+        "bytes": 38502,
+        "sha256": "a7f14fbbc5a74f493696276e406d11c2907092f3bf233e4b73937f4b82e9d49e",
+        "gitBlob": "578965f8af8b9fda974391f6b42392c479786d5b",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/relay-host-history-boundary.test.mjs",
+        "bytes": 27521,
+        "sha256": "74f6a4f3d059bba5775de193e87b9e0e7f93f52d1c2c2b7a6a210e48d7bc3d60",
+        "gitBlob": "ad489255898d939f9fb7d0c2b248f7d0eec737fa",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/relay-host-history-counter.test.mjs",
+        "bytes": 15904,
+        "sha256": "2dc1d57a2b1f139e9a5c073340c7f9b523cf52dd381d00e8bb0b03a87f83e285",
+        "gitBlob": "6c61304f0595c347e7207274a94dffcd398e4773",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-observer-v2.mjs",
+        "bytes": 28924,
+        "sha256": "55ee00bdefe6c8aff2e4c05a55e8fc34496436b4aac223ef2d6dbf170a89edc5",
+        "gitBlob": "eda0405be7564d2ab3995a21dd54e54d148dcc61",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/relay-storage-fixture.mjs",
+        "bytes": 13328,
+        "sha256": "1ddbf0525598a43fcc349165462363efb7c3d552440bd1cda7d6a8377c53684a",
+        "gitBlob": "348e9b157739e054666c2efec65351e2d41431e0",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/seams-live.mjs",
+        "bytes": 2861,
+        "sha256": "34891d719e781af94eb3f4c015cdc1860479cb73f1ace507c1ada8d39c1a5663",
+        "gitBlob": "a3ccbaa04579541d4b370bf835bc75e067e3ac12",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/close-budget.ts",
+        "bytes": 3353,
+        "sha256": "accbea1ceb19e11acb5b9a87575079e4df41dbdc70463dd3408e0ffea54a4e31",
+        "gitBlob": "e42f49eaa12b6fcd990fe50fee84ca98ccc42914",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/seams-inert.ts",
+        "bytes": 7880,
+        "sha256": "8224dcd8b5085e92df3e31128d3375bfe2a36f79fac1491311090d0fb74983f1",
+        "gitBlob": "cdf211eb8050e57dd4e938d803eb37e916f3763e",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/operations-relay.ts",
+        "bytes": 35437,
+        "sha256": "97f8a616d64463233d04bebf737ff0ce2f2ce040428bddbd18720e01380adbff",
+        "gitBlob": "e94c480985d65c4663ba2cbd21d460924639a547",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/operations-lease.ts",
+        "bytes": 103433,
+        "sha256": "10dc6bbb8c063cea9df12d5e90ad7aa33750f7735d7f4635a38bbbdebebe97aa",
+        "gitBlob": "10f82085e5ab64ba61bd9b32ed7d8cf852396e01",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/operations-pack.ts",
+        "bytes": 10211,
+        "sha256": "103d22c1181f7c1c8c4bf9191863a79d0042afd34658c35f85144f76494b1790",
+        "gitBlob": "ffa79abccafb0b7c5f6ca811d4f97aa0bfe0f7d7",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/operations-case.ts",
+        "bytes": 4492,
+        "sha256": "ad55501f8e181b23aff5b725fd26eba05db278f1ce9dc1d5cea55a1f0b5299ce",
+        "gitBlob": "5a68abb3ba2f7089e273aa404a2a42f71da83877",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/operations-seam.ts",
+        "bytes": 661,
+        "sha256": "dba02f43ec1b867a054e81af1ce9c2cb908bf4b325150b51abf049661dd117bf",
+        "gitBlob": "a610179462a5288f41eff9dc9754cf50b6301e52",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/gateway-public-error.ts",
+        "bytes": 21319,
+        "sha256": "1610c20e785daed26f9ec293ccac350fa5d0a958d0cf9ce3d16b28972ff47308",
+        "gitBlob": "99d21ea5392e4141c5e30ef1552ae53c80a1bb2a",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/before-invoke-failure.ts",
+        "bytes": 1609,
+        "sha256": "94a9ebded44edf04ab03731612b478c62a8cb94323c6c33e71465724adb694f8",
+        "gitBlob": "63919f046e34d0df91d8e471ca38b082a9cc1bb8",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/src/before-invoke-failure.ts",
+        "bytes": 5148,
+        "sha256": "165b52a87bc0934f8a1348fec20e4e694cce75b58546723719705b97225c24ff",
+        "gitBlob": "8d0a8df5dae931e762a901f97210133773f39353",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-legacy-access-final44b-v1.mjs",
+        "bytes": 64658,
+        "sha256": "c96c1a5bd4b5750beefd198d2e8d045da8762a87cb25d14ae7614a115d8138e1",
+        "gitBlob": "290f1f689754483f29a92db821fd028d150b6a13",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-owner-closure-final44b-v2.mjs",
+        "bytes": 19806,
+        "sha256": "47f4941ffa684306702226dea36483b26c936b624f5bee8c56213a2aa537f6f8",
+        "gitBlob": "72ad69e7632d6fc4f2d431d9e35177ee3f3da9ed",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/staging-buffer.ts",
+        "bytes": 6254,
+        "sha256": "bb1c7094dce9e2c32f8104e114ec6997a234d7ace2a504da78bb0445006e3edf",
+        "gitBlob": "1ae39614a3ba14496a86a89679bd690087dd61c7",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/refusal-shape.ts",
+        "bytes": 8729,
+        "sha256": "14b7535ce7b9388cbad7d5e12055edf7dce0d2870a4a8c9ecb0f0d335239c373",
+        "gitBlob": "cb3c814d7f3a6ebbcffe3ae80da39c3c3bd3bf97",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/internal-memory-gateway.ts",
+        "bytes": 4519,
+        "sha256": "1d19546340c7c948f95ec2983d22f192676fba0f7e6405dbac3a7c46c7b9070d",
+        "gitBlob": "14d00ecb99d6453d5ddf07eb11ad77d4770aac52",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-data-integ07.json",
+        "bytes": 80044,
+        "sha256": "265a625b76e73e1466104d8babdf2a3dc4b86aff72fd5b940b448d9163b1778c",
+        "gitBlob": "9307d0bf70531d0344d4edd014a5bf6115518295",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ07.mjs",
+        "bytes": 42115,
+        "sha256": "7a5ea2a30909c3f35bd6051d15732be1c283e02295f5e94ab3908240b226cc7e",
+        "gitBlob": "cbe15bcf073095350a9a335da6a1504713462a1b",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/mcp-gateway/test/support/logical-store-supplement18.mjs",
+        "bytes": 2844,
+        "sha256": "f3ea604135f75492c2904c5dee3846f6a6636c6a2220e01072763f6955cc6a52",
+        "gitBlob": "fb9624fd84d664f89d897de7c6bb9c296b7625e5",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/errors.ts",
+        "bytes": 882,
+        "sha256": "8e230e8f0d94b4eabbf63f3b1cfc45cc1623e61135db45ead88bafbdec628390",
+        "gitBlob": "102336bcfaca6e02a1b2b1e1c1ef1448190fb08e",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/hook-account-settings.ts",
+        "bytes": 2395,
+        "sha256": "245920fd7ea2e669fed73bc5ffb28cc99e2040d75355f95b416ef8bf44981384",
+        "gitBlob": "b01f2c4c2ba956c78b7f622da010d77acb176886",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/hook-record-ids.ts",
+        "bytes": 5733,
+        "sha256": "9a731a2ee5d27ad511cc2f294187d5a2e4b7eaf55085fee76d338c9202821ac4",
+        "gitBlob": "4ac26b028cda08686d821188148d9bd11deb9371",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/events.ts",
+        "bytes": 181151,
+        "sha256": "6937c74db4bed8996f709c07bd5cc814e94053bee5a35efe18bdb7b9f6b3cddf",
+        "gitBlob": "c93583e2f0bafb2711fa726b413ed8b24be13e7e",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/state-rebuild.ts",
+        "bytes": 40524,
+        "sha256": "02881ecd06abf505cfe41a0ed1265a36d50a31c81fcb914e02848be8fe8a6604",
+        "gitBlob": "1de93d8fdd4b3a019237cacbf1a81887b7a2a626",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/replay.ts",
+        "bytes": 28837,
+        "sha256": "fbd0ecad5b532037b53da44e3928deb4dfa751c7e2af1882f75ee42c88145079",
+        "gitBlob": "bb1e3b212217189346264094cd1e2cdca3305116",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/core/src/operator-records.ts",
+        "bytes": 81935,
+        "sha256": "a6a6e739af414b18cd661e7932b235d8d8b2216d0f44ac6d1ee072dc34c0c24c",
+        "gitBlob": "24f322fd378f3d3c539e9479a44ee405135ebb38",
+        "mode": "100644"
+      },
+      {
+        "path": "packages/cli/src/doctor.ts",
+        "bytes": 169403,
+        "sha256": "2fb937ade04ddd0cc7819e0d1af340682da0869f1345fc4fa4268fe7f4db8bfc",
+        "gitBlob": "064d72499c4ca28f06b901bd9a31619b640cedf5",
+        "mode": "100644"
+      }
+    ],
+    "hookRecordIds": {
+      "path": "packages/core/src/hook-record-ids.ts",
+      "imports": [
+        "import type { CanonicalEvent, ReplayState } from \"./types.ts\";",
+        "import { createHash } from \"node:crypto\";",
+        "import { codePointLength, isIdentifier } from \"./canonical.ts\";"
+      ],
+      "declarationNames": [
+        "reservedHookId",
+        "hookCreationId",
+        "compactHookId",
+        "validHookNames",
+        "recordId",
+        "usedHookId",
+        "hookWriteFailure",
+        "legacyHookIdCount"
+      ],
+      "statements": 11,
+      "shapeSha256": "e9469c040faa65dea1c014119da4bf2e2af2702c93f9cbc2580072f2d2e979c3"
+    },
+    "hookImporters": {
+      "packages/core/src/owner.ts": [
+        "import { compactHookId, hookCreationId, reservedHookId, usedHookId } from \"./hook-record-ids.ts\";"
+      ],
+      "packages/core/src/store.ts": [],
+      "packages/core/src/migrate.ts": [],
+      "packages/core/src/state.ts": [],
+      "packages/core/src/replay.ts": [
+        "import { hookWriteFailure } from \"./hook-record-ids.ts\";"
+      ],
+      "packages/core/src/operator-records.ts": [
+        "export { legacyHookIdCount } from \"./hook-record-ids.ts\";"
+      ],
+      "packages/core/src/events.ts": [],
+      "packages/core/src/state-rebuild.ts": [],
+      "packages/core/src/index.ts": []
+    },
+    "pins": {
+      "store": "df79c16e1bdf6a25444df98ee68572707548b07bf9c8138b99473486b7611084",
+      "migrate": "7fb4dea8bb9509e93a874c33ed7f1cbb639079ed783a6d0567ce87a144ec96b6",
+      "appendEvent": "d9f8e713df4b529785b08545efece69f4ab760e4bf095ba949d4ca7f436882f1",
+      "isGeneratedHookWrite": "5bf6eff0eddd40193f5d50633a5a8be2d0ce07ccd63fc0b7f07d77167ed93125",
+      "applyStoreWrite": "3ffd8542a2e075fd74397e2ae37f5a3c1db09d3303b478bf847e3c89781b73b7"
+    },
+    "pinOrigins": {
+      "store": "Astra directPins (reader 7fc2dcd6)",
+      "migrate": "Astra directPins (reader 7fc2dcd6)",
+      "appendEvent": "Astra directPins (reader 7fc2dcd6)",
+      "isGeneratedHookWrite": "Astra directPins (reader 7fc2dcd6)",
+      "applyStoreWrite": "Builder-added by the generator (b-bind-01); not one of the four direct pins of the reader. Astra accepted the value in her review of the pair (packet 946473a6, REVIEW.md)."
+    },
+    "builderPins": {
+      "replayOriginRule": "55e7295c0ca1f898c71550acfec5791c764a6612ef4986ea02c80d1e47c3fc15",
+      "applyForAppend": "45a76d42d4fc0072faf029192d061604b0cf7bfd7dd1c6dfa0c125243449b833",
+      "applyWithOrigin": "32e3ab71519d6feec7847376703ff1890bad0a6268138833e1506ff3c360719f",
+      "applyEventBody": "a44a65eb6988947137801f0819038a90dd25592c5d1d5a1fdf01ac6b2e4558a3",
+      "applyChecked": "5b58135cde0c760f5485788e2356095c6cc775dd05e7f830e36ebce185d8f20d",
+      "transcribedPrefixEnd": "606bcf93cb195b3687e0a7694deafc93a27da509ef9422edfc01f97b400026fc",
+      "createHistoryStore": "16c75a2ffbef95933eb38a0b837ce353a99b3d468124f83edea1cd2ab9d6ffb0"
+    },
+    "builderPinsNote": "Builder-added text pins (revision 2, FABLE-REVIEW-INTEG06-01 finding 3): sha256 of each declaration text, and of the one origin statement in applyChecked. Not pins of the reader; every file is also pinned whole among the direct inputs.",
+    "hookWriteOrigin": {
+      "path": "packages/core/src/owner.ts",
+      "identifiers": 10,
+      "passedAt": [
+        {
+          "call": "write",
+          "argument": 3,
+          "of": 4
+        },
+        {
+          "call": "write",
+          "argument": 3,
+          "of": 4
+        }
+      ]
+    },
+    "publicEntriesChecked": [
+      "packages/core/src/index.ts",
+      "packages/core/src/local.ts",
+      "packages/core/src/store-public.ts"
+    ],
+    "isGeneratedHookWriteText": "export const isGeneratedHookWrite = (event: CanonicalEvent): boolean => generatedWrites.has(event);",
+    "guardedDeclarations": [
+      {
+        "path": "packages/core/src/owner.ts",
+        "name": "currentState",
+        "textSha256": "60fa481516e62866d8c5952945934542b3d2f0365d805e4858e3d5b1a84eed27"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "name": "configurationSeed",
+        "textSha256": "e485b3353bbeb43d88a04ffdae835822e562d2a1acfb97bffab52e3acfb137c7"
+      },
+      {
+        "path": "packages/core/src/state.ts",
+        "name": "storageGenerationView",
+        "textSha256": "de18b99b62fd815ecc869d4bec2e6424a48b2a636c8482d6ca3f7a21cade4263"
+      },
+      {
+        "path": "packages/core/src/state.ts",
+        "name": "applyAuthorityGranted",
+        "textSha256": "229958abcfaef7ef9ceeee6cd774584bde4aa8c6f60745b8f1b5e55a2e062761"
+      },
+      {
+        "path": "packages/core/src/session-writes.ts",
+        "name": "relayWrites",
+        "textSha256": "a02621193db2eaae88741dfeb2d1d10b590e174141b521184af61646ca51ddec"
+      }
+    ],
+    "ownerSelectedHookUses": [
+      "unusedHookName:usedHookId",
+      "ordinaryHookName:reservedHookId",
+      "attach:compactHookId",
+      "attach:hookCreationId",
+      "attach:compactHookId",
+      "attach:hookCreationId"
+    ],
+    "hookUses": [
+      {
+        "path": "packages/core/src/owner.ts",
+        "line": 2565,
+        "call": "usedHookId",
+        "expression": "f646180b4c341cdb3b516cf8ef3797015485cd4ca608c68fa93f4fd8277181a1"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "line": 2571,
+        "call": "reservedHookId",
+        "expression": "e1eeed07c8ae12ba20c9a1ae07f17922a139a2938778e505b342a225f1e39b64"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "line": 5484,
+        "call": "compactHookId",
+        "expression": "dce1f334aabdf3aca2bf45fb540dbedcc1e0bc0595b5180ee2086632141a5004"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "line": 5489,
+        "call": "hookCreationId",
+        "expression": "483f6d93ce1fcc049de509aaa57224070c22b7dd55a1a02f015fcf357f7149ee"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "line": 5536,
+        "call": "compactHookId",
+        "expression": "c211a2b57a1734b18e7b7944a7e2d66a89aa0f1317dc2a8dbd2ae48be913f923"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "line": 5541,
+        "call": "hookCreationId",
+        "expression": "a7b9fcc39ccb212278923d3485f0d893860a57142f39f3c9adcd1486b497f159"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "line": 6995,
+        "call": "reservedHookId",
+        "expression": "82fe5b974fc39a2b6b8c472d197171ca2ac45efc9565579ce40712c8380b1c1d"
+      },
+      {
+        "path": "packages/core/src/owner.ts",
+        "line": 6995,
+        "call": "reservedHookId",
+        "expression": "91e31085ab552c97397a76bb4b1d17e08fc5ae05a320dfdd3eecc5fb6531a722"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4974,
+        "call": "applyForAppend",
+        "expression": "d1edeb8eeaaaecf59122e5e8cbf199cf342fe790708b58308efdf91ad5078d05"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4974,
+        "call": "isGeneratedHookWrite",
+        "expression": "8bda57f3ce88ecfc5be41e4c8bf471e2b00d2362d18e594f395e559186cbff64"
+      },
+      {
+        "path": "packages/core/src/replay.ts",
+        "line": 171,
+        "call": "hookWriteFailure",
+        "expression": "f434ad8e50504c628042eaba5003ad8734c51009a4f2627b871aa9439e839a4e"
+      }
+    ],
+    "a3Sites": [
+      {
+        "path": "packages/core/src/hook-record-ids.ts",
+        "line": 75,
+        "call": "validHookNames",
+        "expression": "5ca1258d56de7ff12ca2297c7ccb30b06bcaba899914bb35405f519937d5b802"
+      },
+      {
+        "path": "packages/core/src/hook-record-ids.ts",
+        "line": 100,
+        "call": "validHookNames",
+        "expression": "f81726b2c793f2377067fbb34a6972a336977fe9185fc377ba7a4aec42e9c4e9"
+      },
+      {
+        "path": "packages/core/src/migrate.ts",
+        "line": 65,
+        "call": "verifiedTranscriptions.get",
+        "expression": "afdb258a2eab663ac6ed415499e0e72010ee1f559e9bab353ee9ca9167157948"
+      },
+      {
+        "path": "packages/core/src/migrate.ts",
+        "line": 280,
+        "call": "applyEvent",
+        "expression": "fd3603bedc14c7785a7fc9e3213172472ac483d697de71d70c14d618b5b66081"
+      },
+      {
+        "path": "packages/core/src/migrate.ts",
+        "line": 293,
+        "call": "applyEvent",
+        "expression": "8342eab76eb97c3ed23a2d4b52d06837f7a5c2bc7b6767bc913cb9faaa1dcb64"
+      },
+      {
+        "path": "packages/core/src/migrate.ts",
+        "line": 306,
+        "call": "applyEvent",
+        "expression": "5b175eb55bcf5235229b70a65b92099127022aa425ad9c99e8f2030b65cdb7ac"
+      },
+      {
+        "path": "packages/core/src/migrate.ts",
+        "line": 650,
+        "call": "verifiedTranscriptions.set",
+        "expression": "30665b773edad7efa2781ebb86ea4147cc8d91cd7ca7e08e3d8c67f99194606f"
+      },
+      {
+        "path": "packages/core/src/migrate.ts",
+        "line": 651,
+        "call": "createHistoryStore",
+        "expression": "0ae30d0cbf9a1e7f3037b2f50bca2256e5ced0621527100baac1699b8039a5a5"
+      },
+      {
+        "path": "packages/core/src/migrate.ts",
+        "line": 653,
+        "call": "verifiedTranscriptions.delete",
+        "expression": "6c4ba74aa4a351072429677cf1f3e9686c2b458ede4e7e1cb423c816bf8dd2a4"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 639,
+        "call": "applyEvent",
+        "expression": "6e39ffa182c46b14ce398acd29112791fa367f9849c7b249fc8ff9e44a2123b2"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 3954,
+        "call": "applyStoreWrite",
+        "expression": "c36f449e7de77b69bb460e8fcbb9ffa7e66640d1946d66e9caee1df590d107a3"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4969,
+        "call": "migrationEnds.get",
+        "expression": "e86a01c5b87af4a266aeb1698186c7032d539f6b82f85bc5b46088a8a3ae01f6"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4972,
+        "call": "applyEvent",
+        "expression": "a8b80a5f6d9f4791e78f12ddf4a3743f5902f10aa0c4e7a46914682137bd48b5"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4974,
+        "call": "applyForAppend",
+        "expression": "d1edeb8eeaaaecf59122e5e8cbf199cf342fe790708b58308efdf91ad5078d05"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4974,
+        "call": "isGeneratedHookWrite",
+        "expression": "8bda57f3ce88ecfc5be41e4c8bf471e2b00d2362d18e594f395e559186cbff64"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4993,
+        "call": "transcribedPrefixEnd",
+        "expression": "7006f954eb5ebae337b0eb5cfa10755e9f7348fa4f89460441bd16c6246c42e2"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4995,
+        "call": "migrationEnds.set",
+        "expression": "2975defc92f3eae0d6f6b5df664e6c9f5f0b4d8e97afcaaba827c47b3a0b7049"
+      },
+      {
+        "path": "packages/core/src/store.ts",
+        "line": 4997,
+        "call": "migrationEnds.delete",
+        "expression": "3c719d2a6f68b3a61cfe46c733d66ecf2e7aacf129a8fec0243879b2d4d3d943"
+      }
+    ],
+    "doctorCalls": [
+      {
+        "line": 1288,
+        "call": "openHistoryStore(history, { inspect: true, allowUnpinned: true })"
+      },
+      {
+        "line": 1578,
+        "call": "openHistoryStore(history, { inspect: true, allowUnpinned: true })"
+      },
+      {
+        "line": 1579,
+        "call": "store.state()"
+      },
+      {
+        "line": 1594,
+        "call": "legacyHookIdCount(state.events)"
+      }
+    ],
+    "storeSupplementRecords": [
+      {
+        "kind": "FunctionDeclaration",
+        "name": "openGatewaySharedCore",
+        "line": 2163,
+        "sourceSha256": "91ebef87c3b09badff136130f5414e016c1e60aa08b44bccd65c0ed9db802a7a",
+        "calls": [
+          "captureSharedOptions",
+          "requireCondition",
+          "identifier",
+          "requireCondition",
+          "capturePolicy",
+          "configuration",
+          "openHistoryStore",
+          "EngineError",
+          "leaveKeyChange",
+          "store.state",
+          "requireCondition",
+          "EngineError",
+          "requireCondition",
+          "Object.freeze",
+          "enablePooledPrefixChecks",
+          "POOL_BOUNDARY_CHECKS.get",
+          "EngineError",
+          "enable",
+          "gatewaySharedCoreForStore",
+          "store.attestationsSettled",
+          "store.close"
+        ]
+      },
+      {
+        "kind": "MethodDeclaration",
+        "name": "expectIdentity",
+        "line": 2183,
+        "sourceSha256": "9ab6571522099e6677d0b2fd4cf8f6291079be9729b56a1994c4840be5d3ea66",
+        "calls": [
+          "EngineError"
+        ]
+      },
+      {
+        "kind": "MethodDeclaration",
+        "name": "#validateOpenedSideFiles",
+        "line": 3242,
+        "sourceSha256": "fd203c1b1c7ab7b138709c4753ac69ad1be2aeaf4cf4edf3fbdae031e010029d",
+        "calls": [
+          "this.#borrowRuntime",
+          "this.#expectIdentity",
+          "this.#markStale",
+          "this.#judge",
+          "this.#markStale",
+          "readMigratedMarker",
+          "this.#markStale",
+          "EngineError",
+          "migratedMarkerPathFor",
+          "migratedMarkerPathFor"
+        ]
+      },
+      {
+        "kind": "MethodDeclaration",
+        "name": "#lockedRepin",
+        "line": 4261,
+        "sourceSha256": "ec64be479c3d5a149b6e9c4ad93b3fb4524f1d0623f7693fe761c2ac6f6ce0d9",
+        "calls": [
+          "EngineError",
+          "EngineError",
+          "this.#assertOpen",
+          "this.#sync",
+          "refused",
+          "this.#borrowRuntime",
+          "this.#expectIdentity",
+          "this.#markStale",
+          "EngineError",
+          "this.#assertLockOwned",
+          "unlinkSync",
+          "this.#witness.refreshBinding",
+          "this.#witness.guardRead",
+          "this.#assertLockOwned",
+          "readPin",
+          "pinRequired",
+          "pinStatus",
+          "anchorLogProblems",
+          "refused",
+          "PIN_PROBLEMS.has",
+          "pinProblemError",
+          "attestationProblem",
+          "refused",
+          "isTrellis",
+          "EngineError",
+          "isTrellis",
+          "this.#signerAt",
+          "EngineError",
+          "isTrellis",
+          "attestsExactly",
+          "(({ previousPin: _dropped, ...rest }) => rest)",
+          "this.#now",
+          "this.#pin",
+          "requiredStoreValue",
+          "this.#recordHashes.at"
+        ]
+      }
+    ],
+    "platformRecordSha256": "e7855139e6593c12f73521187bd309f98c127c003659b2b81561ae978d5a3d09",
+    "closureDeclarations": [
+      {
+        "name": "LocalOwner",
+        "kind": "edited",
+        "before": "5314fc56348e37750f1d0aa713522f5f51d6206db097b65fe67fdc43851414c6",
+        "after": "acf9ec884fc0ebab8a51a788754a733c6deeaf5677e41357681c729bb18c87b7"
+      },
+      {
+        "name": "appendEvent",
+        "kind": "edited",
+        "before": "b797f1c0056e9dda4f504417766071a27c46c3a3fd2845a2506945af8f9eae1c",
+        "after": "dca1fe787b8e8ed9c5563feb93d7a93059e63571ef8f368426288985ecbc6c9b"
+      },
+      {
+        "name": "successionSteps",
+        "kind": "lines only",
+        "before": "0c9e731d7dc3b83f2b683e4bd6f333b7c7baa3264876e597460159592f4739e5",
+        "after": "9ebafdc29e65ca4d42a9afa1ff182070c6e9ff2933aede030f832d013156d995"
+      },
+      {
+        "name": "attach",
+        "kind": "edited",
+        "before": "3caef9c6ab96b559941931e5c10e39d79839e2b5713ac263d4f1d80d0febed7f",
+        "after": "5564137dc7e939f828f3e9bd06b0afe18bf2c2b475b0a51a3ed764999ed84012"
+      },
+      {
+        "name": "hookWrite",
+        "kind": "lines only",
+        "before": "c2a83a318074451abeef71c04d455dd1a060b45f3c38a528084f3b6c346e1f8d",
+        "after": "5c839ebe89d0ce5a6ae3ceb7a57c1e7d5d27f32db32b2ef931bddaec11afc07b"
+      },
+      {
+        "name": "generatedWrites",
+        "kind": "lines only",
+        "before": "38152cd9a97562c875f29ede32f77e53873a99838252ae88e5858d29e19a4e7a",
+        "after": "1cbb2d84fe7a60238e86f777c23e08f023ec47aa89fbddb49d397d451fb49adb"
+      },
+      {
+        "name": "unusedHookName",
+        "kind": "lines only",
+        "before": "d6ee04200653d18daa91196876e9b11ba06c8d4c09e0894b1aaa6a1ab8486901",
+        "after": "43d0df5a7fada917c3f7503d1bf39615d3188e9da99dd44ec8aef2715b605fba"
+      },
+      {
+        "name": "ordinaryHookName",
+        "kind": "lines only",
+        "before": "90be7041d581a909e1c54c3f68e22898f3ceeb6a779e6e1c26dcfbb495a55c7d",
+        "after": "f93e203306b8c3258cb5cfa3728f9747381553585afa7b00c1ad9c4484649711"
+      }
+    ],
+    "semanticVirtualNegativesKept": 22,
+    "addedVirtualNegativesExpected": 10,
+    "addedVirtualNegatives": [
+      {
+        "name": "hook-ids-fs-import",
+        "path": "packages/core/src/hook-record-ids.ts",
+        "guard": "hook-record-ids-imports"
+      },
+      {
+        "name": "hook-ids-one-byte",
+        "path": "packages/core/src/hook-record-ids.ts",
+        "guard": "hook-record-ids-bytes"
+      },
+      {
+        "name": "attach-extra-hook-use",
+        "path": "packages/core/src/owner.ts",
+        "guard": "hook-uses"
+      },
+      {
+        "name": "store-append-fallback",
+        "path": "packages/core/src/store.ts",
+        "guard": "store-append-fallback"
+      },
+      {
+        "name": "generated-origin-check",
+        "path": "packages/core/src/owner.ts",
+        "guard": "generated-origin-check"
+      },
+      {
+        "name": "internal-writes-default-hook-origin",
+        "path": "packages/core/src/owner.ts",
+        "guard": "generated-origin-check"
+      },
+      {
+        "name": "replay-ordinary-only",
+        "path": "packages/core/src/replay.ts",
+        "guard": "store-append-fallback"
+      },
+      {
+        "name": "replay-drops-origin",
+        "path": "packages/core/src/replay.ts",
+        "guard": "store-append-fallback"
+      },
+      {
+        "name": "store-marks-every-genesis",
+        "path": "packages/core/src/store.ts",
+        "guard": "store-append-fallback"
+      },
+      {
+        "name": "migrate-prefix-batch-length",
+        "path": "packages/core/src/migrate.ts",
+        "guard": "store-append-fallback"
+      }
+    ],
+    "namedResults": [
+      "store-append-fallback",
+      "generated-origin-check"
+    ],
+    "notCheckedHere": "The form of the binding child (one parent, three paths) and the modes recorded in Git are Git facts; the readers check them. This oracle checks bytes, text and structure of the working tree, and that each of the direct inputs is there a regular file, not a link, with no execute bit (POSIX)."
+  }
+}

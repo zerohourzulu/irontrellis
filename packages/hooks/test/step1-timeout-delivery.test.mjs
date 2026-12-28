@@ -457,10 +457,11 @@ test("MR-577 M4, held worker (macOS, under the account binding and the file trac
     const copy = join(p.root, "trace-" + reads + ".mjs"), notes = join(p.root, "trace-" + reads + ".jsonl");
     const made = traceTool(["make-copy", copy, notes]);
     assert.equal(made.status, 0, label + ": fs-trace-567 make-copy: " + made.stdout + made.stderr);
-    // The trace first, then the harness's preload (the account binding), as in every traced row.
-    const env = { M4_HOST_TIMEOUT_S: String(M4_TIMEOUT_S), STEP1_HOLD: "history-open", STEP1_HOLD_WHO: "worker", NODE_OPTIONS: "--import=" + pathToFileURL(copy).href + " " + preloadOptions() };
+    // The trace first, then the shorter timeout, both before the harness's preload (the account binding), which hostCall would otherwise put in front.
+    const env = { M4_HOST_TIMEOUT_S: String(M4_TIMEOUT_S), STEP1_HOLD: "history-open", STEP1_HOLD_WHO: "worker", NODE_OPTIONS: preloadOptions() };
+    const firstImport = "--import=" + pathToFileURL(copy).href + " " + m4FirstImport("claude-code", "PreToolUse", M4_TIMEOUT_S);
     const stream = hostStream(p, "full");
-    const h = hostCall(p, [SHORT_DRIVER, "claude-code", "PreToolUse"], ccBash(p), { stream, on: "stderr", env });
+    const h = hostCall(p, [SHORT_DRIVER, "claude-code", "PreToolUse"], ccBash(p), { stream, on: "stderr", env, firstImport });
     const seen = {};
     let r, text, other;
     try {

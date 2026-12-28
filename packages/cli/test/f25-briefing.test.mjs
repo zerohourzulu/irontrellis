@@ -774,7 +774,7 @@ test("21 Windows: the shared store serves f25, no administrators' file", { skip:
 test("24 a refusal is counted once (P5)", () => {
   const w = world();
   plant(w, [{ kind: "refusal", scope: { history: "/h", historyId: "h0" }, body: { operation: "PreToolUse", code: "REQUEST_REFUSED", effect: "recorded", refusalId: "r-1", historyRecord: "spooled" } }]);
-  const body = VIEW(5, "REQUEST_REFUSED", { refusalId: "r-1", code: "GRANT_MISSING", request: { agentId: "a1" } }) + "\nconst b = B.buildBriefing({ historyPath: '/h', historyId: 'h0', view, trigger: 'command', home: process.env.IRONTRELLIS_HOME, me: " + me + " }).briefing; return b.refusals;";
+  const body = VIEW(5, "REQUEST_REFUSED", { refusalId: "r-1", code: "GRANT_MISSING", request: { actorId: "a1" } }) + "\nconst b = B.buildBriefing({ historyPath: '/h', historyId: 'h0', view, trigger: 'command', home: process.env.IRONTRELLIS_HOME, me: " + me + " }).briefing; return b.refusals;";
   const refusals = unit(w, body);
   assert.equal(refusals.filter((r) => r.source === "store").length, 0, "the drained refusal is not listed again from the store");
   const c = unit(w, body, { mutant: "no-refusal-id-dedup" });
@@ -1057,7 +1057,7 @@ test("41 nothing to report", posixOnly(winStore(["brief", "--ack"]), () => {
   const w = setup(world());
   ackAt(w);
   const text = run(w, ["brief"]).stdout;
-  assert.match(text, /\nNothing has happened in this history since you last signed in \(.+\), and nothing is open\.\n\nThis briefing is advisory\./);
+  assert.match(text, /\nNothing has happened in this history since you last signed in \(.+\), and nothing on this briefing's list is open\. It does not look at duties, unanswered calls, sessions, permissions or capacity: see irontrellis status, and irontrellis handover <agent> for each agent\.\n\nThis briefing is advisory\./);
   const b = json(run(w, ["brief", "--json"]));
   for (const k of ["attention", "open", "decisions", "rotations", "refusals"]) assert.deepEqual(b[k], [], k);
   w.session(41);
@@ -1065,6 +1065,19 @@ test("41 nothing to report", posixOnly(winStore(["brief", "--ack"]), () => {
   assert.equal(fs.existsSync(join(w.home, "briefings")), false, "no report");
   w.session(42);
   assert.match(run(w, ["status"], { tty: true, seams: { now: T0 + 11 * MIN }, mutant: "always-header" }).stderr, /IronTrellis briefing/, "always-header");
+}));
+test("41b an open duty: the briefing does not say that nothing is open, with and without new events", posixOnly(winStore(["brief", "--ack"]), () => {
+  const w = world();
+  const demo = json(run(w, ["demo", "--dir", join(w.dir, "demo"), "--json"]));
+  w.history = demo.history;
+  assert.match(run(w, ["status"]).stdout, /duties open +1\n/, "the demo leaves duty:42 open");
+  const first = flat(run(w, ["brief"]).stdout);
+  assert.match(first, /Open now \(0\) This list does not look at duties, unanswered calls, sessions, permissions or capacity: see irontrellis status/);
+  assert.equal(run(w, ["brief", "--ack"]).code, 0);
+  const seen = run(w, ["brief", "--exit-status"]);
+  assert.equal(seen.code, 0, "the exit code stays as it is");
+  assert.match(seen.stdout, /Nothing has happened in this history since you last signed in/);
+  assert.doesNotMatch(seen.stdout, /and nothing is open/);
 }));
 test("42 size limits", () => {
   const w = setup(world());
@@ -1428,9 +1441,32 @@ test("70 --exit-status", () => {
   plant(w, [{ kind: "fail-open", at: new Date(T0 + MIN).toISOString(), body: { code: "F" } }]);
   assert.equal(run(w, ["brief", "--exit-status"]).code, 20, "an attention item");
   assert.equal(run(w, ["brief"]).code, 0, "without the option");
-  assert.equal(run(w, ["brief", "--exit-status", "--history", join(w.dir, "nope")], {}).code, 0, "B13 prints a briefing");
+  assert.equal(run(w, ["brief", "--exit-status", "--history", join(w.dir, "nope")], {}).code, 20, "B13 prints a briefing with an attention item (the Coordinator's ruling, 25 Dec 2026)");
   assert.equal(run(w, ["brief", "--exit-status", "--ack", "--from", "1"]).code, 1, "a refusal keeps its own code");
   assert.equal(run(w, ["brief", "--exit-status"], { mutant: "exit-status-ignored" }).code, 0, "exit-status-ignored");
+});
+test("70 --exit-status: a history that is missing, damaged or rolled back is an attention item", () => {
+  const w = setup(world());
+  ackAt(w);
+  const written = fs.readFileSync(w.history, "utf8"), rows = written.split("\n").filter((l) => l !== "");
+  const healthy = run(w, ["brief", "--exit-status", "--json"]);
+  assert.equal(healthy.code, 0, "contrast: a healthy history with nothing open");
+  assert.deepEqual(json(healthy).attention, []);
+  for (const [name, code, make] of [
+    ["missing", "HISTORY_NOT_FOUND", () => fs.rmSync(w.history)],
+    ["damaged", "INVALID_HISTORY", () => fs.writeFileSync(w.history, "{" + written)],
+    ["rolled back", "ROLLBACK_DETECTED", () => fs.writeFileSync(w.history, rows.slice(0, -1).join("\n") + "\n")],
+  ]) {
+    make();
+    const r = run(w, ["brief", "--exit-status", "--json"]);
+    assert.equal(json(r).attention[0].code, code, name);
+    assert.equal(r.code, 20, name);
+    assert.equal(run(w, ["brief", "--exit-status"]).code, 20, name + ", as text");
+    assert.equal(run(w, ["brief"]).code, 0, name + ", without the option");
+    assert.equal(run(w, ["brief", "--exit-status", "--ack"]).code, 1, name + ": a refusal keeps its own code");
+    fs.writeFileSync(w.history, written);
+  }
+  assert.equal(run(w, ["brief", "--exit-status"]).code, 0, "the history is back as it was written");
 });
 test("71 the report is shown, and what could not be recorded", posixOnly(winModes(["status"]), () => {
   const w = setup(world()); helperRefused(w);
@@ -1840,8 +1876,37 @@ test("Low 1: --no-names leaves out the files read and the helper's names", posix
 }));
 test("Low 2: the agent's paragraph counts its own signed refusals", () => {
   const w = world();
-  const p = unit(w, VIEW(6, "REQUEST_REFUSED", { code: "NO_AUTHORITY", refusalId: "r", request: { agentId: "a1" } }) + "\nconst b = B.buildBriefing({ historyPath: '/h', historyId: 'h0', view, trigger: 'agent-session', home: process.env.IRONTRELLIS_HOME, me: " + me + ", agentId: 'a1' }).briefing; return B.agentParagraph(b, 'a1', new Set(['NO_AUTHORITY']));");
+  const p = unit(w, VIEW(6, "REQUEST_REFUSED", { code: "NO_AUTHORITY", refusalId: "r", request: { actorId: "a1" } }) + "\nconst b = B.buildBriefing({ historyPath: '/h', historyId: 'h0', view, trigger: 'agent-session', home: process.env.IRONTRELLIS_HOME, me: " + me + ", agentId: 'a1' }).briefing; return B.agentParagraph(b, 'a1', new Set(['NO_AUTHORITY']));");
   assert.match(p, /Requests of agent a1 refused since then: 5 \(NO_AUTHORITY\)/, p);
+});
+test("refused requests are listed with the agent and the actions their records name (records written by the runtime itself)", () => {
+  const w = world();
+  // Two agents without a grant, each refused by its own session; the records are what recordRefusal() writes, not a hand-made shape.
+  const head = unit(w, "const K = await import(" + JSON.stringify(pathToFileURL(resolve(here, "../../core/dist/index.js")).href) + ");\n" +
+    "let tick = " + (T0 - HOUR) + "; const base = { historyFile: " + JSON.stringify(w.history) + ", domain: K.createLocalDomain(), owner: 'operations', controller: 'operator', now: () => (tick += 1000) };\n" +
+    "const owner = await K.createLocalOwner(base);\n" +
+    "for (const [agent, actions] of [['bea', ['read', 'spend', 'send', 'erase', 'sign']], ['cal', ['read']]]) {\n" +
+    "  await owner.createAgent({ id: agent }); const pair = K.generateKeyPair('ed25519', 'key:' + agent);\n" +
+    "  await owner.admitRuntime({ session: 'session:' + agent, agent, epoch: 1, key: 'key:' + agent, credential: pair.credential, expiresAt: " + (T0 + HOUR) + " });\n" +
+    "  const runtime = K.openLocalSimulation({ ...base, session: 'session:' + agent, signHash: K.signHashWith(pair) });\n" +
+    "  for (const action of actions) { const r = await runtime.recordRefusal({ request: { actorId: agent, action, resource: 'incident:42', claimedAt: tick } }); if (typeof r.eventId !== 'string') throw new Error(JSON.stringify(r)); }\n" +
+    "}\nreturn owner.exportHistory().filter((e) => e.type === 'REQUEST_REFUSED').map((e) => [e.data.request.actorId, e.data.request.action, e.data.code]);");
+  assert.equal(head.length, 6, JSON.stringify(head));
+  const items = json(run(w, ["brief", "--json"])).refusals.filter((r) => r.kind === "request-refused");
+  assert.deepEqual(items.map((r) => [r.signer, r.count, r.actions]), [["bea", 5, ["read", "spend", "send"]], ["cal", 1, ["read"]]], "one item per agent, at most three actions named");
+  const text = flat(run(w, ["brief"]).stdout);
+  assert.match(text, /5 requests of agent bea for the actions read, spend, send and others were refused under the grants/);
+  assert.match(text, /1 request of agent cal for the action read was refused under the grants/);
+});
+test("a refused request's agent and action are printed as plain text, and a record without an agent says so", () => {
+  const w = world();
+  const items = (request) => unit(w, VIEW(3, "REQUEST_REFUSED", { code: "NO_AUTHORITY", refusalId: "r", request }) + "\nreturn B.buildBriefing({ historyPath: '/h', historyId: 'h0', view, trigger: 'command', home: process.env.IRONTRELLIS_HOME, me: " + me + " }).briefing.refusals;");
+  const control = [0x1b, 0x0a, 0x202e].map((c) => String.fromCodePoint(c));
+  const [odd] = items({ actorId: "a1" + control.join(""), action: "read" + control.join("") + "line" });
+  for (const c of control) assert.ok(!(odd.sentence + odd.actions.join("")).includes(c), "code point " + c.codePointAt(0) + " is not printed");
+  assert.match(odd.sentence, /of agent a1 for the action readline/);
+  const [none] = items({});
+  assert.equal(none.signer, undefined); assert.match(none.sentence, /2 requests of an agent the record does not name were refused/);
 });
 test("Low 3: doctor shows this history's report only, and says the time rule as it works", () => {
   const w = setup(world());

@@ -3,7 +3,7 @@
 // does for nonces with deriveNonce. The test counts the calls with an in-memory, test-only instrumentation of
 // entity-hydration.ts (one counter line per function; nothing on disk changes) and checks the rebuilt state against a full replay.
 // At Q the rebuild built both inline (state-rebuild.ts:228, :342): 0 calls, so this test fails there.
-import assert from 'node:assert/strict';
+import "../../../scripts/test-runner-only.mjs"; import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {rmSync} from 'node:fs';
 import {test} from 'node:test';

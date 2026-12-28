@@ -1,6 +1,6 @@
 // Ordinary command usage only. Compare the entire project and local
 // state before and after each refusal, including files outside settings.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -69,9 +69,22 @@ test("every command has an example and accepts its documented words", () => {
     }
     assert.equal(problem(["init","--agent="+host]),undefined);
   }
-  for (const argv of [["session","release","one","--dir","project"],["choose","2","--verbose"],
+  for (const argv of [["init","--allow","write-file","--expires","+7d"],["session","release","one","--dir","project"],["choose","2","--verbose"],
     ["daemon","--socket=local.sock"],["choose","--status","--json"],["--help"],["--version"]]) {
     assert.equal(problem(argv),undefined);
+  }
+});
+
+test("--help and --version beside another argument: nothing is done, exit 2; alone they answer with exit 0",async()=>{
+  const said=async argv=>{
+    const stdout=[],stderr=[],stream=bytes=>new Writable({write(chunk,_encoding,done){bytes.push(chunk);done();}});
+    const exit=await main(argv,{cwd:tmpdir(),env:{},stdin:Readable.from([]),stdout:stream(stdout),stderr:stream(stderr)});
+    return [exit,Buffer.concat(stdout).toString(),Buffer.concat(stderr).toString()];
+  };
+  for(const argv of [["--help"],["check","--help"],["session","release","--help"],["--version"]])assert.equal((await said(argv))[0],0,argv.join(" "));
+  for(const argv of [["check","claude-code","PreToolUse","--help"],["check","claude-code","PreToolUse","--version"],["session","release","one","--help"],["session","list","--dir","p","--version"]]){
+    const [exit,out,err]=await said(argv);
+    assert.deepEqual([exit,out],[2,""],argv.join(" "));assert.match(err,/\nnothing was done: --help and --version stand alone\./);
   }
 });
 
@@ -114,7 +127,7 @@ test("release targets and command-specific values are unambiguous",()=>{
     ["session","list","--all"],["session","release","one","--json"],["session","--dir","p","list"],
     ["choose","2","--status"],["install","--write","codex"],["install","codex","--write","--dryrun"],
     ["install","codex","--write","--dry-run=true"],["install","codex","--scope","user"],
-    ["init","--agent","unknown"],["init","--allow","write-file,"],["init","--expires","soon"],
+    ["init","--agent","unknown"],["init","--allow","write-file,"],["init","--expires","soon"],["init","--expires","+7d"],["init","--agent","codex","--expires=2030-01-01"],
     ["init","--expires","+999999999999999999999999d"],["check","codex"],["daemon","--json"],
     ["pin-runtime","--dir","p"],["--unknown","choose","2"],["uninstall","codex"],
   ]) assert.ok(problem(argv),JSON.stringify(argv));

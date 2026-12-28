@@ -65,7 +65,7 @@ const ROUTE_OPTIONS: Readonly<Record<string, readonly string[]>> = Object.freeze
   "prohibit": [
     "actions:list:required:identifier", "resources:list:required:identifier", "subject:string:identifier",
     "root:string:identifier", "anchor:string:identifier", "from:string:identifier", "global", "expires:string",
-    "not-before:string", "max-amount:string",
+    "not-before:string", "max-amount:string", "literal",
   ],
   "revoke": [],
   "owner rotate-key": [

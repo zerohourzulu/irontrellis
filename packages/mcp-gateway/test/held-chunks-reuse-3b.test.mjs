@@ -13,7 +13,7 @@
 //              borrowed peak is one block for sequential reads and two for interleaved ones, as with per-file buffers.
 // Contrasts: STALE-TAIL's reuse assertion and RETENTION fail on the parent (a fresh buffer per file); the mutants in the
 // commit message: a whole-buffer yield (STALE-TAIL), a buffer shared while lent (ALIASING), no poison (RETENTION).
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

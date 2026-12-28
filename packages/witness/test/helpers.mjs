@@ -167,13 +167,36 @@ export function collectingLogger() {
 export const ADMIN_TOKEN = "itw_test-admin-token-0123456789";
 
 /** init + serve in-process on 127.0.0.1:0. */
-export async function startWitness({ dir, name = "test.witness", override = {}, logger = silentLogger, now, init = true } = {}) {
-  if (init) witnessLib.initDataDir(dir, name);
-  const handle = await witnessLib.serve({
+export async function startWitness({ dir, name = "test.witness", override = {}, logger = silentLogger, now, init = true, lib = witnessLib } = {}) {
+  if (init) lib.initDataDir(dir, name);
+  const handle = await lib.serve({
     dataDir: dir, listen: "127.0.0.1:0", logger, ...(now === undefined ? {} : { now }),
-    configOverride: { adminTokenHashes: [witnessLib.hashToken(ADMIN_TOKEN)], rateLimit: { perIpPerMinute: 0, perHistoryPerMinute: 0 }, ...override },
+    configOverride: { adminTokenHashes: [lib.hashToken(ADMIN_TOKEN)], rateLimit: { perIpPerMinute: 0, perHistoryPerMinute: 0 }, ...override },
   });
   return handle;
+}
+
+/**
+ * A format-2 history built with the owner API: genesis with a next-key commitment (`committed: false`: without one), agents, a
+ * rotation at r that retires the first key (pre-rotated when committed), an agent. `sign` makes a head statement, `rotation` a key-event body.
+ */
+export async function buildFormat2Rotation(seedTime, { committed = true } = {}) {
+  const { dir, cleanup } = tempDir("itw-format2-");
+  let tick = seedTime;
+  const historyFile = join(dir, "history.jsonl"), base = { historyFile, domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: () => (tick += 1), witness: false };
+  const owner = await core.createLocalOwner({ ...base, ...(committed ? {} : { nextKey: false }) });
+  for (const id of ["one", "two"]) await owner.createAgent({ id });
+  const old = core.loadOwnerKeyFile(core.ownerKeyPathFor(historyFile));
+  const r = (await owner.rotateOwnerKey({ reason: "the owner key leaked", ...(committed ? {} : { nextKey: false }) })).head.position;
+  await owner.createAgent({ id: "three" });
+  owner.close();
+  const current = core.loadOwnerKeyFile(core.ownerKeyPathFor(historyFile));
+  const state = core.openHistoryStore(historyFile, { inspect: true, witness: false }).state(), events = state.events.map((event) => JSON.parse(JSON.stringify(event)));
+  const heads = events.map((event, position) => ({ hash: state.eventHistoryHashes[position], position, canonicalTime: event.timestamp })), id = heads[0].hash;
+  assert.deepEqual([state.versions?.eventSchemaVersion ?? events[0].data.versions.eventSchemaVersion, events[r].type], ["irontrellis-event/2", "OWNER_KEYS_ROTATED"]);
+  const ref = (head) => ({ hash: head.hash, position: head.position });
+  const sign = (signer, head, previous) => t.signHeadStatement(signer, { version: t.HEAD_STATEMENT_VERSION, historyId: id, domain: events[0].data.domain, head, previous: previous === null ? null : ref(previous) });
+  return { dir, cleanup, events, heads, id, r, old, current, sign, rotation: (extra = {}) => ({ event: events[r], previousHead: ref(heads[r - 1]), eventHead: ref(heads[r]), ...extra }) };
 }
 
 /** A small HTTP client for the §8.3 API that verifies every receipt and checks every checkpoint is consistent with the last one it saw. */

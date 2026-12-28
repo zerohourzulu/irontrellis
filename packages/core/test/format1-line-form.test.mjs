@@ -3,7 +3,7 @@
 // writes for the value it holds is refused ("record N: not in canonical form"). The writer's line forms are frozen
 // (store.ts format1LineV1, legacyLineV1) and pinned here to every genuine line the repository and the released sources
 // hold. The shared case file is also read by python/tests/test_history_line_form.py, so both readers give the same verdicts.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

@@ -2,7 +2,7 @@ import { canonicalEncode } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
 import { h2Await } from "./h2-trace.ts";
 import type { HistoryStore } from "./store.ts";
-import { checkDecisionOf } from "./witness-session.ts";
+import { checkDecisionOf, type WitnessSession } from "./witness-session.ts";
 
 // Only failures from this owned-store gate cross signer/adapter error guards.
 // An application callback cannot supply an object with matching fields instead.
@@ -26,6 +26,18 @@ const bindingOf = (status: NonNullable<ReturnType<HistoryStore["witnessStatus"]>
   bound: status.bound, policy: status.policy,
   witnesses: status.witnesses.map(({ url, verifierKey }) => ({ url, verifierKey })),
 });
+
+/** For a wait that looks at the history again and again. undefined while the witness's answer has enough time left or none is required;
+ * the hash of the history's head when the answer has run out or has little time left (less than half, at most a second).
+ * `time`: witness-session.ts answerTime of this store. */
+export function headOnceWitnessExpires(store: HistoryStore, time: ReturnType<WitnessSession["answerTime"]>): string | undefined {
+  if (time === undefined || time.since !== undefined && time.left >= Math.min(time.counts / 2, 1000)) return undefined;
+  try {
+    const status = store.witnessStatus();
+    // An answer in the side file, sealed by the owner, may cover the reads too: then nothing has run out.
+    return status === undefined || time.since === undefined && !status.checkRequired ? undefined : status.head?.hash;
+  } catch { return undefined; } // the full check judges a history that cannot be read
+}
 
 /** Internal owned-store boundary, called outside the writer lock. No lease or
  * cache extension: a current answer needs no await; an expired gate renews once,

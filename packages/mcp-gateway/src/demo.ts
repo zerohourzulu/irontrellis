@@ -14,8 +14,8 @@ import {
   openHistoryStore, openLocalAttemptRecorder, openLocalExecution, signHashWith, versionSetAtLeast, type KeyPair, type LocalExecutionOptions, type LocalOwner,
 } from "@ramex-labs/irontrellis";
 import { readGatewayConfig, type GatewayConfigFile } from "./config.ts";
-import { pathField } from "./data.ts";
-import { recoverAttemptStorage } from "./operations.ts";
+import { check, codeOf, pathField } from "./data.ts";
+import { recoverAttemptStorage } from "./operations-recovery.ts";
 
 export const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -40,7 +40,7 @@ export type DemoCase = Readonly<{
 export const INVESTIGATION = Object.freeze({ duty: "duty:incident-42", intent: "intent:incident-42-restrict", role: "analyst" });
 
 export async function createDemoCase(target: string, { mode = "exactly-once", recordCalls = false, maxEvents, investigation = false, versionSet, review = false }: DemoOptions = {}): Promise<DemoCase> {
-  mkdirSync(target, { mode: 0o700 });
+  try { mkdirSync(target, { mode: 0o700 }); } catch (error) { check(codeOf(error) !== "EEXIST", "INVALID_INPUT", "the folder already exists. Name a new one: setup never writes into a folder that is there"); throw error; }
   const directory = realpathSync(target);
   mkdirSync(join(directory, "records"), { mode: 0o700 });
   writeFileSync(join(directory, "incident.txt"), "Synthetic incident: investigate document access.\n", { mode: 0o600 });

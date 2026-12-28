@@ -1,7 +1,7 @@
 // A-116.3: the five assumptions invariant 31 relies on, tested against this engine's authority procedure. ASM-1 and
 // ASM-3 over random authority forests on the raw path (`evaluateAuthorityPath`); ASM-2, ASM-4 and ASM-5 over a replayed
 // format-2 history and every request of a small grid (`authorizeState`). Builder tests (A-116.6), not conformance vectors.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import * as seamsLive from "#test-seams";
 import assert from "node:assert/strict";
 

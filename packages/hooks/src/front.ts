@@ -104,7 +104,8 @@ export function frame(body: Readonly<Record<string, unknown>>): Buffer {
 export type ReplyFrame = Readonly<{ stdout: string; stderr: string; exitCode: number; writes: boolean }>;
 
 // L3/L7. Budget the UTF-8 bytes of the outer JSON object, including escaping and the CLI's newline.
-// Keep ordinary frames byte-identical. Never cut JSON, remove a refusal, or report a briefing that was omitted.
+// Preserve ordinary frames except for the optional Claude Code admission notice.
+// Never cut JSON, remove a refusal, or report a briefing that was omitted.
 function sessionBody(r: Reply) {
   return { v: FRAME_VERSION, kind: "reply", stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, writes: false };
 }
@@ -116,7 +117,14 @@ function fitsSession(reply: Reply, finalize: FinalizeReply): boolean {
   return Buffer.byteLength(JSON.stringify(sessionBody({ ...r, stderr })), "utf8") <= FRAME_MAX_BYTES;
 }
 export function sessionOpening(protocol: Protocol, context: string, warning: string | undefined, paragraph: string | undefined, admitted: boolean, framed: boolean, finalize: FinalizeReply = r => r) {
-  const full = protocol.replySessionStart(paragraph === undefined ? context : context + "\n\n" + paragraph, warning);
+  const text = paragraph === undefined ? context : context + "\n\n" + paragraph;
+  const full = protocol.replySessionStart(text, warning);
+  // An optional Claude Code notice must never displace a warning, the opening context or the briefing.
+  if (protocol.id === "claude-code" && admitted && warning === undefined && finalize(full).stderr === "") {
+    const notice = "IronTrellis is active. It checks tool calls sent to it before Claude Code decides.";
+    const reply = { ...full, stdout: protocol.replySessionStart(text, notice).stdout };
+    if (fitsSession(reply, finalize)) return { reply, shown: paragraph !== undefined };
+  }
   if (!framed || fitsSession(full, finalize)) return { reply: full, shown: paragraph !== undefined };
   const short = admitted
     ? "IronTrellis: opening context too long. Check duties and grants before acting. Only routed tool calls are checked."

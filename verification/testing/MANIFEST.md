@@ -1,6 +1,6 @@
 # Testing evidence: files and hashes
 
-These files are the raw records behind our testing summary: unit and install-check runs on a Mac and on a Linux machine, conformance runs, an independent checker written from the specification alone, two fuzzing campaigns, crash and kill enumeration of the experimental anchoring send tool, and runs on the Shadownet test network. Each file is published as it was recorded, except for the redactions listed below, and the table gives every file's sha256. The unit, install-check and conformance runs test the 1.0.0-rc.2 code in this release; the other lines name their own version where one applies.
+These files are the raw records behind our testing summary: unit and install-check runs on a Mac and on a Linux machine, conformance runs, a separate checker written by Claude using the specification and cited engine code, two fuzzing campaigns, crash and kill enumeration of the experimental anchoring send tool, and runs on the Shadownet test network. Each file is published as it was recorded, except for the redactions listed below, and the table gives every file's sha256. The unit, install-check and conformance runs test the 1.0.0-rc.2 code in this release; the other lines name their own version where one applies.
 
 Paths are relative to this folder. This file is not in its own table.
 
@@ -20,13 +20,13 @@ The short hexadecimal ids in the table (such as `56d7e99`) are internal developm
 | `conformance/mac-conformance-gate.json` | `ff2c73f2a8847df6b1e1b32f2b104d3a671578af67f294e9acdd110270021f20` | Mac conformance gate record: 7 suites through the TypeScript adapter, all exit 0 (status PASS), the 1.0.0-rc.2 code in this release |
 | `conformance/mac-conformance.log` | `56ea9e439e38dbd66771145e5435e7c3eb8b651d87f6a03a6fec4e021f4075f4` | Mac conformance log: 706 of 706 vectors pass (legacy 34, v1 90, v2 86, v2-g3 86, v2-regenerated 253, v2-owner-policy 89, v2-human-attestation 68) |
 | `conformance/linux-python-conformance.log` | `02101068f663c6b75068d8a36caa54dd430749275360fbc8ee2c05a94f2e25e1` | Linux conformance log, Python adapter: legacy 34 of 34 and v1 90 of 90 match |
-| `checker/v2-g3.json` | `4585145981f40aa12f64b68ee9bcb2f0767ea4813d24d6a9deb2d156189148f0` | Independent checker written from the specification alone, v2-g3 vectors: 130 of 130 checks agree (full report) |
+| `checker/v2-g3.json` | `4585145981f40aa12f64b68ee9bcb2f0767ea4813d24d6a9deb2d156189148f0` | Separate checker written by Claude using the specification and cited engine code, v2-g3 vectors: 130 of 130 checks agree (full report) |
 | `checker/v2-g3.txt` | `94ddc90441a2293ab782b03bf6cd2b69a2d85ec0f5c1030faae896965a9f45c0` | Summary of the v2-g3 checker run |
-| `checker/v2-owner-policy.json` | `f9ae8eef9fbc60554aee602f73456ec6a843d860ac237a96bb78d36d300d6466` | Independent checker, v2-owner-policy vectors: 170 of 170 checks agree (full report) |
+| `checker/v2-owner-policy.json` | `f9ae8eef9fbc60554aee602f73456ec6a843d860ac237a96bb78d36d300d6466` | Separate checker, v2-owner-policy vectors: 170 of 170 checks agree (full report) |
 | `checker/v2-owner-policy.txt` | `3fd871107d0a7dacd8974d9fa9cad11425cc592d9ff1e2edeced9169d63b3756` | Summary of the v2-owner-policy checker run |
-| `checker/v2-human-attestation.json` | `244bb69ef799c3d4e02c5b280ea352149321c9234004d533737f2517e2609de7` | Independent checker, v2-human-attestation vectors: 146 of 146 checks agree (full report) |
+| `checker/v2-human-attestation.json` | `244bb69ef799c3d4e02c5b280ea352149321c9234004d533737f2517e2609de7` | Separate checker, v2-human-attestation vectors: 146 of 146 checks agree (full report) |
 | `checker/v2-human-attestation.txt` | `0f9c12d96d5bb5564db975177343c43b444891940ecb5e8a854a940c0bb63edd` | Summary of the v2-human-attestation checker run |
-| `checker/v2-regenerated.json` | `aa69a1c94f8c8d7608ec60fa6098df7bbd4386263e32aa3ce249796e8c3e6193` | Independent checker, v2-regenerated vectors: 446 of 460 checks agree; the 14 that differ are the session-time-horizon vectors, which are newer than the checker (full report) |
+| `checker/v2-regenerated.json` | `aa69a1c94f8c8d7608ec60fa6098df7bbd4386263e32aa3ce249796e8c3e6193` | Separate checker, v2-regenerated vectors: 446 of 460 checks agree; the 14 that differ are the session-time-horizon vectors, which are newer than the checker (full report) |
 | `checker/v2-regenerated.txt` | `ad3c81482d931ccc3014a93defba5564241892f38e07a6b510f3da4a0d218f08` | Summary of the v2-regenerated checker run, with its first 5 differences |
 | `fuzz-1/cli-args.json` | `5b7b0a8f9246f794adec293aa719037cb110e05a44692c743ea007fc5f9b7d76` | First fuzzing campaign (master 56d7e99, 23 hours on a cloud Linux machine), cli-args target: 10,227,287 iterations, 4 unique failures |
 | `fuzz-1/events.json` | `2122c25a8665c7b0e5ca0e93ce069ca820ca8b6584b976b3e5ffff598c8acea4` | First fuzzing campaign, events target: 137,447,183 iterations, 1 unique failure |

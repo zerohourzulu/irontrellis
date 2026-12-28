@@ -3,7 +3,7 @@ name: Release
 # Publishes every publishable workspace package to npm with provenance when a `v*` tag is
 # pushed. The verify job packs every package once, installs and checks exactly those tarballs
 # (scripts/verify-install.mjs --tarballs) and uploads them; the publish job downloads them and
-# publishes the same files with provenance. The tag must match the shared package version.
+# publishes the same files with provenance. The tag must match the shared package version, and its commit must be on main.
 # The initial npm tag is `next` for a pre-release or `latest` for a stable version. After verification both tags move.
 #
 # No stored npm token: the publish job uses npm trusted publishing (OIDC) for `npm publish` and `npm dist-tag`
@@ -34,6 +34,22 @@ jobs:
       dist_tag: ${{ steps.version.outputs.dist_tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0   # the whole history and origin/main, for the next step
+
+      # A release tag on a commit that never reached main stops here, before anything is built or published. This catches a
+      # mistake, not an attacker: GitHub runs the workflow file of the tagged commit, so a commit outside main can bring one
+      # without this step. Who may create v* tags, and the rules of the `npm` environment, are what keeps others out.
+      # The full ref name, because a tag called origin/main would be found first.
+      - name: The tag's commit is on main
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse --verify 'HEAD^{commit}')"
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "the tag's commit $commit is not on main (or main could not be read): nothing is released from it" >&2
+            exit 1
+          fi
+
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: ${{ env.PNPM_VERSION }}
@@ -189,10 +205,27 @@ jobs:
           path: release-tarballs
 
       # npm 11.21.0 added OIDC authentication to `npm dist-tag` (npm/cli#10056); 11.21.1 is its bug-fix release.
+      # This job may publish, so the tarball is compared with the sha512 written here before npm installs it. npm carries its
+      # dependencies in its own tarball; --offline refuses to fetch anything that is not in it.
       - name: npm CLI 11.21.1 (trusted publishing for publish and dist-tag)
+        env:
+          NPM_VERSION: 11.21.1
+          # What `npm view npm@11.21.1 dist.integrity` prints. Change both together (CHECKLIST.md, section C).
+          NPM_INTEGRITY: sha512-YTzL6QBEJXyHcTu0JiUc7RKMp+mzlJtl7rGLmERaXUQeFHIMc9atdr6G9M9C8vDWbv40epoTQAzNL2/PtZVDhQ==
         run: |
           set -euo pipefail
-          npm install -g npm@11.21.1
+          if [[ ! "$NPM_INTEGRITY" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]]; then
+            echo "NPM_INTEGRITY holds no sha512 of npm $NPM_VERSION: fill it in before a release (CHECKLIST.md, section C)" >&2
+            exit 1
+          fi
+          file="$RUNNER_TEMP/npm-$NPM_VERSION.tgz"
+          curl -fsSL --retry 3 -o "$file" "https://registry.npmjs.org/npm/-/npm-$NPM_VERSION.tgz"
+          integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+          if [ "$integrity" != "$NPM_INTEGRITY" ]; then
+            echo "npm $NPM_VERSION: the registry served $integrity, not $NPM_INTEGRITY; it was not installed" >&2
+            exit 1
+          fi
+          npm install -g --offline --ignore-scripts "$file"
           npm --version
           node -e 'const [a,b]=process.argv[1].split(".").map(Number); if (a<11||(a===11&&b<21)) { console.error(`npm ${process.argv[1]}: trusted publishing for dist-tag needs npm >= 11.21.0`); process.exit(1); }' -- "$(npm --version)"
 

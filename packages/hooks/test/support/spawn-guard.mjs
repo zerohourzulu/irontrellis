@@ -44,7 +44,7 @@
 // has a scratch home. A test that names the real home itself is still refused. Not with STEP1_REAL_INSTALL_HOME set: that run
 // states that the account is disposable, its own rule needs HOME to be the account's home (realInstallRefusals), and a start is
 // then refused by name until ROUTE_LAUNCH_ROWS=disposable-account completes the selection.
-import cp from "node:child_process";
+import "../../../../scripts/test-runner-only.mjs"; import cp from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";

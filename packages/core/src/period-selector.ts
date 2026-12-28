@@ -58,8 +58,7 @@ export class PeriodSelector {
     this.#open();if(typeof id!=="string"||!u53(from)||!u53(to)||to<from)throw unavailable();const low=this.#spelling(id,from),high=this.#spelling(id,to);
     for(const row of this.tree.rows()){
       this.#open();const value=this.#value(row),key=this.#spelling(value.id,value.period);if(compareWellFormed(key,low)<0)continue;if(compareWellFormed(key,high)>=0)break;
-      // Preserve original UTF-8 byte-offset/JS string-slice conversion, including its legacy Unicode behavior.
-      yield Number(key.slice(Buffer.byteLength(key.slice(0,key.indexOf("\0")))+1));this.#open();
+      yield value.period;this.#open();
     }
   }
   *privateMemoryBuffers():IterableIterator<Uint8Array>{yield* this.tree.privateMemoryBuffers();yield* this.#rows.buffers();}

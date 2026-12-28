@@ -1,7 +1,5 @@
 /** Private integration view, never a public memory/1 qualification claim. */
-import {captureSnapshotReplayInputs} from './operations.ts';
-import {captureInspectCommandReplayInputs,captureInspectCommandListEntries} from './operations.facts.ts';
-import {captureVerifiedReplayInputs} from './snapshot-verification-owner.ts';
+import { captureSnapshotReplayInputs, captureInspectCommandReplayInputs, captureInspectCommandListEntries, captureVerifiedReplayInputs } from "./command-replay-inputs.ts";
 import {captureCommandBufferInputs} from './command-buffer-accounting.ts';
 import {captureCompletedCommandRss,finishCommandMemoryReport} from './command-memory-report.ts';
 import {GatewayError} from './data.ts';

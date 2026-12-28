@@ -4,9 +4,13 @@ This page gives the exact signatures of the two older history formats, legacy an
 
 > **Where this page comes from.** The exact details below (fields, bytes, codes, limits and the order of checks) were moved here from an earlier edition of [HISTORY-FORMAT.md](../HISTORY-FORMAT.md) (that file's SHA-256: `aecc62db80fda785ca06b60107097316cdc453416d0fa61baef42c6e903bc35b`). Moving them was not a new audit of the engine or a deployment test, and it does not extend them to other editions.
 
-Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which keeps the how-to guidance. The sections are spread over these reference pages: §1–§4 [encoding and hashes](history-encoding.md), §5–§6 [events](history-events.md), §7–§8 [signatures](history-signatures.md), §9, §10 and §13 [storage and side files](history-storage.md), §11–§12 [migration and worked example](history-migration-examples.md), §14 [reconciliation](history-reconciliation.md). "Spec 01" to "spec 04" are the four [legacy semantics](../legacy-semantics/README.md) documents. "The reference" (or "the reference SDK") is the Continuity Core 0.2.2 engine they describe, which IronTrellis keeps compatible (Continuity is IronTrellis's former name). Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
+Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which keeps the how-to guidance. The sections are spread over these reference pages: §1–§4 [encoding and hashes](history-encoding.md), §5–§6 [events](history-events.md), §7–§8 [signatures](history-signatures.md), §9, §10 and §13 [storage and side files](history-storage.md), §11–§12 [migration and worked example](history-migration-examples.md), §14 [reconciliation](history-reconciliation.md); [version sets 2.1 to 2.4](history-version-sets.md). "Spec 01" to "spec 04" are the four [legacy semantics](../legacy-semantics/README.md) documents. "The reference" (or "the reference SDK") is the Continuity Core 0.2.2 engine they describe, which IronTrellis keeps compatible (Continuity is IronTrellis's former name). Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
+
+The overview paragraphs on this page were moved here from [HISTORY-FORMAT.md](../HISTORY-FORMAT.md) in December 2026. Moving them was not a new check of the engine.
 
 ## 7. Control authorization (format 1)
+
+In format 1, marked control events carry `{keyId, signature}` in `controlAuthorization`. The named owner key must be in force at that event's position. Its challenge binds the domain, event ID, type, timestamp, previous head and an effect hash. The effect excludes the signatures over that same challenge, not arbitrary application fields. Runtime-signed admissions, receipts and administrative events are not owner control events.
 
 Every control event (◆ in §6) in a format-1 history carries
 
@@ -84,6 +88,10 @@ Because the challenge's `effectHash` leaves out both signatures and binds everyt
 **What the local API writes.** `createLocalOwner`, `irontrellis init`, `irontrellis-hook init` and `migrateHistory` / `irontrellis migrate` put the commitment into the genesis (a next key generated as `<history>.owner-next-key.json`, §13, or one the caller names), unless told not to (`nextKey: false`, `--no-next-key`). A history without a commitment gets one with `LocalOwner#commitNextKey` / `irontrellis owner commit-next-key`, which records a commitment-only rotation (reason `next-key commitment`). `ownerKeyStatus()` and `owner status` count the two kinds of rotation apart (`keyRotations`, `commitmentRotations`).
 
 ## 8. Signatures
+
+The byte reference for this section is legacy and format 1; current format-2 declarations, challenges, receipts and admission bindings need their current versioned definitions. A signature covers the history algorithm's hash of the signed structure. The scheme of the particular owner key or admitted session selects the verifier; byte length alone is not the authorization decision.
+
+A consequential runtime challenge binds the request, evaluation time, policy, history head, session and control epoch, role tenure, intent and nonce. Replay re-derives the challenge and the authorization proof from the pre-event state and requires the recorded values to match. Administrative events and receipts have bindings of their own.
 
 ### 8.1 Suites
 

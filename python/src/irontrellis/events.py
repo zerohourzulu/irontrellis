@@ -42,14 +42,16 @@ CONTROL_EVENT_TYPES = frozenset((
 ))
 # Event types a legacy (continuity-event/0.2) history may not carry (UNSUPPORTED_EVENT_TYPE).
 TRELLIS_ONLY_EVENT_TYPES = frozenset(("ANCHOR_RECORDED", "OWNER_KEYS_ROTATED", "WITNESSES_BOUND", "WITNESSES_UNBOUND"))
-# Format 2 (SPEC-IRONTRELLIS-CORE-v2 §5): types 29–40 and 42, in projection-code order (code 41 is unassigned).
+# Format 2 (SPEC-IRONTRELLIS-CORE-v2 §5): types 29–40 and 42 to 52, in projection-code order (code 41 is unassigned).
 FORMAT2_ONLY_EVENT_TYPES = (
     "ATTEMPT_DUTY_POLICY_ACTIVATED", "ATTEMPT_DUTY_DISPOSITION_RECORDED", "ATTEMPT_DUTY_CONTEST_RECORDED", "BUDGET_DECLARED", "BUDGET_UPDATED",
     "BUDGET_CLOSED", "STATE_CHECKPOINT", "COUNTERPARTY_REGISTERED", "COUNTERPARTY_RETIRED", "REQUEST_REFUSED", "EFFECT_RECORDED",
     "COUNTERPARTY_RECEIPT_RECORDED", "RECONCILIATION_OBSERVED",
-    # Codes 43 and 44: known by name so a history carrying them is UNIMPLEMENTED here (Format2Unsupported, no
+    # Codes 43 to 52: known by name so a history carrying them is UNIMPLEMENTED here (Format2Unsupported, no
     # verdict), not UNSUPPORTED_EVENT_TYPE: they are not in FORMAT2_IMPLEMENTED_TYPES.
-    "REFUSALS_RATE_LIMITED", "HISTORY_VERSION_UPGRADED",
+    "REFUSALS_RATE_LIMITED", "HISTORY_VERSION_UPGRADED", "OVERRIDE_DISPOSITION_RECORDED", "ADMISSION_LAPSE_RECORDED",
+    "STORAGE_GENERATION_ADVANCED", "RECORD_RETENTION_POLICY_SET", "RELAY_POLICY_SET", "RELAY_INTENT_RECORDED", "RELAY_RESULT_RECORDED",
+    "RELAY_COMPENSATION_RECORDED",
 )
 FORMAT2_EVENT_TYPES = (*EVENT_TYPES, *FORMAT2_ONLY_EVENT_TYPES)
 # SPEC §12.1: the projection type code (the index, except RECONCILIATION_OBSERVED = 42).
@@ -1112,6 +1114,11 @@ NAMED_LIMITS_2: dict[str, tuple] = {
 }
 
 
+def _schema_before_limits(v: V) -> bool:
+    """Known issue 75: format 1 checks its closed schema before the named limits; the legacy format and format 2 check the limits first."""
+    return v.format == TRELLIS_FORMAT
+
+
 def _preflight(v: V, value: Any, path: str, node: Any) -> bool:
     if node == "I":
         return not isinstance(value, str) or _utf8_status(value, 256) != "LIMIT" or _fail_limit(v, path, "must be an Identifier")
@@ -1164,6 +1171,10 @@ def _genesis_keys(v: V, data: Any = None) -> tuple[tuple[str, ...], tuple[str, .
     if v.format == TRELLIS_FORMAT:
         return (*_GENESIS_REQUIRED, "ownerKeys"), ("nextKeyDigests", "capacity", "migratedFrom")
     return _GENESIS_REQUIRED, ()
+
+
+# The end of the reason for a genesis whose event format is unknown here; the command gives no verdict on such a history.
+UNKNOWN_EVENT_FORMAT = "is not an event format this package implements"
 
 
 class Format2Unsupported(Exception):
@@ -1499,7 +1510,8 @@ def control_authorization_hash(domain: dict[str, Any], event_id: str, event_type
 def _genesis_probe(v: V, data: Any) -> dict[str, Any] | None:
     """Genesis probe (spec 01 §C.8): closed record with well-formed declared versions, before the exact version comparison."""
     path = "$.data"
-    if not _preflight(v, data, path, (NAMED_LIMITS_2 if _format2(v) else NAMED_LIMITS)["DEPLOYMENT_INITIALIZED"]):
+    limits = (NAMED_LIMITS_2 if _format2(v) else NAMED_LIMITS)["DEPLOYMENT_INITIALIZED"]
+    if not _schema_before_limits(v) and not _preflight(v, data, path, limits):
         return None
     required, optional = _genesis_keys(v, data)
     r = _rec(v, data, path, required, optional)
@@ -1510,6 +1522,8 @@ def _genesis_probe(v: V, data: Any) -> dict[str, Any] | None:
             or not _identifier(v, r["globalPolicySourceId"], f"{path}.globalPolicySourceId")
             or (r["timeSource"] != "EVENT_TIMESTAMP" and not _fail(v, f"{path}.timeSource", "must equal EVENT_TIMESTAMP"))
             or (r["finality"] != "LOCAL_ONLY" and not _fail(v, f"{path}.finality", "must equal LOCAL_ONLY"))):
+        return None
+    if _schema_before_limits(v) and not _preflight(v, data, path, limits):
         return None
     return r["versions"]
 
@@ -1575,7 +1589,7 @@ def validate_event(raw: Any, history_format: str, position: int, shadow: bool = 
         versions = data.get("versions") if isinstance(data, dict) else None
         schema_version = versions.get("eventSchemaVersion") if isinstance(versions, dict) else None
         if isinstance(schema_version, str) and format_of_schema_version(schema_version) is None:
-            return _invalid("UNSUPPORTED_VERSION", f"$.data.versions.eventSchemaVersion: {schema_version} is not an event format this package implements")
+            return _invalid("UNSUPPORTED_VERSION", f"$.data.versions.eventSchemaVersion: {schema_version} {UNKNOWN_EVENT_FORMAT}")
         failure = _genesis_version_check(v, data)
         if failure is not None:
             return failure
@@ -1589,7 +1603,11 @@ def validate_event(raw: Any, history_format: str, position: int, shadow: bool = 
                 return _invalid("EVENT_DATA_INVALID", f"$.data.{key}: is not a declared field")
     # Format-1 control events carry `controlAuthorization` beside their effect; the schema sees only the effect.
     effect = control_effect(data) if history_format == TRELLIS_FORMAT and event_type in CONTROL_EVENT_TYPES else data
-    if not _preflight(v, effect, P, NAMED_LIMITS[event_type]) or not _validate_event_data(v, event_type, effect):
+    if _schema_before_limits(v):
+        checked = _validate_event_data(v, event_type, effect) and _preflight(v, effect, P, NAMED_LIMITS[event_type])
+    else:
+        checked = _preflight(v, effect, P, NAMED_LIMITS[event_type]) and _validate_event_data(v, event_type, effect)
+    if not checked:
         return _schema_failure(v, "$.data: invalid closed event payload")
     return EventValidation(True, {"id": event_id, "type": event_type, "timestamp": timestamp, "data": data})
 

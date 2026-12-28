@@ -1,7 +1,7 @@
 // One N7 native slice on a real signed/packed family and a distinct pending call.
 // The marker is a controlled codec-valid agreement record, not a pack-producer
 // claim. Public results do not prove a locked callback span or raw-read-zero.
-import test, { after } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';

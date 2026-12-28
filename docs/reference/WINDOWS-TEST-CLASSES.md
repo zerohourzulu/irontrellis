@@ -23,11 +23,11 @@ This page classifies the failures from the Core and Gateway run of 29 November 2
 | `WIN_SKIP_ORACLEWF` | harness | The frozen work-file copies used as the oracle (packages/core/test/support/fcab393 and packages/core/test/support/aa004ae) predate Windows work files and refuse there. | 4 |
 | `WIN_SKIP_GOLDACL` | harness | The pinned ledger figures are Linux figures; on Windows each new work-file folder adds the ACL-note scopes and bytes of the Windows work files. | 3 |
 | `WIN_SKIP_PERF` | harness | A Linux-calibrated append-time bound; file appends on the Windows test machine are several times slower. | 1 |
-| `NO_OPENSSL` | harness | The TLS fixture makes its certificates with the openssl program; a machine without it on PATH skips (on any platform). | 1 |
+| `NO_OPENSSL` | harness | The TLS fixture makes its certificates with the openssl program; a machine without it on PATH skips (on any platform). | 3 |
 
 ## Core and Gateway failures on 29 November 2026
 
-The full Windows suites (Core and Gateway, a Windows 11 virtual machine, a standard user, Node 24.19.0) had 471 failing tests on 29 November 2026, before the Windows fixes: 163 in Core and 308 in Gateway. Each is in one group below. The last column is the run after the fixes (Core 3,749 tests: 3,549 pass, 167 skip; Gateway 1,654: 1,526 pass, 126 skip).
+The full Windows suites (Core and Gateway, a Windows 11 virtual machine, a standard user, Node 24.19.0) had 471 failing tests on 29 November 2026, before the Windows fixes: 163 in Core and 308 in Gateway. Each is in one group below. The last column follows these 471 failures through the run after the fixes (Core 3,749 tests: 3,549 pass, 167 skip; Gateway 1,654: 1,526 pass, 126 skip).
 
 | Group | Class | Tests at start (Core, Gateway) | What was done | After: pass, skip, fail |
 |---|---|---|---|---|

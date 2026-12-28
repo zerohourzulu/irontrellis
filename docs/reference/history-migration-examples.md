@@ -4,7 +4,9 @@ This page describes the older migration from the legacy format to format 1, and 
 
 > **Where this page comes from.** The exact details below (fields, bytes, codes, limits and the order of checks) were moved here from an earlier edition of [HISTORY-FORMAT.md](../HISTORY-FORMAT.md) (that file's SHA-256: `aecc62db80fda785ca06b60107097316cdc453416d0fa61baef42c6e903bc35b`). Moving them was not a new audit of the engine or a deployment test, and it does not extend them to other editions.
 
-Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which keeps the how-to guidance. The sections are spread over these reference pages: §1–§4 [encoding and hashes](history-encoding.md), §5–§6 [events](history-events.md), §7–§8 [signatures](history-signatures.md), §9, §10 and §13 [storage and side files](history-storage.md), §11–§12 [migration and worked example](history-migration-examples.md), §14 [reconciliation](history-reconciliation.md). "Spec 01" to "spec 04" are the four [legacy semantics](../legacy-semantics/README.md) documents. "The reference" (or "the reference SDK") is the Continuity Core 0.2.2 engine they describe, which IronTrellis keeps compatible (Continuity is IronTrellis's former name). Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
+Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which keeps the how-to guidance. The sections are spread over these reference pages: §1–§4 [encoding and hashes](history-encoding.md), §5–§6 [events](history-events.md), §7–§8 [signatures](history-signatures.md), §9, §10 and §13 [storage and side files](history-storage.md), §11–§12 [migration and worked example](history-migration-examples.md), §14 [reconciliation](history-reconciliation.md); [version sets 2.1 to 2.4](history-version-sets.md). "Spec 01" to "spec 04" are the four [legacy semantics](../legacy-semantics/README.md) documents. "The reference" (or "the reference SDK") is the Continuity Core 0.2.2 engine they describe, which IronTrellis keeps compatible (Continuity is IronTrellis's former name). Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
+
+The overview paragraphs on this page were moved here from [HISTORY-FORMAT.md](../HISTORY-FORMAT.md) in December 2026. Moving them was not a new check of the engine.
 
 ## 11. Migration and the legacy shadow
 
@@ -34,6 +36,10 @@ Event-by-event application stays incremental, so the prefix can still be written
 Because an intent admitted before the migration binds the legacy domain, `--intent` re-evaluation of such an intent in the migrated copy is refused (`MIGRATED_INTENT` in the CLI); the source archive answers it.
 
 ## 12. Worked example
+
+This worked example, with the [two stored lines](history-encoding.md#32-format-1-stored-encoding-plain-json), follows a genesis and a principal creation through canonical bytes, effect hash, control challenge, signature, record hashes and history heads. Its fixed test seed is example material, not a deployment key. The values and Python output are kept from an earlier edition of [HISTORY-FORMAT.md](../HISTORY-FORMAT.md); this page does not claim to have rerun the example.
+
+It is a read-only format-1 example, not a current initialization recipe. Use it to tell apart three things often confused during implementation: the stored line bytes, a line's record hash, and the history-prefix hash used in a challenge.
 
 Owner key from the Ed25519 seed `0x1111…11` (32 bytes of `0x11`): credential `0xd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737`, `keyId` `owner:1`. Genesis: the record in §3.2, `id` `example:genesis`, `timestamp` 1. Its canonical text is 1,113 bytes; the head after it is
 

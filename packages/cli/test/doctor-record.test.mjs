@@ -25,11 +25,14 @@ import { fileURLToPath } from "node:url";
 import { MARKER, disposableRefusals, recordState } from "./support/doctor-record-state.mjs";
 
 const bin = fileURLToPath(new URL("../bin/irontrellis.mjs", import.meta.url));
+const CLOCK = new URL("./support/clock-after-fixture.mjs", import.meta.url).href;
 const PRELOAD = new URL("./support/doctor-record-home.mjs", import.meta.url).href;
 const cleanHistory = () => JSON.parse(readFileSync(new URL("../../core/test/fixtures/m5b/rc32-form.json", import.meta.url), "utf8")).files;
 const ACCOUNT = process.platform === "darwin" || process.platform === "linux";
 const NEXT = "Upgrading means reinstalling. Preview irontrellis-hook install in your own terminal with the intended scope.";
 const OUTCOMES = {
+  // Nothing at all of an earlier installation: the advice of a first one (first-installation.test.mjs has the traces that keep NEXT).
+  never: { exit: 0, finding: { area: "hooks", level: "WARN", code: "HOOKS_ACCOUNT_MISSING", message: "No hook installation record was found for this account.", fix: "Not installed yet." + NEXT.slice(NEXT.indexOf(" Preview")) } },
   missing: { exit: 0, finding: { area: "hooks", level: "WARN", code: "HOOKS_ACCOUNT_MISSING", message: "No hook installation record was found for this account.", fix: NEXT } },
   unverified: { exit: 1, finding: { area: "hooks", level: "FAIL", code: "HOOKS_ACCOUNT_UNVERIFIED", message: "The hook installation record is present but could not be verified.", fix: NEXT } },
   uninspectable: { exit: 1, finding: { area: "hooks", level: "FAIL", code: "HOOKS_ACCOUNT_UNVERIFIED", message: "Cannot inspect the hook installation record. Check access to the account directory.", fix: NEXT } },
@@ -44,7 +47,7 @@ function doctor(t, home) {
     const proof = join(root, "proof-" + n + ".json");
     // The disposable-account rows keep HOME as the account's own home (the passwd home is what doctor reads either way).
     const env = { HOME: home === undefined ? process.env.HOME : root, TMPDIR: root, TEMP: root, TMP: root, IRONTRELLIS_HOME: root, ...(home === undefined ? {} : { DOCTOR_RECORD_TEST_HOME: home, DOCTOR_RECORD_TEST_PROOF: proof }) };
-    const words = [...(home === undefined ? [] : ["--import", PRELOAD]), bin, "--history", join(root, "history"), "doctor", "--offline", ...(json ? ["--json"] : [])];
+    const words = ["--import", CLOCK, ...(home === undefined ? [] : ["--import", PRELOAD]), bin, "--history", join(root, "history"), "doctor", "--offline", ...(json ? ["--json"] : [])];
     const result = spawnSync(process.execPath, words, { cwd: root, env, encoding: "utf8", timeout: 60_000 });
     if (home !== undefined) assert.deepEqual(JSON.parse(readFileSync(proof, "utf8")), { homedir: home }, "the doctor process ran with the replaced passwd home: " + result.stderr);
     return result;
@@ -65,7 +68,7 @@ function assertOutcome(out, name) {
   const lines = (out.text.stdout + out.text.stderr).split("\n");
   const at = lines.indexOf("  " + want.finding.level.padEnd(4) + "  " + want.finding.code + "  " + want.finding.message);
   assert.notEqual(at, -1, out.text.stdout + out.text.stderr);
-  assert.equal(lines[at + 1], "        fix: " + NEXT);
+  assert.equal(lines[at + 1], "        fix: " + want.finding.fix);
   assert.equal(lines.filter((line) => /HOOKS_ACCOUNT_(MISSING|UNVERIFIED|SUMMARY)/.test(line)).length, 1);
 }
 
@@ -77,7 +80,7 @@ function throwawayHome(t) {
   return home;
 }
 test("DOCTOR-RECORD-MISSING, replaced passwd home (a preload, not an unseamed row): a throwaway home with no hook installation record gives WARN HOOKS_ACCOUNT_MISSING, exit 0", REPLACED, (t) => {
-  assertOutcome(doctor(t, throwawayHome(t)), "missing");
+  assertOutcome(doctor(t, throwawayHome(t)), "never");
 });
 test("DOCTOR-RECORD-MISSING, replaced passwd home (a preload, not an unseamed row): an empty guard folder is still no record: WARN HOOKS_ACCOUNT_MISSING, exit 0", REPLACED, (t) => {
   const home = throwawayHome(t);
@@ -154,7 +157,9 @@ function disposable(need) {
 }
 test("DOCTOR-RECORD-MISSING, disposable account (unseamed, the real passwd home): no hook installation record gives WARN HOOKS_ACCOUNT_MISSING, exit 0", { skip: disposable("missing") }, (t) => {
   assert.equal(recordState(), "missing", "the premise: the disposable account has no hook installation record");
-  assertOutcome(doctor(t, undefined), "missing");
+  // Which of the two advices depends on what else that account holds (a guard folder, host settings); the finding is the same.
+  const out = doctor(t, undefined), first = JSON.parse(out.json.stdout).findings.some((item) => item.fix === OUTCOMES.never.finding.fix);
+  assertOutcome(out, first ? "never" : "missing");
   assert.equal(recordState(), "missing", "doctor made no record");
 });
 test("DOCTOR-RECORD-UNVERIFIED, disposable account (unseamed, the real passwd home): a record that is present and is not a record gives FAIL HOOKS_ACCOUNT_UNVERIFIED, exit 1", { skip: disposable("unverified") }, (t) => {

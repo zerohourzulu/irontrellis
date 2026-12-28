@@ -156,6 +156,23 @@ test("a torn tail blocks appends until repair quarantines it; repair is recorded
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+test("a repair backup without a torn tail: repair says to keep it and compare, and it changes neither file", { skip: WIN_SKIP_MODES }, () => {
+  const d = dir(); const log = join(d, "h.dispositions.jsonl"), backup = `${log}.repair-backup`;
+  try {
+    appendIntent(log, intent());
+    const whole = readFileSync(log);
+    writeFileSync(backup, whole, { mode: 0o600 }); // the whole copy
+    writeFileSync(log, whole.subarray(0, 20)); // the log is what was lost
+    assert.throws(() => repairTornTail(log, "finish the repair"), (error) => {
+      assert.equal(error.code, "DISPOSITION_LOG_UNREADABLE");
+      assert.match(error.message, /keep both files as they are and make a private copy of each: the backup may be the only whole copy\. Ask for help/);
+      assert.doesNotMatch(error.message, /remove/);
+      return true;
+    });
+    assert.deepEqual([readFileSync(backup), readFileSync(log).length], [whole, 20]);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
 test("a changed earlier line breaks the chain: reported, appends refused", () => {
   const d = dir(); const log = join(d, "h.dispositions.jsonl");
   try {

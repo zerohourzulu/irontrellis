@@ -63,6 +63,9 @@ export type PackReport = Readonly<{
   ineligible: readonly Readonly<{ operationId: string; reason: string }>[];
   missingEvidence: readonly string[];
   originalsDeleted: 0;
+  /** An interrupted pack's segment that recovery could not commit: nothing new was published (`waiting` calls are ready), and
+   * what the owner does about it. */
+  held?: Readonly<{ files: readonly string[]; waiting: number; nextStep: string }>;
   /** Pack at close only: work the budget left for the next close or for `pack`; a normal deferral, never a claim that
    * everything was packed. `budgetMs` is the budget that applied. `items` is the selected items not published, present only
    * when it is known (`itemsKnown`): when the budget ran out before or during selection the remainder was deliberately not
@@ -251,7 +254,8 @@ function itemStillHolds(ctx: PackContext, roots: RootIndex, item: DecodedItem): 
 }
 
 // ---------------------------------------------------------------- recovery (§4.4)
-type Recovery = { recovered: { seq: number; action: string; operations?: readonly string[] }[]; held: Set<string>; missing: string[] };
+type Recovery = { recovered: { seq: number; action: string; operations?: readonly string[] }[]; held: Set<string>; heldFiles: string[]; missing: string[] };
+const HELD_STEP = "An interrupted pack left these files in packed/, and a call in them does not match its record files (recovered names it), or the files cannot be read. Nothing new is packed until this is settled. Put that call's record files back, owner-only (0600), then run pack again. If you cannot, stop the gateway, move the files named here out of the record directory, keep them (they may hold the only copy of a lost record), and run pack again.";
 /**
  * Recovery (§4.4) into `result`, which the caller owns: when the close budget stops recovery between its units, what it
  * finished is still reported. PCQ-200-01 structural: each unit starts with a checkpoint (the namespace loads in the loader,
@@ -339,6 +343,7 @@ function recover(ctx: PackContext, dir: string, result: Recovery): Recovery {
     const failing = items === undefined ? ["(segment)"] : items.filter((i) => itemStillHolds(ctx, roots, i) !== undefined).map((i) => i.operationId);
     if (items === undefined || failing.length > 0) {
       for (const i of items ?? []) result.held.add(i.operationId);
+      result.heldFiles.push(g.segment.name, ...(g.pending === undefined ? [] : [g.pending.name]));
       result.recovered.push({ seq, action: "UNCOMMITTED_HELD", operations: failing });
       continue;
     }
@@ -570,13 +575,14 @@ export function packStorage(ctx: PackContext): PackReport {
 function packUnits(ctx: PackContext): PackReport {
   const dir = packedDirectory(ctx.storage);
   const deferral = (stage: PackDeferralStage, items?: number) => Object.freeze({ reason: "CLOSE_BUDGET" as const, stage, budgetMs: ctx.budgetMs ?? 0, itemsKnown: items !== undefined, ...(items === undefined ? {} : { items }) });
-  const recovery: Recovery = { recovered: [], held: new Set(), missing: [] };
+  const recovery: Recovery = { recovered: [], held: new Set(), heldFiles: [], missing: [] };
   const ineligible: { operationId: string; reason: string }[] = [], ready: PackItem[] = [];
   const committed: { seq: number; operations: string[]; segmentSha256: string }[] = [];
   // The stage a stop reports; the selected count is known only after selection (BEFORE_BATCH).
   let stage: PackDeferralStage = "BEFORE_RECOVERY", batch: PackItem[] = [], at = 0;
   const report = (deferred?: PackReport["deferred"]): PackReport => Object.freeze({ recovered: recovery.recovered, committed, ineligible: stage === "BEFORE_BATCH" || deferred === undefined ? ineligible : [],
-    missingEvidence: recovery.missing, originalsDeleted: 0 as const, ...(deferred === undefined ? {} : { deferred }) });
+    missingEvidence: recovery.missing, originalsDeleted: 0 as const, ...(recovery.heldFiles.length === 0 ? {} : { held: Object.freeze({ files: recovery.heldFiles, waiting: ready.length, nextStep: HELD_STEP }) }),
+    ...(deferred === undefined ? {} : { deferred }) });
   try {
     closeBudgetCheckpoint("recover");
     stage = "DURING_RECOVERY";
@@ -626,6 +632,9 @@ function packUnits(ctx: PackContext): PackReport {
     // Batches within the bounds; an item that alone cannot fit is reported, never split or dropped silently. The selected
     // count is known from here.
     stage = "BEFORE_BATCH";
+    // A held segment has no final index, and final indexes are a dense run from 1: a batch published after it would leave a gap,
+    // which every reader refuses from then on (PACK_INDEX_MISSING). So nothing is published while one is held.
+    if (recovery.heldFiles.length > 0) return report();
     // The next sequence number comes from the namespace loaded and validated above (selection publishes nothing).
     closeBudgetCheckpoint("next-seq");
     let next = 1;

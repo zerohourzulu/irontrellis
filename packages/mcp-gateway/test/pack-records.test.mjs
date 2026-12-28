@@ -1,7 +1,7 @@
 // B3 spec r3 §3.8 (SNAPSHOT2-CHOICES-02 N2): the codecs against the vector file, and the file against its generator.
 // The expected outcomes are pinned here by kind, not only read back from the file, so a codec that drifts fails here even
 // if someone regenerates the vectors.
-import { test } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';

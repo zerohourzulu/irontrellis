@@ -1,6 +1,6 @@
 // Helper-only controls on the accepted replay-shaped B3 file fixture. No signed
 // Core state, authenticated current producer or LOCKED_RELAY_CURRENT is fabricated.
-import {test,after} from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';

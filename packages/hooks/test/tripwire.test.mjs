@@ -4,8 +4,8 @@
 // tripwire, not a boundary (docs/SECURITY.md "The hook's tripwire"): the gaps it cannot see are listed at the end.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { commandSpellings, controlCommand, protection, validateConfig } from "../dist/index.js"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { commandSpellings, controlCommand, protection, validateConfig } from "../dist/index.js"; import { SSH_AGENT_PATTERNS, custodyCommand, matchesAny } from "../dist/control-commands.js"; import { LINUX_ACCOUNT_SKIP } from "./support/linux-account-skip.mjs";
 // MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
 import { boundCheckoutAccount } from "./support/mac-account.mjs";
 boundCheckoutAccount();
@@ -183,3 +183,49 @@ test("every command the CLI defines is classified by the tripwire as writing or 
   for (const c of CLI_READS) assert.equal(controlCommand(`irontrellis ${c} --history h.jsonl`), undefined, `not refused: ${c}`);
 });
 
+// A backslash at the end of a line inside a name: the shell takes both characters away, so the two halves are one word (bash, zsh and
+// dash). Rules 1 to 3 and the custody patterns read the joined word too.
+test("a name split by a line continuation is read as the shell joins it, in all three rules", { skip: LINUX_ACCOUNT_SKIP }, () => {
+  const split = (a, b) => a + "\\\n" + b;
+  assert.equal(controlCommand(split("iron", "trellis grant x")), "irontrellis grant");
+  assert.equal(controlCommand(split("irontrellis gr", "ant x")), "irontrellis grant");
+  assert.equal(custodyCommand(split("ssh-", "add -D")), "ssh-add");
+  assert.equal(matchesAny(split("echo $SSH_AUTH", "_SOCK"), SSH_AGENT_PATTERNS), true);
+  const config = validateConfig({ history: "/s/h.jsonl", owner: "o", agentId: "a", policy: { sideEffecting: [], readOnly: [] } }, "/p/irontrellis-hook.json");
+  const ask = (command) => protection(config, "Bash", { command }, "/p");
+  for (const command of [split("cat ~/.iron", "trellis/x"), split("cat /s/h.js", "onl"), split("rm .cla", "ude/settings.json"), split("echo x > '.clau", "de/settings.json'").replaceAll("'", '"'), split("rm -rf .cla", "") + split("u", "de")]) {
+    assert.equal(ask(command)?.code, "PROTECTED_PATH", command);
+  }
+  for (const command of [split("docker run ", "  -v a:b image"), split("ls src ", "  test"), split("npm run ", " build")]) assert.equal(ask(command), undefined, command);
+});
+
+// A redirection glued to the word before it (x>file): the word x and a redirection for the shell. And <> opens for writing too.
+test("a redirection glued to a word is a redirection, as with spaces around it; one inside quotes is text", { skip: LINUX_ACCOUNT_SKIP }, () => {
+  const config = validateConfig({ history: "/s/h.jsonl", owner: "o", agentId: "a", policy: { sideEffecting: [], readOnly: [] } }, "/p/irontrellis-hook.json");
+  const ask = (command, cwd = "/p") => protection(config, "Bash", { command }, cwd);
+  const F = ".claude/settings.json";
+  for (const command of ["echo '{}'>" + F, "echo \"a\">" + F, "printf x>>.claude/settings.local.json", "cat new.json>.mcp.json", "echo x2>" + F, "echo x {fd}>" + F, "echo x>'" + F + "'", "echo $'a\\'b'>" + F,
+    "echo \"$(echo \"a\">" + F + ")\"", "# it's\necho x>" + F, "echo \"$(date)\">" + F, "echo it\\'s>" + F, "echo \"a>b\">" + F, "echo x 1<>" + F, "echo x>.cla\\\nude/settings.json", "cat <<'E' > n\nit's\nE\necho x>" + F]) {
+    assert.equal(ask(command)?.code, "PROTECTED_PATH", command);
+  }
+  assert.equal(ask("cat <h.jsonl", "/s")?.code, "PROTECTED_PATH", "rule 1: a relative name behind a glued <");
+  for (const command of ["echo x > h.jsonl</dev/null", "echo x </dev/null>h.jsonl", "echo x > h.jsonl>&2", "echo x > h.jsonl</dev/null>&2", "echo x > h.jsonl<> /dev/null", "echo x > h.jsonl>|n"]) assert.equal(ask(command, "/s")?.code, "PROTECTED_PATH", command);
+  const node = realpathSync(process.execPath); // the hook's own Node: found by its whole path only
+  for (const command of ["echo x>" + node, "echo x > " + node + "</dev/null", "echo x </dev/null>" + node, "echo x > " + node + ">&2", "echo x > " + node + "<&-", "echo x > " + node + "< /dev/null"]) assert.equal(ask(command)?.code, "PROTECTED_PATH", command);
+  assert.equal(controlCommand("irontrellis>log grant x"), "irontrellis grant");
+  for (const command of ["echo x>out.txt", "echo \"a -> b\" .claude", "grep 'a>b' .mcp.json", "grep \"x=>y\" " + F, "cat " + F + ">/dev/null", "ls .claude</dev/null>/dev/null", "cat " + F + ">&2", "echo '<' " + F, "sort<in.txt>out.txt", "[ 1 -lt 2 ]", "cat <notes.txt"]) {
+    assert.equal(ask(command), undefined, command);
+  }
+});
+
+test("65,536 characters of any two signs are checked in time", { skip: LINUX_ACCOUNT_SKIP }, () => {
+  // The ten slowest of every pair out of 30 signs, and a long run that took 20 s and more where each sign began a new look.
+  // They take under 1 s on a busy Mac; the limit here leaves room for a busier machine.
+  const config = validateConfig({ history: "/s/h.jsonl", owner: "o", agentId: "a", policy: { sideEffecting: [], readOnly: [] } }, "/p/irontrellis-hook.json");
+  const pairs = [">`", "`>", "`<", "<`", "<)", ">)", ")<", ")>", ">^", ">\r"].map((pair) => pair.repeat(32_757) + " a.connector.json");
+  for (const long of [...pairs, ">".repeat(65_000) + "(", "<>".repeat(32_500) + "("]) {
+    const at = performance.now();
+    protection(config, "Bash", { command: "cat " + long }, "/p");
+    assert.ok(performance.now() - at < 8_000, JSON.stringify(long.slice(0, 2)) + ": " + Math.round(performance.now() - at) + " ms");
+  }
+});

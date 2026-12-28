@@ -3,9 +3,10 @@ import {sign,verify,randomBytes} from 'node:crypto';
 import {readdirSync,lstatSync,renameSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {check,data,exact,privateDirectory,durableCreate,readPrivate,syncDirectory} from './data.js';
-import {acquireHostLease,LOCK_FILE,GUARD_FILE} from './operations.js';
+import { acquireHostLease, LOCK_FILE, GUARD_FILE } from "./operations-lease.js";
 import {parseStrictJson} from './strict-json.js';
 import {digest,selectedHeaders} from './http-common.mjs';
+import {operatorLine} from './operator-output.js';
 const VERSION='irontrellis-private-request/1';
 const channel=socket=>{check(socket.encrypted&&socket.authorized,'PRIVATE_CHANNEL_REQUIRED');return socket.exportKeyingMaterial(32,'EXPORTER-IronTrellis-Gateway-v1').toString('base64url');};
 export const fingerprint=socket=>digest(socket.getPeerCertificate(true).raw);
@@ -28,11 +29,14 @@ export function createAssertionVerifier({peerFingerprint,assertionPublicKey,nonc
   if(present){const row=exact(readPrivate(floorPath,512),['version','floor']);check(row.version==='irontrellis-nonce-clock-floor/1'&&Number.isSafeInteger(row.floor)&&row.floor>=0,'PRIVATE_NONCE_STATE');floor=row.floor;}
  }catch(error){lease.release();throw error;}
  const assertPeer=socket=>{check(!closed,'PRIVATE_NONCE_STATE');channel(socket);check(fingerprint(socket)===peerFingerprint,'PRIVATE_CHANNEL_REQUIRED');if(servername!==undefined)check(socket.servername===servername,'PRIVATE_CHANNEL_REQUIRED');};
- let last=0;
+ let last=0,told=false;
  function room(at){
   lease.assertOwned();privateDirectory(directory);
   // MR-229: the takeover guard is a lease name, not a nonce record.
-  const files=readdirSync(directory).filter(name=>name!==LOCK_FILE&&name!==GUARD_FILE&&name!=='nonce-clock-floor.json');
+  const names=readdirSync(directory).filter(name=>name!==LOCK_FILE&&name!==GUARD_FILE&&name!=='nonce-clock-floor.json');
+  // A stop before the rename below leaves the new floor under its temporary name. It is no nonce record: it stays, and doesn't count.
+  const files=names.filter(name=>!/^\.nonce-floor-[0-9a-f]{32}\.tmp$/.test(name));
+  if(files.length<names.length&&!told){told=true;operatorLine(`irontrellis-mcp: ${names.length-files.length} unfinished clock-floor file(s) (.nonce-floor-*.tmp) in the nonce directory are ignored; an earlier process stopped while it wrote them.\n`);}
   check(files.length<=100000,'PRIVATE_NONCE_CAPACITY');
   if(files.length<4096)return;
   // Validate every candidate before advancing the floor or deleting anything.

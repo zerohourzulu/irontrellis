@@ -47,7 +47,7 @@ function context(p: Parameters<Command["run"]>[0], g: Global, use: "write" | "re
 }
 
 /** The owner key a line names, from any owner key epoch of the history (retired keys included). */
-const ownerCredential = (state: ReplayState) => (keyId: string, role: string): string | undefined =>
+export const ownerCredential = (state: ReplayState) => (keyId: string, role: string): string | undefined =>
   role !== "owner" ? undefined : (state.ownerKeyEpochs ?? []).flatMap((e) => e.keys).find((k) => k.keyId === keyId)?.credential;
 
 /**
@@ -341,14 +341,18 @@ const dispositionsRepair = command("dispositions repair", "dispositions repair -
     refuseOwnerWriteHeapFor(g); // the context's open, then an owner-signed log line (and the upgrade offer's write)
     let ctx = context(p, g, "write");
     if (ctx.signer !== undefined && await offerRecoveryUpgrade(g, ctx.state)) ctx = context(p, g, "write");
-    const { logPath, signer, keyUnavailable } = ctx;
-    const repaired = repairTornTail(logPath, reason, signer === undefined ? { keyUnavailable: keyUnavailable ?? "no owner key file beside the history" } : { signer: { signer, role: "owner" } });
+    const { logPath, signer } = ctx;
+    // As overrides.ts: a key held by a signer (ssh-agent, command, Vault) cannot sign a log line synchronously, so the line says so instead.
+    const notSigned = signer === undefined ? ctx.keyUnavailable ?? "no owner key file beside the history"
+      : typeof signer.signHashSync === "function" ? undefined : "the owner key is held by a signer that cannot sign a log line here (it signs the history itself)";
+    const repaired = repairTornTail(logPath, reason, notSigned === undefined ? { signer: { signer: signer!, role: "owner" } } : { keyUnavailable: notSigned });
     return {
       json: { log: logPath, quarantined: repaired.quarantined, line: repaired.line },
       render: (s, out) => {
         out.add(`REPAIRED  ${logPath}`);
         out.add(`  ${s.paint("kept     ", "secondary")}  ${repaired.quarantined}`);
         out.add(`  ${s.paint("recorded ", "secondary")}  line ${String(repaired.line.seq)} (your reason)`);
+        if (typeof repaired.line.keyUnavailable === "string") out.add(`  ${s.paint("signature", "secondary")}  none, this line is not signed: ${repaired.line.keyUnavailable}`);
       },
     };
   });

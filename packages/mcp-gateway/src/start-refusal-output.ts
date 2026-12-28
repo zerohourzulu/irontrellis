@@ -11,11 +11,13 @@
  */
 import type { Writable } from "node:stream";
 import { GatewayError, codeOf, explained, fieldsOf } from "./data.ts";
-import { candidateOutcomeWords, hostOwnedProjection, withCandidateOutcomeOf } from "./operations.ts";
+import { candidateOutcomeWords, hostOwnedProjection, withCandidateOutcomeOf } from "./operations-lease.ts";
 import { completeRefusal, refusalEffect } from "./refusal-complete.ts";
 import { recordGatewayStartRefusal, statedEffect } from "./operator-refusals.ts";
 
-export type GatewayStartRefusalContext = Readonly<{ usage: string; stderr: Writable; command?: "start" | "setup" }>;
+export type GatewayStartRefusalContext = Readonly<{ usage: string; stderr: Writable; command?: "start" | "setup" | "create" | "renew";
+  /** What the command knows about its own effect (create, which removes the folder it began). */
+  effect?: "none" | "possible"; outcome?: string }>;
 
 /**
  * The lease's start error as cli.ts throws it (moved here so a test runs the same step): HOST_ALREADY_OWNED as it is; any other
@@ -28,6 +30,8 @@ export function leaseStartError(error: unknown): unknown {
   return error;
 }
 
+/** The table's step for this code is an owner command (witness sync). Whoever starts a gateway need not have the owner key, and a start needs none. */
+const WITNESS_START_STEP = "Check that this computer can reach the witness, then start the gateway again. If it is refused again while the witness can be reached, give this line to the owner of the history: irontrellis witness status shows what the witness answers.";
 /** Write the start-up refusal for `error` as the command does: the usage text for USAGE, then one JSON line. */
 export function writeGatewayStartRefusal(error: unknown, context: GatewayStartRefusalContext): void {
   const code = codeOf(error);
@@ -40,8 +44,8 @@ export function writeGatewayStartRefusal(error: unknown, context: GatewayStartRe
     recordGatewayStartRefusal(context.command ?? "start", { code: "HOST_ALREADY_OWNED", effect: "none" });
     return;
   }
-  const completeContext = { operation: context.command ?? "start",
-    ...(code === "USAGE" ? { nextStep: "Run irontrellis-mcp-gateway --help and check the command line." } : {}) };
+  const completeContext = { operation: context.command ?? "start", ...(context.effect === undefined ? {} : { effect: context.effect }), ...(context.outcome === undefined ? {} : { outcome: context.outcome }),
+    ...(code === "USAGE" ? { nextStep: "Run irontrellis-mcp-gateway --help and check the command line." } : code === "WITNESS_UNAVAILABLE" && (context.command ?? "start") === "start" ? { nextStep: WITNESS_START_STEP } : {}) };
   const done = completeRefusal(error, completeContext);
   // T19 (1.0.0-rc.3.2, Astra 20261213T232641Z): the same refusal (its code, subreason and effect unchanged), and after its detail the
   // fixed words for what the failed start did with its own candidate.

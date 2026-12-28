@@ -37,7 +37,7 @@ async function history(t, ownerPolicy, extra = {}) {
   const handle = openLocalOwner({ ...common, authorize });
   t.after(() => { try { handle.close(); } catch { /* closed */ } });
   const open = (other) => { const h = openLocalOwner({ ...common, authorize: other }); t.after(() => { try { h.close(); } catch { /* closed */ } }); return h; };
-  return { handle, asked, open, state: () => openHistoryStore(common.historyFile, { inspect: true, witness: false }).state() };
+  return { handle, asked, open, authorize, state: () => openHistoryStore(common.historyFile, { inspect: true, witness: false }).state() };
 }
 const GRANT = (id) => ({ id, to: "bea", actions: ["read"], resources: ["doc:1"], expiresAt: Date.now() + 86_400_000 });
 
@@ -206,6 +206,44 @@ test("a competing registration on the same handle proceeds during consent and on
   try { await handle.registerCounterparty(args("other")); } finally { resume(); }
   await assert.rejects(pending, e => e.code === "HISTORY_CONFLICT");
   assert.deepEqual(h.state().events.slice(at.position + 1).map(e => e.data.counterpartyId), ["other"]);
+});
+
+for (const [label, timing, reason] of [
+  ["fractional absolute time", () => ({ operationDeadline: Date.now() + 60_000.5 }), "COSIGN_DEADLINE_INVALID"],
+  ["unsafe absolute time", () => ({ operationDeadline: Number.MAX_SAFE_INTEGER + 1 }), "COSIGN_DEADLINE_INVALID"],
+  ["nonfinite absolute time", () => ({ operationDeadline: NaN }), "COSIGN_DEADLINE_INVALID"],
+  ["nonfinite monotonic time", () => ({ operationDeadline: Date.now() + 60_000, operationMonotonicDeadline: Infinity }), "COSIGN_DEADLINE_INVALID"],
+  ["an explicit null monotonic time", () => ({ operationDeadline: Date.now() + 60_000, operationMonotonicDeadline: null }), "COSIGN_DEADLINE_INVALID"],
+  ["invalid cap and past absolute time", () => ({ operationDeadline: 1, operationMonotonicDeadline: NaN }), "COSIGN_DEADLINE_INVALID"],
+  ["elapsed monotonic time", () => ({ operationDeadline: Date.now() + 60_000, operationMonotonicDeadline: 0 }), "COSIGN_TIMEOUT"],
+]) {
+  test(`an operation with ${label} reports ${reason} before asking for signatures`, async t => {
+    const h = await history(t, { threshold: 2 }, { versionSet: "2.3" });
+    const owner = h.open(Object.assign(request => h.authorize(request), timing()));
+    const at = h.state().head;
+    await assert.rejects(owner.withDisposition(rebindDisposition("register", 4), () => owner.registerCounterparty({
+      counterpartyId: "acme", keys: [pub(pair("acme:1", 0x7620))],
+    })), error => {
+      assert.equal(error.code, "INVALID_INPUT");
+      assert.equal(error.mayHaveCommitted, false);
+      assert.deepEqual(error.detail, { reason });
+      return true;
+    });
+    assert.deepEqual(h.asked, []);
+    assert.deepEqual(h.state().head, at);
+  });
+}
+
+test("fractional monotonic milliseconds are valid for an operation", async t => {
+  const h = await history(t, { threshold: 2 }, { versionSet: "2.3" });
+  const owner = h.open(Object.assign(request => h.authorize(request), {
+    operationDeadline: Date.now() + 60_000, operationMonotonicDeadline: Math.floor(performance.now()) + 60_000.5,
+  }));
+  await owner.withDisposition(rebindDisposition("register", 4), () => owner.registerCounterparty({
+    counterpartyId: "acme", keys: [pub(pair("acme:1", 0x7620))], allowKeyRebind: true,
+  }));
+  assert.deepEqual(h.asked, ["COUNTERPARTY_REGISTERED", "OVERRIDE_DISPOSITION_RECORDED"]);
+  assert.equal(core.replay(h.state().events).status, "ACCEPTED");
 });
 
 test("an expired operation deadline refuses before requesting signatures or writing covered events", async t => {

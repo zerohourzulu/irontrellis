@@ -1,7 +1,12 @@
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { PassThrough } from "node:stream";
-import { main, windowsChoiceGuidance, windowsInitGuidance } from "../dist/cli.js";
+import { spawnSync, withTestCondition } from "./support/spawn-guard.mjs";
+import { main, windowsChoiceGuidance, windowsConnectorGuidance, windowsInitGuidance } from "../dist/cli.js";
+import { configurationProblem, parse } from "../dist/argv.js";
 import { pluginShellWarning, statusLine } from "../dist/route.js";
 
 const project = "C:\\Work\\Lee's Project";
@@ -25,7 +30,7 @@ test("Windows previews name the selected project for each direct host", () => {
 test("The plugin warning follows the current platform and keeps the selected directory", () => {
   if (process.platform === "win32") {
     assert.match(pluginShellWarning({}), /plugin route is not supported on Windows/);
-    assert.ok(pluginShellWarning({}, project).endsWith("(irontrellis-hook install claude-code --write --dir " + target + ")"));
+    assert.ok(pluginShellWarning({}, project).endsWith("\nirontrellis-hook install claude-code --dry-run --dir " + target));
   } else {
     assert.equal(pluginShellWarning({}, project), undefined);
   }
@@ -57,6 +62,13 @@ test("Windows project choices keep the selected PowerShell directory in every fo
   ]);
 });
 
+test("choose 2 names, in one line, the init command that sets the connector's name, and init takes it", () => {
+  const line = windowsConnectorGuidance(project), command = "irontrellis-hook init --agent claude-code --dir " + target + " --connector-name <name>";
+  assert.equal(line, "choose 2 cannot set the connector's name. For a project that is not set up yet, run in PowerShell: " + command);
+  assert.equal(configurationProblem(parse(["init", "--agent", "claude-code", "--dir", project, "--connector-name", "desk-1"])), undefined);
+  assert.equal(configurationProblem(parse(["choose", "2", "--connector-name", "desk-1"])), "unknown option --connector-name", "choose 2 has no such option");
+});
+
 test("Claude Code status text distinguishes Windows plugin support from configuration", () => {
   const view = { state: "plugin", pluginEnabled: true, hooksDisabled: false, hooksSwitch: { state: "on" } };
   const windows = statusLine(view, undefined, "win32");
@@ -72,4 +84,29 @@ test("Claude Code status text distinguishes Windows plugin support from configur
 test("Windows status preserves the operator's disabled-hooks setting", () => {
   const view = { state: "plugin", pluginEnabled: true, hooksDisabled: true, hooksSwitch: { state: "off" } };
   assert.match(statusLine(view, undefined, "win32"), /disableAllHooks is on/);
+});
+
+// choose runs on Windows only. The platform is set before the modules load; the paths stay those of this computer.
+test("choose refuses a --dir that CLAUDE_PROJECT_DIR contradicts", (t) => {
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), "it-choose-")), a = join(root, "a"), b = join(root, "b");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(a); mkdirSync(b);
+  const asWindows = 'Object.defineProperty(process, "platform", { value: "win32" });';
+  const winPreload = new URL("data:text/javascript," + encodeURIComponent(asWindows)).href;
+  const script = "import { main } from " + JSON.stringify(new URL("../dist/cli.js", import.meta.url).href) + ";" +
+    "process.exitCode = await main(JSON.parse(process.env.ARGV), { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, env: JSON.parse(process.env.GIVEN), cwd: process.cwd() });";
+  const run = (project, ...argv) => {
+    const r = spawnSync(process.execPath, ["--import", winPreload, "--input-type=module", "-e", script], { cwd: root, encoding: "utf8", timeout: 60_000,
+      env: withTestCondition({ HOME: root, USERPROFILE: root, IRONTRELLIS_HOME: join(root, "state"), TMPDIR: root, TEMP: root, TMP: root, ARGV: JSON.stringify(argv), GIVEN: JSON.stringify({ HOME: root, IRONTRELLIS_HOME: join(root, "state"), ...(project === undefined ? {} : { CLAUDE_PROJECT_DIR: project }) }) }) });
+    assert.ifError(r.error);
+    return r;
+  };
+  for (const choice of ["--status", "--reset", "--decline"]) {
+    const r = run(a, "choose", choice, "--dir", b);
+    assert.equal(r.status, 1, r.stdout);
+    assert.ok(r.stderr.includes("--dir names " + b + ", but CLAUDE_PROJECT_DIR names " + a + ". No choice was changed."), r.stderr);
+    assert.equal(r.stdout, "");
+  }
+  for (const project of [undefined, b]) assert.match(run(project, "choose", "--status", "--dir", b).stdout, new RegExp("project: " + b.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")));
+  assert.match(run(a, "choose", "--status").stdout, /project: .*a\n/);
 });

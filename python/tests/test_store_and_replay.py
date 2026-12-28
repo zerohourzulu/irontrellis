@@ -216,6 +216,22 @@ def _cli(*args):
     return subprocess.run([sys.executable, "-m", "irontrellis", *args], cwd=PYTHON_ROOT / "src", capture_output=True, text=True, encoding="utf-8", check=False)
 
 
+def test_cli_help_beside_another_argument_is_exit_2_and_a_value_stays_a_value():
+    history = str(LEGACY_FIXTURES / "handover-history.jsonl")
+    for alone in (["--help"], ["authorize", "--help"], ["verify", "-h"]):
+        run = _cli(*alone)
+        assert run.returncode == 0 and run.stdout.startswith("usage: ") and run.stderr == ""
+    request = ["--actor", "b:first-look", "--action", "record-review-progress", "--resource"]
+    for value in ("--help", "-h"):
+        for args in (["authorize", value, *request, "x"], ["authorize", history, *request, "x", value], ["survives", value, "--agent", "x"], ["verify", history, value], ["verify-receipt", value, "--verifier-key", "k"]):
+            run = _cli(*args)
+            assert run.returncode == 2 and run.stdout == "" and "\nnothing was done: --help stands alone" in run.stderr
+        assert _cli("authorize", history, *request, value).returncode == 2  # argparse: the option needs a value
+        word = _cli("authorize", history, *request[:-1], "--resource=" + value)
+        assert word.returncode == 2 and json.loads(word.stdout)["decision"] == "DENY"
+        assert _cli("verify", "--", value).returncode == 1  # a file of that name, which is not there
+
+
 def test_cli_verify_authorize_survives():
     history = str(LEGACY_FIXTURES / "handover-history.jsonl")
     verify = _cli("verify", history)
@@ -235,6 +251,24 @@ def test_cli_verify_authorize_survives():
     assert json.loads(quantity.stdout)["code"] == "CUMULATIVE_AMOUNT_EXCEEDED"
     broken = _cli("verify", str(PYTHON_ROOT / "pyproject.toml"))
     assert broken.returncode == 1
+
+
+def test_cli_verify_accepts_a_history_cut_short_and_says_what_it_did_not_compare(tmp_path):
+    whole = (LEGACY_FIXTURES / "handover-history.jsonl").read_bytes()
+    lines = whole.splitlines(keepends=True)
+    path = tmp_path / "h.jsonl"
+    events = []
+    for content in (whole, b"".join(lines[:-1])):
+        path.write_bytes(content)
+        run = _cli("verify", str(path))
+        assert run.returncode == 0, run.stdout
+        report = json.loads(run.stdout)
+        events.append(report["eventCount"])
+        assert report["status"] == "ACCEPTED" and report["notes"] == []
+        assert report["notCompared"][0] == "the head note (<history>.head)"
+        assert report["notCompared"][-1] == "a newer copy: a history cut short is ACCEPTED too"
+        assert {"the published history id", "the published first owner keys", "the remote witnesses"} < set(report["notCompared"])
+    assert events[1] == events[0] - 1
 
 
 def test_witness_bindings_replay_and_are_reported_not_consulted():

@@ -1,7 +1,7 @@
 import {ownedPublicHandle,closeFailedOwnedConstruction} from "./owned-public-handle.ts";
 import {withOwnedStateRead} from "./owned-state-read.ts";
 import {firstReceiptForIntent} from "./receipt-lookup.ts";
-import { renewWitnessRead, isWitnessRenewalFailure, retainWitnessOutcome, priorWitnessOutcome } from "./witness-renewal.ts";
+import { renewWitnessRead, isWitnessRenewalFailure, retainWitnessOutcome, priorWitnessOutcome, headOnceWitnessExpires } from "./witness-renewal.ts";
 /**
  * Signed local execution (port of Core 0.3 `execution.ts`): declare an
  * operation, sign the runtime challenge, durably admit it through the
@@ -29,9 +29,10 @@ import { claimWrapperBrands, enterWriter, handOverThisWriterBudget, handOverWrit
 const wrapperBrands = claimWrapperBrands();
 import type { WriterEntry } from "./writer-wait.ts";
 import { createReceiptState, receiptRecordDataForArtifact, RECEIPT_RECORD_ADMISSION_VERSION, type ReceiptArtifact } from "./receipts.ts";
-import { enablePooledPrefixChecks, type HistoryStore } from "./store.ts";
-import { IronTrellisError, amount, captureData, contentHash, identifier, optional, record, requireCondition, time } from "./input.ts";
-import { appendEvent, assertEnforceable, configuration, currentState, newEvent, openStore, translate, witnessBeforeWrite, type Config, type LocalOwnerOptions, type WriteResult } from "./owner.ts";
+import { enablePooledPrefixChecks, historyCheckOf, withHistoryCheck, witnessSessionOf, type HistoryStore } from "./store.ts";
+import { IronTrellisError, amount, captureData, contentHash, identifier, isPermissionLimit, optional, record, requireCondition, time } from "./input.ts";
+import { appendEvent, askingWitness, assertEnforceable, configuration, currentState, newEvent, openStore, profileMismatch, translate, witnessBeforeWrite, type Config, type LocalOwnerOptions, type WriteResult } from "./owner.ts";
+import { refusedBeforeOperation } from "./before-operation.ts";
 import { capturePolicy, evaluatePolicy, type AdditionalPolicy } from "./policy.ts";
 import { policyEnablesAttemptDuties } from "./adapter-editions.ts";
 import { captureSharedOptions } from "./shared-options.ts";
@@ -93,7 +94,7 @@ export type LocalExecutionDispatchHooks = Readonly<{
   resumeUndispatched?: boolean;
   /** Runs after durable admission, outside the writer lock. It cannot confer authority or call the adapter. */
   beforeInvoke(context: ExecutionDispatchContext): Promise<ExecutionDispatchDecision>;
-  /** True only for proven absence of attempt.json; errors must not be collapsed into absence. */
+  /** True only when the host has proved that no attempt has started. A missing attempt.json alone is no proof, because the file can be lost; errors must not be collapsed into absence. */
   noDispatchStart(operationId: string): boolean;
   /** Trusted host storage callback; called synchronously while the history writer lock is held. */
   recordVisibleStop?: RecordVisibleStop;
@@ -152,12 +153,13 @@ export const guardedSigner = (signHash: SignHash, session: RuntimeSessionRecord)
   };
 };
 
+const executionProfile = (mode: ExecutionMode) => mode === "SIMULATION" ? ("EFFECT_FREE_SIMULATION" as const) : mode === "REMOTE_REPORT" ? ("REMOTE_REPORTED_OUTCOME" as const) : ("LOCAL_EVIDENCE_PACKET" as const);
 /**
  * Trusted local application configuration, not an untrusted-agent boundary.
  * This internal constructor accepts approved executable configuration only;
  * public factories pin the supported adapter so no agent can inject one.
  */
-function localExecutionWithHooks(options: LocalExecutionOptions, adapter: TransactionAdapter, mode: ExecutionMode, dispatchHooks?: LocalExecutionDispatchHooks, shared?: Readonly<{config: Config; store: HistoryStore; stageFirstAdmission?: boolean; ownPending?: <T>(attempt: Promise<T>) => Promise<T>}>, owned?: Readonly<{capture(store:HistoryStore):void;ownPending:<T>(attempt:Promise<T>)=>Promise<T>}>) {
+function localExecutionWithHooks(options: LocalExecutionOptions, adapter: TransactionAdapter, mode: ExecutionMode, dispatchHooks?: LocalExecutionDispatchHooks, shared?: Readonly<{config: Config; store: HistoryStore; stageFirstAdmission?: boolean; ownPending?: <T>(attempt: Promise<T>) => Promise<T>}>, owned?: Readonly<{store?:HistoryStore|undefined;capture(store:HistoryStore):void;ownPending:<T>(attempt:Promise<T>)=>Promise<T>}>) {
   const config = shared?.config ?? configuration(options), sessionId = identifier(options.session), signHash = options.signHash;
   const beforeInvoke = dispatchHooks?.beforeInvoke, noDispatchStart = dispatchHooks?.noDispatchStart;
   requireCondition(dispatchHooks === undefined || (mode === "REMOTE_REPORT" && typeof beforeInvoke === "function" && typeof noDispatchStart === "function" &&
@@ -169,9 +171,11 @@ function localExecutionWithHooks(options: LocalExecutionOptions, adapter: Transa
 
   requireCondition(typeof signHash === "function");
   const additionalPolicy = capturePolicy(options.additionalPolicy);
-  const store = shared?.store ?? openStore(config, true);
+  const store = shared?.store ?? owned?.store ?? openStore(config, true);
   owned?.capture(store);
-  const renew = () => shared === undefined ? undefined : renewWitnessRead(store);
+  // A handle with its own store renews as the pool's: the answer may run out while a signer, the host or the adapter works. A
+  // renewal that fails changes nothing: the reading after it refuses, or leaves the outcome unknown, as without the renewal.
+  const renew = () => shared !== undefined ? renewWitnessRead(store) : witnessSessionOf(store)?.active === true ? renewWitnessRead(store)?.catch(() => {}) : undefined;
   const awaitCurrent = async <T>(name: string, work: () => T | PromiseLike<T>): Promise<T> => {
     const value = await h2Await(name, work);
     const renewal = renew();
@@ -199,7 +203,7 @@ function localExecutionWithHooks(options: LocalExecutionOptions, adapter: Transa
   const format2 = store.format === TRELLIS2_FORMAT;
   // A-51: in format 2 this session (the intent's actor) signs the consumption and the no-effect outcome the coordinator records.
   const recordSigner = Object.freeze({ binding: Object.freeze({ runtimeSessionId: sessionId, credentialKeyId: session.credentialKeyId, controlEpoch: session.controlEpoch }), signHash: sign });
-  const coordinator = new DurableAdmissionCoordinator(store, adapter, { authoritativeNow: config.now, ...(shared === undefined ? {} : { renewWitness: renew }), ...(format2 ? { recordSigner } : {}),
+  const coordinator = new DurableAdmissionCoordinator(store, adapter, { authoritativeNow: config.now, renewWitness: renew, ...(format2 ? { recordSigner } : {}),
     ...(dispatchHooks?.recordVisibleStop === undefined ? {} : { recordVisibleStop: dispatchHooks.recordVisibleStop }),
     ...(dispatchHooks?.recordAmbiguousStop === undefined ? {} : { recordAmbiguousStop: dispatchHooks.recordAmbiguousStop }),
     // openStore() uses HistoryStore's default fsync-on-write configuration.
@@ -216,7 +220,7 @@ function localExecutionWithHooks(options: LocalExecutionOptions, adapter: Transa
     assertFresh(snapshot);
     const state = snapshot.state, agent = state.agents.get(session.agentId);
     // A-22.4: a head dated beyond the reader's skew bound is CLOCK_AHEAD_OF_READER (deny), a smaller lag is the format-1 engine's CLOCK_INVALID.
-    if (state.head.canonicalTime > at + MAX_CLOCK_SKEW_MS) throw new IronTrellisError("CLOCK_AHEAD_OF_READER", false, `the history's head is dated ${state.head.canonicalTime - at} ms ahead of this reader's clock (bound ${MAX_CLOCK_SKEW_MS} ms)`, { skewMs: state.head.canonicalTime - at });
+    if (state.head.canonicalTime > at + MAX_CLOCK_SKEW_MS) throw new IronTrellisError("CLOCK_AHEAD_OF_READER", false, `the history's head is dated ${state.head.canonicalTime - at} ms ahead of this reader's clock (bound ${MAX_CLOCK_SKEW_MS} ms)`, { skewMs: state.head.canonicalTime - at, headTime: state.head.canonicalTime, now: at });
     requireCondition(at >= state.head.canonicalTime, "CLOCK_INVALID");
     // A-149.0: in format 2 a session without expiresAt (a migrated prefix session) is expired after the prefix.
     requireCondition(agent !== undefined && !agent.terminated && agent.currentControlEpoch === session.controlEpoch && !sessionExpiredAt(state, session, at), "RUNTIME_NOT_CURRENT");
@@ -450,8 +454,8 @@ function localExecutionWithHooks(options: LocalExecutionOptions, adapter: Transa
   return Object.freeze({
     ...writes,
     drainRefusals,
-    profile: mode === "SIMULATION" ? ("EFFECT_FREE_SIMULATION" as const) : mode === "REMOTE_REPORT" ? ("REMOTE_REPORTED_OUTCOME" as const) : ("LOCAL_EVIDENCE_PACKET" as const),
-    /** a committed admission whose dispatch-start record (`attempt.json`) exists is never re-invoked, including after a restart; a committed admission with no `attempt.json` has not been dispatched, whatever barrier records exist, and MAY be dispatched once, by a later `run` of the same job that passes the barrier and A-163.2, appends its own barrier record and then creates `attempt.json` with the same O_EXCL create. Exactly-once is the O_EXCL attempt file, not the process lifetime. */
+    profile: executionProfile(mode),
+    /** While `attempt.json` exists, the gateway MUST NOT invoke the admitted job again, even after a restart. Its absence alone does not prove that nothing was sent. With live anchoring and no sign of a send (anchoring profiles §16.1), a later `run` MAY dispatch the job once after the checks in §16.3. It MUST append its own barrier record and create `attempt.json` exclusively before the call. A prior barrier record or a send by this process requires a single-use recovery permit from the owner. After a send by this process the permit MUST have been issued after that send. Without live anchoring, resuming an earlier admission always requires a permit. A used permit or a kept reply prevents dispatch. With live anchoring, a missing or unreadable kept request also prevents dispatch. The host checks `noDispatchStart` before the call. Losing records can allow a repeat send. */
     run(input: LocalOperation) {
       // One writer-lock wait budget for this whole run: admission, resume, dispatch, record, stop and reconcile share it. The
       // budget scope's promise is returned as it is (r14b-8: no microtask is added on a free lock).
@@ -474,6 +478,8 @@ function localExecutionWithHooks(options: LocalExecutionOptions, adapter: Transa
       let snapshot = snapshotOf(store, config), state: ReplayState;
       try { state = match(op, snapshot); } catch (error) {
         if (resumeUndispatched && snapshot.state.intentAdmissions.has(intentIdOf(op))) return undispatched(op, "ADMISSION_MISMATCH");
+        // The id was admitted before, under another policy, session or other terms: this run does nothing, but that one may have happened.
+        if (error instanceof IronTrellisError && error.code === "OPERATION_CONFLICT" && snapshot.state.intentAdmissions.has(intentIdOf(op))) throw new IronTrellisError("OPERATION_CONFLICT", true);
         throw error;
       }
       if (state.intentAdmissions.has(intentIdOf(op))) {
@@ -649,6 +655,21 @@ type HookedLocalExecution = ReturnType<typeof localExecutionWithHooks>;
 export type LocalExecution = Omit<HookedLocalExecution, "run"> & Readonly<{
   run(input: LocalOperation): Promise<Exclude<Awaited<ReturnType<HookedLocalExecution["run"]>>, { status: "NOT_DISPATCHED" }>>;
 }>;
+const SYNCHRONOUS_QUERIES = ["counterpartyState", "headroom", "inspectDutyPolicy"] as const;
+/** The asynchronous methods of an execution handle; the type keeps the list complete. */
+const OPERATIONS: Readonly<Record<Exclude<keyof HookedLocalExecution, "profile" | (typeof SYNCHRONOUS_QUERIES)[number]>, true>> = {
+  run: true, recordReceipt: true, drainRefusals: true, recordRefusal: true, recordEffect: true, recordCounterpartyReceipt: true, recordObservation: true, recordRateCount: true, flushRateCounts: true,
+};
+/**
+ * The handle of a history that may not be read before its witnesses have answered. The opening cannot wait for them: the first
+ * operation asks (askingWitness) and only then opens the execution, on the same store. A synchronous query until then is
+ * refused, as the opening was.
+ */
+function unopenedExecution(mode: ExecutionMode, open: () => HookedLocalExecution): HookedLocalExecution {
+  let handle: HookedLocalExecution | undefined;
+  return Object.freeze({ profile: executionProfile(mode), ...Object.fromEntries([...SYNCHRONOUS_QUERIES, ...Object.keys(OPERATIONS)].map((key) =>
+    [key, (...args: unknown[]) => Reflect.apply((handle ??= open())[key as "run"], handle, args)])) }) as unknown as HookedLocalExecution;
+}
 export type OwnedLocalExecution=LocalExecution&Readonly<{close():Promise<void>}>;
 type OwnedHookedLocalExecution=HookedLocalExecution&Readonly<{close():Promise<void>}>;
 export function openLocalExecution(options: LocalExecutionOptions, adapter: TransactionAdapter, mode: ExecutionMode): OwnedLocalExecution;
@@ -656,8 +677,11 @@ export function openLocalExecution(options: LocalExecutionOptions, adapter: Tran
 export function openLocalExecution(options: LocalExecutionOptions, adapter: TransactionAdapter, mode: ExecutionMode, dispatchHooks?: LocalExecutionDispatchHooks) {
   let store:HistoryStore|undefined,ownership:ReturnType<typeof ownedPublicHandle>|undefined;
   try{
-   const handle=localExecutionWithHooks(options,adapter,mode,dispatchHooks,undefined,{capture:opened=>{store=opened;ownership=ownedPublicHandle(opened);},ownPending:attempt=>ownership!.ownPending(attempt)});
-   return ownership!.bind(handle,["counterpartyState","headroom","inspectDutyPolicy"]);
+   // An opening that fails did nothing of an operation: it reads (refusedBeforeOperation).
+   const open=()=>{try{return localExecutionWithHooks(options,adapter,mode,dispatchHooks,undefined,{store,capture:opened=>{if(store!==undefined)return;store=opened;ownership=ownedPublicHandle(opened);},ownPending:attempt=>ownership!.ownPending(attempt)});}catch(error){throw refusedBeforeOperation(error);}};
+   let handle:HookedLocalExecution;
+   try{handle=open();}catch(error){if(store===undefined||(error as {detail?:{reason?:unknown}}).detail?.reason!=="NOT_CHECKED")throw error;handle=unopenedExecution(mode,open);}
+   return ownership!.bind(askingWitness(store!,handle,SYNCHRONOUS_QUERIES),SYNCHRONOUS_QUERIES);
   }catch(primary){if(store!==undefined)return closeFailedOwnedConstruction(store,primary);throw primary;}
 }
 
@@ -791,6 +815,17 @@ export type SharedInspectionFacts = SharedOperationFacts & Readonly<{
   scope: "PREPARATORY_ONLY" | "VALIDATED_STATUS";
   permissions: readonly SharedPermissionFacts[];
 }>;
+function captureInspectionFacts(facts: SharedInspectionFacts): SharedInspectionFacts {
+  // Each operation and permission was already captured separately. Only the
+  // combined envelope is new here. Caller input and inspector output stay outside.
+  try { return sharedData(facts, 1_048_576, 65_536, 32); }
+  catch (error) {
+    if (facts.permissions.length && error instanceof IronTrellisError && error.code === "INVALID_INPUT") {
+      throw new IronTrellisError("OUTPUT_LIMIT_EXCEEDED");
+    }
+    throw error;
+  }
+}
 function sharedPermissionRequest(input: SharedPermissionRequest): SharedPermissionRequest {
   const requested = record(input, ["action", "resource"], ["role", "tenure", "termsCommitment", "explain"]);
   requireCondition((requested.role === undefined) === (requested.tenure === undefined));
@@ -835,8 +870,8 @@ export type NonCurrentSessionCode = DenialCode;
  * A-38.4: the code the hook would record for `session`'s agent asking (`action`, `resource`) at `at` on `current`, when the
  * session is not current; `undefined` when it is. Fail closed in the order of the shared permission projection
  * (`permissionProjection` below): CLOCK_AHEAD_OF_READER, then CLOCK_INVALID (both thrown), then the session (agent present and
- * not terminated, the agent's control epoch the session's, not expired). A session that is current answers `undefined` even
- * when a role tenure the caller asked for is not (A-38.4 is about actors without a current session; the tenure check of the
+ * not terminated, the agent's control epoch the session's, not expired: `sessionExpiredAt`, so in format 2 a session without
+ * an end date is expired, A-52.2). A session that is current answers `undefined` even when a role tenure the caller asked for is not (A-38.4 is about actors without a current session; the tenure check of the
  * projection is the caller's own refusal). For a session that is not current: the grants' decision (`observeState` at `at`,
  * the hook's `owner.authorize`): its code when it is DENY; else SESSION_FENCED when the agent is terminated or the session
  * fenced (the hook's sessionStatus answers SESSION_FENCED for both), else SESSION_EXPIRED.
@@ -847,7 +882,7 @@ export function nonCurrentSessionCode(current: ReplayState, session: RuntimeSess
   const agent = current.agents.get(session.agentId);
   const terminated = agent === undefined || agent.terminated;
   const fenced = !terminated && agent.currentControlEpoch !== session.controlEpoch;
-  const expired = session.expiresAt !== undefined && at >= session.expiresAt;
+  const expired = sessionExpiredAt(current, session, at);
   if (!terminated && !fenced && !expired) return undefined;
   const evidence = observeState(current, { at }).authorize({ actor: session.agentId, action: request.action, resource: request.resource }).evidence;
   if (evidence.decision === "DENY") return evidence.code;
@@ -885,7 +920,8 @@ export async function gatewaySharedCoreForStore(options: SharedCoreOptions, conf
     const { session, connectorSession, facts } = withValidationBoundary(store, "INIT", () => {
       assertEnforceable(store, config);
       const state = currentState(store, config), session = state.runtimeSessions.get(sessionId);
-      requireCondition(state.format === TRELLIS2_FORMAT && policyEnablesAttemptDuties(state.genesis.adapterPolicyHash), "PROFILE_MISMATCH");
+      if (state.format !== TRELLIS2_FORMAT) profileMismatch("FORMAT");
+      if (!policyEnablesAttemptDuties(state.genesis.adapterPolicyHash)) profileMismatch("ADAPTER_EDITION");
       requireCondition(session !== undefined && session.controllerId === config.controller, "RUNTIME_NOT_CURRENT");
       const historyId = state.eventHistoryHashes[0]; requireCondition(historyId !== undefined, "INVALID_HISTORY", { reason: "STORE_INVARIANT" });
       const connectorSession = connectorSessionId === undefined ? undefined : state.runtimeSessions.get(connectorSessionId);
@@ -972,7 +1008,7 @@ export async function gatewaySharedCoreForStore(options: SharedCoreOptions, conf
       requireCondition(Number.isSafeInteger(at) && !clockAheadOfReader(current.head, at), "CLOCK_AHEAD_OF_READER");
       requireCondition(at >= current.head.canonicalTime, "CLOCK_INVALID");
       const agent = current.agents.get(session.agentId);
-      requireCondition(agent !== undefined && !agent.terminated && agent.currentControlEpoch === session.controlEpoch && (session.expiresAt === undefined || at < session.expiresAt), "RUNTIME_NOT_CURRENT");
+      requireCondition(agent !== undefined && !agent.terminated && agent.currentControlEpoch === session.controlEpoch && !sessionExpiredAt(current, session, at), "RUNTIME_NOT_CURRENT");
       if (requested.role !== undefined && requested.tenure !== undefined) {
         const held = current.tenures.get(requested.tenure);
         requireCondition(current.roles.get(requested.role)?.currentTenureId === requested.tenure && held !== undefined && !held.closed && held.agentId === session.agentId, "RUNTIME_NOT_CURRENT");
@@ -994,9 +1030,10 @@ export async function gatewaySharedCoreForStore(options: SharedCoreOptions, conf
         requireCondition(inspect !== undefined, "READ_UNAVAILABLE");
         const critical = () => {
           const current = currentState(store, config), at = requests.length === 0 ? 0 : config.now();
-          const projection = sharedData({ ...operationProjection(intentId, positions, validated, packed), scope: validated ? "VALIDATED_STATUS" as const : "PREPARATORY_ONLY" as const,
+          const facts = { ...operationProjection(intentId, positions, validated, packed), scope: validated ? "VALIDATED_STATUS" as const : "PREPARATORY_ONLY" as const,
             permissions: requests.map((request) => permissionProjection(current, request, at)),
-          }, 1_048_576, 65_536, 32);
+          };
+          const projection = captureInspectionFacts(facts);
           inspecting = true;
           try {
             const result = inspect(projection);
@@ -1005,7 +1042,10 @@ export async function gatewaySharedCoreForStore(options: SharedCoreOptions, conf
               throw new IronTrellisError("READ_UNAVAILABLE");
             }
             return captureData(result, 1_048_576, 65_536, 24);
-          } catch { throw new IronTrellisError("READ_UNAVAILABLE"); }
+          } catch (error) {
+            if (requests.length && isPermissionLimit(error)) throw new IronTrellisError("OUTPUT_LIMIT_EXCEEDED");
+            throw new IronTrellisError("READ_UNAVAILABLE");
+          }
           finally { inspecting = false; }
         };
         return validated ? withValidationBoundary(store, "QUERY", critical) : store.withExclusiveWriter(critical);
@@ -1193,7 +1233,7 @@ export async function gatewaySharedCoreForStore(options: SharedCoreOptions, conf
         },
       });
     };
-    return Object.freeze({
+    return withHistoryCheck(Object.freeze({
       facts() { outsideInspection(); return lifecycle.runSync(() => facts); },
       inspectRelayLog(query: RelayLogQuery): RelayLogData {
         outsideInspection();
@@ -1310,6 +1350,8 @@ export async function gatewaySharedCoreForStore(options: SharedCoreOptions, conf
       // already owned by the queue. Never enqueue it behind that same run.
       witnessReadRequired() { outsideInspection(); return lifecycle.runSync(() => { const status = store.witnessStatus(); return status !== undefined && (status.checkRequired || status.policy.requireOnOpen); }); },
       renewWitness() { outsideInspection(); return lifecycle.runSync(() => { const renewal = renewWitnessRead(store); return renewal === undefined ? undefined : lifecycle.run(() => renewal); }); },
+      /** For the wait for an anchor report: what may be looked at when the witness's answer has run out. It permits nothing. */
+      witnessExpiring() { outsideInspection(); return lifecycle.runSync(() => headOnceWitnessExpires(store, witnessSessionOf(store)?.answerTime())); },
       priorWitnessOutcome(error: unknown) { outsideInspection(); return lifecycle.runSync(() => priorWitnessOutcome(error)); },
       /** Renew, then capture the final witnessed answer under complete validation.
        * If coverage expires during a query that needed no initial renewal, spend
@@ -1427,7 +1469,7 @@ export async function gatewaySharedCoreForStore(options: SharedCoreOptions, conf
         });
       },
       close() { outsideInspection(); return lifecycle.close(); },
-    });
+    }), () => { outsideInspection(); return lifecycle.runSync(() => historyCheckOf(store)); });
   } catch (error) {
     try { await store.attestationsSettled(); } catch { /* retain the initialization failure */ }
     try { store.close(); } catch { /* retain the initialization failure */ }

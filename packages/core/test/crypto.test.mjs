@@ -5,7 +5,7 @@
  * key generation, signing round trips and a differential check against the
  * legacy reference engine when it is available on this machine.
  */
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";

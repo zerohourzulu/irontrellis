@@ -19,10 +19,13 @@
  */
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { PROJECT_SIBLINGS } from "./guard-account.ts";
 import { CONFIG_ENV, CONFIG_FILE, findConfigFile } from "./config.ts";
 import { HookError } from "./hook-error.ts";
 import { canonicalProject, CHOICE_FILE_NAME, choiceFile, ensurePrivateDir, physicalPath, readPrivateJson, readPrivateJsonStrict, realpathLoose, readRegularFile, removePrivateFile, routeSessionFile, runtimePinFile, writePrivateFile, realpathLooseChecked, physicalPathChecked } from "./paths.ts";
 import { claudeSettingsFiles, commandSpellings, controlCommand, FILE_TOOLS, HOOK_PATH_UNSAFE, hookEntryProgram, hookInterpreterRefusal, hookPathRefusal, OWN_LAUNCHER, powershellQuote, setupRefusal, SHELL_TOOLS, shellWords, type HookCheck } from "./protect.ts";
+import { InspectionIncomplete } from "./guard-inspection.ts";
+import { shellCommands } from "./shell-words.ts";
 import { protocolFor } from "./protocols/index.ts";
 import { GUARD_EVENTS } from "../bin/guard-events.mjs";
 import type { Reply } from "./protocols/types.ts";
@@ -52,8 +55,8 @@ export function pluginShell(env: Env): Readonly<{ found: string | undefined; loo
  */
 export function pluginShellWarning(_env: Env, project?: string): string | undefined {
   if (process.platform !== "win32") return undefined;
-  const dir = project === undefined ? "" : " --dir " + powershellQuote(project);
-  return "the IronTrellis plugin route is not supported on Windows; use the hook route (irontrellis-hook install claude-code --write" + dir + ")";
+  const notice = "The IronTrellis plugin route is not supported on Windows. Preview the direct hook in the intended project and review it before writing";
+  return project === undefined ? notice : notice + ".\nirontrellis-hook install claude-code --dry-run --dir " + powershellQuote(project);
 }
 export type RouteChoice = "declined" | "use-hook";
 export type RouteState = "undecided" | "declined" | "plugin" | "hook" | "both";
@@ -324,6 +327,9 @@ export const NOTICE_CONTEXT = (status: RouteStatus): string => [
   "If this session ends and the user has made no choice, say so when you sign off: \"Your choice about IronTrellis for this project hasn't been made yet, so you'll see this setup prompt next time, unless you run `! irontrellis-hook choose 1` (or 2 or 3).\"",
 ].join("\n");
 
+const reservedPolicies: readonly string[] = process.platform === "linux" || process.platform === "darwin"
+  ? [CONFIG_FILE, ...Object.values(PROJECT_SIBLINGS)] : [CONFIG_FILE];
+
 /**
  * In undecided and declined: the agent may not make the choice for the user or set IronTrellis up: not run `choose`,
  * `init` or `pin-runtime`, not write the choice file or the plugin's runtime pin, not create an irontrellis-hook.json
@@ -355,12 +361,15 @@ export function choiceProtection(env: Env, toolName: string, toolInput: Readonly
     if (loose === undefined || phys === undefined || files === undefined || pins === undefined) return UNKNOWN;
     const ats = [...new Set([resolve(base, target), loose, phys])];
     if (ats.some((at) => files.includes(at))) return "the IronTrellis route choice is the user's, not the agent's";
-    if (ats.some((at) => pins.includes(at) || basename(at).toLowerCase() === CONFIG_FILE)) return SETUP;
+    if (ats.some((at) => pins.includes(at) || reservedPolicies.includes(basename(at).toLowerCase()))) return SETUP;
     return undefined;
   }
   if (!SHELL_TOOLS.includes(toolName)) return undefined;
-  const raw = toolInput.command ?? toolInput.cmd;
-  const command = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string").join(" ") : "";
+  let command: string;
+  try { command = shellCommands(toolInput).join("\n"); } catch (error) {
+    if (!(error instanceof InspectionIncomplete)) throw error;
+    return `${error.why}, so IronTrellis cannot check it against the route choice and its setup files (UNCHECKABLE_INPUT)`;
+  }
   if (command === "") return undefined;
   const hit = controlCommand(command);
   if (hit !== undefined) return setupRefusal(hit) ?? `choosing or setting up IronTrellis is for the user, not the agent (${hit})`;
@@ -369,7 +378,7 @@ export function choiceProtection(env: Env, toolName: string, toolInput: Readonly
   // command runs, or reached through a link it cannot follow) is not checked against them (the shell claim's qualification).
   const spellings = commandSpellings(command);
   if (spellings.some((s) => s.includes(CHOICE_FILE_NAME) || files.some((f) => s.includes(f)))) return "the IronTrellis route choice is the user's, not the agent's";
-  if (spellings.some((s) => s.toLowerCase().includes(CONFIG_FILE) || pins.some((f) => s.includes(f)))) return SETUP;
+  if (spellings.some((s) => reservedPolicies.some(name => s.toLowerCase().includes(name)) || pins.some((f) => s.includes(f)))) return SETUP;
   return undefined;
 }
 

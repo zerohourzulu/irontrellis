@@ -210,6 +210,10 @@ test("setup, --help and the demo client run end to end", async (t) => {
   const demoHelp = spawnSync(process.execPath, [DEMO, "--help"], { encoding: "utf8" });
   assert.equal(demoHelp.status, 0);
   assert.match(demoHelp.stdout, /Usage: irontrellis-evidence-demo/);
+  for (const program of [SETUP, DEMO]) for (const args of [["x", "--help"], ["-h", "x"]]) {
+    const r = spawnSync(process.execPath, [program, ...args], { encoding: "utf8", cwd: root });
+    assert.equal(r.status, 2, args.join(" ")); assert.equal(r.stdout, ""); assert.match(r.stderr, /Usage: irontrellis-evidence-/); assert.equal(JSON.parse(r.stderr.trim().split("\n").at(-1)).reason, "USAGE");
+  }
   // A wrong configuration path is a coded refusal with its cause, not a stack trace.
   const badPath = spawnSync(process.execPath, [DEMO, join(root, "absent.json")], { encoding: "utf8" });
   assert.equal(badPath.status, 2);
@@ -242,4 +246,20 @@ test("every bin answers --version with the package version, and the package inde
   const required = spawnSync(process.execPath, ["-e", `process.stdout.write(typeof require(${JSON.stringify(index)}).createEvidenceServer)`], { encoding: "utf8" });
   assert.equal(required.status, 0, required.stderr);
   assert.equal(required.stdout, "function");
+});
+
+test("RUNTIME_NOT_CURRENT: a restart alone does not help; the step that the reply names does", async (t) => {
+  const { root, configFile, config, owner } = await setup(t);
+  await owner.advanceEpoch({ agent: "bea", from: 1, to: 2 });
+  for (const start of ["first", "restarted"]) {
+    const client = await connect(t, configFile), refused = await call(client, `${start}:42`);
+    assert.equal(refused.structuredContent.reason, "RUNTIME_NOT_CURRENT");
+    assert.match(refused.structuredContent.nextStep, /owner.*admit a new session.*gateway\.json.*restart/);
+    await client.close();
+  }
+  const next = generateKeyPair("ed25519", "key:bea-2"), keyFile = join(root, "case", "next.key");
+  writeFileSync(keyFile, next.privateKey + "\n", { mode: 0o600 });
+  await owner.admitRuntime({ session: "session:bea-2", agent: "bea", epoch: 2, key: "key:bea-2", credential: next.credential, expiresAt: Date.now() + 3600_000 });
+  writeFileSync(configFile, JSON.stringify({ ...config, session: "session:bea-2", keyFile }), { mode: 0o600 });
+  assert.equal((await call(await connect(t, configFile), "renewed:42")).structuredContent.status, "RECORDED");
 });

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { referenceCore03 } from "./reference.mjs";
 import { loadFactor } from "./helpers/timing.mjs";
+import { inWords, measured, stallOf } from "./helpers/machine-time.mjs";
 import { tracked } from "./support/tmp.mjs";
 const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts"); // A-185.3 / A-194: older formats are test tooling
 
@@ -189,20 +190,29 @@ const timed = async (f) => { const started = performance.now(); const value = aw
 
 // The bound is on the job (`run()`): it reads the store's cached state and never copies or replays the history. Opening the
 // simulation replays the file once (the store's open path, ~70 µs/event); that one-time cost is reported under TRACE, not bounded here.
-test("format 1: a simulated job on a 2,000-event history completes in under 200 ms", async (t) => {
+// Invalid when a measured stall of the disk alone explains the overrun. The normal figures are fixed: always 144 calls, and the
+// most they took, 99 ms. Source: 20 quiet runs, 10 on each of Node 22.23.5 and 24.19.0, local disk, 24 December 2026, in ms:
+// 59 62 55 51 53 63 60 65 70 99, then 57 55 63 66 61 46 50 63 59 67. The 99 stands alone; it was one slower round of the whole disk.
+const JOB_DISK = { calls: 144, ms: 99 };
+test("format 1: a simulated job on a 2,000-event history completes in under 200 ms", (t) => measured(t, async (t, m) => {
   const { options, op } = await longHistory(t, 2_000);
   const opened = await timed(() => openLocalSimulation(options));
+  const jobStart = performance.now();
   const job = await timed(() => opened.value.run(op));
+  const disk = m.disk.between(jobStart, performance.now());
+  t.diagnostic(`run() ${job.ms.toFixed(1)} ms; in it ${inWords(disk)}`);
   if (process.env.TRACE) process.stderr.write(`2,000 events: open ${opened.ms.toFixed(1)} ms, run ${job.ms.toFixed(1)} ms\n`);
   assert.equal(job.value.status, "SIMULATION_RESULT");
   assert.equal(job.value.invocation.status, "SUBMITTED");
   // Scaled by the machine's current speed (helpers/timing.mjs; 1 on a quiet host), like the other timing bounds: a
   // loaded CI host must not fail it, an order-of-magnitude regression still does.
   const factor = loadFactor();
+  m.invalidIf(() => job.ms >= 200 * factor && job.ms - stallOf(disk, JOB_DISK) < 200 * factor ? `run() took ${job.ms.toFixed(0)} ms, and ${inWords(disk)}` : undefined);
   assert.ok(job.ms < 200 * factor, `run() took ${job.ms.toFixed(1)} ms (bound 200 ms × load factor ${factor.toFixed(2)})`);
   // A repeat reconciles the original attempt (the adapter reads the same cached state).
+  m.invalidIf(() => undefined);
   assert.equal((await opened.value.run(op)).status, "RECONCILIATION_ONLY");
-});
+}));
 
 test("format 1: a simulated job past the old 4,096-event adapter bound (5,000 events) is admitted, submitted and receipted", async (t) => {
   const { options, op, runtime, duty, owner } = await longHistory(t, 5_000);

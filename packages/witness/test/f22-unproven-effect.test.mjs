@@ -2,7 +2,7 @@
 // "possible" on a command that writes (init, serve, import-key-events, token create) or one not named, and a write-class errno
 // (ENOSPC, EIO, EROFS, EDQUOT, EFBIG) on every command; a command that only reads (check-log, verifier-key) keeps "Nothing
 // was changed." for any other errno. Build first: pnpm -r build.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeWitnessError } from "../dist/cli.js";
 

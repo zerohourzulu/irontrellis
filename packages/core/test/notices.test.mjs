@@ -1,8 +1,8 @@
 // The override notice catalog (4ge/4gf; spec 2.3 "The notice text"; catalog rulings 5 Nov 2026): append-only, exact
 // bytes, one notice per path id, every history-writing path covered, and how an auditor resolves a recorded notice.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const { OVERRIDE_NOTICES, noticeSha256, noticeForPath, resolveNotice } = await import("../src/notices.ts");
@@ -69,7 +69,13 @@ test("the public override and API references describe the released surfaces", ()
   assert.match(dispositions, /hook init --allow run-shell.*reserved.*AUTHORITY_GRANTED/);
   assert.match(dispositions, /export verify --allow-unauthenticated-start.*~\/\.irontrellis\/dispositions\.jsonl/);
   const readCli = name => readFileSync(new URL("../../../packages/cli/src/" + name, import.meta.url), "utf8");
-  const commands = readCli("commands.ts");
+  const cliFiles = readdirSync(new URL("../../../packages/cli/src/", import.meta.url)).filter(f => f.endsWith(".ts"));
+  const commandFiles = cliFiles.filter(f => f === "commands.ts" || /-(?:commands?|parts|report)\.ts$/.test(f));
+  // Every file that registers an override is read: a command file under another name must be added above.
+  const registering = cliFiles.filter(f => f !== "overrides.ts" && /\bwith(?:Log)?Overrides\(/.test(readCli(f)));
+  assert.ok(registering.includes("commands.ts"), "the search finds them");
+  assert.deepEqual(registering.filter(f => f !== "format2.ts" && !commandFiles.includes(f)), []);
+  const commands = commandFiles.map(readCli).join("\n");
   const format2 = readCli("format2.ts");
   const registrations = commands + "\n" + format2;
   // Direct path objects, override flag pairs, and the two named counterparty constants.

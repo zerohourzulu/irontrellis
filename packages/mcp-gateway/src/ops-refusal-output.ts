@@ -17,7 +17,8 @@ import { writeSnapshotOutput } from "./snapshot-output.ts";
 import { refusalShape } from "@ramex-labs/irontrellis/internal-memory/gateway";
 import { completeRefusal, refusalEffect, type RefusalInputs } from "./refusal-complete.ts";
 import { OPS_EFFECT_WORDS } from "./refusal-rows.ts";
-import { hostOwnedProjection } from "./operations.ts";
+import { hostOwnedProjection } from "./operations-lease.ts";
+import { ownerStepsOf } from "./maybe-sent.ts";
 import { recordOpsRefusal, statedEffect } from "./operator-refusals.ts";
 
 export type OpsRefusalContext = Readonly<{
@@ -90,7 +91,7 @@ export async function writeOpsRefusal(thrown: unknown, context: OpsRefusalContex
   const code = codeOf(error) ?? (error instanceof Error ? error.message : "");
   const storageExplanation = error instanceof GatewayError && error.reason === "GENERATION_PUBLISHED_ELSEWHERE" ? {
     message: "This storage generation is already published to another attempt directory.",
-    nextStep: "Use that directory, or have the owner record a new recovery generation with irontrellis-mcp-ops recover-storage --config <gateway.json> --new.",
+    nextStep: "Use that directory if it is there. Stop every gateway and check the directory and its mount (irontrellis-mcp-ops inspect --config <gateway.json>). Only if it is the right one, and with no undo: irontrellis-mcp-ops recover-storage --config <gateway.json> --new. Earlier calls can then become outcome unknown; keep the records. Guide: OPERATIONS.md, \"Recover attempt storage\".",
   } : undefined;
   const ctx = { operation, ...(context.inputs === undefined ? {} : { inputs: context.inputs }) };
   if (operation.startsWith("relay-")) {
@@ -122,7 +123,7 @@ export async function writeOpsRefusal(thrown: unknown, context: OpsRefusalContex
   } else {
     const completeContext = storageExplanation === undefined ? ctx : { ...ctx, nextStep: storageExplanation.nextStep };
     const done = completeRefusal(error, completeContext);
-    context.stderr.write(JSON.stringify({ status: "REFUSED", ...done, ...fieldsOf(error), ...(storageExplanation === undefined ? {} : { message: storageExplanation.message }) }) + "\n");
+    context.stderr.write(JSON.stringify({ status: "REFUSED", ...done, ...fieldsOf(error), ...(storageExplanation === undefined ? {} : { message: storageExplanation.message }), ...ownerStepsOf(error) }) + "\n");
     // The detail ends with the effect sentence the operator reads (MR-175); the row's effect stands only if it has none.
     shown = { code: done.reason, errorReason: done.errorReason, effect: statedEffect(done.detail, refusalEffect(error, completeContext)) };
   }

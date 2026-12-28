@@ -6,7 +6,7 @@
  *   node scripts/generate-refusals.mjs --check   # exit 1 when the page differs from the tables
  *
  * The whole page is generated from the tables the commands print from (packages/cli/src/messages.ts,
- * packages/mcp-gateway/src/refusal-rows.ts and gateway.ts, packages/hooks/src/failure-text.ts,
+ * packages/mcp-gateway/src/refusal-rows.ts and gateway.ts, packages/hooks/src/failure-text.ts and reply-rows.ts,
  * packages/witness/src/refusal-steps.ts, packages/mcp-evidence/src/server.ts) and the closed subreasons of
  * scripts/refusal-registry.json. scripts/generate-refusals.test.mjs runs the same check. The page sits in docs/reference/,
  * outside the 36,000-word documentation budget (scripts/check-coherence.mjs GENERATED_OUTSIDE_BUDGET names it).
@@ -38,7 +38,8 @@ export function render(t) {
   L.push("# Refusals: what each one means and what to do next", "",
     "When an IronTrellis command refuses, it says why with a short code, an optional subreason, a sentence, a next step and",
     "what the refusal did to your files. This page lists those for every command, so you can look a code up and see what",
-    "it asks of you. It is generated from the tables the commands print from, so it cannot drift from what they say.", "",
+    "it asks of you. It is generated from the tables the commands print from. For some codes the command picks a more exact",
+    "step while it runs, from what it found. When the step it prints differs from this page, follow the printed one.", "",
     "Each table has the same columns:", "",
     "- **Code**: the value a script can branch on (`reason`, `code` or `error.code`, depending on the command).",
     "- **Meaning**: the sentence the command prints when the refusal has no more specific text.",
@@ -49,8 +50,9 @@ export function render(t) {
     "A command never prints an internal message, a stack trace or a file path as its only explanation. A path the refusal",
     "names is printed as its own field (`path`, `target` and so on), so you can copy it without parsing a sentence.", "",
     // f25 (SPEC-F25-02 P1, P4, P9): refusals are also kept in the operator-record store for the next operator's briefing.
-    "For every refusal on this page, the command also tries to write one line in the operator-record store on this computer, so",
-    "that the next operator's briefing (`irontrellis brief`) can show it. Usage errors, unknown commands, `--help` and a confirmation you",
+    "The command tries to record each refusal for the operator, as one line in the operator-record store on this computer, so that",
+    "the next operator's briefing (`irontrellis brief`) can show it. Above the daily limit it can count a refusal without adding a line.",
+    "Usage errors, unknown commands, `--help` and a confirmation you",
     "declined yourself are not recorded. The line holds the code, the subreason, the effect, the command and the history's path,",
     "never a sentence or anything you typed. The Effect column speaks of the history and its files; that line is not one of",
     "them. The store is advisory and not signed: see [sign-in briefings](operator-briefings.md).", "");
@@ -101,7 +103,10 @@ export function render(t) {
     "On a command that writes they may have stopped after a write, so they say *May have written: check first*, unless a test proves the refusal comes",
     "before any write. A disk error a write gives (" + t.writeErrno.map((e) => `\`${e}\``).join(", ") + ") says *May have written: check first* on every command.", "");
 
-  L.push("## irontrellis-mcp-ops and irontrellis-mcp-gateway", "", "The gateway's own codes:", "");
+  L.push("## irontrellis-mcp-ops and irontrellis-mcp-gateway", "",
+    "*Effect* says what the refusal itself does. If the answer has `mayHaveCommitted: true`, or its `outcome` says that the call may",
+    "have been sent or committed, that comes first, for every code: check before you repeat.", "",
+    "The gateway's own codes:", "");
   const gwRows = [];
   for (const c of sorted(t.gatewayRows)) {
     const row = t.gatewayRows[c];
@@ -112,7 +117,10 @@ export function render(t) {
   L.push("Codes from the IronTrellis library, as the gateway explains them. The last column is what an MCP client of the",
     "gateway is told: it is addressed to the gateway's operator, never a command for the agent to run.", "");
   L.push(...table(["Code", "Meaning", "Next step", "Effect", "MCP client is told"], sorted(t.coreRefusalRows).map((c) => [`\`${c}\``, t.coreRefusals[c], t.coreRefusalRows[c].nextStep, EFFECT_WORDS[t.coreRefusalRows[c].effect], t.coreRefusalRows[c].clientStep])), "");
-  L.push("Gateway codes an MCP client may see, and what it is told:", "");
+  L.push("Gateway codes an MCP client may see, and what it is told. These steps are for an answer with status `REFUSED` that doesn't say that",
+    "the call may have been sent or committed. If it says so, and always with status `OUTCOME_UNKNOWN`, don't send the work again before",
+    "you have checked with the provider. `OUTCOME_UNKNOWN` can also give the reason `UPSTREAM_TIMEOUT`: the server gave no answer within",
+    "`timeoutMs`. [Reading a repeat](../../packages/mcp-gateway/docs/RECOVERY.md#reading-a-repeat) lists the reasons.", "");
   L.push(...table(["Code", "MCP client is told"], sorted(t.clientSteps).map((c) => [`\`${c}\``, t.clientSteps[c]])), "");
   L.push("A system file error is `FILE_UNAVAILABLE`, with the error number as its subreason (one of " + t.errno.map((e) => `\`${e}\``).join(", ") + ", else `OTHER`). The refusal names the file's role (the history, gateway.json, the record directory), never its path.", "");
   // M3 and H2 (FABLE-REVIEW-01, MR-212).
@@ -121,6 +129,18 @@ export function render(t) {
     "says so on every command. An MCP client is told \"Nothing was dispatched.\" only when the gateway knows that the call's request was not sent. Once it",
     "was sent, the client is told that the call reached the upstream tool and not to repeat it before the operator has checked what it did.", "");
   // MR-453: the WORK_SPACE_UNAVAILABLE tokens, under their own heading, after the gateway section (E-M34 pins that section).
+  L.push("## Checking an earlier MCP job",
+    "",
+    "A refusal can describe only the current request. An earlier attempt may have reached the provider even if the latest request sent nothing.",
+    "Keep the original job name and business key. From a session with inspection permission, call `irontrellis_status` for that job.",
+    "If inspection is refused or the outcome is unclear, check with the operator and provider before doing the work another way.",
+    "");
+  L.push("## When `gateway.json` and the history don't match",
+    "",
+    "When the gateway starts, `PROFILE_MISMATCH` names the part that doesn't match: the domain, the owner, the history's policy version,",
+    "its format (a gateway needs format 2), or that the history was not made for a gateway, and for most of them the next step.",
+    "For the last one, use a history from `irontrellis-mcp-gateway create <new-folder>` or `irontrellis init --for gateway`.",
+    "");
   L.push(...renderWorkSpace(t.workSpace));
 
   L.push("## irontrellis-hook", "",
@@ -146,6 +166,16 @@ export function render(t) {
   L.push(...table(["Code", "Next step", "Effect"], sorted(t.hook.own).map((c) => [`\`${c}\``, t.hook.own[c].nextStep, EFFECT_WORDS[t.hook.own[c].effect]])), "");
   L.push("Codes from the IronTrellis library, as the hook explains them to you and to the agent:", "");
   L.push(...table(["Code", "Meaning", "Next step", "Effect"], sorted(t.hook.core).map((c) => [`\`${c}\``, t.hook.core[c].sentence, t.hook.core[c].nextStep, EFFECT_WORDS[t.hook.core[c].effect]])), "");
+  // The codes of a hook reply that no table above explains (packages/hooks/src/reply-rows.ts): the reply prints the facts and the code only.
+  L.push("### Why a tool call was denied", "",
+    "When the hook denies a tool call, the reply gives the facts and a code, for example",
+    "`IronTrellis · DENY: claude-code may not write files in app (ACTION_NOT_ALLOWED; write-file on repo:/work/app; head 8)`.",
+    "It gives no next step, so look the code up here. `irontrellis-hook check` can answer with the same codes. The sentences below",
+    "stand only on this page. The denied call changed no permission. The history can hold a record of the refusal:",
+    "see [refusal records](../../packages/hooks/README.md#refusal-records).", "",
+    "A hook asks about an action and a resource, never about an amount or a declared intent. The codes about amounts and",
+    "intents are listed because the hook passes on what the permission check answers.", "");
+  L.push(...table(["Code", "Meaning", "Next step"], sorted(t.hook.replies).map((c) => [`\`${c}\``, t.hook.replies[c].sentence, t.hook.replies[c].nextStep])), "");
   // Item 17 step 1 (1.0.0-rc.4), STEP-1-DESIGN-05-r3 L15: the session start's own rendering of STORE_BUSY, before it opens the history.
   if (t.startBusy !== undefined) {
     L.push("On Linux and macOS a session start can also answer `STORE_BUSY` before it opens the history, when earlier work of its", "session, or the history's writer lock, could still be in use after its wait. It then changes nothing of the history or of", "the session's admission, and says which of three things it saw:", "");
@@ -169,8 +199,8 @@ export function render(t) {
     "for a briefing and is outside the operator-record store.", "");
 
   L.push("## Subreasons", "", "The closed subreasons a refusal can carry, by code (`errorReason`, `error.context.reason`, or the",
-    "bracketed word after the code). The list is generated from the refusal sites themselves, so a subreason that is not",
-    "listed here cannot be printed.", "");
+    "bracketed word after the code). The list is generated from the refusal sites that name their subreason",
+    "directly. Some sites choose it while the command runs, so a command can print a subreason that is not listed here.", "");
   const subs = {};
   for (const codes of Object.values(t.pairs)) for (const [code, reasons] of Object.entries(codes)) for (const r of reasons) if (/^[A-Z][A-Z0-9_]{1,63}$/.test(r)) (subs[code] ??= new Set()).add(r);
   // A setting check with no code of its own (registered under its class, "(Error)") is named in words.
@@ -180,7 +210,8 @@ export function render(t) {
   // claims what the guard and the surfaces enforce (test/invalid-history-closed-codes.test.mjs; error-output.ts, refusal-complete.ts,
   // snapshot-public-error.ts).
   L.push("### What each `INVALID_HISTORY` subreason means", "", "Every `INVALID_HISTORY` that Core raises gives one of these as `detail.reason`. The `irontrellis` command (`[SUBREASON]`, and `error.context.reason` with `--json`), the gateway's `snapshot`, `verify` and `inspect` and the ops commands (`errorReason`) show a subreason only when it is one of these. For `HISTORY_REJECTED`, `detail.code` names the rejection (`rejectionCode` on the gateway's `snapshot`, `verify` and `inspect`).", "");
-  L.push(...table(["Subreason", "Meaning"], Object.entries(t.historyReasons).map(([c, m]) => [`\`${c}\``, m])), "");
+  L.push(...table(["Subreason", "Meaning"], Object.entries(t.historyReasons).map(([c, m]) => [`\`${c}\``, m])), "",
+    "For `HISTORY_REJECTED` the next step is: " + t.historyRejectedStep, "");
   return L.join("\n");
 }
 
@@ -268,22 +299,22 @@ export function renderRowsData(t) {
 
 /** The tables, read from the built packages and the registry. */
 export async function tables() {
-  const [messages, inputRows, rows, gateway, hooks, witness, evidence, shape, cliErrors, complete, windowsRotation] = await Promise.all([dist("cli", "messages.js"), dist("cli", "input-rows.js"), dist("mcp-gateway", "refusal-rows.js"),
+  const [messages, inputRows, rows, gateway, hooks, witness, evidence, shape, cliErrors, complete, windowsRotation, replies] = await Promise.all([dist("cli", "messages.js"), dist("cli", "input-rows.js"), dist("mcp-gateway", "refusal-rows.js"),
     dist("mcp-gateway", "gateway.js"), dist("hooks", "failure-text.js"), dist("witness", "refusal-steps.js"), dist("mcp-evidence", "server.js"), dist("cli", "refusal-shape.js"),
-    dist("cli", "error-output.js"), dist("mcp-gateway", "refusal-complete.js"), dist("core", "windows-rotation.js")]);
+    dist("cli", "error-output.js"), dist("mcp-gateway", "refusal-complete.js"), dist("core", "windows-rotation.js"), dist("hooks", "reply-rows.js")]);
   // MR-453: the work-space causes (Windows texts), from the gateway's own table.
   const workSpace = (await dist("mcp-gateway", "snapshot-public-error.js")).WORK_SPACE_ROWS;
   // MR-342: the closed INVALID_HISTORY subreasons with their meanings (Core history-reader-text.ts).
-  const historyReasons = (await dist("core", "history-reader-text.js")).INVALID_HISTORY_REASON_MEANINGS;
+  const { INVALID_HISTORY_REASON_MEANINGS: historyReasons, HISTORY_REJECTED_STEP: historyRejectedStep } = await dist("core", "history-reader-text.js");
   const registry = JSON.parse(readFileSync(join(ROOT, "scripts/refusal-registry.json"), "utf8"));
   return { cliRows: messages.CLI_MESSAGE_ROWS, coreMessageRows: messages.CORE_MESSAGE_ROWS, coreMessages: messages.CORE_MESSAGES, inputRows: inputRows.INPUT_ROWS,
     gatewayRows: rows.GATEWAY_REFUSAL_ROWS, coreRefusalRows: rows.CORE_REFUSAL_ROWS, coreRefusals: gateway.CORE_REFUSALS, clientSteps: rows.CLIENT_STEPS,
-    hook: hooks.HOOK_REFUSAL_TABLES, hookReplyCodes: [...(hooks.HOOK_REPLY_CODES ?? [])].sort(), startBusy: hooks.START_BUSY_OBSERVATIONS, startBusyLine: hooks.startBusyLine, witnessCommand: witness.WITNESS_COMMAND_ROWS, witnessHttp: witness.WITNESS_NEXT_STEPS, evidence: evidence.EVIDENCE_REFUSAL_ROWS,
+    hook: { ...hooks.HOOK_REFUSAL_TABLES, replies: replies.HOOK_REPLY_ROWS }, hookReplyCodes: [...(hooks.HOOK_REPLY_CODES ?? [])].sort(), startBusy: hooks.START_BUSY_OBSERVATIONS, startBusyLine: hooks.startBusyLine, witnessCommand: witness.WITNESS_COMMAND_ROWS, witnessHttp: witness.WITNESS_NEXT_STEPS, evidence: evidence.EVIDENCE_REFUSAL_ROWS,
     errno: [...shape.refusalShape.FILE_ERRNO], pairs: registry.pairs,
     witnessReadOnly: [...witness.WITNESS_READ_ONLY].sort(), witnessWriteErrno: [...witness.WITNESS_WRITE_ERRNO],
     cliReadOnly: [...cliErrors.READ_ONLY].sort(), opsReadOnly: [...complete.READ_ONLY_OPS].sort(), writeErrno: [...complete.WRITE_ERRNO],
     windowsRotation: { text: windowsRotation.ROTATION_BLOCKED_TEXT, effect: windowsRotation.ROTATION_BLOCKED_EFFECT, idPrepEffect: windowsRotation.ID_NOT_EXACT_PREP_EFFECT, language: windowsRotation.ROTATION_LANGUAGE_TEXT },
-    historyReasons, workSpace };
+    historyReasons, historyRejectedStep, workSpace };
 }
 
 const isMain = process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url;

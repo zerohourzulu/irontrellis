@@ -4,10 +4,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { relayRecordOf } from '@ramex-labs/irontrellis/adapter';
 import { h2Trace, setH2AwaitHook } from '../../core/test/support/seams-live.mjs';
+import { reconcileFencedAdmission, relayCancel } from '../dist/operations.js';
 import { relayStorageFixture, relayTitle } from './support/relay-storage-fixture.mjs';
 
 const INVOKE = 'execution/localExecutionWithHooks/run/coordinator.invoke:1';
@@ -116,13 +117,22 @@ test('AT-096 R2 E-06: pre-V1 remedy and post-lapse status remain truthful', { ti
   const answer = await running;
   setH2AwaitHook(undefined);
   ledger.answer = answer;
-  const after = snapshot('post-V1-authority-lapse');
-  assert.equal(answer.status, 'NOT_DISPATCHED_AUTHORITY_LAPSED');
+  // The job was admitted by an earlier run, and only a file that can be lost would show a sending: the gateway signs nothing, the job stays open for the owner.
+  const careful = snapshot('post-V1-owner-needed');
+  assert.equal(answer.status, 'NOT_DISPATCHED'); assert.equal(answer.reason, 'INTENT_NOT_OPEN');
   assert.equal(answer.externalOutcome, 'NOT_PROVEN'); assert.equal(answer.operationId, f.operationId);
+  assert.equal(careful.facts.outcomeStatePresent, false); assert.equal(careful.facts.admissionLapsePresent, false);
+  assert.equal(careful.facts.consumptionPresent, false); assert.equal(careful.facts.U, 0); assert.equal(careful.facts.attemptPresent, false);
+  assert.equal(careful.V1Marks, 1); assert.equal(careful.relayRecord.dispatchEvidence, false); assert.equal(careful.queue.counts.open, 1);
+  rmSync(f.config.keyFile); // the command closes such a job only once the agent's key is gone
+  await assert.rejects(reconcileFencedAdmission({ configFile: f.configFile, operationId: f.operationId }), error => error.code === 'OUTCOME_UNKNOWN');
+  assert.equal(f.state().admissionLapses.has(f.operationId), false, 'without the option the command signs nothing');
+  const closed = await reconcileFencedAdmission({ configFile: f.configFile, operationId: f.operationId, providerShowsNoCall: true });
+  ledger.closed = closed;
+  assert.equal(closed.status, 'NOT_DISPATCHED_AUTHORITY_LAPSED');
+  const after = snapshot('post-owner-close');
   assert.equal(after.runSettled, true); assert.equal(after.V1Marks, 1);
-  assert.equal(after.facts.latestOutcomeStatus, 'NOT_DISPATCHED_AUTHORITY_LAPSED');
-  assert.equal(after.facts.terminalOutcomeStatus, 'NOT_DISPATCHED_AUTHORITY_LAPSED');
-  assert.equal(after.facts.admissionLapsePresent, true); assert.equal(after.relayRecord.dispatchEvidence, true);
+  assert.equal(after.facts.admissionLapsePresent, true);
   assert.equal(after.facts.consumptionPresent, false);
   assert.equal(after.facts.U, 0); assert.equal(after.facts.attemptPresent, false);
   assert.equal(after.facts.writeRevoked, true);
@@ -130,19 +140,20 @@ test('AT-096 R2 E-06: pre-V1 remedy and post-lapse status remain truthful', { ti
   assert.equal(after.historyAfterQueue.unchanged, true, 'the post-V1 queue read is read-only');
   assert.equal(Object.hasOwn(after, 'queueError'), false, JSON.stringify(after.queueError));
   assert.equal(after.queue.health, 'OK'); assert.equal(after.queue.storage.state, 'CURRENT');
-  assert.deepEqual(after.queue.rows, []);
-  assert.deepEqual(after.queue.counts, { open: 0, overdue: 0, unregistered: 0, storageRecovered: 0 });
+  // The owner's closing ends the job, not its entry in the relay's list: that goes with the operator's cancel.
+  assert.deepEqual(after.queue.rows.map(open => [open.intentId, open.status]), [[f.operationId, 'ANCHORED']]);
+  const cancelled = await relayCancel({ configFile: f.configFile, operationId: f.operationId, commandId: 'e06:cancel', operatorSession: operator.session, operatorKey: operator.keyFile, reason: 'ops:e06' });
+  assert.equal(cancelled.status, 'RECORDED', JSON.stringify(cancelled));
+  const listed = gateway.relayQueue(); assert.deepEqual(listed.rows, []);
+  assert.deepEqual(listed.counts, { open: 0, overdue: 0, unregistered: 0, storageRecovered: 0 });
+  const again = await gateway.run('create_incident_ticket', relayTitle); assert.equal(again.status, 'NOT_DISPATCHED', JSON.stringify(again));
   const state = f.state();
   const anchored = state.events.filter(event => event.type === 'RELAY_RESULT_RECORDED' && event.data.intentId === f.operationId);
   assert.equal(anchored.length, 1); assert.equal(anchored[0].data.kind, 'ANCHORED');
-  const outcomes = state.events.filter(event => event.type === 'TRANSACTION_OUTCOME_RECORDED' && event.data.intentId === f.operationId);
-  ledger.signedOutcomes = outcomes;
-  assert.equal(outcomes.length, 1, 'V1 records the truthful lapse exactly once');
-  assert.equal(outcomes[0].data.status, 'NOT_DISPATCHED_AUTHORITY_LAPSED');
-  assert.equal(outcomes[0].data.observation, 'NOT_DISPATCHED_BY_THIS_HOST');
-  assert.equal(outcomes[0].data.recordAuthorization.runtimeSessionId, f.local.session);
-  assert.match(outcomes[0].data.recordAuthorization.hash, /^0x[0-9a-f]{64}$/);
-  assert.match(outcomes[0].data.recordAuthorization.signature, /^0x[0-9a-f]{128}$/);
+  const closures = state.events.filter(event => event.id === closed.eventId || event.type === 'TRANSACTION_OUTCOME_RECORDED' && event.data.intentId === f.operationId);
+  ledger.signedOutcomes = closures;
+  assert.deepEqual(closures.map(event => [event.type, event.data.intentId, event.data.observation]), [['ADMISSION_LAPSE_RECORDED', f.operationId, 'NOT_DISPATCHED_BY_THIS_HOST']], 'the closing is recorded exactly once, under the owner\'s key');
+  assert.match(closures[0].data.controlAuthorization.signature, /^0x[0-9a-f]{128}$/);
   const beforeStatus = f.historyBytes();
   const status = gateway.status('create_incident_ticket');
   const afterStatus = f.historyBytes();
@@ -155,7 +166,7 @@ test('AT-096 R2 E-06: pre-V1 remedy and post-lapse status remain truthful', { ti
   assert.equal(f.countCalls(), 0); assert.equal(existsSync(f.paths().attempt), false);
   assert.equal(f.state().intentConsumptions.has(f.operationId), false);
   t.diagnostic(JSON.stringify({ acceptedOracle: 'E-06 ledger04', scope: ledger.scope,
-    wholeAT096AcceptanceClaimed: false, answer, status, signedOutcomeCount: outcomes.length,
+    wholeAT096AcceptanceClaimed: false, answer, status, signedOutcomeCount: closures.length,
     snapshots: ledger.snapshots.map(s => ({ name: s.name, history: s.history, facts: s.facts,
       dispatchEvidence: s.relayRecord.dispatchEvidence, V1Marks: s.V1Marks, queue: s.queue })) }));
 });

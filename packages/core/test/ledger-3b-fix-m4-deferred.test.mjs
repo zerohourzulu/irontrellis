@@ -11,7 +11,7 @@
 //  CONTROL  the same deferred close whose teardown succeeds at the scope exit stays ELIGIBLE with no error and no slab.
 // Red on the parent (c90b4762): after the failed deferred teardown the record still says ELIGIBLE with an empty error
 // list (and 16,384 bytes retained), the reviewer's observation in ledger-boundaries.json.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 import {SlabPool} from '../src/slab-pool.ts';

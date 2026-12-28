@@ -188,6 +188,44 @@ test("doctor FAILs: no history, an unreadable history, a history that does not v
   assert.match(has(rotated, "WARN", "KEY_MATERIAL_READABLE").message, /retired/);
 });
 
+test("a history in a folder this user may not enter: doctor says it cannot be read and how to give access, status and verify say so too; a path without a history stays not found", { skip: isRoot || WINDOWS ? "folder modes do not stop root or Windows" : false }, async (t) => {
+  const dir = scratchDir(t, "itdoc-"), closed = join(dir, "closed"), history = join(closed, "h.jsonl");
+  mkdirSync(closed);
+  ok(await cli(["init", "--history", history]));
+  chmodSync(closed, 0o000);
+  try {
+    const d = await doctor(history, ["--as-agent"]);
+    assert.equal(d.code, 1);
+    const found = has(d, "FAIL", "HISTORY_UNREADABLE");
+    assert.match(found.message, /EACCES/);
+    assert.match(found.fix, /shared group/);
+    assert.equal(d.find("HISTORY_NOT_FOUND"), undefined, "never the advice to create one");
+    for (const command of ["status", "verify"]) {
+      const r = await cli([command, "--history", history, "--json"]);
+      assert.equal(r.code, 1, command);
+      assert.equal(r.value.error.code, "READ_UNAVAILABLE", command);
+      assert.match(r.value.error.outcome, /^Nothing /, command);
+    }
+  } finally { chmodSync(closed, 0o700); }
+  assert.equal((await cli(["status", "--history", join(closed, "none.jsonl"), "--json"])).value.error.code, "HISTORY_NOT_FOUND");
+});
+
+test("doctor FAILs a history whose pinned head is missing or carries no owner attestation, as verify does", async (t) => {
+  const dir = scratchDir(t, "itdoc-"), history = join(dir, "h.jsonl"), head = `${history}.head`;
+  ok(await cli(["init", "--history", history]));
+  ok(await cli(["agent", "create", "bea", "--history", history]));
+  has(await doctor(history), "OK", "HISTORY_VERIFIES");
+  const { attestation: _attestation, ...unattested } = JSON.parse(readFileSync(head, "utf8"));
+  for (const [arrange, code] of [[() => rmSync(head), "PIN_MISSING"], [() => writeFileSync(head, JSON.stringify(unattested), { mode: 0o600 }), "PIN_ATTESTATION_MISSING"]]) {
+    arrange();
+    const d = await doctor(history);
+    assert.equal(d.code, 1, code);
+    assert.ok(has(d, "FAIL", "HISTORY_VERIFY_FAILED").message.startsWith(`${code}: `), d.codes.join("\n"));
+    assert.equal(d.find("HISTORY_VERIFIES"), undefined);
+    assert.equal((await cli(["verify", "--history", history])).code, 1, "verify fails the same file");
+  }
+});
+
 // ---------------------------------------------------------------- hooks and the witness policy
 
 test("doctor and the hooks: config not found, invalid, for another history, not installed, installed; the protect list covers the signer paths, and a retired reference's signer is a gap; the witness policy variable", async (t) => {
@@ -355,7 +393,7 @@ test("doctor with the owner key in an ssh-agent only LISTS identities: reachable
   has(agentView, "FAIL", "SIGNER_USABLE_BY_THIS_USER");
   has(agentView, "FAIL", "SSH_AGENT_HOLDS_OWNER_KEY");
   assert.equal(agent.requests.length, signed, "still no sign request: identities are only listed");
-  has(await doctor(history, ["--offline"], env), "OK", "SIGNER_NOT_CHECKED");
+  has(await doctor(history, ["--offline"], env), "WARN", "SIGNER_NOT_CHECKED");
   has(await doctor(history, [], { SSH_AUTH_SOCK: "" }), "WARN", "SIGNER_UNREACHABLE");
   has(await doctor(history, ["--as-agent"], { SSH_AUTH_SOCK: "" }), "OK", "SIGNER_NOT_REACHABLE");
   const other = await startFakeAgent(t, dir, { keys: [two], name: "other.sock" });
@@ -411,7 +449,7 @@ test("doctor with a command signer never starts it (not checked); a missing prog
   } else ok(await initWith([program]));
   writeFileSync(log, "");
   const d = await doctor(history);
-  assert.match(has(d, "OK", "SIGNER_NOT_CHECKED").message, /only started to sign/);
+  assert.match(has(d, "NOT_CHECKED", "SIGNER_NOT_CHECKED").message, /only started to sign/);
   assert.equal(readFileSync(log, "utf8"), "", "the signing program was never started");
   has(await doctor(history, ["--as-agent"]), "WARN", "SIGNER_USABLE_BY_THIS_USER");
   const ref = JSON.parse(readFileSync(`${history}.owner-key.json`, "utf8"));
@@ -423,7 +461,7 @@ test("doctor with a command signer never starts it (not checked); a missing prog
 
 // ---------------------------------------------------------------- witnesses
 
-test("doctor and a bound witness: reachable (one GET /v1/witness), down, --offline, and a URL now serving another witness key (FAIL)", async (t) => {
+test("doctor and a bound witness: reachable (two read-only GETs: /v1/witness and the history's head), down, --offline, and a URL now serving another witness key (FAIL)", async (t) => {
   const dir = scratchDir(t, "itdoc-");
   const w = await startFakeWitness({ name: "doctor-witness" });
   let wOpen = true;
@@ -435,10 +473,10 @@ test("doctor and a bound witness: reachable (one GET /v1/witness), down, --offli
   const d = await doctor(history);
   assert.equal(d.code, 0, d.stdout);
   assert.deepEqual(snapshot(dir), before, "doctor wrote nothing (witness side file included)");
-  assert.deepEqual(w.state.requests.slice(asked), ["GET /v1/witness"], "one read-only request");
+  assert.deepEqual(w.state.requests.slice(asked).map((r) => r.replace(/0x[0-9a-f]{64}/, "<history>")), ["GET /v1/witness", "GET /v1/histories/<history>"], "two read-only requests: who the witness is, and the head it holds");
   has(d, "OK", "WITNESS_REACHABLE");
   assert.match(has(d, "OK", "WITNESS_BOUND").message, /1 bound witness/);
-  has(await doctor(history, ["--offline"]), "OK", "WITNESS_NOT_CHECKED");
+  has(await doctor(history, ["--offline"]), "WARN", "WITNESS_NOT_CHECKED");
   w.down = true;
   has(await doctor(history), "WARN", "WITNESS_UNREACHABLE");
   w.down = false;
@@ -661,6 +699,30 @@ const doctorAsWindows = (history, extra, env, options) => runBounded(process.exe
     assert.ok(value !== undefined, `doctor printed no JSON:\n${stdout}\n${stderr}`);
     return { code, stdout, stderr, value, findings: value.findings, codes: value.findings.map((f) => `${f.level} ${f.code}`) };
   });
+test("doctor warns about a session key, a connector key and a witness token that others can read; it never refuses for them", async (t) => {
+  const history = join(scratchDir(t, "itdoc-"), "h.jsonl");
+  ok(await cli(["init", "--history", history]));
+  const sessions = `${history}.sessions`, live = join(sessions, `${"a".repeat(64)}.json`), released = join(sessions, `${"b".repeat(64)}.json`);
+  const connector = `${history}.connector.json`, side = `${history}.witness.json`;
+  mkdirSync(sessions, { mode: 0o700 });
+  const put = (path, doc, mode) => { writeFileSync(path, JSON.stringify(doc)); chmodSync(path, mode); };
+  const secret = { privateKey: `0x${"11".repeat(32)}` };
+  put(live, secret, 0o600); put(released, { releasedAt: 1 }, 0o644); put(connector, secret, 0o600);
+  assert.equal((await doctor(history, ["--offline"])).find("SECRET_FILE_MODE"), undefined, "0600, and a released session without a key");
+  chmodSync(live, 0o644); chmodSync(connector, 0o640);
+  const d = await doctor(history, ["--offline"]);
+  assert.equal(d.code, 0, "a warning, no FAIL");
+  if (WINDOWS) return assert.equal(d.find("SECRET_FILE_MODE"), undefined, "modes are not judged there");
+  const hit = has(d, "WARN", "SECRET_FILE_MODE");
+  assert.ok(hit.message.includes(live) && hit.message.includes(connector) && !hit.message.includes(released), hit.message);
+  assert.ok(!d.stdout.includes(secret.privateKey), "no key is printed");
+  chmodSync(live, 0o600); chmodSync(connector, 0o600);
+  const { looseSecretFindings } = await import("../dist/doctor.js");
+  put(side, { policy: { witnesses: [{ url: "https://w.example" }] } }, 0o644);
+  assert.deepEqual(looseSecretFindings(history), [], "a side file without a token holds no secret");
+  put(side, { policy: { witnesses: [{ url: "https://w.example", token: "synthetic" }] } }, 0o644);
+  assert.ok(looseSecretFindings(history)[0].message.startsWith(side));
+});
 test("MR-351 row 72: on Windows doctor reports no POSIX mode finding (refused key file, witness policy, history folder) and reads no /etc Codex pin; on POSIX each is reported", async (t) => {
   const dir = scratchDir(t, "itdoc-w-");
   const project = join(dir, "project");
@@ -697,4 +759,66 @@ test("MR-351 row 72: on Windows doctor reports no POSIX mode finding (refused ke
   has(posix, "WARN", "HISTORY_DIR_LOOSE");
   assert.ok(posix.findings.some((f) => /^CODEX_HOOKS_(NOT_PINNED|PINNED|PINNED_OFF)$/.test(f.code)), `POSIX: the Codex pin (${CODEX_SYSTEM_REQUIREMENTS}) is read:\n${posix.codes.join("\n")}`);
   has(await doctor(history, ["--offline"], { IRONTRELLIS_WITNESS_POLICY: policy }, { cwd: project }), "WARN", "WITNESS_POLICY_WRITABLE");
+});
+
+test("doctor: a format-2 history near its state-record limit is advised at half and a FAIL in the last tenth, before writes are refused", async (t) => {
+  const f2 = core.TRELLIS2_FORMAT, MiB = 1024 * 1024, limits = { reserve: core.RESERVE_THRESHOLD_RECORDS, limit: core.MAX_STATE_RECORDS };
+  const at = (count, events = 350_000, bytes = 100 * MiB) => sizeFindings(bytes, events, f2, { count, ...limits });
+  const codes = (list) => list.map((f) => `${f.level} ${f.code}`);
+  assert.deepEqual(codes(at(500_000)), ["OK HISTORY_SIZE"]);
+  assert.deepEqual(codes(at(600_000)), ["WARN HISTORY_SUCCESSOR_ADVISED"]);
+  assert.deepEqual(codes(at(1_000_000)), ["FAIL HISTORY_NEAR_RECORD_LIMIT"]);
+  assert.match(at(1_000_000)[0].message, /1000000 of at most 1048576 state records.*CAPACITY_RESERVED after 1044480.*CAPACITY_EXCEEDED/);
+  assert.deepEqual(codes(at(1_000_000, 350_000, 1000 * MiB)), ["FAIL HISTORY_NEAR_FILE_LIMIT"], "the file limit is still reported first");
+  // A real history under test-only lowered limits: doctor says it while the owner's next write is refused.
+  const { setCapacityLimitsForTests } = await import("../../core/test/support/seams-live.mjs");
+  const { doctor: inProcess } = await import("../dist/doctor.js");
+  t.after(() => setCapacityLimitsForTests());
+  const historyFile = join(scratchDir(t, "itdoc-"), "h.jsonl");
+  const owner = await core.createLocalOwner({ historyFile, domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: Date.now });
+  for (const id of ["ann", "bea", "cal"]) await owner.createAgent({ id });
+  setCapacityLimitsForTests({ maxStateRecords: owner.capacity().stateRecords, reservedStateRecords: 2 });
+  await assert.rejects(owner.createAgent({ id: "dan" }), (e) => e.code === "CAPACITY_EXCEEDED");
+  const report = await inProcess(historyFile, { offline: true, env: {} });
+  assert.deepEqual(codes(report.findings.filter((f) => /^HISTORY_(SIZE|NEAR|SUCC)/.test(f.code))), ["FAIL HISTORY_NEAR_RECORD_LIMIT"]);
+});
+
+test("doctor: near the state-record limit that the owner declared (init --max-state-records) it advises at half and FAILs in the last tenth, and names that limit; no test seam", async (t) => {
+  const LIMIT = 40, historyFile = join(scratchDir(t, "itdoc-"), "h.jsonl"), domain = core.createLocalDomain();
+  const local = { historyFile, domain, owner: "operations", controller: "operator", now: Date.now };
+  const owner = await core.createLocalOwner({ ...local, maxStateRecords: LIMIT });
+  t.after(() => owner.close());
+  await owner.createAgent({ id: "bea" });
+  const pair = core.generateKeyPair("ed25519", "key:bea");
+  await owner.admitRuntime({ session: "session:bea", agent: "bea", epoch: 1, key: "key:bea", credential: pair.credential, expiresAt: Date.now() + 3_600_000 });
+  const count = () => owner.capacity().stateRecords;
+  const grow = async (to) => { for (let i = count(); count() < to; i += 1) await owner.createAgent({ id: `agent-${i}` }); };
+  const size = async () => { const d = await doctor(historyFile, ["--offline"]); return { code: d.code, list: d.findings.filter((f) => /^HISTORY_(SIZE|NEAR|SUCC)/.test(f.code)) }; };
+  const codes = (r) => r.list.map((f) => `${f.level} ${f.code}`);
+  assert.ok(count() < LIMIT / 2);
+  assert.deepEqual(codes(await size()), ["OK HISTORY_SIZE"]);
+  await grow(LIMIT / 2);
+  const half = await size();
+  assert.deepEqual(codes(half), ["WARN HISTORY_SUCCESSOR_ADVISED"]);
+  assert.match(half.list[0].message, new RegExp(`^${count()} state records in \\d+ events: past half of the limit of 40 state records declared when this history was created$`));
+  await grow(LIMIT * 0.9);
+  assert.ok(count() < LIMIT, "close to the limit, not at it");
+  assert.deepEqual(codes(await size()), ["FAIL HISTORY_NEAR_RECORD_LIMIT"]);
+  // At the limit: the agent's next record is refused, the owner's next change is not.
+  await grow(LIMIT);
+  const runtime = core.openLocalRuntime({ ...local, session: "session:bea", signHash: core.signHashWith(pair), witness: false });
+  await assert.rejects(runtime.recordRefusal({ request: { actorId: "bea", action: "read", resource: "nowhere", claimedAt: Date.now() } }), (e) => e.code === "CAPACITY_EXCEEDED");
+  await owner.createAgent({ id: "one-more" });
+  await owner.admitRuntime({ session: "session:late", agent: "one-more", epoch: 1, key: "key:late", credential: core.generateKeyPair("ed25519", "key:late").credential, expiresAt: Date.now() + 3_600_000 });
+  const at = await size();
+  assert.deepEqual([at.code, codes(at)], [1, ["FAIL HISTORY_NEAR_RECORD_LIMIT"]]);
+  assert.match(at.list[0].message, new RegExp(`^${count()} of at most 40 state records, the limit declared when this history was created .*CAPACITY_EXCEEDED.*a revocation too, still pass$`));
+  // What stops, in both texts: also the outcome of a job already under way; a new session passes (above).
+  const stops = /new jobs, refusal records and the outcome of a job already under way stop with CAPACITY_/;
+  assert.match(at.list[0].message, stops);
+  assert.match(sizeFindings(100 * 1024 * 1024, 350_000, core.TRELLIS2_FORMAT, { count: 1_000_000, reserve: core.RESERVE_THRESHOLD_RECORDS, limit: core.MAX_STATE_RECORDS })[0].message, stops);
+  // A declared limit that lies behind the fixed reserve changes nothing: new work stops at the reserve first.
+  const late = (count, declared) => sizeFindings(100 * 1024 * 1024, 350_000, core.TRELLIS2_FORMAT, { count, reserve: core.RESERVE_THRESHOLD_RECORDS, limit: core.MAX_STATE_RECORDS, declared })[0].message;
+  assert.equal(late(1_000_000, 1_046_000), late(1_000_000, null));
+  assert.equal(late(600_000, 1_046_000), late(600_000, undefined));
 });

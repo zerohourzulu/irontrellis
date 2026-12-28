@@ -6,7 +6,7 @@
 // runs, starts taskkill once and gives one refusal with the first cause. Run on every host with process.platform forced to
 // "win32" and taskkill stood in for through the setTaskkillForTests seam (as in mr453-tree-kill-failed.test.mjs); child.kill is
 // stood in for, for the signer only, by patching ChildProcess.prototype.kill for the length of one sign.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

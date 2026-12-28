@@ -33,8 +33,9 @@ const HELPERS = ["write(g", "openWriter(", "historyOverrideContext("];
 const GUARD = /(?<![.\w])refuseOwnerWriteHeap(?:For)?\(/;
 
 /** Each file's routes (the command(...) calls) and its other top-level declarations, with numbered, comment-free lines. */
+const ADDED = new Map(); // contrast rows only: text put after a source file's own
 function chunks(file) {
-  const lines = readFileSync(join(SRC, file), "utf8").split("\n");
+  const lines = (readFileSync(join(SRC, file), "utf8") + (ADDED.get(file) ?? "")).split("\n");
   const marks = lines.flatMap((l, i) => { const m = START.exec(l); if (m) return [{ i, name: m[1], route: true }]; const d = DECL.exec(l); return d ? [{ i, name: d[1] ?? d[2], route: false }] : []; });
   return marks.map((s, k) => {
     let end = k + 1 < marks.length ? marks[k + 1].i : lines.length;
@@ -88,7 +89,9 @@ const EXEMPT_HELPERS = {
   "playScenario": { reason: "the demo's scenario writes only the new history it creates in the demo's own temporary directory", callersGuarded: false },
   "demo": { reason: "the demo command (not a command(...) route): plays the scenario into a new history in its own temporary directory, then reads it", callersGuarded: false },
 };
-const EXPECTED_HELPERS = { guard: ["openWriter", "historyOverrideContext"], helper: ["write", "withLogOverrides"] };
+// finishEarlierKeyChange opens the history first through write(), which checks the heap before it reads; it records only the owner key
+// change already prepared. Two commands call it: owner rotate-key, whose first open is a guarded helper, and owner recover, which guards first.
+const EXPECTED_HELPERS = { guard: ["openWriter", "historyOverrideContext"], helper: ["write", "withLogOverrides", "finishEarlierKeyChange"] };
 
 /** Every call of a helper outside its own declaration comes after a guard: in a guarded route or a guarding helper. */
 function callersGuarded(name, routes, helpers) {
@@ -123,6 +126,12 @@ test("source scan: every whole-history open for a write is guarded first or on a
     assert.ok(calls.length > 0, name + " has callers");
     assert.deepEqual(calls.filter((c) => !c.guarded), [], name + ": every caller has guarded before the call");
   }
+  // The helper that finishes an earlier owner key change belongs to two commands. owner recover calls it after its own guard; owner rotate-key
+  // has no guard line of its own (the helper's write() checks the heap), so this scan can't call its two calls guarded.
+  assert.deepEqual(helpers.filter((h) => h.name === "finishEarlierKeyChange").map((h) => h.file), ["owner-commands.ts"]);
+  const finishing = callersGuarded("finishEarlierKeyChange", routes, helpers);
+  assert.deepEqual([...new Set(finishing.map((c) => c.in))].sort(), ["owner recover", "owner rotate-key"]);
+  assert.deepEqual(finishing.filter((c) => c.in === "owner recover").map((c) => c.guarded), [true], "owner recover guards before the call");
   for (const r of routes.filter((r) => r.kind !== "read")) t.diagnostic(r.name + " | " + (Object.hasOwn(EXEMPT_ROUTES, r.name) ? "exempt: " + EXEMPT_ROUTES[r.name] : r.kind) + " | " + r.at + (r.helper ? " " + r.helper : ""));
   for (const h of helpers) t.diagnostic("helper " + h.name + " | " + (Object.hasOwn(EXEMPT_HELPERS, h.name) ? "exempt: " + EXEMPT_HELPERS[h.name].reason : h.kind) + " | " + h.at + (h.helper ? " " + h.helper : ""));
   // The guarded helpers guard before they open anything.
@@ -133,6 +142,15 @@ test("source scan: every whole-history open for a write is guarded first or on a
   assert.equal(write.find((l) => /openWriter\(|openReader\(|openHistoryStore\(/.test(l.text))?.text.trim().startsWith("const w = await openWriter("), true, "write opens through openWriter");
   const context = functionBody("overrides.ts", "export async function historyOverrideContext(");
   assert.ok(firstAt(context, GUARD) < firstAt(context, /overrideContextState|openHistoryStore\(|withContinuityDirectoryCopy\(/), "the override context guards first");
+});
+
+test("source scan, contrast: another helper that opens for a write, and another caller of finishEarlierKeyChange, are both found", () => {
+  ADDED.set("doctor.ts", "\nasync function another(g: Global) {\n  return write(g, async (w) => w);\n}\nasync function outside(g: Global) {\n  return finishEarlierKeyChange(g, false, undefined);\n}\n");
+  try {
+    const routes = scanRoutes(), helpers = scanHelpers();
+    assert.deepEqual(helpers.filter((h) => h.kind === "helper").map((h) => h.name).sort(), [...EXPECTED_HELPERS.helper, "another"].sort());
+    assert.deepEqual([...new Set(callersGuarded("finishEarlierKeyChange", routes, helpers).map((c) => c.in))].sort(), ["outside", "owner recover", "owner rotate-key"]);
+  } finally { ADDED.clear(); }
 });
 
 /** The body of a top-level function in a source file, with line numbers. */

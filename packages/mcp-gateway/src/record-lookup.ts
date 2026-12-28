@@ -23,7 +23,8 @@ import { GatewayError, codeOf, exactIdentityOf, packedUnavailable, withFields, i
 import { dispatchPaths, dispatchStarted, legacyChainRefused } from "./dispatch-files.ts";
 import { MAX_INDEX_BYTES, MAX_SEGMENT_BYTES, decodeSegment, indexName, parseIndex, segmentName, type DecodedItem, type IndexEntry, type SegmentIndex } from "./pack-format.ts";
 import { PACKED } from "./pack.ts";
-import { checkAgreement, loadNamespace, type Namespace, type NamespaceIdentity } from "./packed-namespace.ts";
+import { visible, visibleJson } from "./foreign-text.ts";
+import { checkAgreement, loadNamespace, strayNameOf, type Namespace, type NamespaceIdentity } from "./packed-namespace.ts";
 import { ownOf, verifyFamily, verifyItem, type FileSource, type HistoryView } from "./verify-family.ts";
 import { RECORD_LOOKUP } from "#test-seams";
 import { createHash } from "node:crypto";
@@ -47,8 +48,12 @@ const tampered = (detail: string): GatewayError => new GatewayError("STORAGE_UNA
 // ---------------------------------------------------------------- the registry (§9.5)
 type Segment = Readonly<{ seq: number; index: SegmentIndex; indexSha256: ContentHash }>;
 type Registry = { root: string; dev: bigint; ino: bigint; historyId: string; refs: number; entries: Map<string, Readonly<{ seq: number; entry: IndexEntry }>>; segments: Map<number, Segment>;
-  decoded: Map<number, Readonly<{ identity: ExactIdentity; items: ReadonlyMap<string, DecodedItem> }>> };
+  decoded: Map<number, Readonly<{ identity: ExactIdentity; items: ReadonlyMap<string, DecodedItem> }>>; stray?: string | undefined };
 const registries = new Map<string, Registry>();
+/** What the operator reads when a name that packing does not write stops the calls (a Mac's Finder leaves .DS_Store); the client's answer names no file. */
+const strayLine = (root: string, name: string): string => JSON.stringify({ notice: "PACKED_FILE_UNKNOWN",
+  detail: `calls are refused because ${visible(name) ? name : visibleJson(name)} in ${visible(root) ? join(root, PACKED) : "packed/ of the record directory"} is not a file that packing writes`,
+  nextStep: "Move it out of this folder; no restart is needed. Keep the file until you know what it is." }) + "\n";
 
 /** Read one final index by name: no link follow, a private regular file of this user within its cap, unchanged while read.
  * A commit links the final name before it drops the pending one, so up to two links are accepted here. */
@@ -126,6 +131,8 @@ export type LookupOptions = Readonly<{
   slot?: string;
   /** The full replay state, for callers that hold it (inspect, reconcile): §10.1 and rule 4 need it; without it those records refuse. */
   state?: () => ReplayState;
+  /** A running gateway's line for its operator: said once for each stray name, and again when it comes back. */
+  tell?: (line: string) => void;
 }>;
 export type RecordLookup = Readonly<{
   attemptPresent(operationId: string): boolean;
@@ -180,11 +187,19 @@ export function openRecordLookup(options: LookupOptions): RecordLookup {
     return held;
   };
   const slot = options.slot ?? null;
-  const loadNow = (r: Registry): void => {
+  const loadOnce = (r: Registry): void => {
     try { load(r, options.historyId, options.allowance(), slot, options.state); }
     catch (error) {
       if (options.freshAllowance === undefined || !(error instanceof GatewayError) || error.reason !== "PACK_NAMESPACE_TOO_LARGE") throw error;
       load(r, options.historyId, options.freshAllowance(), slot, options.state);
+    }
+  };
+  const loadNow = (r: Registry): void => {
+    try { loadOnce(r); r.stray = undefined; }
+    catch (error) {
+      const name = strayNameOf(error);
+      if (name !== undefined && options.tell !== undefined && r.stray !== name) { r.stray = name; options.tell(strayLine(root, name)); }
+      throw error;
     }
   };
   const refreshed = (): Registry => { const r = current(); if (!options.lease) loadNow(r); return r; };

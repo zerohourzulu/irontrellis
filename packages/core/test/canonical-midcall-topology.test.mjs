@@ -3,7 +3,7 @@
 // Array.prototype; nothing the walk does afterwards (work stacks, copies, later entries, nested containers, records)
 // may reach it. Each row restores Array.prototype's prototype in `finally`, checks the output against the expected one,
 // and requires zero has, set and defineProperty observations on the Proxy from the moment it is planted.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { canonicalEncode, captureEach, captureValue } from "../src/canonical.ts";
 

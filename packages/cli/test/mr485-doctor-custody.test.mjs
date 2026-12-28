@@ -1,7 +1,7 @@
 // MR-485 item 1 (kept by MR-486): the custom signer paths an owner key reference names (programs, sockets, Vault token and CA files)
 // must be changeable only by the owner or root. doctor, run as the owner, checks each one (POSIX): owned by the owner or root, not
 // writable by group or others, every folder above it too (core posixFolderAuthority). New in batch 9: at 2112a0b5 nothing checked it.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,6 +1,6 @@
 // MR-308 (audit M5): an object the helper reported as NOT exactly identified (its 64-bit id is not the packing of its 128-bit
 // id) must never compare equal in-process, whatever the volume's form or the id's tag says.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { noteWindowsIdVerdict, sameFileIdentity, windowsIdPackingCheck, windowsIdVerdict, windowsInoExact } from "../src/platform.ts";
 

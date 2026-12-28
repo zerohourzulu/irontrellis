@@ -29,7 +29,7 @@ export const HISTORY_READS: Readonly<{
  */
 export const RECOVER_STORAGE: Readonly<{ afterRead?: () => Promise<void> | void }> = Object.freeze(Object.create(null));
 /**
- * MR-221: acquireHostLease calls `at(point)` at "swept", "guarded" (MR-229), "judged", "aside", "guard-judged" and "guard-aside" (MR-229, MR-231), "created", and recover-dead-host's "recovering" (MR-231), so a test can interleave
+ * MR-221: acquireHostLease calls `at(point)` at "swept", "guarded" (MR-229), "judged", "aside", "guard-judged" and "guard-aside" (MR-229, MR-231), "created", and recover-dead-host's "recovering" (MR-231) and "earlier-boot-judged", so a test can interleave
  * three starts; `replaceRefused` forces the Windows proof that replacing an open file is refused; `place` (MR-224 N6) replaces
  * this process's own place, for the tests of the "none" and "unreadable" rules. Published: inert.
  */
@@ -39,7 +39,7 @@ export const RECOVER_STORAGE: Readonly<{ afterRead?: () => Promise<void> | void 
  * while an answer is made. Published: inert.
  */
 export const EARLY_READER: Readonly<{ frameTimeoutMs?: number; beforeAnswer?: () => Promise<void> | void }> = Object.freeze(Object.create(null));
-export const HOST_LEASE: Readonly<{ exposePlaceMatches?: (placeMatches: (recorded: Readonly<Record<"platform" | "machine" | "boot" | "pidNamespace" | "timeNamespace", string>> | undefined, own: Readonly<Record<"platform" | "machine" | "boot" | "pidNamespace" | "timeNamespace", string>>) => boolean) => void; at?: (point: "swept" | "guarded" | "judged" | "aside" | "guard-judged" | "guard-aside" | "created" | "recovering" | "linked-back" | "link-back-incomplete" | "recover-aside" | "recover-verified" | "recover-removed" | "recover-claimed" | "recover-claim-closed" | "proof-held", detail?: Readonly<{ pid: number }>) => void; replaceRefused?: boolean; volume?: Readonly<{ driveType?: string; driveFormat?: string; sameDev?: boolean; folderProof?: boolean }>; beforeSync?: (directory: string) => void; holder?: Readonly<{ program?: string; lifetimeMs?: number }>; place?: Readonly<Record<"platform" | "machine" | "boot" | "pidNamespace" | "timeNamespace", string>> }> = Object.freeze(Object.create(null));
+export const HOST_LEASE: Readonly<{ exposePlaceMatches?: (placeMatches: (recorded: Readonly<Record<"platform" | "machine" | "boot" | "pidNamespace" | "timeNamespace", string>> | undefined, own: Readonly<Record<"platform" | "machine" | "boot" | "pidNamespace" | "timeNamespace", string>>) => boolean) => void; at?: (point: "swept" | "guarded" | "judged" | "aside" | "guard-judged" | "guard-aside" | "created" | "recovering" | "earlier-boot-judged" | "linked-back" | "link-back-incomplete" | "recover-aside" | "recover-verified" | "recover-removed" | "recover-claimed" | "recover-claim-closed" | "proof-held", detail?: Readonly<{ pid: number }>) => void; replaceRefused?: boolean; volume?: Readonly<{ driveType?: string; driveFormat?: string; sameDev?: boolean; folderProof?: boolean }>; beforeSync?: (directory: string) => void; holder?: Readonly<{ program?: string; lifetimeMs?: number }>; place?: Readonly<Record<"platform" | "machine" | "boot" | "pidNamespace" | "timeNamespace", string>> }> = Object.freeze(Object.create(null));
 /**
  * Every barrier-namespace listing (the storage root once per open, an operation's barriers/<stem>/ folder per call), with
  * the number of entries it returned: the B2 contrast shows per-call listing is bounded by the operation's own chain

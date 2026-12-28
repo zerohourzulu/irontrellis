@@ -20,8 +20,8 @@ import { checkLog, type CheckReport } from "./check.ts";
 import {
   ConfigError, configText, hashToken, initDataDir, isValidOrigin, isValidWitnessName, loadConfig, loadWitnessKey, newAdminToken, parseListen, writePrivateFile, type WitnessConfig,
 } from "./config.ts";
-import { CONFIG_FILE, DataError, KEY_FILE } from "./log.ts";
-import { WITNESS_COMMAND_ROWS, WITNESS_READ_ONLY, WITNESS_WRITE_ERRNO } from "./refusal-steps.ts";
+import { CONFIG_FILE, DataError, KEY_FILE, LOCK_FILE } from "./log.ts";
+import { WITNESS_COMMAND_ROWS, WITNESS_INITIALIZED_STEP, WITNESS_LOCK_STEP, WITNESS_READ_ONLY, WITNESS_WRITE_ERRNO } from "./refusal-steps.ts";
 import { refusalShape } from "./refusal-shape.ts";
 import { createWitnessServer, type WitnessServer } from "./server.ts";
 import { Witness, type Logger } from "./witness.ts";
@@ -180,7 +180,8 @@ function cmdTokenCreate(parsed: Parsed, io: Io): number {
   io.out([
     header(io), "", "Created an admin token. It is shown once; the config keeps only its SHA-256.", "", `  ${token}`, "",
     ...rows(io, [["sha256", hash], ["config", path]]),
-    "", dim(io, "A running server picks it up on SIGHUP (or, on Windows and with --reload-interval, when it next checks the config) or on restart. Remove the hash from adminTokenHashes to revoke it."), "",
+    "", dim(io, "A running server picks it up on SIGHUP (or, on Windows and with --reload-interval, when it next checks the config) or on restart. Remove the hash from adminTokenHashes to revoke it."),
+    dim(io, "The config now belongs to the account that ran this command. A server under another account (the systemd unit) cannot read it: run token create as that account; the command is at the top of the unit file."), "",
   ].join("\n"));
   return 0;
 }
@@ -198,8 +199,10 @@ function trustFor(parsed: Parsed, dataDir: string): Readonly<{ verifierKey: stri
     if (!isValidOrigin(origin)) throw new UsageError("--origin must be one printable ASCII line");
     return { verifierKey: vkey, origin };
   }
-  const key = loadWitnessKey(join(dataDir, KEY_FILE));
-  const config = loadConfig(configPathOf(parsed, dataDir));
+  // An auditor's copy of the log has no key file, and needs none.
+  const otherwise = ". To check a copy of the log without them, give the witness's --verifier-key <vkey> and --origin <origin>";
+  const key = loadWitnessKey(join(dataDir, KEY_FILE), otherwise);
+  const config = loadConfig(configPathOf(parsed, dataDir), otherwise);
   return { verifierKey: key.verifierKey, origin: config.origin };
 }
 
@@ -207,7 +210,7 @@ function cmdCheckLog(parsed: Parsed, io: Io): number {
   const dataDir = dataDirOf(parsed);
   const report: CheckReport = checkLog(dataDir, trustFor(parsed, dataDir));
   if (parsed.flags.has("json")) {
-    io.out(json({ status: report.ok ? "VALID" : "INVALID", ...report }));
+    io.out(json({ status: report.ok ? "VALID" : "INVALID", ...report, notCompared: ["a later log of this witness", "the log its clients were shown"] }));
     return report.ok ? 0 : 1;
   }
   const status = report.ok ? paint(io, "VALID", 35) : paint(io, "INVALID", 203);
@@ -223,7 +226,8 @@ function cmdCheckLog(parsed: Parsed, io: Io): number {
   for (const warning of report.warnings) lines.push(`  ${paint(io, "note", 178)}     ${warning}`);
   lines.push("", dim(io, report.ok
     ? "Every entry follows the witness rules, every owner signature verifies, and every checkpoint matches the log. This establishes the log is internally consistent and signed by this key; it does not show that clients were shown the same log."
-    : "The log or its checkpoints do not verify. Do not serve from this directory until the cause is understood; restore from a backup if the log was altered."), "");
+    : "The log or its checkpoints do not verify. Keep the service stopped, preserve the directory, and work on a private copy. Compare the witness identity and the checkpoint roots with the evidence your clients kept. Do not serve or replace files if that evidence is incomplete: an older backup is a rollback for every client that saw a later checkpoint."),
+    dim(io, "Not compared with: a later log of this witness. A shorter log with matching checkpoints can also pass."), "");
   io.out(lines.join("\n"));
   return report.ok ? 0 : 1;
 }
@@ -428,6 +432,13 @@ export async function main(argv: readonly string[], io: Io = processIo()): Promi
     return 2;
   }
   const asJson = parsed.flags.has("json");
+  // Beside another argument they may be a value that a script passes on, and exit 0 would read as the command's own answer.
+  const helpWord = parsed.positional[0] === "help", asked = parsed.flags.has("version") || parsed.flags.has("help") || helpWord;
+  const words = parsed.flags.has("version") ? 0 : parsed.positional[0] === "token" ? 2 : 1;
+  if (asked && (parsed.positional.length > words || parsed.flags.size - (asJson ? 1 : 0) > (helpWord ? 0 : 1))) {
+    io.err(`${HELP}\nnothing was done: --help and --version stand alone. A file with such a name is written with its folder (./--help).\n`);
+    return 2;
+  }
   if (parsed.flags.has("version")) {
     io.out(asJson ? json({ name: "irontrellis-witness", version: VERSION }) : `${VERSION}\n`);
     return 0;
@@ -490,6 +501,9 @@ export function writeWitnessError(error: unknown, asJson: boolean, io: Pick<Io, 
   const code = usage ? "USAGE" : tooLarge ? "INPUT_TOO_LARGE" : error instanceof DataError ? "DATA" : error instanceof ConfigError ? "CONFIG"
     : errno !== undefined ? "FILE_UNAVAILABLE" : library ?? "INTERNAL";
   const row = WITNESS_COMMAND_ROWS[code] ?? WITNESS_COMMAND_ROWS.REFUSED!;
+  const nextStep = error instanceof DataError && error.file === LOCK_FILE && error.message.includes("holds the lock") ? WITNESS_LOCK_STEP
+    : code === "EADDRINUSE" ? "Choose another address with --listen, or stop the program that uses this one, then run the command again."
+      : error instanceof ConfigError && error.message.includes(" is already initialized (") ? WITNESS_INITIALIZED_STEP : row.nextStep;
   // A library refusal names its own closed subreason (detail.reason); an unexpected error whose message is only a code token
   // names that token. Never their text.
   const detail = (error as { detail?: unknown } | null)?.detail;
@@ -510,13 +524,14 @@ export function writeWitnessError(error: unknown, asJson: boolean, io: Pick<Io, 
   const message = tooLarge ? `an input named on the command line gave more than ${limit ?? "its limit of"} bytes; a pipe or device is read up to that many bytes: pass a regular file instead`
     : known ? (error as Error).message
     : errno !== undefined ? "a file the command needs cannot be used"
+      : code === "EADDRINUSE" ? "another program already uses the address given with --listen"
       : library !== undefined ? "the IronTrellis library refused the input"
         : "unexpected error: the command stopped on an internal error; its details are not shown";
   const outcome = effect === "recorded" ? "The change was recorded." : effect === "possible" ? "Some files may have been written; check the witness data directory." : "Nothing was changed.";
   const stated = effect === "none" && /\bnothing (was|is) [a-z]+/i.test(message);
   const stop = /[.!?]$/.test(message) ? "" : ".", tag = errorReason === undefined ? code : `${code} ${errorReason}`;
-  if (asJson) io.out(json({ error: { code, message, ...(errorReason === undefined ? {} : { errorReason }), nextStep: row.nextStep, outcome } }));
-  else io.err(`irontrellis-witness: ${message}${stop} [${tag}]${stated ? "" : ` ${outcome}`}\n${usage ? "Run irontrellis-witness --help for usage.\n" : `Next: ${row.nextStep}\n`}`);
+  if (asJson) io.out(json({ error: { code, message, ...(errorReason === undefined ? {} : { errorReason }), nextStep, outcome } }));
+  else io.err(`irontrellis-witness: ${message}${stop} [${tag}]${stated ? "" : ` ${outcome}`}\n${usage ? "Run irontrellis-witness --help for usage.\n" : `Next: ${nextStep}\n`}`);
   // f25 P2: one operator-record line per refusal, after it is written: its code, closed subreason and effect, the command, and
   // the data folder only when one exists there (P10). USAGE is not persisted (P4). It never throws and changes no byte.
   try {

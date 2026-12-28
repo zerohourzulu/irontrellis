@@ -57,7 +57,7 @@ For a directory-backed `witness add --allow-insecure-http` (see [Changing the on
 
 Updating an active endpoint checks the existing witness policy and verifier identity before sending the selected registration credential. When the target is the sole bound freshness witness, the CLI performs its ordinary opening lookup and collects approvals against the confirmed head. If registration succeeds and a later signer stops, retain the receipt and open intent IDs for reconciliation.
 
-Bare `owner recover` is a path because it replaces the owner keys outside the normal rotation. A SAME_APPEND disposition covers 1 to 64 events. It covers only the events of the append it is written in: the owner API refuses a covered event that would be appended on its own before the record (`SEPARATE_APPEND`), so a path with several events (`counterparty rotate --allow-key-rebind`) writes them and the record in one append. Replay cannot see where one append ends, so this is the writer's guarantee, not a replay check.
+Bare `owner recover` is a path because it replaces the owner keys outside the normal rotation. A SAME_APPEND disposition covers 1 to 64 events. It covers only the events of the append it is written in: the owner API refuses a covered event that would be appended on its own before the record (`SEPARATE_APPEND`), so a path with several events (`counterparty rotate --allow-key-rebind`) writes them and the record in one append. Replay cannot see where one append ends, so this is the writer's guarantee, not a replay check. `owner rotate-key --emergency` and `owner commit-next-key --emergency` have one exception: when they only record a key change that an earlier run prepared, that change is written first, in its own append. The command line then records the override from the disposition log (LOG_IMPORT, `done`, no covered events).
 
 When one command uses several overrides, every notice is shown, one comment is asked for (the prompt names the notice
 ids), and one disposition is recorded per path id. On a history before set 2.3, a history-writing override offers the
@@ -87,6 +87,10 @@ owner-signed upgrade to 2.4; if the owner declines, the override is refused and 
   - If the record can't be read, writes are refused. `--disposition-log PATH` then names the log: the CLI says so,
     copies the unreadable record aside (`.unreadable-<time>`) first, and then replaces it in one rename. So there is
     never a moment with no active record.
+- **A moved or copied history:** the record names the log by its full path. After copying or moving a history, check its
+  log path before an override. Set `--disposition-log <history>.dispositions.jsonl` explicitly for the new location. Some
+  old default paths trigger `DISPOSITION_LOG_UNAVAILABLE`. A copy under another name, or one whose log was chosen by hand,
+  is not noticed: without the option, its overrides go into the original's log.
 - **Every log is reported:** `irontrellis status`, `verify` and `doctor` list every log that holds the history's
   dispositions: the recorded one, the one beside the history, the per-user one and any earlier one. Each gets its own
   count of dispositions not yet in the signed history. A record that can't be read is reported too: the log it names is
@@ -159,6 +163,8 @@ owner-signed upgrade to 2.4; if the owner declines, the override is refused and 
     back that this process did not just write. A line changed in that instant fails the check, except in fields the
     record does not carry (the notice text and the recorded arguments). The signed record holds only what the command
     had in memory: its own path, notice, comment, operator and time.
+
+If a signer holds the owner key, the line that `irontrellis dispositions repair` writes is not signed and says so.
 
 ## Older readers
 

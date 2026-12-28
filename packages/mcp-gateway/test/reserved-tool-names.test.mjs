@@ -1,6 +1,6 @@
 // KNOWN-ISSUES r2.2 59: the gateway's reserved tool names are a frozen read-only view; a caller in the same process cannot free a
 // name for an upstream tool.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { RESERVED_TOOL_NAMES } from "../dist/index.js";
 

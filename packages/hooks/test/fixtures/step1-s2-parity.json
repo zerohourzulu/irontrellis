@@ -1,10 +1,10 @@
 [
  {
-  "recordedFrom": "1.0.0-rc.4",
+  "recordedFrom": "1.0.0-rc.5",
   "agent": "claude-code",
   "event": "SessionStart",
   "code": 0,
-  "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"IronTrellis: session s2 (agent claude-code, runtime session:s2, epoch 1) opens with 0 open duties. This session may run-shell on repo:<project>. It may not write-file on repo:<project> (ACTION_NOT_ALLOWED). Only tool calls routed through irontrellis-hook are checked against the grants recorded in <history>. Unmapped tools use \\\"ask\\\". If an event cannot ask, \\\"deny\\\" replaces \\\"ask\\\". Authorized calls use \\\"defer\\\" and read-only calls use \\\"defer\\\". \\\"defer\\\" leaves the decision to the host.\\n\\nIronTrellis briefing for this session: Since now (no earlier session): 8 decisions and 0 key rotations, through position 8.\"}}\n",
+  "stdout": "{\"systemMessage\":\"IronTrellis is active. It checks tool calls sent to it before Claude Code decides.\",\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"IronTrellis: session s2 (agent claude-code, runtime session:s2, epoch 1) opens with 0 open duties. This session may run-shell on repo:<project>. It may not write-file on repo:<project> (ACTION_NOT_ALLOWED). Only tool calls routed through irontrellis-hook are checked against the grants recorded in <history>. Unmapped tools use \\\"ask\\\". If an event cannot ask, \\\"deny\\\" replaces \\\"ask\\\". Authorized calls use \\\"defer\\\" and read-only calls use \\\"defer\\\". \\\"defer\\\" leaves the decision to the host.\\n\\nIronTrellis briefing for this session: Since now (no earlier session): 8 decisions and 0 key rotations, through position 8.\"}}\n",
   "stderr": ""
  },
  {

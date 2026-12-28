@@ -5,7 +5,7 @@
 // ledger in the test build: a failed sample followed by a retry; an unchanged provider across a whole-owner release
 // (scratch scope end; another provider dropping the whole); a bare record with and without a live owner (ledger and
 // gateway-free); a pure reorder with unchanged totals in dense mode. Option-off ledgers keep today's behavior (last row).
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 import {dedicatedBuffer} from '../src/staging-buffer.ts';

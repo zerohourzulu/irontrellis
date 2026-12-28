@@ -2,7 +2,7 @@
 // pinned roots), inclusion paths verified with `verifyInclusion`, input refusals, and the read-only export of legacy and
 // format-1 histories (SPEC §16.1: roots and heads null). The verifier helper `verifyExportView` (rebuild from
 // `fromRecords`) is E3's and needs `rebuildReplayState`.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";

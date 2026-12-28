@@ -2,7 +2,7 @@
 // moves the name aside and links a live lock back. Before, the create's MR-483 check threw ENOENT (moved aside) or refused
 // "a link is there" (another copy's lock there, no link at all). Now: moved aside and put back is this copy's lock; another
 // copy's lock there is contention (held, or a wait); only a real link is called a link.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs, { existsSync, linkSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

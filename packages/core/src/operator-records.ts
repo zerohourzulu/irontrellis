@@ -26,11 +26,12 @@ import * as os from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { TEST_ENV, TEST_HOOKS } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
-import { OPERATOR_RECORD_VERSION } from "./windows-rotation.ts";
-import { openNewFileAtName, windowsInoExact, windowsUserSid } from "./platform.ts";
+import { closedWithLine, endsInsideLine, endsInsideLineAt, OPERATOR_RECORD_VERSION } from "./windows-rotation.ts";
+import { openNewFileAtName, windowsInoExact, windowsUserSid, writeAllSync } from "./platform.ts";
 import { printable, printableName } from "./printable.ts";
 export { printable, printableName };
 export { installOwner, newInstallOwner } from "./install-owner.ts";
+export { isRefusedBeforeOperation } from "./before-operation.ts";
 export { hookInitReceipt } from "./hook-init-receipt.ts";
 export { claudeManagedHookReview, claudePluginReview, claudePluginSelection, pluginUnverified } from "./claude-plugin-settings.ts";
 export { projectPolicyReview, decidingUserPolicies, overlappingHookEntries, type PolicyBaseline, type PolicySource } from "./hook-policy-review.ts";
@@ -41,6 +42,9 @@ export const OPERATOR_STATE_VERSION = "irontrellis-operator-state/1";
 export const LINE_LIMIT = 2048;
 /** The cache's size limit (S5). */
 export const CACHE_LIMIT = 64 * 1024;
+/** Earlier builds trimmed the state to CACHE_LIMIT characters, not bytes: with letters outside ASCII it could be up to three
+ * times as large in bytes. Such a file is still read; the next write trims it to CACHE_LIMIT bytes. */
+const CACHE_READ_LIMIT = 3 * CACHE_LIMIT;
 /** S6 items 4 and 5, S3 item 4: a session or an account is briefed again after 8 hours. */
 export const REBRIEF_MS = 8 * 60 * 60 * 1000;
 /** S3 item 5: a parent-pid entry is reused for 15 minutes at most. */
@@ -62,7 +66,7 @@ export const SHARED_FOLDER_MODE = 0o3770;
 export type Surface = "irontrellis" | "irontrellis-mcp-ops" | "irontrellis-mcp-gateway" | "mcp-client" | "irontrellis-hook" | "irontrellis-witness" | "irontrellis-evidence";
 export type Effect = "none" | "possible" | "recorded";
 /** Why a line could not be written (P9): closed, and said in plain words by notRecordedWords. */
-export type NotRecordedCause = "STORE_NOT_YOURS" | "STORE_NOT_PRIVATE" | "STORE_NOT_WRITABLE" | "DISK_FULL" | "LINE_TOO_LARGE" | "OVER_DAILY_LIMIT";
+export type NotRecordedCause = "STORE_NOT_YOURS" | "STORE_NOT_PRIVATE" | "STORE_NOT_WRITABLE" | "DISK_FULL" | "LINE_TOO_LARGE" | "OVER_DAILY_LIMIT" | "NOT_CONFIRMED";
 export const NOT_RECORDED_WORDS: Readonly<Record<NotRecordedCause, string>> = Object.freeze({
   STORE_NOT_YOURS: "the record folder or file is owned by another account",
   STORE_NOT_PRIVATE: "the record folder or file can be read or changed by other accounts",
@@ -70,6 +74,7 @@ export const NOT_RECORDED_WORDS: Readonly<Record<NotRecordedCause, string>> = Ob
   DISK_FULL: "the disk is full",
   LINE_TOO_LARGE: "the record was too large",
   OVER_DAILY_LIMIT: "the day's limit of records was reached; it was counted",
+  NOT_CONFIRMED: "the line was written, but closing its file failed, so it is not certain that it was kept",
 });
 export type AccountRef = Readonly<{ id?: string; name?: string }>;
 export type LogonKind = "console" | "remote-desktop" | "ssh" | "service" | "unknown";
@@ -465,8 +470,8 @@ export function readCache(home: string): OperatorCache {
     const fd = fs.openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
       const s = fs.fstatSync(fd), uid = myUid();
-      if (!s.isFile() || s.nlink !== 1 || s.size > CACHE_LIMIT || (uid !== undefined && (s.uid !== uid || (s.mode & 0o077) !== 0))) {
-        return unloadedCache(path, !s.isFile() ? "it is not a regular file" : s.nlink !== 1 ? "it has more than one name" : s.size > CACHE_LIMIT ? `it is larger than ${CACHE_LIMIT} bytes` : "it is not private to this account");
+      if (!s.isFile() || s.nlink !== 1 || s.size > CACHE_READ_LIMIT || (uid !== undefined && (s.uid !== uid || (s.mode & 0o077) !== 0))) {
+        return unloadedCache(path, !s.isFile() ? "it is not a regular file" : s.nlink !== 1 ? "it has more than one name" : s.size > CACHE_READ_LIMIT ? `it is larger than ${CACHE_READ_LIMIT} bytes` : "it is not private to this account");
       }
       let value: Partial<OperatorCache>;
       try { value = JSON.parse(fs.readFileSync(fd, "utf8")) as Partial<OperatorCache>; } catch (error) {
@@ -519,13 +524,13 @@ export function writeCache(home: string, cache: OperatorCache): boolean {
     // M2 (FABLE-REVIEW-BUILD-01): the cache is written within its 64 KiB, or it would be read back as empty: the least
     // recently used histories go first; the Windows file facts, the counts and the not-recorded count stay.
     let text = JSON.stringify(trimCache(cache));
-    if (text.length > CACHE_LIMIT) {
+    if (Buffer.byteLength(text) > CACHE_LIMIT) {
       const used = (h: HistoryCache): number => Math.max(h.lastBuild ?? 0, ...Object.values(h.sessions ?? {}), h.lastDigest?.at ?? 0);
       const ids = Object.keys(cache.histories).sort((a, b) => used(cache.histories[a]!) - used(cache.histories[b]!));
-      for (const id of ids) { if (text.length <= CACHE_LIMIT) break; delete cache.histories[id]; text = JSON.stringify(cache); }
-      for (const day of Object.keys(cache.refusals).sort()) { if (text.length <= CACHE_LIMIT) break; delete cache.refusals[day]; text = JSON.stringify(cache); }
+      for (const id of ids) { if (Buffer.byteLength(text) <= CACHE_LIMIT) break; delete cache.histories[id]; text = JSON.stringify(cache); }
+      for (const day of Object.keys(cache.refusals).sort()) { if (Buffer.byteLength(text) <= CACHE_LIMIT) break; delete cache.refusals[day]; text = JSON.stringify(cache); }
     }
-    { const fd = openNewFileAtName(temp, 0o600); try { fs.writeFileSync(fd, text); } finally { fs.closeSync(fd); } } // MR-483: never through a link at the name
+    { const fd = openNewFileAtName(temp, 0o600); try { fs.writeFileSync(fd, text); try { fs.fsyncSync(fd); } catch { /* a file system without it: as before */ } } finally { fs.closeSync(fd); } } // MR-483: never through a link at the name; flushed, so a power loss leaves the old state or the new one
     fs.renameSync(temp, path);
     return true;
   } catch { try { fs.unlinkSync(temp); } catch { /* not made */ } return false; }
@@ -623,6 +628,10 @@ function encodeLine(line: OperatorLine): string | undefined {
   return undefined;
 }
 export type AppendResult = Readonly<{ written: boolean; cause?: NotRecordedCause; file?: string; line?: OperatorLine }>;
+/** The whole line, or an error: a part that was written is closed with a newline (best effort, as MR-308), so the next record is read whole. */
+function writeLine(fd: number, text: string): void {
+  try { writeAllSync(fd, text); } catch (error) { try { fs.writeSync(fd, "\n"); } catch { /* the reader counts the part as malformed */ } throw error; }
+}
 /** The one synchronous writer (f24 3B item 5, extended): one line, opened without following a link and without blocking,
  * checked on the open descriptor (a regular file with one link, this account's, private), appended, closed. Never throws. */
 export function appendOperatorLine(kind: string, scope: LineScope, body: Readonly<Record<string, unknown>>, extra: LineExtra = {}): AppendResult {
@@ -646,8 +655,8 @@ export function appendOperatorLine(kind: string, scope: LineScope, body: Readonl
     if (operatorSeams().fullDisk === true) return { written: false, cause: "DISK_FULL" };
     const file = join(target.folder, ownFileName(me));
     trace("store-write", file);
-    let fd: number;
-    try { fd = fs.openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), target.shared ? 0o640 : 0o600); }
+    let fd: number, from: number | undefined;
+    try { fd = fs.openSync(file, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), target.shared ? 0o640 : 0o600); }
     catch (error) { const code = (error as { code?: unknown }).code; return { written: false, cause: code === "ENOSPC" ? "DISK_FULL" : code === "ELOOP" ? "STORE_NOT_PRIVATE" : code === "EACCES" || code === "EPERM" ? "STORE_NOT_YOURS" : "STORE_NOT_WRITABLE" }; }
     try {
       const s = fs.fstatSync(fd), uid = myUid();
@@ -657,10 +666,11 @@ export function appendOperatorLine(kind: string, scope: LineScope, body: Readonl
       if (uid !== undefined && target.shared && (s.mode & 0o022) !== 0) return { written: false, cause: "STORE_NOT_PRIVATE" };
       // M4 (E4): a member's file is readable by the group whatever the umask made it (0640); the folder gives it the group.
       if (target.shared && s.size === 0 && (s.mode & 0o777) !== 0o640) fs.fchmodSync(fd, 0o640);
-      fs.writeSync(fd, text + "\n");
+      writeLine(fd, (endsInsideLine(fd, s.size) ? "\n" : "") + text + "\n");
+      from = s.size;
     } catch (error) { return { written: false, cause: (error as { code?: unknown }).code === "ENOSPC" ? "DISK_FULL" : "STORE_NOT_WRITABLE" }; }
-    finally { fs.closeSync(fd); }
-    return { written: true, file, line };
+    finally { if (from === undefined) fs.closeSync(fd); }
+    return closedWithLine(fd, file, from, text + "\n") ? { written: true, file, line } : { written: false, cause: "NOT_CONFIRMED" };
   } catch { return { written: false, cause: "STORE_NOT_WRITABLE" }; }
 }
 
@@ -686,16 +696,18 @@ function appendWindows(kind: string, scope: LineScope, body: Readonly<Record<str
   if (text === undefined) return { written: false, cause: "LINE_TOO_LARGE" };
   if (operatorSeams().fullDisk === true) return { written: false, cause: "DISK_FULL" };
   trace("store-write", facts.file);
-  let fd: number;
+  let fd: number, from: number | undefined;
   try { fd = fs.openSync(facts.file, constants.O_WRONLY | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
   catch (error) { return { written: false, cause: (error as { code?: unknown }).code === "ENOSPC" ? "DISK_FULL" : "STORE_NOT_WRITABLE" }; }
   try {
     const s = fs.fstatSync(fd, { bigint: true });
     if (!s.isFile() || s.nlink !== 1n || s.ino.toString() !== facts.ino || (facts.dev !== undefined && s.dev.toString() !== facts.dev) || !windowsInoExact(s.dev, s.ino, "win32")) return { written: false, cause: "STORE_NOT_YOURS" };
-    fs.writeSync(fd, text + "\n");
+    const size = Number(s.size);
+    writeLine(fd, (endsInsideLineAt(facts.file, size) ? "\n" : "") + text + "\n");
+    from = size;
   } catch (error) { return { written: false, cause: (error as { code?: unknown }).code === "ENOSPC" ? "DISK_FULL" : "STORE_NOT_WRITABLE" }; }
-  finally { fs.closeSync(fd); }
-  return { written: true, file: facts.file, line };
+  finally { if (from === undefined) fs.closeSync(fd); }
+  return closedWithLine(fd, facts.file, from, text + "\n") ? { written: true, file: facts.file, line } : { written: false, cause: "NOT_CONFIRMED" };
 }
 
 // ---------------------------------------------------------------- reading the store (L3, L6, X3)
@@ -997,7 +1009,7 @@ export class HourlyRefusalCounter {
   }
 }
 /** P9: the sentence an interactive irontrellis run adds after a refusal that could not be recorded. */
-export const notRecordedSentence = (cause: NotRecordedCause): string => "note: this refusal could not be recorded for the next operator's briefing (" + NOT_RECORDED_WORDS[cause] + ").";
+export const notRecordedSentence = (cause: NotRecordedCause): string => "note: this refusal " + (cause === "NOT_CONFIRMED" ? "may be missing from" : "could not be recorded for") + " the next operator's briefing (" + NOT_RECORDED_WORDS[cause] + ").";
 
 // ---------------------------------------------------------------- the shared store's set-up
 export type InitFailure = "NOT_ROOT" | "GROUP_REQUIRED" | "GROUP_NOT_FOUND" | "PATH_NOT_SAFE" | "ALREADY_PRESENT";
@@ -1084,6 +1096,10 @@ export function rememberWindowsRecordFacts(home: string, facts: WindowsRecordFac
 
 /** Section 10 (MR-235 (c)): the open state's hashes of an owner handle, for the hook's agent briefing (internal). */
 export { ownerHistoryView } from "./owner-state.ts";
+/** Limits that the coding-agent hook never uses up, for the doctor and the hook's session start (internal). */
+export { ownerUncountedLimits, uncountedLimits, UNCOUNTED_FIX } from "./owner-state.ts";
+/** What an owner command of the CLI hands to the witness check that opens its history (cli/src/history.ts openWriter). */
+export { EarlierKeyChangeRecorded, leaveKeyChange, onlyUnlessRecorded, resultRecordedAlone, rotationCompletingCheck, settleKeyChange } from "./owner-state.ts";
 
 /** MR-243: the one internal subpath. The briefing module is loaded from here on demand (a sign-in, brief, doctor, a
  * SessionStart), never on a command's ordinary path; its types are re-exported for the callers. */
@@ -1095,8 +1111,9 @@ export const loadBriefingModule = async (): Promise<BriefingModule> => await imp
 export { historyReaderText, LINE_REFUSALS } from "./history-reader-text.ts";
 /** MR-346: the closed INVALID_HISTORY subreasons (the CLI shows a subreason only when it is one of them) and the line
  * refusals' finding and next step, for the CLI's sentence, next step and upgrade refusal. */
-export { INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS, LINE_REFUSAL_TEMPLATES } from "./history-reader-text.ts";
+export { HISTORY_REJECTED_STEP, INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS, LINE_REFUSAL_TEMPLATES } from "./history-reader-text.ts";
 // The checked recovery of the witness side file's lock, for `irontrellis witness recover-lock` (WITNESS-STATE-FIX-DESIGN-02 section 4.3).
+export { pendingRotationText } from "./witness-session.ts";
 export { recoverWitnessLock, type WitnessRecoveryItem, type WitnessRecoveryReport } from "./witness-lock-recovery.ts";
 
 // Internal diagnostic shared with the CLI. No names leave this function.

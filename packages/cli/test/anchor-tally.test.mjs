@@ -326,3 +326,49 @@ for (const kind of ["AGENT", "stale"]) {
     assert.equal(reply.value.error.context.reason, "ANCHOR_SIGNER_INELIGIBLE");
   });
 }
+
+/** Copies the history with its pin and anchor log, as a backup taken now. */
+const backup = (dir, history, name) => {
+  const folder = join(dir, name), file = join(folder, "h.jsonl");
+  mkdirSync(folder, { mode: 0o700 });
+  for (const suffix of ["", ".head", ".anchors"]) if (existsSync(history + suffix)) copyFileSync(history + suffix, file + suffix);
+  return { IRONTRELLIS_HISTORY: file };
+};
+
+test("verify's closing words: an anchor helps only a reader who holds a later one than the file; an older copy passes by itself and fails against the later anchor log", async (t) => {
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-tally-c-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  ok(await json(["init", "--no-next-key", "--reason", "test: anchored history without a next key"], env));
+  const old = backup(dir, history, "old");
+  ok(await json(["agent", "create", "test-agent-1"], env));
+  ok(await json(["anchor"], env));
+  const alone = await run(["verify"], old);
+  ok(alone, "the older copy is flawless by itself, although the head was anchored later");
+  assert.match(alone.stdout, /not that it is the latest copy\. To learn of a newer copy, ask a remote witness \(irontrellis witness add binds one\); an anchor helps only a reader who holds a later one than this file does\.$/m);
+  assert.doesNotMatch(alone.stdout, /or anchor the head/);
+  const held = await json(["verify", "--anchors-file", `${history}.anchors`], old);
+  assert.equal(held.code, 1, held.stdout);
+  assert.equal(held.value.error.code, "ROLLBACK_DETECTED", held.stdout);
+});
+
+test("--require-anchor judges the anchors in the file: an older copy passes with its older ones, and the option's help says so", async (t) => {
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-tally-d-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  ok(await json(["init", "--no-next-key", "--reason", "test: anchored history without a next key"], env));
+  ok(await json(["anchor"], env));
+  const old = backup(dir, history, "old");
+  ok(await json(["agent", "create", "test-agent-1"], env));
+  ok(await json(["anchor"], env));
+  // What passes is unchanged: the older copy holds one anchor, and that one is verified.
+  const copy = await json(["verify", "--require-anchor"], old);
+  ok(copy);
+  assert.deepEqual(summary(copy), { verified: 1, notChecked: 0, failed: 0 });
+  // A later anchor log that the reader kept elsewhere shows it.
+  const held = await json(["verify", "--require-anchor", "--anchors-file", `${history}.anchors`], old);
+  assert.equal(held.code, 1, held.stdout);
+  assert.equal(held.value.error.code, "ROLLBACK_DETECTED", held.stdout);
+  const help = (await run(["verify", "--help"])).stdout.replace(/\s+/g, " ");
+  assert.match(help, /none failed and none left not checked\. Only the anchors in this file count: an older copy passes with its older ones, so this does not show that the file is the latest copy/);
+});

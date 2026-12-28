@@ -1,5 +1,5 @@
 // H8: fixed guard cause in the existing L2 refusal path. No client, worker or host.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { frontRefusal, frontReasonText, hostFormProblem, isDenialForm } from "../dist/front.js";
 import { PROTOCOLS } from "../dist/protocols/index.js";

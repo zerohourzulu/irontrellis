@@ -94,7 +94,7 @@ import { EntityFrameError } from "./entity-frame.ts";
  * `verify()` also compares the history with its witnesses (the local log
  * `<path>.anchors` and any given ones).
  */
-import { createHash, hash as oneShotHash } from "node:crypto";
+import { createHash, hash as oneShotHash, randomInt } from "node:crypto";
 import { closeSync, constants, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -129,9 +129,10 @@ import { attestHead, attestHeadSync, ownerKeyPathFor } from "./signer.ts";
 import { ownerKeyInForce, unqualifiedHeadSigner, verifyHeadAttestationAt } from "./owner-keys.ts";
 import { anchorsPathFor, attestedRootMismatch, checkAnchorLogs, checkInspectAnchorFindings, localAnchorLog } from "./anchor.ts";
 import { openWitnessSession } from "./witness-session.ts";
-import { pendingRotationKeysMissing, rotationFenceReason, matchesRotationFile, rotationPublicationPath, discardRotationPublication, type RotationFileIdentity, type PendingRotationRecord, assertRotationAuthorityAvailable, rotationFencePath, rotationFencePresent, rotationAuthorityFinding, assessPendingRotation, readPendingRotation, pendingRotationBatch, pendingRotationPathFor, forgetRotationBaseJudgements, seedRotationBaseJudgement } from "./rotation-pending.ts";
+import { leaveKeyChange, leavesKeyChange, settlesKeyChange } from "./owner-state.ts";
+import { pendingRotationKeysMissing, rotationFenceReason, matchesRotationFile, rotationPublicationPath, discardRotationPublication, type RotationFileIdentity, type PendingRotationRecord, assertRotationAuthorityAvailable, rotationFencePath, rotationFencePresent, rotationAuthorityFinding, assessPendingRotation, readPendingRotation, refuseUnknownRotationRecord, pendingRotationBatch, pendingRotationPathFor, forgetRotationBaseJudgements, seedRotationBaseJudgement } from "./rotation-pending.ts";
 import { speculate } from "./crypto/parallel-verify.ts";
-import { H2_TRACE, STORE_ACCEPT, STORE_COUNTERS, STORE_CUT, TAIL_TIMING, TEST_ENV, type TailTimingRecord } from "#test-seams";
+import { H2_TRACE, STORE_ACCEPT, STORE_COUNTERS, STORE_CUT, TAIL_TIMING, TEST_ENV, TEST_HOOKS, type TailTimingRecord } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
 import { historyReadMark } from "./history-read-observation.ts";
 import { gatewaySharedCoreForStore } from "./execution.ts";
@@ -141,6 +142,7 @@ import { captureSharedOptions } from "./shared-options.ts";
 import { capturePolicy } from "./policy.ts";
 import { identifier, requireCondition, record } from "./input.ts";
 import { completeValidationOf, validationBoundaryOf, withCompleteValidation } from "./h2-boundaries.ts";
+import { KeptHistory, keptHistoryLimitBytes, keptHistoryNeedBytes, keptHistoryReason, keptHistoryWanted, type KeptHistoryReason, type KeptStage } from "./kept-history.ts";
 import { isNotRegularFileError, isWindowsTransientError, openNewFileAtName, openNewLockFileAtName, openRegularFileForAppendSync, openRegularFileSync, readRegularFileSync, replaceFileSync, syncDirectorySync } from "./platform.ts";
 import { ROTATION_TRIAL_NAME, beginWindowsPreparation, beginWindowsPublication, windowsRotationRules, type WindowsPreparation, type WindowsPublication } from "./windows-rotation.ts";
 /** Internal opt-in for retaining a digest for protected execution stores. */
@@ -187,7 +189,9 @@ export function readMigratedMarker(historyPath: string): MigratedMarker | undefi
   return Object.freeze({ version: MIGRATED_MARKER_VERSION, target: m.target, sourceHead: m.sourceHead, targetHead: m.targetHead, migratedAt: m.migratedAt });
 }
 /** Store diagnostics for tests and benchmarks (TEST-SEAMS-01: counted only through the live `#test-seams`; inert when published). */
-const count = (name: "fullReplays" | "resumes" | "snapshotRebuilds" | "rootRecomputations" | "poolPrefixHashes" | "poolPrefixBytes" | "poolReloads", amount = 1): void => { ownSeam(STORE_COUNTERS, "count")?.(name, amount); };
+const count = (name: "fullReplays" | "resumes" | "snapshotRebuilds" | "rootRecomputations" | "poolPrefixHashes" | "poolPrefixBytes" | "poolReloads"
+  | "serialPrefixPasses" | "keptOpens" | "keptCompares" | "keptMatches" | "keptReadBytes" | "keptComparedBytes" | "keptSeeds" | "keptSeedBytes" | "keptPublished"
+  | "keptEmptied" | "keptGiveUps" | "keptStaged" | "keptCommits" | "keptCommitsVoid" | "keptBesideOwner" | "keptDenied", amount = 1): void => { ownSeam(STORE_COUNTERS, "count")?.(name, amount); };
 const traceH2 = (kind: string, name?: string) => { try {
     ownSeam(H2_TRACE, "record")?.(name === undefined ? { kind } : { kind, name });
 }
@@ -1311,6 +1315,48 @@ const hashHistoryPrefix = (path: string, length: number): Readonly<{ digest: str
     return { digest: hasher.digest("hex"), identity: after };
   } finally { closeSync(fd); }
 };
+/** Item 13 (DESIGN-COMPARE-01 C2, C4): today's guard, as hashHistoryPrefix judges it: device, inode, size and both times equal
+ * before the read, after the read and by name. The identity after the read when it holds. */
+const keptGuard = (fd: number, path: string, before: BigIntStats): BigIntStats | undefined => {
+  const after = fstatSync(fd, { bigint: true }), named = statSync(path, { bigint: true });
+  const stable = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+  return stable(before, after) && stable(after, named) ? after : undefined;
+};
+/** Item 13 (C5): the seeding pass, beside hashHistoryPrefix (K1: unchanged): the same read mark, one descriptor of its own,
+ * the same guard; each piece read straight into its chunk, and SHA-256 fed from that chunk. The caller compares the digest
+ * with the raw pool digest and publishes the kept bytes only then. */
+const seedKeptHistory = (path: string, length: number, kept: KeptHistory): Readonly<{ digest: string; identity: BigIntStats; readBytes: number }> | undefined => {
+  historyReadMark("validation", "history", path, "store/hashHistoryPrefix/entry");
+  count("keptSeeds");
+  const fd = openRegularFile(path), hasher = createHash("sha256");
+  count("keptOpens");
+  try {
+    const before = fstatSync(fd, { bigint: true });
+    const readBytes = kept.fill(length, (target, offset, want, position) => readSync(fd, target, offset, want, position), (bytes) => { hasher.update(bytes); });
+    count("keptSeedBytes", readBytes);
+    const identity = keptGuard(fd, path, before);
+    return identity === undefined ? undefined : { digest: hasher.digest("hex"), identity, readBytes };
+  } finally { closeSync(fd); }
+};
+/** Item 13 (C2-C4): one full check by exact comparison with the kept bytes, on a descriptor of its own: every piece read and
+ * compared, a difference never ending the reading, the guard judged at the end. The identity on a match. */
+const compareKeptHistory = (path: string, length: number, kept: KeptHistory): Readonly<{ identity: BigIntStats }> | undefined => {
+  historyReadMark("validation", "history", path, "store/hashHistoryPrefix/entry");
+  count("keptCompares");
+  const fd = openRegularFile(path);
+  count("keptOpens");
+  try {
+    const before = fstatSync(fd, { bigint: true });
+    const run = kept.compare(length, (target, offset, want, position) => readSync(fd, target, offset, want, position));
+    count("keptReadBytes", run.readBytes);
+    count("keptComparedBytes", run.comparedBytes);
+    const identity = keptGuard(fd, path, before);
+    // Said by the comparison, and counted: every byte asked for was read, and every byte was compared.
+    return run.equal && run.complete && run.readBytes === length && run.comparedBytes === length && identity !== undefined ? { identity } : undefined;
+  } finally { closeSync(fd); }
+};
+/** Item 13, tests only: set by the live seam keptStoresForTests; undefined when published. */
+let keptStoresForTests: Set<HistoryStore> | undefined;
 /** Prepare under the native writer lock. Only the owner calls this before sealing and dispatching. */
 export function prepareRotationPublication(store: HistoryStore, base: HistoryHead, events: readonly CanonicalEvent[]) {
   return FileHistoryStore.preparePublication(store, base, events);
@@ -1398,8 +1444,9 @@ function persistRotationFence(path: string, identity: BigIntStats): string {
   return marker;
 }
 /** An operator may quarantine a damaged file even when the record or its last line is unreadable.
- * The marker's presence only withdraws authority. Its contents can never authorize recovery. */
-export function quarantineRotationBatch(historyFile: string): string {
+ * The marker's presence only withdraws authority. Its contents can never authorize recovery.
+ * `confirm` runs under the writer lock, before the first write: when it throws, nothing is marked. */
+export function quarantineRotationBatch(historyFile: string, confirm?: () => void): string {
   // Acquire the same lock as a normal append. Forensic open allows a torn tail and never re-pins it.
   const store = openHistoryStore(historyFile, { inspect: true, witness: false });
   try {
@@ -1408,6 +1455,7 @@ export function quarantineRotationBatch(historyFile: string): string {
       const historyFd = openRegularFileSync(path);
       try {
         const identity = fstatSync(historyFd, { bigint: true });
+        confirm?.();
         const marker = persistRotationFence(path, identity);
         if (!sameFile(identity, lstatSync(path, { bigint: true }))) {
           throw new EngineError("READ_UNAVAILABLE", "The history name changed during quarantine. Preserve the marker and both files.", { reason: "ROTATION_FILE_CHANGED" });
@@ -1762,7 +1810,8 @@ const appendBytes = (path: string, bytes: Buffer, fsync: boolean): void => {
   }
   if (fsync) fsyncDirectory(path);
 };
-let temporaryCounter = 0;
+/** The first number is random: a killed process's temporary file never holds the name a later process with its pid needs (in a container every command is pid 1). */
+let temporaryCounter = randomInt(2 ** 40);
 /** Write-to-temp + rename, so readers see either the old or the new file (the rename retries transient Windows sharing failures: platform.ts). */
 const writeAtomically = (path: string, text: string, fsync: boolean, cuts?: Readonly<{ beforeReplace: string; replaced: string; synced: string }>): void => {
   const temporary = `${path}.tmp-${process.pid}-${(temporaryCounter += 1)}`;
@@ -1770,9 +1819,12 @@ const writeAtomically = (path: string, text: string, fsync: boolean, cuts?: Read
   try {
     writeFully(fd, Buffer.from(text));
     if (fsync) fsyncSync(fd);
-  } finally {
+  } catch (error) {
     closeSync(fd);
+    try { unlinkSync(temporary); } catch { /* best effort */ }
+    throw error;
   }
+  closeSync(fd);
   if (cuts !== undefined) cut(cuts.beforeReplace);
   try {
     replaceFileSync(temporary, path);
@@ -1967,9 +2019,17 @@ const pinStatus = (pin: PinnedHead, state: MutableReplayState | undefined, recor
   if (recordHashes[pin.position] !== pin.recordHash || state.eventHistoryHashes[pin.position] !== pin.hash) return "ROLLBACK";
   return pin.position === state.head.position ? "MATCHES" : "AHEAD";
 };
+/** Only the first records of a creation (no witness binding), without any file that a finished one leaves: it was cut off, or the file was cut back. */
+const creationOnly = (path: string, state: MutableReplayState | undefined): boolean =>
+  state !== undefined && state.format === TRELLIS2_FORMAT && state.genesis.migratedFrom === undefined && state.events.length === 2 && state.events[1]!.type === "PRINCIPAL_CREATED"
+  && !["head", "state", "anchors", "witness.json"].some((name) => existsSync(`${path}.${name}`));
+const CREATION_ONLY = "it holds only the first records of its creation, which was not finished, or the file was cut back to them; do not accept it as it is, because what its creation was asked to record (a witness) may be missing";
 /** The error for a pin problem: each reason says what was found, never more. */
 const pinProblemError = (status: PinnedHeadStatus, path: string, headPath: string, pin: PinnedHead | undefined, malformed: EngineError | undefined, state: MutableReplayState | undefined): EngineError => {
   if (status === "MALFORMED") return malformed ?? new EngineError("ROLLBACK_DETECTED", `pinned head file is malformed: ${headPath}`, { reason: "PIN_MALFORMED", pinPath: headPath });
+  if (status === "MISSING" && creationOnly(path, state)) {
+    return new EngineError("ROLLBACK_DETECTED", `history ${path} has no pinned head (pin missing: ${headPath}): ${CREATION_ONLY}`, { reason: "PIN_MISSING", pinPath: headPath, observedHead: state?.head, creationOnly: true });
+  }
   if (status === "MISSING") {
     return new EngineError("ROLLBACK_DETECTED",
       `history ${path} has events after genesis but its pinned head is missing (pin missing: ${headPath}); deleting the pin hides a truncation, so the file is not trusted. Open with acceptRollback to re-pin it as it is`,
@@ -2079,6 +2139,21 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
 // Experimental pool-only prefix check; not part of the public store API.
 const POOL_PREFIX_CHECKS = new WeakMap();
 const POOL_BOUNDARY_CHECKS = new WeakMap();
+/**
+ * Which way a store's last full check of its history file took: compared with the kept bytes, seeded (hashed while filling them), or
+ * hashed, with the reason. It names the attempt, not its success: a check that failed or read too little is reported in the same way.
+ * An observation for a host's status and warnings: the file's length cannot tell it, and no check, bound or answer of Core's depends
+ * on it. bytes is the length the check was asked for; needBytes is what keeping it would be charged on its own, one scratch included;
+ * limitBytes is the bound.
+ */
+export type HistoryCheck = Readonly<{ how: "compared" | "seeded" | "hashed"; reason?: KeptHistoryReason; bytes: number; needBytes: number; limitBytes: number; milliseconds: number }>;
+const HISTORY_CHECKS = new WeakMap<object, () => HistoryCheck | undefined>();
+/** The clock of that observation; NaN where the host has no working one. */
+const observationClock = (): number => { try { return performance.now(); } catch { return NaN; } };
+/** Of a store, or of a gateway's shared handle (openGatewaySharedCore). Undefined: not known, as before the first full check. */
+export const historyCheckOf = (of: object): HistoryCheck | undefined => HISTORY_CHECKS.get(of)?.();
+/** Lets historyCheckOf answer for a handle that hands out no store; the handle itself, its keys included, stays as it is. */
+export const withHistoryCheck = <T extends object>(handle: T, read: () => HistoryCheck | undefined): T => { HISTORY_CHECKS.set(handle, read); return handle; };
 export function enablePooledPrefixChecks(store: HistoryStore): void {
   const enable = POOL_PREFIX_CHECKS.get(store);
   if (enable === undefined) throw new EngineError("READ_UNAVAILABLE", "pooled history prefix check is unavailable");
@@ -2119,6 +2194,7 @@ export async function openGatewaySharedCore(input: SharedCoreOptions) {
     },
   });
   historyPath = store.path;
+  leaveKeyChange(store); // an interrupted owner key change is settled by an owner command, never by the gateway
   try {
     // readGenesisLine remains a bounded hint. With no accepted state, surface
     // the full reader's cached error/HISTORY_EMPTY before any classification.
@@ -2477,10 +2553,13 @@ class FileHistoryStore {
         this.#privateSessionRead(() => undefined);
     }
     #writeSession(raws: readonly CanonicalEvent[]) {
+        // Item 13 (ADDENDUM-03, C7 amended): a session command empties the kept bytes at its entry, before the branch that
+        // promotes; under I1 there is nothing to empty, and nothing is staged or committed inside the command.
+        this.#keptEmpty();
         // Read types in the original admission position, exactly once here.
         const types = raws.map(raw => raw.type);
         const admission = this.#withCurrentState(() => {
-            try { return { ok: true, value: this.#admitWrite(false, types) }; }
+            try { return { ok: true, value: this.#admitWrite(false, types, raws) }; }
             catch (error) { return { ok: false, error }; }
         });
         if (!admission.ok) throw admission.error;
@@ -2503,10 +2582,11 @@ class FileHistoryStore {
             this.#mutableStats.mutableCommits++;
             return value;
         } catch (error) {
+            this.#keptEmpty(); // item 13 (C7): a session command that did not return empties the kept bytes
             // A caught nested violation is an earlier causal failure even if the
             // callback later throws a different value (including undefined).
             const primary = this.#mutableFailed ? this.#mutablePrimary : error;
-            this.#mutableStats.mutableAborts++; this.#stale = true;
+            this.#mutableStats.mutableAborts++; this.#markStale();
             this.#mutableCommand = false;
             try { this.#releaseSession(); } catch (cleanup) { attachSessionCleanup(primary, cleanup); }
             throw primary;
@@ -2528,12 +2608,14 @@ class FileHistoryStore {
             sha256: source.currentOriginalSha256, head: Object.freeze({ ...head }), rows: source.publishedRows });
     }
     #acceptSessionTail(size: number) {
+        // Item 13 (ADDENDUM-03, C7 amended): a session tail empties the kept bytes at its entry and stages nothing (I1).
+        this.#keptEmpty();
         forgetRotationBaseJudgements(); // Q: another writer appended
         const entry = this.#sessionEntry;
         let owned;
         try { owned = (entry as SessionEntry102).owner.tailProbe(this.path, size); }
         catch (error) {
-            this.#stale = true;
+            this.#markStale();
             try { this.#releaseSession(); } catch (cleanup) { attachSessionCleanup(error, cleanup); }
             throw error;
         }
@@ -2611,6 +2693,7 @@ class FileHistoryStore {
         } catch (error) {
             const primary = this.#mutableFailed ? this.#mutablePrimary : error;
             this.#tailStats.tailAborts++;
+            this.#keptEmpty(); // C7: a tail that did not get accepted empties the kept bytes
             if (!observed) {
                 const facts = readStarted ? (entry as SessionEntry102).owner.tailReadFailure() : undefined;
                 this.#tailStats.lastTailObservation = Object.freeze({ status: 'READ_FAILED', ...(facts ?? {
@@ -2618,7 +2701,7 @@ class FileHistoryStore {
             }
             // Settled native content failures keep raw cache/error as #extend does.
             // Source/read failures instead require a fresh caller-driven reload.
-            if (!contentFailure || this.#mutableFailed) this.#stale = true;
+            if (!contentFailure || this.#mutableFailed) this.#markStale();
             if (this.#mutableFailed) this.#error = undefined;
             this.#mutableCommand = false;
             try { this.#releaseSession(); } catch (cleanup) { attachSessionCleanup(primary, cleanup); }
@@ -2643,14 +2726,26 @@ class FileHistoryStore {
     #releaseSession() {
         if (this.#sessionBorrowDepth !== 0) throw new EngineError("READ_UNAVAILABLE", "cannot retire an active session borrow", { reason: "SESSION_ACTIVE_BORROW" });
         const entry = this.#sessionEntry; this.#sessionEntry = undefined;
+        if (entry !== undefined && !entry.released) this.#keptGiveUp(); // C8, ADDENDUM-03: the release or replacement of a session's owner clears the kept bytes and returns the lease
         this.#closeSessionEntry(entry);
     }
+    /** Item 13, tests only (CT23 (b), Astra 192021Z): set by the live seam pendingCommandAtNextPromotionForTests; never set when
+     * published. The next promotion finds a pending session command at its real guard; the state is restored after the guard. */
+    #pendingAtNextPromotionForTests = false;
     #promoteSession(reason: string) {
-        this.#pendingGuard();
+        const pendingForTests = this.#pendingAtNextPromotionForTests;
+        this.#pendingAtNextPromotionForTests = false;
+        const saved = pendingForTests ? { command: this.#mutableCommand, started: this.#mutableAppendStarted, failed: this.#mutableFailed, primary: this.#mutablePrimary } : undefined;
+        if (saved !== undefined) { this.#mutableCommand = true; this.#mutableAppendStarted = false; this.#mutableFailed = false; this.#mutablePrimary = undefined; }
+        try { this.#pendingGuard(); }
+        finally {
+            if (saved !== undefined) { this.#mutableCommand = saved.command; this.#mutableAppendStarted = saved.started; this.#mutableFailed = saved.failed; this.#mutablePrimary = saved.primary; }
+        }
         if (this.#sessionBorrowDepth !== 0) throw new EngineError("READ_UNAVAILABLE", "session operation during a synchronous borrow", { reason: "SESSION_ACTIVE_BORROW" });
         this.#sessionOptions = undefined;
         const entry = this.#sessionEntry;
         if (entry === undefined || entry.released) return;
+        this.#keptGiveUp(); // C8, ADDENDUM-03: the promotion of a session's owner clears the kept bytes and returns the lease
         this.#sessionEntry = undefined; entry.released = true;
         this.#sessionStats.sessionsReleased++; this.#sessionStats.activeSessionOwners--;
         this.#sessionStats.promotions++; this.#sessionStats.lastPromotion = reason;
@@ -2660,7 +2755,7 @@ class FileHistoryStore {
             this.#ownRuntime(this.#state);
         } catch (error) {
             this.#sessionStats.sessionCloseFailures++;
-            this.#state = undefined; this.#stale = true;
+            this.#state = undefined; this.#markStale();
             throw error;
         }
     }
@@ -2697,7 +2792,7 @@ class FileHistoryStore {
                 return operation(state);
             });
         } catch (error) {
-            this.#stale = true;
+            this.#markStale();
             try { this.#releaseSession(); } catch (cleanup) { attachSessionCleanup(error, cleanup); }
             throw error;
         }
@@ -2758,6 +2853,10 @@ class FileHistoryStore {
     #digest: import("node:crypto").Hash | undefined = undefined;
     // Separate from #digest: local appends are encoded here, not replayed for verify().
     #poolDigest: import("node:crypto").Hash | undefined = undefined;
+    /** Item 13 (DESIGN-COMPARE-01 section 2): the kept bytes, a private in-memory copy of exactly the bytes #poolDigest
+     * covers, seeded only by a serial pass that matched #poolDigest (C5); never a digest, never handed to anything else. */
+    #kept: KeptHistory | undefined = undefined;
+    #lastCheck: HistoryCheck | undefined = undefined;
     /** DESIGN-06 finding 5 (PLAN-F5-01 check 3): SHA-256 of every byte this instance's live state stands for: what its load read
      * (a full replay, or a writer's snapshot resume), each tail it parsed and each batch it appended itself. Unlike #digest it
      * keeps running across this instance's own appends. A sealed rotation's source digest must equal it. */
@@ -2798,7 +2897,9 @@ class FileHistoryStore {
         this.#lockPath = `${this.path}.writer-lock`;
         // writer-wait.ts finds this process's holder of the lock by this path, whichever handle holds it.
         registerWriterLockPath(this, this.#lockPath);
-        this.#seedPrefixDigest = options[EXECUTION_PREFIX_DIGEST] === true;
+        // Item 13, tests only: while the live seam keptStoresForTests is on, a new store seeds its raw pool digest as an
+        // execution-pool store does, so a test can protect a store it does not hold (the owner's, for a rotation).
+        this.#seedPrefixDigest = options[EXECUTION_PREFIX_DIGEST] === true || keptStoresForTests !== undefined;
         this.#hooks = options.hooks ?? defaultReplayHooks;
         this.#signer = options.signer;
         this.#acceptRollback = options.acceptRollback === true;
@@ -2837,6 +2938,8 @@ class FileHistoryStore {
                 },
                 locked: (critical) => this.#witnessLocked(critical),
                 completePending: (record) => this.#completePending(record),
+                leavesKeyChange: () => leavesKeyChange(this),
+                settlesKeyChange: () => settlesKeyChange(this),
             }, options.witness);
             this.#witness.opened();
             if (this.#witness.active)
@@ -2845,6 +2948,8 @@ class FileHistoryStore {
             this.#runDeferredAccept();
             SESSIONS.set(this, this.#witness);
             POOL_PREFIX_CHECKS.set(this, () => { this.#poolProtected = true; });
+            HISTORY_CHECKS.set(this, () => this.#lastCheck);
+            keptStoresForTests?.add(this); // item 13, tests only: listed while the live seam is on
             POOL_BOUNDARY_CHECKS.set(this, () => {
                 if (!this.#poolProtected || this.#trust !== "FULL_REPLAY")
                     throw new EngineError("READ_UNAVAILABLE", "boundary validation requires a full-replay protected store");
@@ -2886,6 +2991,9 @@ class FileHistoryStore {
     // ---- cache maintenance
     #plan: SnapshotPlan | undefined = undefined;
     #adopt(loaded: SnapshotRead102): void {
+        // Item 13 (C8, Q13; ADDENDUM-03 C16): every adoption, in both branches, empties the kept bytes; one that holds an error,
+        // and one that brings a session's owner, gives the lease back (the chunks stay charged, cleared and idle).
+        if (loaded.error !== undefined || loaded.session !== undefined) this.#keptGiveUp(); else this.#keptEmpty();
         this.#generation = "generation" in loaded ? loaded.generation : undefined;
         loaded.lastLine = tightOwnedLastLine(loaded.lastLine);
         if (loaded.session !== undefined) {
@@ -2934,7 +3042,7 @@ class FileHistoryStore {
                 this.#retireRuntime(previous);
             }
             catch (error) {
-                this.#stale = true;
+                this.#markStale();
                 throw error;
             }
     }
@@ -2944,7 +3052,7 @@ class FileHistoryStore {
         if (!current || position === undefined || position < this.#recordHashes.length)
             generation.revoke(error);
         if (!current) return;
-        this.#stale = true;
+        this.#markStale();
         if (position === undefined || position <= signedThrough)
             this.#discardSnapshot();
     }
@@ -3099,6 +3207,10 @@ class FileHistoryStore {
      * and a malformed pin, and `inspect` everything, for reading only.
      */
     #reload() {
+        this.#keptEmpty(); // item 13 (C8): the start of every reload
+        // Item 13 (Q13, Astra 154907Z): every unsuccessful reload gives the lease back, a throw before or after the adoption and
+        // the early error return included; the original exception is kept, the 64 KiB comes back once, the chunks stay charged.
+        try {
         this.#guardRotationFence();
         forgetRotationBaseJudgements(); // Q: a reload is change detection (open, replacement, shrink, stale cache)
         historyReadMark("validation", "store-cache", this.path, "store/#reload/entry");
@@ -3113,7 +3225,7 @@ class FileHistoryStore {
         }
         // Addendum A-19.4: the configured history identity is the genesis line's own record hash.
         if (this.#historyId !== undefined && this.#recordHashes[0] !== undefined && this.#recordHashes[0] !== this.#historyId) {
-            this.#stale = true;
+            this.#markStale();
             throw new EngineError("HISTORY_IDENTITY_MISMATCH", `history ${this.path} is not the expected history: its genesis line hashes to ${this.#recordHashes[0]}, not ${this.#historyId}`, { expected: this.#historyId, observed: this.#recordHashes[0] });
         }
         this.#guardPartialRotation(this.#state);
@@ -3123,6 +3235,8 @@ class FileHistoryStore {
         if (this.#trust === "CHECKPOINT_RESUME" && !this.#resumed && !this.#inspect && state !== undefined && isFormat2(state.format) && this.#snapshotStatus !== undefined)
             this.#rebuildSnapshot(state);
         });
+        } catch (error) { this.#keptGiveUp(); throw error; }
+        finally { if (this.#error !== undefined) this.#keptGiveUp(); }
     }
     /** Validation shared by initial open/reload and a pooled reuse. */
     #validateOpenedSideFiles(pin: PinnedHead | undefined, malformedPin: EngineError | undefined, status: PinnedHeadStatus, historyRollback?: EngineError): void {
@@ -3132,7 +3246,7 @@ class FileHistoryStore {
             this.#borrowRuntime(this.#state);
             const mismatch = this.#expectIdentity(this.#state);
             if (mismatch !== undefined) {
-                this.#stale = true;
+                this.#markStale();
                 throw mismatch;
             }
         }
@@ -3141,14 +3255,14 @@ class FileHistoryStore {
         }
         catch (error) {
             // The refused file is cached now: without this, the next call would find the cache current and use it.
-            this.#stale = true;
+            this.#markStale();
             throw error;
         }
         // SPEC §16.2 step 6: a `.migrated` marker fences the file (read only); one that does not name this file's head fails the open.
         this.#migrated = readMigratedMarker(this.path);
         const state = this.#state;
         if (this.#migrated !== undefined && (state === undefined || this.#migrated.sourceHead.hash !== state.head.hash || this.#migrated.sourceHead.position !== state.head.position)) {
-            this.#stale = true;
+            this.#markStale();
             throw new EngineError("MIGRATION_MARKER_INVALID", `the migration marker ${migratedMarkerPathFor(this.path)} names a source head (position ${this.#migrated.sourceHead.position}) that is not this file's head (${state === undefined ? "empty" : `position ${state.head.position}`})`, { markerPath: migratedMarkerPathFor(this.path), marker: this.#migrated, observedHead: state?.head });
         }
     }
@@ -3336,7 +3450,7 @@ class FileHistoryStore {
             // refusing, any failure) stays pending, and the cached state it was due for is never served: the next use reloads
             // the file, judges it again and retries the accept, or fails as this one did.
             this.#deferredAccept = true;
-            this.#stale = true;
+            this.#markStale();
             throw error;
         }
     }
@@ -3352,6 +3466,126 @@ class FileHistoryStore {
             return false;
         }
     }
+    /**
+     * Item 13 (DESIGN-COMPARE-01): one full check of [0, #size) under the writer lock, every byte, before the protected work.
+     * Usable kept bytes: the exact comparison (C2-C4). None, and keeping allowed: a seeding pass (C5), today's serial pass
+     * that reads into the chunks; the kept bytes count only when its digest equals the raw pool digest. Otherwise today's
+     * serial code (C10). Undefined on anything but a match: the caller reloads as before, and the kept bytes are emptied.
+     */
+    #fullPrefixCheck(): Readonly<{ identity: BigIntStats }> | undefined {
+        const raw = this.#poolDigest, size = this.#size, began = observationClock();
+        // An observation only: whatever fails in it is left out (undefined: not known) and never reaches the check's decision.
+        const ran = (how: HistoryCheck["how"], why?: () => KeptHistoryReason): void => {
+            this.#lastCheck = undefined;
+            try {
+                const milliseconds = observationClock() - began, reason = why?.();
+                if (Number.isFinite(milliseconds)) this.#lastCheck = Object.freeze({ how, ...(reason === undefined ? {} : { reason }), bytes: size, needBytes: keptHistoryNeedBytes(size), limitBytes: keptHistoryLimitBytes(), milliseconds });
+            } catch { /* not known */ }
+        };
+        // C16 (ADDENDUM-03): a store that has a session's owner neither compares nor seeds: today's serial pass, before the
+        // usable fast path and before any account lookup, request or grant; a lease it holds goes back to the reserve.
+        const besideOwner = this.#sessionEntry !== undefined;
+        if (besideOwner) this.#keptGiveUp();
+        let kept = besideOwner ? undefined : this.#kept;
+        if (kept !== undefined && kept.usableFor(size)) {
+            let matched;
+            try { matched = compareKeptHistory(this.path, size, kept); }
+            catch { matched = undefined; /* short/replaced/unreadable file: fall back to normal reload */ }
+            if (matched === undefined) this.#keptEmpty(); // C4: never repaired from bytes that did not match
+            else count("keptMatches");
+            ran("compared");
+            return matched;
+        }
+        this.#keptEmpty(); // C8: a covered length unequal to the replayed size
+        if (!besideOwner && keptHistoryWanted(size)) {
+            kept = this.#kept ??= new KeptHistory();
+            const held = kept.holdsLease();
+            const prepared = kept.prepare(size);
+            // Lane A's arm F: a denied request is counted, and a lease it gave back is counted as a give-up.
+            if (!prepared) { count("keptDenied"); if (held && !kept.holdsLease()) count("keptGiveUps"); }
+            if (prepared) {
+                const epoch = kept.epoch;
+                let seeded;
+                try { seeded = seedKeptHistory(this.path, size, kept); }
+                catch { seeded = undefined; /* short/replaced/unreadable file: fall back to normal reload */ }
+                ran("seeded");
+                // C5 (amended): exactly the replayed size read, the guard held, the digest equal to the raw pool digest, the same epoch.
+                if (seeded !== undefined && raw !== undefined && seeded.digest === raw.copy().digest("hex") && kept.publish(size, seeded.readBytes, epoch)) {
+                    count("keptPublished");
+                    return { identity: seeded.identity };
+                }
+                this.#keptEmpty();
+                return undefined;
+            }
+        }
+        else this.#keptGiveUp(); // Q13: keeping not allowed for this store now (C16, off, the minimum, a worker thread)
+        count("serialPrefixPasses");
+        let checked;
+        try { checked = hashHistoryPrefix(this.path, size); }
+        catch { return undefined; /* short/replaced/unreadable file: fall back to normal reload */ }
+        finally { ran("hashed", () => besideOwner ? "owner" : keptHistoryReason(size)); }
+        return raw !== undefined && checked.digest === raw.copy().digest("hex") ? { identity: checked.identity } : undefined;
+    }
+    /** Item 13 (C8): one private method for every emptying; the content stops counting at once, the chunks stay (Q4). */
+    #keptEmpty(): void { if (this.#kept?.empty() === true) count("keptEmptied"); }
+    /** Item 13 (Q13, ADDENDUM-02 3.3): the store's lease goes back, once: emptied first, the lease's 64 KiB returned, every
+     * chunk cleared and listed idle in the reserve, where it stays allocated and charged. */
+    #keptGiveUp(): void { if (this.#kept?.giveUp() === true) count("keptGiveUps"); }
+    /** Item 13 (C7): staged at the statement that feeds the raw pool digest, from the same buffer; counted only on commit. */
+    #keptStage(bytes: Uint8Array, from: number): KeptStage | undefined {
+        const kept = this.#kept, held = kept?.holdsLease() === true;
+        const staged = kept?.stage(bytes, from);
+        // Lane A's arm F: growth the bound refuses gives the whole lease back inside stage(): counted here, once.
+        if (held && kept?.holdsLease() === false) count("keptGiveUps");
+        if (staged !== undefined) { count("keptStaged"); if (this.#sessionEntry !== undefined) count("keptBesideOwner"); }
+        return staged;
+    }
+    /** C7 (amended): counts only in the same epoch, from the recorded old end, to the store's replayed size now. */
+    #keptCommit(staged: KeptStage | undefined): void {
+        if (staged === undefined) return;
+        if (this.#sessionEntry !== undefined) count("keptBesideOwner"); // CT23 (d): must never happen (I1)
+        count(this.#kept?.commit(staged, this.#size) === true ? "keptCommits" : "keptCommitsVoid");
+    }
+    /** Item 13 (C8): every transition of the store to stale empties the kept bytes at once (15 sites). */
+    #markStale(): void {
+        this.#stale = true;
+        this.#keptEmpty();
+    }
+    static {
+        // Item 13, tests only (inert when published): a store's kept bytes as figures (no byte), with its raw digests.
+        ownSeam(TEST_HOOKS, "register")?.("keptHistoryOfStoreForTests", (store: unknown) => {
+            if (!(store instanceof FileHistoryStore)) return undefined;
+            const running = store.#runningBytes === store.#size ? store.#runningDigest : undefined;
+            return Object.freeze({ size: store.#size, kept: store.#kept?.viewForTests(), poolDigest: store.#poolDigest?.copy().digest("hex"), runningDigest: running?.copy().digest("hex") });
+        });
+        // Item 13, tests only (CT10 g, CT11): an emptying from outside, at a point the test chooses.
+        ownSeam(TEST_HOOKS, "register")?.("emptyKeptHistoryForTests", (store: unknown) => {
+            if (store instanceof FileHistoryStore) store.#keptEmpty();
+        });
+        // Item 13, tests only (Astra 180607Z, CT23 (c)): one full check now, outside a tenure, made as if the store had no session's
+        // owner: kept bytes beside an owner, as C16 never lets them arise. The check is synchronous, and the owner is back after it,
+        // also after an error. During the check there is none: a test callback that it calls must not judge the owner. True on a match.
+        ownSeam(TEST_HOOKS, "register")?.("forceFullCheckForTests", (store: unknown) => {
+            if (!(store instanceof FileHistoryStore)) return false;
+            const owner = store.#sessionEntry;
+            store.#sessionEntry = undefined;
+            try { return store.#fullPrefixCheck() !== undefined; } finally { store.#sessionEntry = owner; }
+        });
+        // Item 13, tests only (CT23 (b), Astra 192021Z): the next promotion finds a pending session command at its real guard.
+        ownSeam(TEST_HOOKS, "register")?.("pendingCommandAtNextPromotionForTests", (store: unknown) => {
+            if (store instanceof FileHistoryStore) store.#pendingAtNextPromotionForTests = true;
+        });
+        // Item 13, tests only (CT11, replacement of a session's owner): one reload now.
+        ownSeam(TEST_HOOKS, "register")?.("reloadForTests", (store: unknown) => {
+            if (store instanceof FileHistoryStore) store.#reload();
+        });
+        // Item 13, tests only: every store made while on is listed, so a test can reach a store it does not hold (the owner's).
+        ownSeam(TEST_HOOKS, "register")?.("keptStoresForTests", (on: boolean) => {
+            const listed = [...(keptStoresForTests ?? [])];
+            keptStoresForTests = on ? (keptStoresForTests ?? new Set()) : undefined;
+            return listed;
+        });
+    }
     /** Experimental: hash the cached prefix before a new pooled operation. */
     #checkPooledPrefix(full = true) {
         historyReadMark("validation", "store-cache", this.path, "store/#checkPooledPrefix/entry");
@@ -3365,14 +3599,11 @@ class FileHistoryStore {
         if (this.#poolDigest === undefined)
             throw unavailable("pooled prefix has no replay digest", undefined);
         if (full) {
-            let checked;
-            try {
-                count("poolPrefixHashes");
-                count("poolPrefixBytes", this.#size);
-                checked = hashHistoryPrefix(this.path, this.#size);
-            }
-            catch { /* short/replaced/unreadable file: fall back to normal reload */ }
-            if (checked === undefined || checked.digest !== this.#poolDigest.copy().digest("hex")) {
+            // Item 13 (C12): the counters keep their meaning, one full validation and the bytes it covers, whichever path.
+            count("poolPrefixHashes");
+            count("poolPrefixBytes", this.#size);
+            const checked = this.#fullPrefixCheck();
+            if (checked === undefined) {
                 count("poolReloads");
                 this.#reload();
                 if (this.#error !== undefined)
@@ -3495,11 +3726,14 @@ class FileHistoryStore {
         this.#lastLine = tightOwnedLastLine(lastLineOf(bytes));
         this.#digest?.update(bytes);
         this.#poolDigest?.update(bytes);
+        const staged = this.#keptStage(bytes, size - bytes.length);
         this.#runOn(bytes);
         try {
             applyLines(requiredStoreValue(this.#state, "tail state"), this.#recordHashes, bytes, lineEnds(bytes, this.#recordHashes.length), requiredStoreValue(this.#format, "tail format"), this.#hooks, undefined, tailEnding);
+            this.#keptCommit(staged); // C7 (a): another writer's tail counts once applyLines has returned
         }
         catch (error) {
+            this.#keptEmpty(); // C7: a tail that fails to apply empties the kept bytes
             this.#error = error instanceof EngineError ? error : invalid(messageOf(error), { reason: "READER_FAILURE" });
             this.#detectedHistoryError(this.#error);
         }
@@ -3560,6 +3794,7 @@ class FileHistoryStore {
         if (this.#closed)
             return;
         this.#closed = true;
+        this.#keptGiveUp(); // item 13 (Q13): close returns the lease once: its 64 KiB back; the chunks stay charged, cleared and idle
         this.#generation = undefined;
         const state = this.#state;
         this.#state = undefined;
@@ -3592,7 +3827,11 @@ class FileHistoryStore {
             const error = this.#attestationError;
             this.#attestationError = undefined;
             throw error;
-        }).then(() => (this.#closed ? undefined : this.#witness.flush())).then(() => this.#witness.sealsSettled());
+        }).then(() => {
+            if (!this.#closed) return this.#witness.flush();
+            // Closed before the witnesses were asked: never a plain success, which would say that a quorum holds the head.
+            if (this.#witness.active && !this.#inspect) throw new EngineError("READ_UNAVAILABLE", `history store ${this.path} was closed before flush() asked its remote witnesses: nothing was sent by this flush. Recorded events stay recorded; await flush() before close(), or open the history again and flush`);
+        }).then(() => this.#witness.sealsSettled());
     }
     async checkWitnesses(options = {}) {
         this.#promoteSession("checkWitnesses");
@@ -3619,7 +3858,7 @@ class FileHistoryStore {
     }
     // ---- writes
     /** Refuses a write this instance may not make, before any state is touched; returns the extra pin fields the write must record. */
-    #admitWrite(fresh: boolean, types: readonly CanonicalEvent["type"][]): Partial<PinnedHead> {
+    #admitWrite(fresh: boolean, types: readonly CanonicalEvent["type"][], raws: readonly CanonicalEvent[]): Partial<PinnedHead> {
         if (this.#inspect)
             throw new EngineError("READ_UNAVAILABLE", `history store ${this.path} was opened for inspection only`);
         if (!fresh) {
@@ -3630,7 +3869,8 @@ class FileHistoryStore {
         if (this.#pinProblem !== undefined)
             throw this.#pinProblem;
         this.#guardPartialRotation(this.#state);
-        this.#witness.guardWrite(this.#state, types);
+        if (presentOrRefuse(pendingRotationPathFor(this.path))) refuseUnknownRotationRecord(pendingRotationPathFor(this.path));
+        this.#witness.guardWrite(this.#state, types, raws);
         this.#assertLockOwned();
         // A handle with the witnesses off skips the witness session's ROTATION_PENDING guard, so it is checked here, under the
         // writer lock, immediately before the append: while a prepared owner key rotation is outstanding (docs/WITNESS.md
@@ -3673,7 +3913,7 @@ class FileHistoryStore {
     }
     #writeNative(raws: readonly CanonicalEvent[], admitted?: Partial<PinnedHead>, confirmOriginal?: (bytes: Buffer) => void, preparedRead?: <Result>(projection: (state: Readonly<MutableReplayState>) => Result) => Result) {
         const fresh = this.#state === undefined;
-        const extra = admitted === undefined ? this.#admitWrite(fresh, raws.map((raw) => raw.type)) : admitted;
+        const extra = admitted === undefined ? this.#admitWrite(fresh, raws.map((raw) => raw.type), raws) : admitted;
         const format = fresh ? (detectFormat(raws) ?? LEGACY_FORMAT) : requiredStoreValue(this.#format, "write format");
         if (fresh && format !== TRELLIS2_FORMAT && isFormat2Only(this)) {
             throw new EngineError("INVALID_INPUT", `a ${format} genesis: the public store writes format 2 only (SPEC §16.1); the format-1-era writer is test tooling`);
@@ -3745,7 +3985,7 @@ class FileHistoryStore {
         catch (error) {
             // The live state already holds the accepted prefix of the batch; re-read from disk before the next use.
             if (!fresh && applied > 0)
-                this.#stale = true;
+                this.#markStale();
             throw error;
         }
         try {
@@ -3754,6 +3994,8 @@ class FileHistoryStore {
             this.#checkMutable();
             cut("before-append");
             this.#checkMutable();
+            // Again, right before the bytes: applying and encoding the batch took time, and a reclaimer may have moved this lock since.
+            this.#assertLockOwned();
             if (this.#mutableCommand) this.#mutableAppendStarted = true;
             // Q: an append changes the history; no remembered rotation base judgement survives it.
             forgetRotationBaseJudgements();
@@ -3777,7 +4019,8 @@ class FileHistoryStore {
         }
         catch (error) {
             if (!fresh)
-                this.#stale = true;
+                this.#markStale();
+            this.#keptEmpty(); // item 13 (C7): an append whose outcome is uncertain empties the kept bytes
             // The file could not even be opened: nothing was written, so this is not an unconfirmed write.
             if (error instanceof EngineError)
                 throw error;
@@ -3789,6 +4032,9 @@ class FileHistoryStore {
         // These lines were encoded here, not parsed back from the file: verify() re-parses them (and everything else) as before.
         this.#digest = undefined;
         this.#poolDigest?.update(bytes);
+        // Item 13 (C7): a prepared rotation empties the kept bytes and stages nothing; any other own append is staged here.
+        if (preparedRotation) this.#keptEmpty();
+        const staged = preparedRotation ? undefined : this.#keptStage(bytes, this.#size - bytes.length);
         // The running digest is not cleared: the state stands for these bytes too (DESIGN-06 finding 5).
         this.#runOn(bytes);
         this.#recordHashes.push(...hashes);
@@ -3802,7 +4048,16 @@ class FileHistoryStore {
             return state.head;
         };
         // Root frame scopes cover native postapply reads only; applyEvent above is idle.
-        return preparedRead === undefined ? complete() : preparedRead(complete);
+        let head;
+        try { head = preparedRead === undefined ? complete() : preparedRead(complete); }
+        catch (error) {
+            this.#keptEmpty(); // item 13 (C7): a failure of the pin or of the completion empties the kept bytes
+            throw error;
+        }
+        // C7 (c): the store's own append counts once the completion has returned. Inside a session command nothing is kept
+        // (ADDENDUM-03, I1), so nothing was staged here and the commit does nothing.
+        this.#keptCommit(staged);
+        return head;
     }
     /**
      * The attestation the current pin carries over to a head this writer cannot
@@ -4031,7 +4286,7 @@ class FileHistoryStore {
                 this.#borrowRuntime(state);
                 const mismatch = this.#expectIdentity(state);
                 if (mismatch !== undefined) {
-                    this.#stale = true;
+                    this.#markStale();
                     throw mismatch;
                 }
             }
@@ -4156,7 +4411,7 @@ class FileHistoryStore {
         }
     }
     /**
-     * Removes the stale lock `view` saw, race-free: the lock is first renamed to a
+     * Removes the stale lock `view` saw: the lock is first renamed to a
      * name only this process uses, and deleted only if the renamed file is the
      * very file judged stale (same inode, mtime and content). If another process
      * had already replaced it with its own fresh lock, that lock is linked back
@@ -4207,7 +4462,7 @@ class FileHistoryStore {
         const where = view.unjudgeable === "OTHER_PID_NAMESPACE" ? `in another PID namespace (${String(view.holder?.pidNamespace)}; this process is in ${LOCK_PID_NAMESPACE})`
             : view.unjudgeable === "NO_PID_NAMESPACE" ? "by IronTrellis 1.0.0-rc.2.3 or earlier, which did not record its PID namespace"
                 : view.unjudgeable === "UNKNOWN_PID_NAMESPACE" ? `where the PID namespace is not known (${String(view.holder?.pidNamespace)}; this process is in ${LOCK_PID_NAMESPACE})` : undefined;
-        const advice = where === undefined ? (view.holder === undefined ? "" : ". Nothing was written; run the command again once that writer has finished") : `. The lock was written ${where}, so whether its writer is still running cannot be told from here and it is never removed automatically: if no IronTrellis process is writing this history there (another container or an older version), remove ${this.#lockPath} by hand`;
+        const advice = where === undefined ? (view.holder === undefined ? "" : `. Nothing was written; run the command again once that writer has finished. If the lock stays, its writer may be gone and its pid in use by another program (after a power loss, for example): when no IronTrellis process on that host is writing this history, remove ${this.#lockPath} by hand`) : `. The lock was written ${where}, so whether its writer is still running cannot be told from here and it is never removed automatically: if no IronTrellis process is writing this history there (another container or an older version), remove ${this.#lockPath} by hand`;
         return new EngineError("STORE_BUSY", `history ${this.path} ${why}: writer lock ${this.#lockPath}${holder}${advice}`, {
             lockPath: this.#lockPath, ...(view.holder === undefined ? {} : { holder: view.holder }), stale: view.stale, ...(view.unjudgeable === undefined ? {} : { unjudgeable: view.unjudgeable }),
         });
@@ -4354,11 +4609,14 @@ class FileHistoryStore {
             if (!saved || canonicalEncode(saved) !== canonicalEncode(record)) return undefined;
             const judged = assessPendingRotation(state, saved);
             if (judged.status !== "OUTSTANDING") return undefined;
+            // The staged keys once more, now under the lock: other witnesses' answers and the wait for the lock lie between the look
+            // that let this rotation through (witness-session.ts #reconcile) and here, and a rotation to a key nobody holds is for good.
+            if (pendingRotationKeysMissing(this.path, saved) !== undefined) return undefined;
             const events = pendingRotationBatch(state, saved);
             const base = saved.previousHead;
             this.#noAttestation = true;
             try {
-                return this.#witness.allowingPending(() => withRotationPublication(this, saved, () => this.#appendAllAt(events, base)));
+                return this.#witness.allowingPending(() => withRotationPublication(this, saved, () => this.#appendAllAt(events, base)), saved);
             }
             finally {
                 this.#noAttestation = false;
@@ -4569,11 +4827,11 @@ class FileHistoryStore {
                     failures.push(`PIN_MALFORMED: pinned head file is malformed: ${this.#headPath}`);
                     break;
                 case "MISSING":
-                    (allowUnpinned ? notes : failures).push(`PIN_MISSING: the history has events after genesis but no pinned head (${this.#headPath}); a deleted pin hides truncation${allowUnpinned ? " (accepted: allowUnpinned)" : ""}`);
+                    (allowUnpinned ? notes : failures).push(`PIN_MISSING: the history has events after genesis but no pinned head (${this.#headPath}); a deleted pin hides truncation${creationOnly(this.path, state) ? `; ${CREATION_ONLY}` : ""}${allowUnpinned ? " (accepted: allowUnpinned)" : ""}`);
                     break;
                 case "UNPINNED":
                     notes.push(state === undefined ? "HISTORY_EMPTY: the history has no events"
-                        : trellis ? "PIN_UNPINNED: genesis-only history without a pinned head"
+                        : trellis ? "PIN_UNPINNED: genesis-only history without a pinned head: its creation was not finished, or the file was cut back to its first record; no command can write to it"
                             : "PIN_UNPINNED: legacy history without a pinned head: legacy files predate pinning, so truncation of this file cannot be detected until this engine writes to it");
                     break;
                 default:
@@ -4747,7 +5005,7 @@ function createStore(path: string, genesis: readonly CanonicalEvent[], options: 
     const keyPath = ownerKeyPathFor(store.path);
     const genesisFormat = Array.isArray(genesis) ? detectFormat(genesis) : undefined;
     if (options.reuseExistingKey !== true && genesisFormat !== undefined && isTrellis(genesisFormat) && presentOrRefuse(keyPath)) {
-        throw new EngineError("KEY_EXISTS", `an owner key file already exists for the new history: ${keyPath}; it is not adopted silently (remove it, or pass reuseExistingKey to use it)`, { keyPath });
+        throw new EngineError("KEY_EXISTS", `an owner key file already exists for the new history: ${keyPath}; it is not adopted silently (leave it in place and check which history uses it; for a separate new history use a fresh directory, or pass reuseExistingKey to use it)`, { keyPath });
     }
     let fd;
     try {

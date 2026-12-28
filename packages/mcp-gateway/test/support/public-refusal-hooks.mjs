@@ -31,7 +31,7 @@ if (fault === 'post-copy') {
   };
   registerHooks({load(url, context, next) {
     const loaded = next(url, context);
-    if (url !== dist + 'operations.js') return loaded;
+    if (url !== dist + 'operations-snapshot.js') return loaded;
     const source = Buffer.from(loaded.source).toString(), site = /const copyCollectionEntries\s*=/g;
     assert.equal([...source.matchAll(site)].length, 1, 'the record-copy site');
     return {...loaded, source: source.replace(site, 'globalThis.__publicRefusalPostCopy(); const copyCollectionEntries =')};

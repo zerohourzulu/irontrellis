@@ -3,7 +3,7 @@
 // drive path (C:\\x or C:/x) or a UNC path (\\\\server\\share) is never printed (the second guard; MR-185 moved paths to fields).
 // L9: the file role of a raw file error is decided with the path functions, so a Windows path under the record or snapshot
 // directory is recognised (fileRole with path.win32), and the POSIX behaviour is unchanged. Build first: pnpm -r build.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { posix, win32 } from "node:path";
 import { GatewayError } from "../dist/data.js";

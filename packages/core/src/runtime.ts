@@ -10,7 +10,7 @@ import {receiptCountAndFirstForIntent} from "./receipt-lookup.ts";
  */
 import { AdministrativeProducerError, type AdministrativeEventType } from "./administration.ts";
 import { IronTrellisError, identifier, record, requireCondition, time } from "./input.ts";
-import { configuration, currentState, openStore, type LocalOwnerOptions, type WriteResult } from "./owner.ts";
+import { askingWitness, configuration, currentState, openStore, type LocalOwnerOptions, type WriteResult } from "./owner.ts";
 import { guardedSigner, type SignHash } from "./execution.ts";
 import { derivedId, sessionWrites, type RefusalLimiter } from "./session-writes.ts";
 import { sessionOf, signedTransition } from "./runtime-writes.ts";
@@ -109,7 +109,8 @@ export function openLocalRuntime(options: LocalRuntimeOptions) {
       });
     },
   });
-  return ownership.bind(handle,["counterpartyState","headroom","inspectDutyPolicy"]);
+  const queries=["counterpartyState","headroom","inspectDutyPolicy"] as const;
+  return ownership.bind(askingWitness(store,handle,queries),queries);
   }catch(primary){return closeFailedOwnedConstruction(store,primary);}
 }
 export type LocalRuntime = ReturnType<typeof openLocalRuntime>;

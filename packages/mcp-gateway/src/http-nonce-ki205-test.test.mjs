@@ -82,3 +82,15 @@ test('kill after durable floor but before deletion: recovery refuses rollback an
  f.now=start-9000;const v=f.open();t.after(()=>v.close());assert.throws(()=>f.verify(v,f.make()),e=>code(e,'ACCESS_NOT_CURRENT'));
  f.now=start;f.verify(v,f.make());assert.equal(readdirSync(f.directory).filter(x=>/^[A-Za-z0-9_-]{43}\.json$/.test(x)).length,1);
 });
+test('an unfinished clock-floor file does not count and stays; any other unknown name is refused as before', {skip:baseline}, t=>{
+ const row=JSON.stringify({version:'irontrellis-private-request/1',at:start-10000,expiresAt:Math.floor(start/1000)+86400}),left='.nonce-floor-'+'a'.repeat(32)+'.tmp';
+ const lines=[],write=process.stderr.write;process.stderr.write=function(chunk,...rest){if(String(chunk).includes('.nonce-floor-')){lines.push(String(chunk));return true;}return write.call(this,chunk,...rest);};t.after(()=>{process.stderr.write=write;});
+ for(const name of [left,'.nonce-floor-'+'a'.repeat(31)+'.tmp','.nonce-floor-'+'A'.repeat(32)+'.tmp',left+'.json','x'+left]){
+  const f=setup(t),v=f.open();t.after(()=>v.close());lines.length=0;
+  for(let i=0;i<4096;i++)writeFileSync(join(f.directory,Buffer.from(String(i).padStart(32,'0')).toString('base64url')+'.json'),row,{mode:0o600});
+  writeFileSync(join(f.directory,name),'{}',{mode:0o600});
+  if(name!==left){assert.throws(()=>f.verify(v,f.make()),e=>code(e,'PRIVATE_NONCE_STATE'));assert.equal(lines.length,0);continue;}
+  f.verify(v,f.make());f.now=start+1;f.verify(v,f.make());assert.equal(lines.length,1);assert.ok(existsSync(join(f.directory,left)));
+  assert.equal(readdirSync(f.directory).filter(x=>/^[A-Za-z0-9_-]{43}\.json$/.test(x)).length,2,'expired nonces went as before');
+ }
+});

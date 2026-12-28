@@ -28,15 +28,16 @@
  *  - an OUTSTANDING record is completed (the event appended through the normal validated append, WITHOUT a new owner
  *    attestation of the pinned head) only when a bound witness's fresh, verified answer holds exactly `head`: what a
  *    witness holds was accepted from an owner-key statement, and the event is one anyone could have appended to the file;
- *  - it is discarded only when every bound witness answered and none holds `head`;
+ *  - it is discarded only when every bound witness refused it by its own answer (an older head shown by a witness is no
+ *    refusal: an earlier delivery may still arrive there), or when a key file it staged is certainly not there any more;
  *  - while it is OUTSTANDING and unresolved, writes refuse (WITNESS_UNAVAILABLE, reason ROTATION_PENDING): an append on
  *    top of `previousHead` would fork a witness that already holds `head`;
  *  - paths are never taken from it: the staged key files are the fixed `<history>.owner-key.pending.json` and
  *    `<history>.owner-next-key.pending.json`, kept only while their keys match `incoming` / `nextKeyDigests`.
  */
-import { createHash } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, statSync, unlinkSync, type BigIntStats } from "node:fs";
-import { dirname, join } from "node:path";
+import { createHash, randomInt } from "node:crypto";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, statSync, unlinkSync, type BigIntStats } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { strictJsonProblem } from "./strict-json.ts";
 import { canonicalEncode, isU53, jsonParseWithBigints } from "./canonical.ts";
 import { isContentHash } from "./crypto/suites.ts";
@@ -90,27 +91,35 @@ export function pendingRotationSealHash(record: Omit<PendingRotationRecord, "sea
   return hashCanonical({ version: PENDING_ROTATION_SEAL_VERSION, record: rest }, "sha256");
 }
 
+/** `path` is certainly not there: its folder can be read and does not list it. Anything else that keeps a file from being used is not that. */
+const certainlyAbsent = (path: string): boolean => {
+  try { return !readdirSync(dirname(path)).includes(basename(path)); } catch { return false; }
+};
+
 /**
- * Why the key files a record staged no longer hold its keys (`undefined`: they do): the staged owner key file
+ * Why the key files a record staged do not give its keys now (`undefined`: they do): the staged owner key file
  * (`<history>.owner-key.pending.json`) must hold `incoming`, the staged next-key file (`<history>.owner-next-key.pending.json`)
- * a key whose digest the event commits to.
+ * a key whose digest the event commits to. `gone`: one of them is certainly not there, so the rotation can never be completed
+ * here. Otherwise a file is there and cannot be used (its mode, its owner, its content, another key): that may be put right.
  */
-export function pendingRotationKeysMissing(historyFile: string, record: PendingRotationRecord): string | undefined {
-  if (record.staged.ownerKey) {
+export function pendingRotationKeysProblem(historyFile: string, record: PendingRotationRecord): Readonly<{ gone: boolean; path: string; reason: string }> | undefined {
+  const look = (staged: boolean, what: string, path: string, load: (path: string) => Signer, own: (key: Signer) => boolean) => {
+    if (!staged) return undefined;
     let key: Signer;
-    try { key = loadOwnerKeyFile(pendingOwnerKeyPathFor(historyFile)); } catch { return `its staged owner key file ${pendingOwnerKeyPathFor(historyFile)} is gone`; }
-    if (key.keyId !== record.incoming.keyId || key.scheme !== record.incoming.scheme || key.credential.toLowerCase() !== record.incoming.credential.toLowerCase()) {
-      return `its staged owner key file ${pendingOwnerKeyPathFor(historyFile)} holds another key`;
+    try { key = load(path); } catch (error) {
+      return certainlyAbsent(path) ? { gone: true, path, reason: `its staged ${what} file ${path} is gone` }
+        : { gone: false, path, reason: `its staged ${what} file ${path} cannot be used (${error instanceof EngineError ? error.message : "it cannot be read"})` };
     }
-  }
-  if (record.staged.nextKey) {
-    let key: Signer;
-    try { key = loadNextOwnerKeyFile(pendingNextOwnerKeyPathFor(historyFile)); } catch { return `its staged next-key file ${pendingNextOwnerKeyPathFor(historyFile)} is gone`; }
-    const committed = record.event.data.nextKeyDigests as readonly string[] | undefined;
-    if (committed === undefined || !committed.includes(ownerKeyDigest(key))) return `its staged next-key file ${pendingNextOwnerKeyPathFor(historyFile)} holds another key`;
-  }
-  return undefined;
+    return own(key) ? undefined : { gone: false, path, reason: `its staged ${what} file ${path} holds another key` };
+  };
+  const owner = look(record.staged.ownerKey, "owner key", pendingOwnerKeyPathFor(historyFile), loadOwnerKeyFile, (key) =>
+    key.keyId === record.incoming.keyId && key.scheme === record.incoming.scheme && key.credential.toLowerCase() === record.incoming.credential.toLowerCase());
+  if (owner?.gone === true) return owner;
+  const next = look(record.staged.nextKey, "next-key", pendingNextOwnerKeyPathFor(historyFile), loadNextOwnerKeyFile, (key) =>
+    (record.event.data.nextKeyDigests as readonly string[] | undefined)?.includes(ownerKeyDigest(key)) === true);
+  return next?.gone === true ? next : owner ?? next;
 }
+export const pendingRotationKeysMissing = (historyFile: string, record: PendingRotationRecord): string | undefined => pendingRotationKeysProblem(historyFile, record)?.reason;
 
 /** Version 1 predates a sealed statement of whether any dispositions accompany the rotation. */
 export function unknownRotationBatch(state: ReplayState, record: PendingRotationRecord): boolean {
@@ -160,6 +169,19 @@ export function pendingRotationRecordPresent(path: string): boolean {
   }
 }
 
+/**
+ * The refusal for a file at the record's name that is not a record this release knows: damaged, or written by a later release (the
+ * command line, the hooks and the gateway are updated one by one). It may stand for a rotation a witness already holds, whose new
+ * keys are only in the staged files, so it is kept with them, as one that cannot be read at all.
+ */
+export const unknownRotationRecord = (path: string): EngineError => new EngineError("READ_UNAVAILABLE",
+  `the pending rotation file ${path} holds no record this release can read (it is damaged, or a later release wrote it); nothing was written and nothing was removed. Keep it and the staged key files, and use the release that wrote it`,
+  { reason: "ROTATION_RECORD_UNKNOWN", path });
+/** Before any append, and before another record takes the name. */
+export function refuseUnknownRotationRecord(path: string): void {
+  if (pendingRotationRecordPresent(path) && readPendingRotation(path) === null) throw unknownRotationRecord(path);
+}
+
 /** A seal binds a physical file only for the lifetime of its pending publication. */
 export function rotationAuthorityFinding(history: string, state?: ReplayState): string | undefined {
   if (rotationFencePresent(history)) { forgetRotationBaseJudgements(); return rotationFenceReason; }
@@ -194,8 +216,8 @@ const isRotationSource = (v: unknown): v is RotationSource =>
 const errnoOf = (error: unknown): string | undefined => (error as { code?: unknown } | null)?.code as string | undefined;
 
 /**
- * The record at `path`: `undefined` when there is none, `null` when the file is there but is not a record (left alone:
- * it blocks nothing, since only a valid OUTSTANDING record does).
+ * The record at `path`: `undefined` when there is none, `null` when the file is there and holds no record this release knows.
+ * `null` is never "none": no write goes past it, and neither it nor a staged key file is removed (`unknownRotationRecord`).
  */
 export function readPendingRotation(path: string): PendingRotationRecord | null | undefined {
   let bytes: Buffer;
@@ -207,8 +229,8 @@ export function readPendingRotation(path: string): PendingRotationRecord | null 
     // for must not be skipped.
     if (isNotRegularFileError(error)) throw new EngineError("READ_UNAVAILABLE", `cannot read the pending rotation file ${path}: it is not a regular file`, { cause: "ENOTREGULAR", path });
     // MR-480: a record that is there but cannot be read (EPERM, EACCES, EIO after a successful look) may be a genuine
-    // prepared rotation a witness already holds: refused, never read as "no record" or as garbage (null), which the writers
-    // pass over. Content that is not a record stays null: as a planted file, it carries no seal and is never trusted.
+    // prepared rotation a witness already holds: refused, never read as "no record". Content that is not a record is null:
+    // it carries no seal this release can check, so nothing in it is trusted, and nothing is written or removed over it.
     throw new EngineError("READ_UNAVAILABLE", `cannot read the pending rotation file ${path} (${String(errnoOf(error) ?? "unknown")}); nothing was written`, { cause: errnoOf(error), path });
   }
   const text = bytes.toString("utf8");
@@ -258,10 +280,10 @@ export function readPendingRotation(path: string): PendingRotationRecord | null 
     staged: Object.freeze({ ownerKey: staged.ownerKey, nextKey: staged.nextKey }), createdAt: raw.createdAt,
     seal: Object.freeze({ keyId: seal.keyId, scheme: seal.scheme, signature: seal.signature }),
   });
-  if (physical) {
-    try { if (canonicalEncode(parsed) !== canonicalEncode(raw)) return null; }
-    catch { return null; }
-  }
+  // A field this release does not know, wherever it stands, makes the file another release's record: without it the seal could not
+  // hold, and a record whose seal fails would be removed with the staged keys. Every release so far wrote exactly the fields above.
+  try { if (canonicalEncode(parsed) !== canonicalEncode(raw)) return null; }
+  catch { return null; }
   // Astra 20261123T011439Z item 2: the whole validated record, every nested object included (the signed statement, the
   // event, the dispositions, the sealed heads), is frozen before its digest is associated with it, so the digest describes
   // the value any later caller passes to judgePendingRotation. The nested objects come from this read's own JSON.parse.
@@ -269,9 +291,10 @@ export function readPendingRotation(path: string): PendingRotationRecord | null 
   return parsed;
 }
 
-let temporaryCounter = 0;
+let temporaryCounter = randomInt(2 ** 40); // random, as in store.ts: never the name a killed process with this pid left
 /** Writes the record (mode 0600, temp + fsync + rename + directory fsync). */
 export function writePendingRotation(path: string, record: PendingRotationRecord): void {
+  refuseUnknownRotationRecord(path);
   const temporary = `${path}.tmp-${process.pid}-${(temporaryCounter += 1)}`;
   const fd = openNewFileAtName(temporary, 0o600); // MR-483: never through a link at the name (Windows CREATE_NEW)
   try {

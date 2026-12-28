@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // framed stdin input2
-const clientBuild = "1.0.0-rc.4";
+const clientBuild = "1.0.0-rc.5";
 // Unsupported development entry, excluded from the package. The first three lines
 // are also checked by guard-launch.h before the in-place exec.
 let first;

@@ -12,7 +12,7 @@
 // see THIRD-PARTY-NOTICES.md; the same vectors are
 // used by certificate-transparency-go). Everything else in this file is
 // computed at run time by the naive reference and compared with the tree.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 

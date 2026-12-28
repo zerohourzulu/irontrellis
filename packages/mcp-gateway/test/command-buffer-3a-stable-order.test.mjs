@@ -1,7 +1,7 @@
 // MEM-01 Stage 3A, Coordinator sweep (18 Nov 2026; Builder's coding agent), gateway provider: the generic stable-order check
 // (core test support stable-order.mjs) over the gateway connection's counted provider: re-borrowing and releasing stores
 // that stay borrowed (the set unchanged) and samples (access only) never reorder its enumeration without moving its counter.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../../core/dist/owner-memory-ledger.js';
 import {dedicatedBuffer} from '../../core/dist/staging-buffer.js';

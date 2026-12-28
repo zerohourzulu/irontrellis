@@ -2,7 +2,7 @@
 // reviews (r2-review-w2 REVIEW.md; r7-review-f1 REVIEW.md, "Inherited integration finding"). With no memory-phase observer set
 // (MEMORY_PHASE.scope empty, as in every published build), a command scope owns probe: undefined, so a polluted
 // Object.prototype.probe is never read as the observer on any borrow, lend, release or scope end.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dedicatedBuffer} from '../../core/dist/staging-buffer.js';
 import {withCommandBufferAccounting,borrowCommandBuffers,borrowCommandText,lendCommandReadBuffer} from '../dist/command-buffer-accounting.js';

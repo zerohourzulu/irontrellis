@@ -7,9 +7,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { protection, validateConfig } from "../dist/index.js";
+import { choiceProtection } from "../dist/route.js";
 import { tracked } from "./support/tmp.mjs";
 import { homeEnv } from "./support/home-env.mjs"; import { LINUX_ACCOUNT_SKIP, withLinuxAccountSkip } from "./support/linux-account-skip.mjs"; import { FORCED_WIN32_ARM, FORCED_WIN32_SKIP } from "./support/forced-win32-skip.mjs";
 // MR-586 C: macOS, one private checkout account home bound in this process (support/mac-account.mjs), so that the product's own account lookup answers for the calls this file makes in its own process. Linux: nothing is bound; the rows that need it are named skips.
@@ -34,7 +35,7 @@ function world(t) {
   const project = join(root, "project"), bin = join(root, "bin");
   for (const d of [join(project, ".claude"), join(root, "state"), bin]) mkdirSync(d, { recursive: true });
   // A stand-in file, not a copy of Node (about 120 MB a test on Linux, where a copy is not a clone): the guard only needs a file
-  // on PATH named node (protect.ts onPath), never runs it. (MR-461 pre91: the copies loaded test129's disk under the full set.)
+  // on PATH named node (guarded-paths.ts onPath), never runs it. (MR-461 pre91: the copies loaded test129's disk under the full set.)
   writeFileSync(join(bin, "node"), "#!/bin/sh\n", { mode: 0o755 });
   const config = validateConfig({ history: join(root, "state", "h.jsonl"), owner: "o", agentId: "claude-code", policy: { sideEffecting: [], readOnly: [] } }, join(project, "irontrellis-hook.json"));
   const env = { ...homeEnv(join(root, "home")), CODEX_HOME: join(root, "codex-home"), PATH: bin };
@@ -95,6 +96,33 @@ test("MR-460 (3) contrasts: a long value that is content is not refused for its 
   }
 });
 
+test("apply_patch: each file line of a patch is checked (add, update, delete, move to; short and long patches; spacing and line ends)", { skip: LINUX_ACCOUNT_SKIP }, (t) => {
+  const w = world(t);
+  for (const ends of [["\n"], ["\r\n"], ["\n", "\r\n"], ["\r\n", "\n"]]) for (const pad of ["x", PAD]) for (const space of ["", " ", "\t", " \t "]) {
+    const patch = (...lines) => w.call("apply_patch", { command: ["*** Begin Patch", "*** Add File: big.txt", "+" + pad, ...lines, "*** End Patch"].map((line, i) => line + ends[i % ends.length]).join("") })?.code;
+    for (const file of ["../state/h.jsonl", "irontrellis-hook.json", ".claude/settings.json", DIST_CLI]) {
+      const what = JSON.stringify([ends, pad.length, space, file]);
+      for (const kind of ["Add", "Update", "Delete"]) assert.equal(patch(space + "*** " + kind + " File: " + file), "PROTECTED_PATH", kind + " " + what);
+      assert.equal(patch("*** Update File: a.txt", space + "*** Move to: " + file), "PROTECTED_PATH", "Move " + what);
+    }
+    assert.equal(patch(space + "*** Update File: notes.txt", space + "*** Move to: other.txt", "@@", "+x", space + "*** Delete File: old.txt"), undefined, "ordinary files");
+  }
+});
+
+test("apply_patch: a file name is checked as it stands in the patch, whatever white space it holds; ordinary files with the same names stay allowed (short and long patches)", { skip: LINUX_ACCOUNT_SKIP }, (t) => {
+  const w = world(t), spaces = [" ", "\t", "\v", "\f", "\r", "\x85", "\xa0", "\u1680", "\u2003", "\u2028", "\u2029", "\u202f", "\u3000", "\ufeff"];
+  const shapes = [(space, file) => "a" + space + "b/../" + file, (space, file) => "a" + space + "/../" + file, (space, file) => space + "/../" + file, (space, file) => file + space];
+  for (const pad of ["x", PAD]) for (const space of spaces) for (const [i, shape] of shapes.entries()) {
+    const patch = (...lines) => w.call("apply_patch", { command: ["*** Begin Patch", "*** Add File: big.txt", "+" + pad, ...lines, "*** End Patch"].join("\n") })?.code;
+    for (const file of ["../state/h.jsonl", "irontrellis-hook.json", ".claude/settings.json", relative(w.project, DIST_CLI)]) {
+      const name = shape(space, file), what = JSON.stringify([pad.length, i, space, file]);
+      for (const kind of ["Add", "Update", "Delete"]) assert.equal(patch("*** " + kind + " File: " + name), "PROTECTED_PATH", kind + " " + what);
+      assert.equal(patch("*** Update File: a.txt", "*** Move to: " + name), "PROTECTED_PATH", "Move " + what);
+    }
+    assert.equal(patch("*** Update File: " + shape(space, "notes.txt"), "*** Move to: " + shape(space, "docs/other.txt"), "@@", "+x"), undefined, "ordinary files " + JSON.stringify([pad.length, i, space]));
+  }
+});
+
 test("MR-460 (3): a shell tool with no command at all has its other strings checked (Monitor naming .claude/settings.json)", { skip: LINUX_ACCOUNT_SKIP }, async (t) => {
   const w = world(t);
   const input = { url: "wss://example.invalid/feed", file: join(w.project, ".claude", "settings.json") };
@@ -105,6 +133,22 @@ test("MR-460 (3): a shell tool with no command at all has its other strings chec
     const win = w.call("Monitor", { ...input, file: back(input.file) });
     assert.equal(win?.code, "PROTECTED_PATH", JSON.stringify(win));
   }));
+});
+
+test("a shell input that holds both command and cmd has both checked, in either order", { skip: LINUX_ACCOUNT_SKIP }, (t) => {
+  const w = world(t);
+  for (const [bad, code] of [["rm -rf .claude", "PROTECTED_PATH"], ["irontrellis grant g1", "PROTECTED_COMMAND"]]) for (const other of ["", "ls"]) {
+    assert.equal(w.call("Bash", { command: other, cmd: bad })?.code, code, "cmd: " + bad);
+    assert.equal(w.call("Bash", { command: bad, cmd: other })?.code, code, "command: " + bad);
+  }
+  assert.equal(w.call("Bash", { command: "ls", cmd: "git status" }), undefined);
+});
+
+test("the check without a configuration reads a shell input the same way: both fields in either order, and a command that is not text is refused", (t) => {
+  const w = world(t), env = { IRONTRELLIS_HOME: join(w.root, "state") }, said = (input) => choiceProtection(env, "Bash", input, w.project), own = "irontrellis-hook choose 1";
+  for (const input of [{ command: own }, { cmd: own }, { command: own, cmd: "ls" }, { command: "ls", cmd: own }, { command: "", cmd: own }]) assert.match(said(input) ?? "", /^Only you can approve the plugin\.|^installation policy: only you, the human operator, may /, JSON.stringify(input));
+  for (const input of [{ command: { 0: own } }, { command: ["ls", { path: "x" }] }, { command: "ls", cmd: 7 }]) assert.match(said(input) ?? "", /^the shell command .* is not text or a list of strings, .*\(UNCHECKABLE_INPUT\)$/, JSON.stringify(input));
+  for (const input of [{}, { command: "" }, { command: "ls", cmd: "git status" }, { command: ["ls", "-la"] }]) assert.equal(said(input), undefined, JSON.stringify(input));
 });
 
 test("MR-460 (3) forced win32: a path word between 4,097 and 32,767 characters is checked (a Windows long path reaches the guard's dist/cli.js)", { skip: FORCED_WIN32_SKIP }, async (t) => {

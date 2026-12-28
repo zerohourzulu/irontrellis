@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from io import SEEK_END, BytesIO
 from typing import Any, BinaryIO
 
-from .canonical import BigInt, CanonicalError, _parse_int, from_plain, json_loads, json_loads_with_bigints
+from .canonical import TOOL_FAILURES, BigInt, CanonicalError, _parse_int, from_plain, json_loads, json_loads_with_bigints
 from .events import hash_algorithm_of
 from .hashing import LEGACY_FORMAT, TRELLIS2_FORMAT, TRELLIS_FORMAT, hash_canonical
 
@@ -260,12 +260,13 @@ def read_first_line(first_line: str, *, file_size: int | None = None) -> tuple[s
         raw = json.loads(first_line, parse_int=_parse_int, object_pairs_hook=_refuse_duplicate_names)
     except _DuplicateName as error:
         raise StoreError(f"line 1: {DUPLICATE_KEY}") from error
+    except TOOL_FAILURES:
+        raise
     except Exception as error:
         raise StoreError(f"first record is unparsable: {error}") from error
-    try:
-        version = raw.get("version")
-    except Exception as error:
-        raise StoreError(f"first record is unparsable: {error}") from error
+    if not isinstance(raw, dict):
+        raise StoreError("first record is unparsable: line 1 is not a history record. A store keeps parts of a history in files of its own (segments): give the history file itself")
+    version = raw.get("version")
     for history_format, line_version in LINE_VERSIONS.items():
         if line_version == version:
             if file_size is not None and file_size > FILE_CAPS[history_format]:

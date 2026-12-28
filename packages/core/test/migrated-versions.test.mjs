@@ -3,7 +3,7 @@
 // `versions` block as written"). Otherwise EVENT_DATA_INVALID at position 0, at migratedFrom.versions.<first differing key>.
 // Found by the format-2 differential fuzzer (FUZZ-FORMAT2-02): this engine read only the source genesis's own block and
 // accepted a different copy, which the independent checker g25 used for its shadow challenges and so refused.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 

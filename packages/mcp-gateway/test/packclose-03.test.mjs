@@ -161,9 +161,9 @@ for (const name of Object.keys(SCENARIOS)) {
 test('PCQ-200-01 structural: one deadline mechanism. The built pack units read no clock of their own; only close-budget.js reads performance.now()', () => {
   // The code only: comments may name the clock.
   const dist = (f) => readFileSync(fileURLToPath(new URL(`../dist/${f}`, import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  for (const f of ['pack.js', 'packed-namespace.js', 'storage-census.js', 'dispatch-files.js', 'storage-generation.js']) assert.doesNotMatch(dist(f), /performance\.now/, f);
+  for (const f of ['operations.js', 'operations-case.js', 'operations-seam.js', 'operations-heap.js', 'operations-relay.js', 'operations-lease.js', 'operations-reconcile.js', 'operations-recovery.js', 'operations-revoke.js', 'operations-inspect.js', 'operations-snapshot.js', 'pack.js', 'packed-namespace.js', 'storage-census.js', 'dispatch-files.js', 'storage-generation.js']) assert.doesNotMatch(dist(f), /performance\.now/, f);
   assert.equal(dist('close-budget.js').match(/performance\.now\(\)/g)?.length, 1);
-  assert.doesNotMatch(dist('operations.js').replace(/deadline: performance\.now\(\) \+ budgetMs/, ''), /performance\.now/, 'operations.js sets the deadline once, at the host callback entry (B3-E-06), and checks nothing itself');
+  assert.doesNotMatch(dist('operations-pack.js').replace(/deadline: performance\.now\(\) \+ budgetMs/, ''), /performance\.now/, 'operations-pack.js sets the deadline once, at the host callback entry (B3-E-06), and checks nothing itself');
 });
 
 // ---------------------------------------------------------------- the real close path

@@ -23,6 +23,12 @@ export const WITNESS_PROTOCOL_VERSION = "irontrellis-witness/1";
 
 export type Reply = Readonly<{ status: number; body: Readonly<Record<string, unknown>> }>;
 export type Logger = Readonly<{ info: Warn; warn: Warn; error: Warn }>;
+/**
+ * A limit on what one history may have recorded. Asked only for a decision that appends, that is after every signature the
+ * decision rests on verified and only for something new: `check` before the write (it throws to refuse; nothing is written),
+ * `charge` once the entries are stored. Both run under the append mutex, so no other append comes between them.
+ */
+export type NewEntryLimit = Readonly<{ check(): void; charge(): void }>;
 
 export type WitnessOptions = Readonly<{
   dataDir: string;
@@ -45,6 +51,11 @@ type Published = Readonly<{ size: number; note: string; root: Uint8Array; time: 
 
 const silent: Logger = Object.freeze({ info: () => {}, warn: () => {}, error: () => {} });
 const MAX_ENTRIES_PAGE = 1000;
+/**
+ * A page of entries ends before it passes this many bytes of the log, but always holds at least one entry. Below the 4 MiB the
+ * IronTrellis client reads of one answer (core witness-client.ts, MAX_RESPONSE_BYTES).
+ */
+const MAX_ENTRIES_PAGE_BYTES = 3 * 1024 * 1024;
 const CACHE_ENTRIES = 2048;
 
 const errorReply = (status: number, code: WitnessErrorCode, message: string, extra: Readonly<Record<string, unknown>> = {}, hint?: string): Reply =>
@@ -106,6 +117,7 @@ export class Witness {
   #failure: Error | undefined;
   #closing = false;
   #closed = false;
+  #closeOnce: Promise<void> | undefined;
   readonly #active = new Set<Promise<unknown>>();
   #appendCount = 0;
   #appendMs = 0;
@@ -188,7 +200,7 @@ export class Witness {
       }
       if (size !== last.size) throw new DataError("the recorded size differs from the note", CHECKPOINTS_FILE, records.length);
       if (size > this.#tree.size) {
-        throw new DataError(`the witness signed a checkpoint of size ${size} but log.jsonl has only ${this.#tree.size} entries: the log lost acknowledged entries; restore it from a backup`, CHECKPOINTS_FILE, records.length);
+        throw new DataError(`the witness signed a checkpoint of size ${size} but log.jsonl has only ${this.#tree.size} entries: the log lost acknowledged entries, or it is not the log of these checkpoints`, CHECKPOINTS_FILE, records.length);
       }
       if (encodeBase64(this.#tree.root(size)) !== encodeBase64(root)) {
         throw new DataError(`the checkpoint of size ${size} does not match the root recomputed from log.jsonl: the log was altered`, CHECKPOINTS_FILE, records.length);
@@ -277,23 +289,47 @@ export class Witness {
     });
   }
 
+  /**
+   * After a storage failure nothing more is signed or recorded, also when there is room again: a file may end in a torn line.
+   * Nor once another server has taken the data directory over: the files are that server's.
+   */
+  #assertMayWrite(): void {
+    this.#checkLock();
+    if (this.#failure !== undefined) throw this.#failure;
+  }
+
+  /** Marks this witness failed once another process holds its lock; true then. */
+  #checkLock(): boolean {
+    if (this.#lock === undefined || this.#lock.stillHeld()) return false;
+    this.#fail(new Error(`${this.#lock.path} was taken over by another process`));
+    return true;
+  }
+
+  /** True while this witness holds the data directory's lock: only then may a failed append be cut back. */
+  #ownsFiles(): boolean {
+    return this.#lock?.stillHeld() === true;
+  }
+
   /** Signs and records a checkpoint of the current tree (waiting out the batching interval first). */
   async #issue(): Promise<Published> {
+    this.#assertMayWrite();
     if (this.#interval > 0 && this.#published !== undefined) {
       // an unknown time (a checkpoint loaded at start-up) is not waited on beyond the interval
       const wait = this.#published.time === undefined ? this.#interval : Math.min(this.#interval, this.#published.time + this.#interval - this.#now());
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     }
+    this.#assertMayWrite(); // a write can have failed, or the lock can have gone, while this waited
     const size = this.#tree.size;
     const root = size === 0 ? emptyRoot() : this.#tree.root(size);
     const note = signNote(formatCheckpoint(this.origin, size, root), this.#signer);
     const time = this.#now();
     try {
-      await this.#checkpoints.append({ note, size, time });
+      await this.#checkpoints.append({ note, size, time }, () => this.#ownsFiles());
     } catch (error) {
       this.#fail(error);
       throw error;
     }
+    this.#assertMayWrite(); // the lock can have gone while this was written: then the checkpoint is not handed out
     this.#published = Object.freeze({ size, note, root, time });
     return this.#published;
   }
@@ -338,6 +374,8 @@ export class Witness {
    * checkpoint covers it.
    */
   #latestNote(history: HistoryState, checkpoint: Published, nonce: string): string {
+    // Another server may hold a newer state: this one no longer says what the latest is. A witness opened without a lock answers.
+    if (this.#checkLock()) throw this.#failure;
     const latest = history.latest;
     return signNote(formatLatestNote({
       origin: this.origin, historyId: history.historyId, nonce, treeSize: checkpoint.size, equivocations: history.equivocations, supersedes: history.supersedes,
@@ -354,11 +392,12 @@ export class Witness {
   }
 
   #unavailable(): Reply | undefined {
-    if (this.#failure !== undefined) return errorReply(503, "INTERNAL", "the witness is not accepting writes (a storage failure or a stored entry that does not validate; see the server log)");
-    return undefined;
+    if (this.#failure === undefined) return undefined;
+    if (this.#checkLock()) return errorReply(503, "INTERNAL", "another server took over this witness's data directory; this one writes and signs nothing more");
+    return errorReply(503, "INTERNAL", "the witness is not accepting writes (a storage failure or a stored entry that does not validate; see the server log)");
   }
 
-  async #mutate(kind: "register" | "head" | "key-event", historyIdOf: (decision: Decision) => ContentHash | undefined, decide: (now: number) => Decision, nonce: string | undefined): Promise<Reply> {
+  async #mutate(kind: "register" | "head" | "key-event", historyIdOf: (decision: Decision) => ContentHash | undefined, decide: (now: number) => Decision, nonce: string | undefined, limit?: NewEntryLimit): Promise<Reply> {
     const unavailable = this.#unavailable();
     if (unavailable !== undefined) return unavailable;
     const outcome = await this.#mutex.run(async (): Promise<Readonly<{ decision: Decision; index?: number; first?: number }> | Reply> => {
@@ -369,8 +408,8 @@ export class Witness {
       // K1 A-1: the stored state itself does not validate: latch the failed state (no further write to any history).
       if (decision.failState !== undefined) this.#fail(new Error(decision.failState));
       if (decision.append === undefined) return { decision };
-      if (this.#lock !== undefined && !this.#lock.stillHeld()) {
-        this.#fail(new Error(`${this.#lock.path} was taken over by another process`));
+      limit?.check();
+      if (this.#checkLock()) {
         return errorReply(503, "INTERNAL", "the witness lost its data directory lock; nothing was written");
       }
       const { entries } = decision.append;
@@ -379,7 +418,7 @@ export class Witness {
       const started = performance.now();
       try {
         // One write and one fsync for the whole decision (a key event with the head it binds, a supersede with both).
-        await this.#log.appendAll(records);
+        await this.#log.appendAll(records, () => this.#ownsFiles());
       } catch (error) {
         if (error instanceof DataError) return errorReply(400, "INVALID_REQUEST", "the request contains values that cannot be stored exactly");
         this.#fail(error);
@@ -397,6 +436,7 @@ export class Witness {
         this.#appendCount += 1;
       }
       this.#appendMs += performance.now() - started;
+      limit?.charge();
       return { decision, index: first + entries.length - 1, first };
     });
     if ("status" in outcome && "body" in outcome) return outcome;
@@ -412,7 +452,7 @@ export class Witness {
       const out: number[] = [];
       if (receiptIndex !== undefined) out.push(receiptIndex);
       if (supersededIndex !== undefined) out.push(supersededIndex);
-      if ((decision.latest === true || nonce !== undefined) && history?.latest !== undefined) out.push(history.latest.index);
+      if ((decision.latest === true || nonce !== undefined) && history !== undefined) out.push(history.latest?.index ?? history.registrationIndex);
       return out;
     };
     const needsLog = receiptIndex !== undefined || decision.latest === true || decision.epochs === true;
@@ -435,7 +475,12 @@ export class Witness {
   /** Runs an operation unless the witness is closing, and lets `close()` wait for it. */
   #track(operation: () => Promise<Reply>): Promise<Reply> {
     if (this.#closing || this.#closed) return Promise.resolve(errorReply(503, "INTERNAL", "the witness is shutting down"));
-    const promise = operation();
+    // An answer that needs a checkpoint which could not be stored: refused as a write is, not as an unknown error.
+    const promise = operation().catch((error: unknown) => {
+      const stopped = error === this.#failure ? this.#unavailable() : undefined;
+      if (stopped === undefined) throw error;
+      return stopped;
+    });
     this.#active.add(promise);
     void promise.then(() => undefined, () => undefined).finally(() => this.#active.delete(promise));
     return promise;
@@ -456,17 +501,17 @@ export class Witness {
   }
 
   /** `POST /v1/histories/:id/heads`. */
-  submitHead(historyId: ContentHash, body: unknown, nonce?: string): Promise<Reply> {
-    return this.#track(() => this.#mutate("head", () => historyId, (now) => decideHead(this.#state, historyId, body, { now, lookup: (i) => this.#entry(i) }), nonce));
+  submitHead(historyId: ContentHash, body: unknown, nonce?: string, limit?: NewEntryLimit): Promise<Reply> {
+    return this.#track(() => this.#mutate("head", () => historyId, (now) => decideHead(this.#state, historyId, body, { now, lookup: (i) => this.#entry(i) }), nonce, limit));
   }
 
   /**
    * `POST /v1/histories/:id/key-events` (docs/reference/witness-protocol.md §9.2); with `route: "admin"` the body is a key-event
    * bundle (`POST /v1/admin/key-events`, `import-key-events`): the same checks, the bundle's `historyId` naming the history.
    */
-  keyEvent(historyId: ContentHash, body: unknown, nonce?: string, route: KeyEventRoute = "key-events"): Promise<Reply> {
+  keyEvent(historyId: ContentHash, body: unknown, nonce?: string, route: KeyEventRoute = "key-events", limit?: NewEntryLimit): Promise<Reply> {
     return this.#track(() => this.#mutate("key-event", () => historyId,
-      (now) => decideKeyEvent(this.#state, historyId, body, { now, lookup: (i) => this.#entry(i) }, route), nonce));
+      (now) => decideKeyEvent(this.#state, historyId, body, { now, lookup: (i) => this.#entry(i) }, route), nonce, limit));
   }
 
   /** A key-event bundle delivered out of band (admin route or offline import): its history id is read from the bundle. */
@@ -489,7 +534,7 @@ export class Witness {
     const history = this.#state.histories.get(historyId);
     if (history === undefined) return errorReply(404, "NOT_REGISTERED", `history ${historyId} is not registered with this witness`);
     const body = await this.#withCheckpoint(
-      () => [...(history.latest === undefined ? [] : [history.latest.index]), ...(history.lastEquivocationIndex === undefined ? [] : [history.lastEquivocationIndex]),
+      () => [history.latest?.index ?? history.registrationIndex, ...(history.lastEquivocationIndex === undefined ? [] : [history.lastEquivocationIndex]),
         ...(history.lastSupersedeIndex === undefined ? [] : [history.lastSupersedeIndex])],
       (checkpoint) => ({
         historyId, domain: history.domain, equivocations: history.equivocations, supersedes: history.supersedes, epochs: epochsWire(history.epochs, history.epochFacts), latest: this.#latestWire(history, checkpoint),
@@ -540,7 +585,7 @@ export class Witness {
     return { status: 200, body: { from, to: toSize, proof: this.#tree.consistencyProof(from, toSize).map(encodeBase64) } };
   }
 
-  /** `GET /v1/entries?start=&end=` (end exclusive; at most 1000 per page; clamped to the log size). */
+  /** `GET /v1/entries?start=&end=` (end exclusive; at most 1000 entries and 3 MiB per page; clamped to the log size). The next page starts at `start` plus the number of entries given. */
   entries(start: number, end: number | undefined): Reply {
     return this.#sync(() => this.#entries(start, end));
   }
@@ -549,7 +594,7 @@ export class Witness {
     if (start > this.#tree.size) return errorReply(400, "INVALID_REQUEST", `start ${start} exceeds the log size ${this.#tree.size}`);
     const requested = end ?? start + MAX_ENTRIES_PAGE;
     if (requested < start) return errorReply(400, "INVALID_REQUEST", "end must not be below start");
-    const stop = Math.min(requested, start + MAX_ENTRIES_PAGE, this.#tree.size);
+    const stop = this.#log.pageEnd(start, Math.min(requested, start + MAX_ENTRIES_PAGE, this.#tree.size), MAX_ENTRIES_PAGE_BYTES);
     const entries: WitnessEntry[] = [];
     for (let index = start; index < stop; index += 1) entries.push(this.#entry(index));
     return { status: 200, body: { start, entries } };
@@ -557,9 +602,13 @@ export class Witness {
 
   // ---------------------------------------------------------------- shutdown
 
-  /** Stops accepting writes, lets queued appends and checkpoints finish, closes the files and releases the lock. */
-  async close(): Promise<void> {
-    if (this.#closing) return;
+  /** Stops accepting writes, lets queued appends and checkpoints finish, closes the files and releases the lock. A second call waits for the first. */
+  close(): Promise<void> {
+    this.#closeOnce ??= this.#close();
+    return this.#closeOnce;
+  }
+
+  async #close(): Promise<void> {
     // Appends already queued finish (and are answered); new ones get 503.
     this.#closing = true;
     while (this.#active.size > 0) await Promise.allSettled([...this.#active]);

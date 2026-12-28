@@ -2,7 +2,7 @@
 /**
  * IronTrellis conformance runner (a port of conformance/legacy/run.py).
  *
- *   node conformance/run.mjs --adapter conformance/adapters/node.mjs [--suite legacy|v1|v2|v2-g3|v2-regenerated|v2-owner-policy|v2-human-attestation|all] [--level verifier|evaluator] [--filter text] [--profile frozen-r2.3|g3] [--json]
+ *   node scripts/with-test-seams.mjs conformance/run.mjs --adapter conformance/adapters/node.mjs [--suite legacy|v1|v2|v2-g3|v2-regenerated|v2-owner-policy|v2-human-attestation|all] [--level verifier|evaluator] [--filter text] [--profile frozen-r2.3|g3] [--json]
  *   node conformance/run.mjs --suite v1 -- python3 conformance/adapters/python.py
  *
  * `--suite all` runs legacy and v1; the format-2 suites run only when named: `v2` (frozen, the r2.3 record),

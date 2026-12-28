@@ -604,6 +604,21 @@ def test_cli_verify_receipt(tmp_path, capsys, scenario):
     assert json.loads(capsys.readouterr().out)["status"] == "ERROR"
 
 
+def test_cli_verify_receipt_says_what_it_did_not_compare(tmp_path, capsys, scenario):
+    path = tmp_path / "receipt.json"
+
+    def report(receipt):
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+        code = cli_main(["verify-receipt", str(path), "--verifier-key", scenario["vkey"]])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, valid = report(scenario["receipts"][3])
+    assert (code, valid["status"], valid["notCompared"]) == (0, "VALID", ["the history file", "the witness's latest head"])
+    moved = {**scenario["receipts"][3], "index": 99}
+    code, other = report(moved)
+    assert (code, other["reason"], "notCompared" in other) == (1, "INDEX_OUT_OF_RANGE", False)
+
+
 def test_receipt_verification_never_raises(scenario):
     """Random structural damage anywhere in a receipt yields a reason, never an exception."""
     rng = random.Random(9162)

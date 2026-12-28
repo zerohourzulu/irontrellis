@@ -2,7 +2,7 @@
 // Item 2 (DESIGN-02 s2.6): the audit binds routes R5 (settledWorkFileValues), R6 (workFileInputs), close and every
 //   8,192nd commit; bare audit() enumerates every provider (changed and unversioned ones are reconciled, not skipped)
 //   and adds no sample and no peak; the combined replay loop no longer carries the 8,192-event check.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

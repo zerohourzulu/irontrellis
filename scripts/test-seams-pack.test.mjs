@@ -249,6 +249,9 @@ const GATEWAY_BRIDGE = ["CompactAnchorJsonText", "EngineError", "InspectMetadata
   "INVALID_HISTORY_REASONS", "LINE_REFUSAL_TEMPLATES",
   // MR-352: the operator's next step for INTERNAL_INVARIANT (refusal-complete.ts), re-exported by mcp-gateway/src/history-reader-text.ts.
   "INTERNAL_INVARIANT_STEP",
+  // The denial repair (f1c747be; the Coordinator's yes of 24 December 2026 for this one name): the coded refusal of a permission
+  // result that is too large. Two uses, both in mcp-gateway/src/data.ts: line 174 (over a limit) and line 209 (Core's limit error).
+  "permissionSnapshotLimit",
 ];
 
 test("TS-PACK-3: without the condition every package loads, the test-only subpaths are not exported, and each dist/seams-inert.js is inert", () => {
@@ -525,8 +528,8 @@ function expectedSeamReads() {
     // Object.getOwnPropertyDescriptor, and operations.ts reads lists as ownSeam(MEMORY_PHASE, "lists"). Live only in the
     // Gateway's test seams.
     "MEMORY_PHASE.lists", "MEMORY_PHASE.ownerEnd", "MEMORY_PHASE.scope",
-    // Kept (F5, the CLI): overrides.ts reads afterPlan, history.ts beforeAuthoritativeOpen, and commands.ts anchorSigner,
-    // beforeDisclosure, beforeRecoveryOpen and beforeSupersede, each as ownSeam(OVERRIDE_PLAN, "..."). Live only in the CLI's
+    // Kept (F5, the CLI): overrides.ts reads afterPlan, history.ts beforeAuthoritativeOpen, anchor-commands.ts anchorSigner,
+    // beforeDisclosure and beforeSupersede, and witness-commands.ts beforeRecoveryOpen, each as ownSeam(OVERRIDE_PLAN, "..."). Live only in the CLI's
     // test seams.
     "OVERRIDE_PLAN.afterPlan", "OVERRIDE_PLAN.anchorSigner", "OVERRIDE_PLAN.beforeAuthoritativeOpen", "OVERRIDE_PLAN.beforeDisclosure",
     "OVERRIDE_PLAN.beforeRecoveryOpen", "OVERRIDE_PLAN.beforeSupersede",

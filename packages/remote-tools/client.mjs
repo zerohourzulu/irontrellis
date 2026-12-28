@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { capture, textId, hashId, encodeTransport, decodeTransport, canonicalDigest, signRequest, verifyResponse, MAX_WIRE_BYTES, publicKeyIdentity } from './wire.mjs';
 
 /** Trusted application client. Transport failure never authorizes another effect. */
-export function createCooperativeClient({url,serviceId,coordinatorPrivateKey,servicePublicKey,timeoutMs=2000}) {
+export function createCooperativeClient({url,serviceId,coordinatorPrivateKey,servicePublicKey,timeoutMs=10000}) {
   const endpoint=new URL(url);
   if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.pathname!=='/'||
       endpoint.username||endpoint.password||endpoint.search||endpoint.hash)throw Error('LOOPBACK_URL_REQUIRED');
@@ -21,27 +21,55 @@ export function createCooperativeClient({url,serviceId,coordinatorPrivateKey,ser
     const envelope=signRequest(body,coordinatorPrivateKey),expectedDigest=canonicalDigest(body);
     // Synchronous history replay can outlive an idle pooled socket. This local
     // profile opens a fresh connection per signed request; it never auto-retries.
-    const response=await fetch(endpoint.origin+'/cooperative',{method:'POST',headers:{'content-type':'application/json',connection:'close'},
-      body:encodeTransport(envelope),redirect:'manual',signal:AbortSignal.timeout(timeoutMs)});
-    if(response.status!==200){await response.body?.cancel();throw Error('TRANSPORT_UNAVAILABLE');}
     const parts=[];let length=0;
-    for await(const chunk of response.body??[]){length+=chunk.length;if(length>MAX_WIRE_BYTES)throw Error('RESPONSE_LIMIT');parts.push(chunk);}
+    try{
+      const response=await fetch(endpoint.origin+'/cooperative',{method:'POST',headers:{'content-type':'application/json',connection:'close'},
+        body:encodeTransport(envelope),redirect:'manual',signal:AbortSignal.timeout(timeoutMs)});
+      if(response.status!==200){await response.body?.cancel();throw Error('TRANSPORT_UNAVAILABLE');}
+      for await(const chunk of response.body??[]){length+=chunk.length;if(length>MAX_WIRE_BYTES)throw Error('RESPONSE_LIMIT');parts.push(chunk);}
+    }catch(error){
+      if(error?.name!=='TimeoutError')throw error;
+      throw Object.assign(new Error(`The destination did not answer ${operation} within ${timeoutMs} ms (the client's timeoutMs).`,{cause:error}),{name:'TimeoutError',code:'REQUEST_TIMEOUT'});
+    }
     return inspectResponse(decodeTransport(Buffer.concat(parts)),expectedDigest);
   };
-  return Object.freeze({
+  const steps={
     checkpointBegin:(manifest,transferId)=>call('checkpoint-begin',{manifest,transferId}),
     checkpointChunk:(transferId,index,bytes)=>call('checkpoint-chunk',{transferId,index,bytes}),
     checkpointCommit:transferId=>call('checkpoint-commit',{transferId}),
     abortCheckpointTransfer:transferId=>call('checkpoint-abort',{transferId}),
-    async checkpointHistory(history){
-      const transfer=createHistoryTransfer(history), {transferId}=transfer;
-      let reply=await call('checkpoint-begin',{manifest:transfer.manifest,transferId});
-      if(reply.result.state!=='CHECKPOINT_STAGED')return reply;
+  };
+  // The destination holds one unfinished transfer and refuses every other one (TRANSFER_CONFLICT). So this client sends one
+  // at a time, and withdraws a transfer that did not finish: at once, or before the next one if the connection is down.
+  let unfinished=null,turn=Promise.resolve();
+  const withdraw=async abort=>{
+    if(unfinished===null)return;
+    const {result}=await abort(unfinished);
+    if(result.state==='CHECKPOINT_ABORTED'||result.code==='TRANSFER_CONFLICT')unfinished=null; // the conflict: it isn't active
+  };
+  const transferHistory=async(history,{checkpointBegin,checkpointChunk,checkpointCommit,abortCheckpointTransfer})=>{
+    const transfer=createHistoryTransfer(history), {transferId}=transfer;
+    await withdraw(abortCheckpointTransfer);
+    try{
+      unfinished=transferId;
+      let reply=await checkpointBegin(transfer.manifest,transferId);
+      if(reply.result.state!=='CHECKPOINT_STAGED'){unfinished=null;return reply;}
       for(let index=0;index<transfer.chunks.length;index++){
-        reply=await call('checkpoint-chunk',{transferId,index,bytes:transfer.chunks[index]});
+        reply=await checkpointChunk(transferId,index,transfer.chunks[index]);
         if(reply.result.state!=='CHECKPOINT_CHUNKED')return reply;
       }
-      return call('checkpoint-commit',{transferId});
+      reply=await checkpointCommit(transferId);
+      if(reply.result.state==='CHECKPOINTED')unfinished=null;
+      return reply;
+    }finally{try{await withdraw(abortCheckpointTransfer);}catch{/* before the next transfer */}}
+  };
+  return Object.freeze({
+    ...steps,
+    // The gateway passes its own four steps, which check the caller's access around each request.
+    checkpointHistory(history,guarded=steps){
+      const sent=turn.then(()=>transferHistory(history,guarded));
+      turn=sent.catch(()=>{});
+      return sent;
     },
     prepare:operation=>call('prepare',{operation}),
     commit:key=>call('commit',{key}),

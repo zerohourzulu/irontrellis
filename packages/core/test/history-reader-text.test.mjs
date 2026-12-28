@@ -1,7 +1,7 @@
 // MR-317/318 (Coordinator, 4 Dec 2026): the one allow-list of Core's fixed INVALID_HISTORY reader texts that may leave a
 // refusal (the gateway's three forms and the CLI's upgrade refusal import it). Anything else, including identifiers a history
 // supplies, is not printed.
-import assert from 'node:assert/strict';
+import "../../../scripts/test-runner-only.mjs"; import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {historyReaderText} from '../src/internal-memory-gateway.ts';
 

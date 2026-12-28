@@ -109,6 +109,14 @@ test("T16 writing overrides, positive: the code's shapes equal the fixture; each
   }
 });
 
+test("the start step's plan reads --version as the command does: none beside it, the ordinary plan when it stands behind a \"--\"", () => {
+  const rotate = ["owner", "rotate-key", "--history", "/tmp/h.jsonl"];
+  const plan = heapRaisePlan([...rotate, "--", "word"]);
+  assert.equal(plan?.command, "owner rotate-key");
+  assert.equal(heapRaisePlan([...rotate, "--version"]), undefined);
+  assert.deepEqual(heapRaisePlan([...rotate, "--", "--version"]), plan);
+});
+
 test("T16 writing overrides, negative: every Table B shape runs with no restart and no refusal, as it does without the seams", async () => {
   const B = FIXTURE.tableB;
   const cases = [

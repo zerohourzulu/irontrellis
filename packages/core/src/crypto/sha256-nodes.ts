@@ -6,7 +6,7 @@
  * moves every leaf right of it) and of a from-scratch root. This module computes the same function with WebAssembly
  * 128-bit SIMD: four independent messages per lane group, a fully unrolled FIPS 180-4 compression generated below as
  * bytecode (no file to load, no build step), reading the children where they lie contiguous in linear memory.
- * It is SHA-256 itself, not an approximation: the output is checked against `node:crypto` on load (a self-test over
+ * It is SHA-256 itself, not an approximation: the output is checked against `node:crypto` before its first use (a self-test over
  * fixed vectors and every lane), and the engine falls back to `node:crypto` for every node when WebAssembly SIMD is
  * unavailable or the self-test fails. The tests compare it with `node:crypto` on random inputs, and every root the
  * engine computes with it against the independent `transparency/merkle.ts` implementation.
@@ -184,23 +184,33 @@ const passes = (engine: NodeEngine): boolean => {
   }
   return true;
 };
-let engine: NodeEngine | undefined;
-/** The engine in use: WebAssembly SIMD when available and correct, else `node:crypto`. */
-export const nodeEngine = (): NodeEngine => {
+/**
+ * Building the WebAssembly engine and testing it took about 11 ms (Linux, one processor, 24 Dec 2026), more than it saves in a
+ * process that hashes few nodes, such as one hook check. So `node:crypto` hashes until a process has asked for this many nodes.
+ */
+export const SIMD_FROM_NODES = 8192;
+let engine: NodeEngine | undefined, few: NodeEngine | undefined, asked = 0;
+/**
+ * The engine for the next `count` nodes: `node:crypto` while the process has asked for fewer than SIMD_FROM_NODES in all, then
+ * WebAssembly SIMD when available and correct, else `node:crypto`. Without a count: the engine for many nodes.
+ */
+export const nodeEngine = (count: number = SIMD_FROM_NODES): NodeEngine => {
   if (engine === undefined) {
+    asked += count;
+    if (asked < SIMD_FROM_NODES) return (few ??= nativeEngine());
     const simd = wasmEngine();
     engine = simd !== undefined && passes(simd) ? simd : nativeEngine();
   }
   return engine;
 };
-/** Which implementation hashes the nodes (`wasm-simd`, or `node-crypto` when SIMD is unavailable or failed its self-test). */
+/** Which implementation hashes many nodes (`wasm-simd`, or `node-crypto` when SIMD is unavailable or failed its self-test). */
 export const nodeHasherKind = (): NodeEngine["kind"] => nodeEngine().kind;
 /** Test hook: force the `node:crypto` engine (`true`), or return to the default choice (`false`). */
-const useNodeCryptoForTests = (force: boolean): void => { engine = force ? nativeEngine() : undefined; };
+const useNodeCryptoForTests = (force: boolean): void => { engine = force ? nativeEngine() : undefined; asked = 0; };
 
 /** `sha256(0x01 ‖ children(i))` for i in [0, count): `fill` writes node i's 64 child bytes, `take` reads its digest. */
 export function hashNodes(count: number, fill: (i: number, memory: Buffer, offset: number) => void, take: (i: number, memory: Buffer, offset: number) => void): void {
-  const e = nodeEngine();
+  const e = nodeEngine(count);
   for (let from = 0; from < count; from += NODE_CHUNK) {
     const n = Math.min(NODE_CHUNK, count - from);
     for (let i = 0; i < n; i += 1) fill(from + i, e.memory, e.children + NODE_BYTES * i);

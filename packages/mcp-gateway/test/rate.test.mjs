@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setup } from "./fixtures.mjs";
 import { guardedInput, rateWindow } from "../dist/guard.js";
-import { ProtectedStdioTransport } from "../dist/stdio.js";
+import { ProtectedStdioTransport, UpstreamFrameWindow } from "../dist/stdio.js";
 import { createGateway } from "../dist/gateway.js";
 import { tracked } from "./support/tmp.mjs";
 
@@ -32,6 +32,19 @@ test("the window: at most max admissions in any windowMs, and admission resumes 
   assert.deepEqual([admit(), admit(), admit(), admit()], [true, true, true, false]);
   t = 999; assert.equal(admit(), false, "still inside the window of the first");
   t = 1000; assert.equal(admit(), true, "the first has aged out");
+});
+
+test("the window for a server's frames, and the one for the client's messages, run out in their own time when the system's clock is set back by an hour", async () => {
+  const system = Date.now; let back = 0;
+  Date.now = () => system() - back;
+  try {
+    const window = new UpstreamFrameWindow({ maxFrames: 3, windowMs: 200 }), admit = rateWindow(3, 200);
+    for (let i = 0; i < 3; i++) { window.reserve(); assert.equal(admit(), true); }
+    back = 3_600_000;
+    assert.throws(() => window.reserve(), (e) => e.code === "UPSTREAM_RATE_LIMIT" && e.retryAfterSeconds === 1, "still inside the window, and the wait named is a real one");
+    await new Promise((r) => setTimeout(r, 300));
+    window.reserve(); assert.equal(admit(), true, "the window for the client's messages too");
+  } finally { Date.now = system; }
 });
 
 test("5,000 client frames spread over time all pass (no lifetime cap)", async () => {

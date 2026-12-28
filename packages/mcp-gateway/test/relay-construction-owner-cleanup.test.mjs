@@ -1,5 +1,5 @@
 // Actual signed fixture/Core. Test-only child loader observes the real owner.
-import test, { after } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { existsSync, renameSync } from 'node:fs';

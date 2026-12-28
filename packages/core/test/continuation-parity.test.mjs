@@ -10,7 +10,7 @@
 // `continuity-history-operation/1` envelope (C11). The profile limits of C10 (1,024 events, 6 MiB, 8 KiB per event, 32
 // array members, depth 16, 128-event producer prefix) are demonstrated equivalents, not ported rules: where the reference
 // refuses on a profile limit, the IronTrellis answer is recorded here as the format's own rule.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 const WIN_SKIP_ORACLE03 = process.platform === "win32" && "the frozen Continuity 0.3 reference (packages/reference-0.3), the oracle here, cannot write or read a history on Windows";
 

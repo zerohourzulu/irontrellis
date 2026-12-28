@@ -19,10 +19,10 @@
 // could not be prepared." unless process.platform is darwin or linux, so on a Windows host no account entry can be planned
 // at all. There every test below is a named skip with that reason, except the row for 5b897971, which asserts that refusal.
 // The Windows branch is not run on Linux or macOS (no forced platform: MR-586 addendum 8 item 2).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { planAccountSettings } from "../dist/setup.js";
+import { planAccountSettings, planHostRemoval } from "../dist/setup.js";
 import { PROTOCOLS } from "../dist/protocols/index.js";
 import { accountHostProgram } from "../dist/protect.js";
 import { recordedSettingsMatch } from "../dist/guard-account-host.js";
@@ -329,6 +329,34 @@ test("A1 5b897971 (platform.test.mjs \"MR-351 row 77: install codex/cursor on wi
       assert.doesNotMatch(command, /^irontrellis-hook /, "not the bare rc.3 Windows command");
     }
     assert.equal(sha256(p.intended), PINNED[host], host + ": the planned document, pinned (sha256 of its bytes for the literal inputs of this file)");
+  }
+});
+
+// Not an A1 row. guard-account-publish.ts publish() writes the account record first and the host settings last. A reinstall after
+// Node or the package moved, stopped between the two, leaves the record of the new paths beside the handlers of the old ones.
+test("a reinstall with another Node and package path that stops after the account record: the half state is never the recorded installation, the same install finishes it, and removal works again", { skip: POSIX_ONLY }, () => {
+  const moved = { runtime: "/opt/it/node-2/bin/node", launcher: { path: "/opt/it/hooks-2/bin/irontrellis-hook.mjs", sha256: "2".repeat(64) } };
+  for (const host of ["claude-code", "codex", "cursor"]) {
+    const install = (prior, text, over = moved) => planAccountSettings(PROTOCOLS[host], HOME, proposal(host, over), prior, text);
+    const first = plan(host, undefined), old = first.intended;
+    const whole = install([recorded(host, first)], old);
+    const row = { ...proposal(host, moved), settings: whole.file, entriesDigest: whole.entriesDigest };
+    // Stopped: the record holds the new row alone, the settings file its old text.
+    assert.equal(recordedSettingsMatch(PROTOCOLS[host], HOME, row, old), false, host + ": the half state is not a verified installation");
+    assert.throws(() => planHostRemoval(PROTOCOLS[host], HOME, row, old), { name: "HookError" }, host + ": removal does not guess in the half state");
+    const again = install([row], old);
+    assert.equal(again.intended, whole.intended, host + ": the document that the stopped run would have written");
+    assert.deepEqual(again.changes, whole.changes, host + ": each old handler is shown as updated, with what it was");
+    assert.ok(again.changes.every((c) => c.kind === "updated"), host);
+    assert.equal(recordedSettingsMatch(PROTOCOLS[host], HOME, row, again.intended), true, host);
+    assert.equal(planHostRemoval(PROTOCOLS[host], HOME, row, again.intended).changed, true, host + ": then removal finds its handlers");
+    // Contrasts: without a record of this very installation, or with anything but the two paths changed, it stays refused.
+    const stays = (prior, text, what) => assert.throws(() => install(prior, text), (e) => { assert.equal(e.message, REFUSAL, what); return true; }, host + ": " + what);
+    stays([], old, "no record");
+    stays([{ ...row, project: { ...row.project, path: "/scratch/it-plan/other" }, settings: "/scratch/it-plan/other/" + whole.file.slice(PROJECT.length + 1) }], old, "a record of another project");
+    stays([row], old.replaceAll("--entry=1.project", "--entry=1.user"), "the other scope's token");
+    stays([row], old.replaceAll(LAUNCHER, "/opt/it/hooks/other/irontrellis-hook.mjs"), "a program outside a package's bin folder");
+    stays([row], old.replaceAll(LAUNCHER, LAUNCHER + " --extra"), "another word");
   }
 });
 

@@ -1,6 +1,6 @@
 # IronTrellis witness server
 
-IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. `@ramex-labs/irontrellis-witness` provides `irontrellis-witness`, a small, self-hostable HTTP server that records owner-signed head statements for IronTrellis histories in an append-only RFC 6962 Merkle log and returns signed receipts. With it, the owner's own tools notice when a history file has been rolled back to an older attested state, whenever they check against the witness (see the table below). This is version 1.0.0-rc.4, installed from the `next` tag.
+IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. `@ramex-labs/irontrellis-witness` provides `irontrellis-witness`, a small, self-hostable HTTP server that records owner-signed head statements for IronTrellis histories in an append-only RFC 6962 Merkle log and returns signed receipts. With it, the owner's own tools notice when a history file has been rolled back to an older attested state, whenever they check against the witness (see the table below). This is version 1.0.0-rc.5, installed from the `next` tag.
 
 For guide links, find `version` in this npm package’s `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open `packages/witness/README.md`.
 
@@ -8,7 +8,7 @@ For guide links, find `version` in this npm package’s `package.json`, select [
 
 An IronTrellis history is a hash-chained, signed file on the agent's host. Suppose an agent's grant is revoked on Monday. On Tuesday, someone who controls the host copies back Friday's backup. Every line is genuine and every signature checks, so the file replays cleanly; the revocation is simply gone. Chain hashing cannot tell a history from the same history with its newest records cut off.
 
-A witness keeps the evidence where the agent host cannot reach it: the latest owner-signed head of each history. When Friday's copy is next checked against it (by `irontrellis verify`, or by the owner's next write), Monday's head is missing from the file, and the check stops.
+A witness on another machine keeps the evidence where the agent host cannot reach it: the latest owner-signed head of each history. When Friday's copy is next checked against it (by `irontrellis verify`, or by the owner's next write), Monday's head is missing from the file, and the check stops.
 
 Run it in a different trust domain from the agent host (another machine, account or provider). Clients (the IronTrellis core, CLI, hooks and gateway) submit a statement after each owner-signed write; the witness accepts it only if it extends the head it already holds for that history. Protocol and threat model: [docs/WITNESS.md](../../docs/WITNESS.md).
 
@@ -16,17 +16,22 @@ Run it in a different trust domain from the agent host (another machine, account
 
 ```sh
 npm install -g @ramex-labs/irontrellis-witness@next
-irontrellis-witness init --data ./witness-data --name witness.example.com   # prints the verifier key
-irontrellis-witness token create --data ./witness-data                     # prints an admin token (shown once)
-irontrellis-witness serve --data ./witness-data                            # http://127.0.0.1:8411
+irontrellis-witness init --data ./witness-data --name witness.example.com
+irontrellis-witness token create --data ./witness-data
+irontrellis-witness serve --data ./witness-data
+```
+
+`serve` keeps running at http://127.0.0.1:8411. In a second terminal:
+
+```sh
 curl -s http://127.0.0.1:8411/v1/witness
 ```
 
-`init` prints a verifier key such as `witness.example.com+1a2b3c4d+AR…`; `serve` logs one JSON line per event to stderr. Give clients the URL (behind TLS) and the verifier key, and whoever registers histories the admin token. Then bind it to a history: `irontrellis witness add https://witness.example.com --verifier-key <vkey> --token <token>`.
+`init` prints a verifier key such as `witness.example.com+1a2b3c4d+AR…`; `token create` prints an admin token, once; `serve` logs one JSON line per event to stderr. Give clients the URL (behind TLS) and the verifier key, and whoever registers histories the admin token. Then bind it to a history: `irontrellis witness add https://witness.example.com --verifier-key <vkey> --token <token>`. A token typed here stays in the shell's history and is visible to other programs while the command runs: [how to give it](../../docs/WITNESS.md#5-connect-a-history-and-choose-policy).
 
 ## What it establishes, and what it does not
 
-A receipt proves that this witness recorded the entry at a leaf of its log, and the signed checkpoint commits to the whole log up to that size. The witness accepts a head only if it extends the head it holds, and honest owner code signs only statements that extend its own replayed history, so the heads it holds for a history form one chain. An attacker who can rewrite every file on the agent host but holds no owner key cannot make a reader that asks the witness accept an older state than the witness's latest. Every answer about a history's latest head also carries a **latest note** signed over the client's random nonce (the IronTrellis client sends one with each such request), so a replayed older answer is detected.
+A receipt proves that this witness recorded the entry at a leaf of its log, and the signed checkpoint commits to the whole log up to that size. The witness accepts a head only if it extends the head it holds, and honest owner code signs only statements that extend its own replayed history, so the heads in force for a history form one chain. A validated key change with a committed next key can replace the end of that chain; the older leaves stay as evidence. An attacker who can rewrite every file on the agent host but holds no owner key cannot make a reader on another machine, which asks the witness with a verifier key it already holds, accept an older state than the witness's latest. Every answer about a history's latest head also carries a **latest note** signed over the client's random nonce (the IronTrellis client sends one with each such request), so a replayed older answer is detected.
 
 | Question | What the witness gives you |
 |---|---|
@@ -38,7 +43,7 @@ A receipt proves that this witness recorded the entry at a leaf of its log, and 
 | Does the witness show every client the same log? | Not established by one witness: clients check consistency against the checkpoints they remember; several witnesses with a quorum close the gap. |
 | Are records written without the owner key witnessed? | Not until the next owner write: only owner-keyed writers submit heads. What the coding-agent hook and the gateway write with a runtime session's key (recorded refusals, for example) stays unwitnessed, and unattested, until then; `irontrellis witness sync` sends it to the witnesses sooner. |
 
-**Equivocation is evidence, not a freeze.** A validly signed statement that conflicts with a head the witness holds at that position is recorded as an `EQUIVOCATION` leaf and answered 409 with that receipt. The evidence is capped (one entry per position, 64 per history), so a stolen owner key cannot grow the log without bound. The history stays open; an owner whose file was rolled back recovers by restoring a copy on the witness chain.
+**Equivocation is evidence, not a freeze.** A validly signed statement that conflicts with a head the witness holds at that position is recorded as an `EQUIVOCATION` leaf and answered 409 with a receipt. Check the leaf before attributing a conflict. A capped answer supplies earlier evidence and does not record this statement. The evidence is capped (one entry per position, 64 per history, and only the first 32 are open to an owner key that a rotation retired), so conflicting statements by a stolen owner key cannot grow the log without bound. The history stays open; an owner whose file was rolled back recovers by restoring a copy on the witness chain.
 
 ## Histories it accepts
 
@@ -77,7 +82,7 @@ Every command takes `--json`, `--help` and `--version`. Usage errors exit 2.
 | `requestTimeoutMs` | `10000` | whole-request receive timeout |
 | `metricsToken` | none | bearer token for `GET /metrics` |
 
-Unknown keys are refused, so a typo cannot silently weaken a limit.
+Unknown keys are refused, so a misspelled name cannot silently drop a limit. A wrong value within the allowed range is accepted.
 
 ## HTTP API (`irontrellis-witness/1`)
 
@@ -98,9 +103,25 @@ Errors are `{ error: { code, message, hint? } }`. Codes include `INVALID_GENESIS
 
 Library: `import { Witness, createWitnessServer, serve, checkLog, decideRegister, decideHead, decideKeyEvent, applyEntry } from "@ramex-labs/irontrellis-witness"`. The acceptance rules are pure functions over the state derived from the log.
 
+Set `maxHistories`, `origin` and `checkpointIntervalMs` when opening the witness. The HTTP server uses the witness that is already open, and these three fields of `config` change nothing there. Give the listen address to `server.listen`:
+
+```js
+import { Witness, createWitnessServer, loadConfig, loadWitnessKey, parseListen } from "@ramex-labs/irontrellis-witness";
+
+const config = loadConfig(`${dataDir}/config.json`);
+const key = loadWitnessKey(`${dataDir}/witness-key.json`);
+const witness = await Witness.open({
+  dataDir, origin: config.origin, signer: key.signer, verifierKey: key.verifierKey,
+  maxHistories: config.maxHistories, checkpointIntervalMs: config.checkpointIntervalMs,
+});
+const { server } = createWitnessServer({ witness, config, software: "my-witness/1.0.0" });
+const { host, port } = parseListen(config.listen);
+server.listen(port, host);
+```
+
 ## Operations
 
-**Data directory.** `log.jsonl` (one canonical line per leaf, the only source of truth), `checkpoints.jsonl`, `witness-key.json`, `config.json`, `server.lock`. Each append is fsynced before anything that depends on it is answered. At start the log is replayed; a torn last line (never acknowledged) is cut off, and any other bad line stops the server with the file and line named.
+**Data directory.** `log.jsonl` (one canonical line per leaf, the only source of truth), `checkpoints.jsonl`, `witness-key.json`, `config.json`, `server.lock`. Each append is fsynced before anything that depends on it is answered. At start the log is replayed; a torn last line (never acknowledged) is cut off, and any other bad line stops the server with the file and line named. After a storage failure the server signs no checkpoint until it is restarted. [One broken line in `checkpoints.jsonl`](../../docs/reference/witness-service.md#46-the-data-directory-backups-and-key-custody) has a repair of its own, on a copy. Change nothing by hand in the data directory, and don't put an older backup in its place.
 
 **Backup.** Copy `checkpoints.jsonl` first, then `log.jsonl`, and run `check-log` on the copy. Restoring an older copy is itself a rollback of the witness: clients that saw later checkpoints report a split view.
 

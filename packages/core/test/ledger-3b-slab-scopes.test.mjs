@@ -21,7 +21,7 @@
 //  D40-S2-3 both: a scope that shows a slot counts its whole 16 KiB slab in activeScratchBackingBytes and
 //           scratchBackingBytesPeak (census: 16 KiB per distinct slab shown), not the slot's length.
 // Contrasts: each row is red on 34dd178 (no withScratchSlots, no pin); the mutants are listed in the commit message.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 import {SlabPool} from '../src/slab-pool.ts';

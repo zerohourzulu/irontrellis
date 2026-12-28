@@ -1,7 +1,7 @@
 // f26 (MR-268 E): IronTrellis's own approval prompt reads one line from the terminal. The reader used to close itself before
 // resolving, and its own close handler then answered "no answer" first: every typed answer was lost on a real console (found
 // in the f24 r3 rehearsal on Windows; f24 tests 42/46/60/61 inject a terminal and never ran this reader).
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PassThrough} from 'node:stream';
 

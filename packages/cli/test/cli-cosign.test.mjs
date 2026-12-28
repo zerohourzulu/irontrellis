@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -161,6 +161,23 @@ test("1.1(b): owner rotate-key under 2-of-2 collects owner:2 through the directo
   assert.deepEqual(events(h.history).slice(-2).map((e) => e.type), ["OWNER_KEYS_ROTATED", "STATE_CHECKPOINT"]);
   assert.equal(readdirSync(h.cosignDir).filter((f) => f.endsWith(".prepared.json")).length, 1, "one prepared file: the rotation's");
   assert.equal(run(["verify", "--history", h.history, "--no-remote", "--reason", "test: offline verify of a co-signed history"]).code, 0);
+});
+
+test("cosign: a co-signer of owner rotate-key reads in words which owner keys the rotation retires, its own among them; an event that retires none has no such line", async (t) => {
+  const h = await twoOfTwo(t, { nextKey: false });
+  const grant = start(["agent", "create", "bea", "--history", h.history, "--cosign-dir", h.cosignDir]);
+  const seen = new Set();
+  const plain = run(["cosign", await nextPrepared(h.cosignDir, seen, grant), "--key", h.o2File, "--yes"], false);
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.doesNotMatch(plain.stdout, /RETIRES/);
+  assert.equal((await grant.done).code, 0);
+  const policy = join(h.dir, "policy.json");
+  writeFileSync(policy, JSON.stringify({ threshold: 1 }));
+  const job = start(["owner", "rotate-key", "--owner-policy", policy, "--history", h.history, "--cosign-dir", h.cosignDir]);
+  const shown = run(["cosign", await nextPrepared(h.cosignDir, seen, job), "--key", h.o2File, "--yes"], false);
+  assert.equal(shown.code, 0, shown.stderr);
+  assert.match(shown.stdout, /^ {2}RETIRES {4}owner:1, owner:2: no longer owner key\(s\) once this is recorded$/m);
+  assert.equal((await job.done).code, 0);
 });
 
 for (const dispositionThreshold of [1, 2]) test(
@@ -451,6 +468,17 @@ test("1.1(b): a timeout writes nothing (COSIGN_TIMEOUT), marks the prepared file
   assert.equal(events(h.history).length, before);
 });
 
+test("cosign: a request whose deadline has passed is refused before anything is signed (COSIGN_TIMEOUT REQUEST_EXPIRED), as an operation request is", async (t) => {
+  const h = await twoOfTwo(t);
+  assert.equal(run(["agent", "create", "bea", "--history", h.history, "--cosign-dir", h.cosignDir, "--cosign-timeout", "2s"]).value.error.code, "COSIGN_TIMEOUT");
+  const [name] = preparedFiles(h.cosignDir);
+  const late = cosign(join(h.cosignDir, name), h.o2File);
+  assert.equal(late.code, 1, late.stdout);
+  assert.deepEqual([late.value.error.code, late.value.error.context.timeoutReason], ["COSIGN_TIMEOUT", "REQUEST_EXPIRED"]);
+  assert.match(late.value.error.nextStep, /^Ask the owner who prepared the request to prepare it again/);
+  assert.deepEqual(readdirSync(h.cosignDir).filter((n) => n.endsWith(".entry.json")), [], "no signature was written");
+});
+
 test("1.1(b): a head that moves while the command waits gives HISTORY_CONFLICT on submit, nothing of it is written and the command does not retry; the stale request was signed with 'NOT verified' context", async (t) => {
   const h = await twoOfTwo(t);
   const job = start(["agent", "create", "bea", "--history", h.history, "--cosign-dir", h.cosignDir]);
@@ -469,6 +497,96 @@ test("1.1(b): a head that moves while the command waits gives HISTORY_CONFLICT o
   assert.equal(done.value.error.code, "HISTORY_CONFLICT");
   assert.equal(events(h.history).filter((e) => e.type === "AGENT_CREATED").map((e) => e.data.agentId ?? e.data.id).includes("bea"), false);
   assert.equal(preparedFiles(h.cosignDir).length, 1, "no second request: no retry");
+});
+
+test("a co-signed stop that lost its place says that the stop is not recorded, names both positions and what to do; another co-signed write has no word of a stop", async (t) => {
+  const h = await twoOfTwo(t);
+  const other = core.openLocalOwner({ historyFile: h.history, domain: h.domain, owner: "operations", controller: "operator", now: () => Date.now(), authorize: async (p) => [await core.authorizeControlEvent(h.o2, p)] });
+  await other.createAgent({ id: "bea" });
+  await other.grant({ id: "g1", to: "bea", actions: ["read"], resources: ["r"], expiresAt: Date.now() + 86_400_000 });
+  const seen = new Set();
+  const refused = async (args, agent) => {
+    const job = start([...args, "--history", h.history, "--cosign-dir", h.cosignDir]);
+    const prepared = await nextPrepared(h.cosignDir, seen, job);
+    const from = events(h.history).length - 1;
+    await other.createAgent({ id: agent });
+    await other.flush();
+    const to = events(h.history).length - 1;
+    assert.equal(cosign(prepared, h.o2File).code, 0);
+    const done = await job.done;
+    assert.equal(done.code, 1, done.stdout + done.stderr);
+    assert.equal(done.value.error.code, "HISTORY_CONFLICT");
+    assert.ok(done.value.error.message.startsWith(`The history moved from position ${from} to ${to} after this operation was prepared for signing.`), done.value.error.message);
+    assert.match(done.value.error.message, /Nothing was written, and the signatures already given can't be used for another position\./);
+    assert.equal(done.value.error.nextStep, "Pause the agent and all writers to this history, check the current state, then prepare again and collect fresh signatures.");
+    assert.equal(done.value.error.context.prepared.position, from);
+    assert.equal(done.value.error.context.head.position, to);
+    return done.value.error.message;
+  };
+  try {
+    assert.match(await refused(["revoke", "g1"], "cal"), /This submission did not record the stop\./);
+    assert.equal(events(h.history).some((e) => e.type === "AUTHORITY_REVOKED"), false, "the permission is still in force");
+    assert.doesNotMatch(await refused(["agent", "create", "dan"], "eve"), /stop/);
+  } finally { other.close(); }
+});
+
+for (const lone of [false, true]) test(`while an agent writes, ${lone ? "one owner's revocation under a byType value of 1 is recorded" : "a co-signed fence and a co-signed revocation with a longer deadline both lose their place; with the agent's process stopped the next try is recorded"}`, async (t) => {
+  const pair = core.generateKeyPair("ed25519", "key:bea"), DAY = 86_400_000;
+  const h = await twoOfTwo(t, { ownerPolicy: { threshold: 2, ...(lone ? { byType: { AUTHORITY_REVOKED: 1 } } : {}) }, beforePolicy: async (owner) => {
+    await owner.createAgent({ id: "bea" });
+    await owner.createRole({ id: "reader" });
+    await owner.appoint({ agent: "bea", role: "reader", tenure: "shift:1", number: 1 });
+    await owner.admitRuntime({ session: "session:bea", agent: "bea", epoch: 1, key: "key:bea", credential: pair.credential, expiresAt: Date.now() + DAY });
+    await owner.grant({ id: "g1", to: "bea", actions: ["read"], resources: ["r"], expiresAt: Date.now() + DAY });
+  } });
+  const runtime = core.openLocalSimulation({ historyFile: h.history, domain: h.domain, owner: "operations", controller: "operator", now: () => Date.now(), session: "session:bea", signHash: core.signHashWith(pair), witness: false });
+  let working = true, calls = 0, last;
+  const agent = (async () => {
+    while (working) {
+      const id = "op:" + (calls += 1);
+      // A write that meets the command's own is refused; the agent goes on with its next call.
+      last = await runtime.run({ id, intentId: id, action: "read", resource: "r", role: "reader", tenure: "shift:1", termsCommitment: core.commitTerms({ id }) }).catch((error) => error);
+      await sleep(300);
+    }
+  })();
+  // Stopped before the folder is removed, whatever the row finds.
+  try {
+    const length = () => events(h.history).length;
+    const revoked = () => events(h.history).some((e) => e.type === "AUTHORITY_REVOKED");
+    const first = length();
+    await waitFor("the agent's first events", () => { if (last !== undefined && last.status !== "SIMULATION_RESULT") throw last instanceof Error ? last : new Error("the agent's call: " + JSON.stringify(last, (_, v) => typeof v === "bigint" ? String(v) : v)); return length() > first + 1; });
+    if (lone) {
+      // The writer lock can be busy at each of the command's own tries; its next step then says to run it again.
+      let done, tries = 0;
+      do {
+        done = await start(["revoke", "g1", "--history", h.history]).done;
+        if (done.code !== 0) assert.match(done.value.error.message, /holds the history's writer lock/, done.stdout);
+      } while (done.code !== 0 && (tries += 1) < 10);
+      assert.equal(done.code, 0, done.stdout + done.stderr);
+      assert.equal(revoked(), true);
+      return;
+    }
+    const seen = new Set();
+    const attempt = async (args, moves) => {
+      const job = start([...args, "--history", h.history, "--cosign-dir", h.cosignDir]);
+      const prepared = await nextPrepared(h.cosignDir, seen, job), at = length();
+      if (moves) await waitFor("another event of the agent", () => length() > at + 1, job);
+      assert.equal(cosign(prepared, h.o2File).code, 0);
+      return job.done;
+    };
+    for (const args of [["epoch", "advance", "bea", "--from", "1", "--to", "2"], ["revoke", "g1", "--cosign-timeout", "5m"]]) {
+      const lost = await attempt(args, true);
+      assert.equal(lost.value.error.code, "HISTORY_CONFLICT", lost.stdout);
+      assert.match(lost.value.error.message, /This submission did not record the stop\./);
+    }
+    assert.equal(revoked(), false);
+    working = false; await agent;
+    const won = await attempt(["revoke", "g1"], false);
+    assert.equal(won.code, 0, won.stdout + won.stderr);
+    assert.equal(revoked(), true);
+    last = await runtime.run({ id: "op:after", intentId: "op:after", action: "read", resource: "r", role: "reader", tenure: "shift:1", termsCommitment: core.commitTerms({ id: "after" }) }).catch((error) => error);
+    assert.notEqual(last.status, "SIMULATION_RESULT", "the agent started again has no permission");
+  } finally { working = false; await agent; await runtime.close(); }
 });
 
 test("1.1(b) cosign: a tampered event, domain, previous head or type is refused (COSIGN_PREPARED_INVALID CHALLENGE_MISMATCH) and nothing is signed; --yes is required off a terminal; a key the event does not list is refused", async (t) => {
@@ -557,6 +675,33 @@ test("1.1(b) multi-step: succeed co-signs step by step; a timeout after step 1 r
   assert.deepEqual(events(h.history).filter((e) => e.id.startsWith("handover:h:1:")).map((e) => e.id), ["handover:h:1:retire", "handover:h:1:transfer", "handover:h:1:checkpoint"]);
   assert.equal(run(["status", "--history", h.history]).value.successionsInProgress, undefined);
   assert.equal(run(["verify", "--history", h.history, "--no-remote", "--reason", "test: offline verify of a co-signed history"]).code, 0);
+});
+
+test("succeed: a seal that is not co-signed before the deadline leaves the handover recorded (exit 0, NO_SIGNER), not a security finding; the same succeed adds the seal", async (t) => {
+  const h = await twoOfTwo(t, { ownerPolicy: { threshold: 1 } });
+  const setup = core.openLocalOwner({ historyFile: h.history, domain: h.domain, owner: "operations", controller: "operator", now: () => Date.now() });
+  for (const id of ["bea", "cal"]) await setup.createAgent({ id });
+  await setup.createRole({ id: "reviewer" });
+  await setup.declareSuccession({ id: "rule:1", from: "bea", to: "cal", role: "reviewer" });
+  await setup.appoint({ agent: "bea", role: "reviewer", tenure: "shift:1", number: 1 });
+  await setup.rotateOwnerPolicy({ ownerPolicy: { threshold: 2 } });
+  await setup.flush();
+  setup.close();
+  const SUCC = ["succeed", "h:1", "--rule", "rule:1", "--from", "bea", "--from-tenure", "shift:1", "--to", "cal", "--to-tenure", "shift:2", "--role", "reviewer", "--number", "2", "--history", h.history, "--cosign-dir", h.cosignDir];
+  const seen = new Set();
+  const late = start([...SUCC, "--cosign-timeout", "15s"]);
+  for (const step of [/retire/, /transfer/]) { const file = await nextPrepared(h.cosignDir, seen, late); assert.match(file, step); assert.equal(cosign(file, h.o2File).code, 0); }
+  await nextPrepared(h.cosignDir, seen, late); // the seal's request: nobody signs it
+  const r = await late.done;
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.deepEqual([r.value.status, r.value.checkpoint.code, r.value.checkpoint.reason], ["HANDOVER_RECORDED", "CHECKPOINT_SUPPRESSED", "NO_SIGNER"]);
+  assert.equal(run(["verify", "--history", h.history, "--no-remote", "--reason", "test: offline verify of a co-signed history"]).code, 0);
+  const again = start([...SUCC, "--cosign-timeout", "60s"]);
+  assert.equal(cosign(await nextPrepared(h.cosignDir, seen, again), h.o2File).code, 0);
+  const sealed = await again.done;
+  assert.equal(sealed.code, 0, sealed.stdout + sealed.stderr);
+  assert.equal(sealed.value.checkpoint, undefined);
+  assert.deepEqual(events(h.history).filter((e) => e.id.startsWith("handover:h:1:")).map((e) => e.id), ["handover:h:1:retire", "handover:h:1:transfer", "handover:h:1:checkpoint"]);
 });
 
 test("1.1(b) with a bound remote witness: witness add and a witness-first owner rotate-key under 2 of 2 collect owner:2 through the directory; the witness holds the rotation", async (t) => {
@@ -1600,6 +1745,34 @@ test("directory witness loss removal verifies the receipt and appends both appro
     assert.equal(core.replay(events(backup)).status, "ACCEPTED");
     assert.ok(!existsSync(backup + ".witness.json") || !readFileSync(backup + ".witness.json", "utf8").includes(w.verifierKey));
   } finally { if (!job.finished()) job.child.kill(); await job.done; }
+});
+
+test("directory witness loss removal that is killed after its append is finished by the same command, without the co-signer", async t => {
+  const { h, w, backup } = await witnessedBackup(t);
+  const args = ["witness", "remove", w.url, "--accept-loss", "--reason", "Reviewed the missing head", "--cosign-dir", h.cosignDir, "--cosign-timeout", "20s", "--history", backup];
+  const trusted = join(h.dir, "independent-backup.jsonl"), side = backup + ".witness.json";
+  writeFileSync(trusted, readFileSync(backup));
+  // Killed at its first call on the side file after the history grew. The command opens it by its real path.
+  const cut = `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+    const history = ${JSON.stringify(realpathSync(backup))}, before = fs.statSync(history).size, open = fs.openSync;
+    fs.openSync = (path, ...rest) => { if (String(path).startsWith(history + ".witness.json") && fs.statSync(history).size > before) process.kill(process.pid, "SIGKILL"); return open(path, ...rest); };
+    syncBuiltinESMExports();`, preload = join(h.dir, "cut.mjs");
+  writeFileSync(preload, cut);
+  const job = start(args, { nodeArgs: ["--import", pathToFileURL(preload).href] });
+  try {
+    const reply = cosign(await nthPrepared(h.cosignDir, 1, job), h.o2File, ["--trusted-history", trusted]);
+    assert.equal(reply.code, 0, reply.stdout + reply.stderr);
+    assert.notEqual((await job.done).code, 0);
+  } finally { if (!job.finished()) job.child.kill(); await job.done; }
+  assert.deepEqual(events(backup).slice(-2).map(e => e.type), ["WITNESSES_UNBOUND", "OVERRIDE_DISPOSITION_RECORDED"]);
+  assert.ok(readFileSync(side, "utf8").includes(w.verifierKey));
+  const recorded = readFileSync(backup), asked = preparedFiles(h.cosignDir).length;
+  const done = await start(args).done;
+  assert.equal(done.code, 0, done.stdout + done.stderr);
+  assert.equal(done.value.finishedEarlierRemoval, true);
+  assert.ok(readFileSync(backup).equals(recorded));
+  assert.equal(preparedFiles(h.cosignDir).length, asked, "no co-signature is asked for");
+  assert.ok(!existsSync(side) || !readFileSync(side, "utf8").includes(w.verifierKey));
 });
 
 for (const failure of ["second approval expires", "witness advances", "another bound witness holds the lost head"])

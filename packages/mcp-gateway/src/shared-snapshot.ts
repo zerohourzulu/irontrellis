@@ -6,6 +6,7 @@ import { GatewayError, captureData, check, codeOf, data, exact, privateDirectory
 import { checkBarrierChain, type BarrierProfile, type BarrierRecord } from "./dispatch-files.ts";
 import { checkStopRecord, type StoppingRecord, type AmbiguousStop } from "./stopping-files.ts";
 import { checkRecoveryPermit, type RecoveryPermit } from "./recovery-permit.ts";
+import { operatorLine } from "./operator-output.ts";
 import { openRecordLookup, type Evidence, type Member, type RecordLookup } from "./record-lookup.ts";
 import { RequestMismatch, factsView, ownOf } from "./verify-family.ts";
 import { parseStrictJson } from "./strict-json.ts";
@@ -157,7 +158,7 @@ export function createGatewayStorageInspector(input: InspectorOptions) {
           const packed = ownOf(facts as unknown as Readonly<Record<string, unknown>>, "packedItemFacts") as Readonly<Record<string, unknown>> | undefined;
           const counted = ownOf(facts as unknown as Readonly<Record<string, unknown>>, "storageAdmissions") ?? (packed === undefined ? undefined : ownOf(packed, "admissions"));
           allowance = Number.isSafeInteger(counted) ? counted as number : 0;
-          records ??= openRecordLookup({ storage, historyId: facts.historyId, lease: false, allowance: () => allowance });
+          records ??= openRecordLookup({ storage, historyId: facts.historyId, lease: false, allowance: () => allowance, tell: operatorLine });
           const { packedItemFacts: _sent, ...own } = facts;
           let asked: PackedItemRequest | undefined;
           const query = (request: PackedItemRequest | undefined) => {
@@ -179,7 +180,8 @@ export function createGatewayStorageInspector(input: InspectorOptions) {
       }
       // Detach before leaving the lock, even for direct internal callers.
       // Core applies its own independent output bounds to this same result.
-      return captureData({ facts, storage: snapshot }, 1_048_576, 65_536, 24) as GatewayStorageSnapshot;
+      return captureData({ facts, storage: snapshot }, 1_048_576, 65_536, 24,
+        facts.permissions.length ? "permission" : undefined) as GatewayStorageSnapshot;
     },
   });
 }

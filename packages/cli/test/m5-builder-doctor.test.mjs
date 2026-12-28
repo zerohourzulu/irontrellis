@@ -4,7 +4,7 @@
 // pre-reservation history Astra recorded for the Hooks tests (fixtures/m5/existing.json).
 // Each finding is pinned twice: in the text output and in --json (FABLE-REVIEW-M5-02 finding 1c). The proofs that a row fails
 // when its finding is removed or carries a name are recorded in M5B-BUILDER-ROWS-02-README.md.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const bin = fileURLToPath(new URL("../bin/irontrellis.mjs", import.meta.url));
+const CLOCK = new URL("./support/clock-after-fixture.mjs", import.meta.url).href;
 const coreFixture = (name) => JSON.parse(readFileSync(new URL("../../core/test/fixtures/m5b/" + name + ".json", import.meta.url), "utf8")).files;
 const hooksFixture = () => JSON.parse(readFileSync(new URL("../../hooks/test/fixtures/m5/existing.json", import.meta.url), "utf8"));
 
@@ -30,7 +31,7 @@ function doctor(t, files, snapshot, hookConfig, json = false) {
     words.push("--hook-config", join(root, "irontrellis-hook.json"));
   }
   if (json) words.push("--json");
-  const result = spawnSync(process.execPath, [bin, ...words], { cwd: root, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["--import", CLOCK, bin, ...words], { cwd: root, env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   if (json) {
     // --json: standard output is one JSON report and nothing else; the returned text is every byte doctor printed.

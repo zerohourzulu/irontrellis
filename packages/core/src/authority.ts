@@ -215,11 +215,6 @@ export function sameDomain(left: Rec, right: Rec): boolean {
 const sameHead = (a: HistoryHead, b: HistoryHead): boolean => a.hash === b.hash && a.position === b.position && a.canonicalTime === b.canonicalTime;
 
 const sortedIds = (values: readonly string[]): readonly string[] => Object.freeze([...values].sort(compareIds));
-const leastId = (values: ReadonlySet<string>): string | undefined => {
-  let least: string | undefined;
-  for (const v of values) if (least === undefined || compareIds(v, least) < 0) least = v;
-  return least;
-};
 
 // ---------------------------------------------------------------- normalisation
 
@@ -1551,6 +1546,12 @@ const occupiedNonceDenial = (state: ReplayState, candidate: Candidate): Authoriz
 /**
  * Spec 02 §4–§6 against an already replayed state, no replay inside. The body
  * is checked structurally first (format-aware), then staged and finalised.
+ *
+ * The answer holds for the supplied state and evaluation time only, and it reserves nothing. Before acting, authorize the
+ * exact request against the current trusted history and time, including the current session, role tenure and remaining
+ * budget. A request that is not `consequential` is answered without looking at the session or the tenure. For work that
+ * consumes a limit use a recording path (`openLocalExecution(...).run`), which decides again before it records.
+ * `observeState(...).authorize` gives the same answer together with its head and time.
  */
 export function authorizeState(state: ReplayState, body: AuthorizeBody | Rec, options?: AuthorizeOptions): AuthorizationResult { return withOwnedStateRead(state, () => authorizeStateOwned(state, body, options)); }
 function authorizeStateOwned(state: ReplayState, body: AuthorizeBody | Rec, options?: AuthorizeOptions): AuthorizationResult {
@@ -1646,12 +1647,18 @@ const replayIndeterminate = (result: Extract<ReplayResult, { status: "REJECTED" 
     result.code === "UNSUPPORTED_VERSION" || result.code === "UNSUPPORTED_EVENT_SCHEMA" || result.code === "UNSUPPORTED_EVENT_TYPE" ? "UNSUPPORTED_VERSION" : "STATE_NOT_AUTHORITATIVE",
   );
 
-/** Spec 02 §2.3: capture, structural check, replay, then `authorizeState`. The structural check runs before replay is consulted. */
 const portableAmountIsString = (input: unknown): boolean => {
   const request = isPlainRecord(input) ? own(input, "request") : undefined;
   const amount = isPlainRecord(request) ? own(request, "amount") : undefined;
   return amount === undefined || typeof amount === "string";
 };
+/**
+ * Spec 02 §2.3: capture, structural check, replay, then `authorizeState`. The structural check runs before replay is consulted.
+ *
+ * The answer holds for the supplied events and evaluation time only, and it reserves nothing. Nothing here shows that the
+ * events are the whole or the latest history. Before acting, authorize the exact request against the current trusted
+ * history and time, including the current session, role tenure and remaining budget; see `authorizeState`.
+ */
 export function authorizePortable(input: unknown, replayFn: (events: readonly unknown[]) => ReplayResult): AuthorizationResult {
   const captured = captureAuthorityOperation(input, "AUTHORIZE");
   if (captured.status !== "CAPTURED") return indeterminate(AUTHORIZATION_VERSION, captured.status);
@@ -1832,7 +1839,13 @@ const rawCorpus = (body: Rec): CorpusConstruction => {
   return { status: "VALID", corpus: { permissions, prohibitions, roots, evidence, revoked, usage, globalPolicySourceId: scope.globalPolicySourceId as string } };
 };
 
-/** Spec 02 §7.1: supplied-scope evaluation with no replay, no agents, no evidence. */
+/**
+ * Spec 02 §7.1: supplied-scope evaluation with no replay, no agents, no evidence.
+ *
+ * The answer holds for the supplied scope and evaluation time only, and it reserves nothing. No history is replayed: the
+ * grants, revocations and usage are the caller's own statement (`scopeAssurance: "SUPPLIED_SCOPE"`). Before acting, authorize
+ * the exact request against the current trusted history and time; see `authorizeState`.
+ */
 export function evaluateAuthorityPath(input: unknown): AuthorizationResult {
   const operationVersion = AUTHORITY_EVALUATION_VERSION;
   const captured = captureAuthorityOperation(input, "AUTHORITY_PATH_EVALUATION");

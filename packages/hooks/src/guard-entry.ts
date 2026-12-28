@@ -7,6 +7,8 @@ import { ACCOUNT_START } from "#test-seams";
 export const ACCOUNT_REFUSAL = "IronTrellis could not verify this project's hook configuration. The call is refused. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.";
 export const ACCOUNT_REINSTALL = "IronTrellis needs a new hook installation for this account. Upgrading means reinstalling. Run irontrellis-hook install in your own terminal.";
 
+export const ACCOUNT_DISK_CHANGED = "IronTrellis found this project or its Node.js on a disk with another device number than at installation, as after a restart or a disk change. The call is refused. If you expect that disk, run irontrellis-hook install again in your own terminal. A project and Node.js on the disk of your home folder avoid this.";
+
 /** Only the exact unversioned session openings get migration guidance.
  * This selects refusal text only. It never grants admission. */
 export function unverifiedEntryMessage(args: readonly string[], tool: boolean): string {

@@ -1,6 +1,6 @@
 // MR-483 item 4 (the premise re-check of the MR-481 hooks table): rows whose "absent" rested on statSync's ENOENT. stat
 // follows links, so ENOENT also means "a symbolic link whose target is missing", which is something at the name. In
-// hooks/src/setup.ts presentOrRefuse (install's settings file, init's config) and hooks/src/protect.ts configNameAt (the
+// hooks/src/setup.ts presentOrRefuse (install's settings file, init's config) and hooks/src/guarded-paths.ts configNameAt (the
 // extraction-target rule) a dangling link read as absent: install and init wrote over the link, and an extraction into
 // a folder holding a dangling .claude link was allowed. Now lstat decides: a dangling link refuses (named) or counts as
 // there. The fixed code has no platform branch (Node's lstat reports Windows symbolic links and junctions as links), so

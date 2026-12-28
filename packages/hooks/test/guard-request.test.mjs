@@ -1,5 +1,5 @@
 // H2/H7 before send. These cases use only local data and the real v2 parser.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { CONFIG_ENV } from "../dist/config.js";

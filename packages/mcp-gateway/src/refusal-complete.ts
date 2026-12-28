@@ -16,11 +16,11 @@
  */
 import * as nodePath from "node:path";
 import { historyReaderText, INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS, LINE_REFUSAL_TEMPLATES } from "./history-reader-text.ts";
+import { HISTORY_REJECTED_STEP } from "@ramex-labs/irontrellis/internal-operator";
 import { types } from "node:util";
 import { refusalShape, type RefusalEffect } from "@ramex-labs/irontrellis/internal-memory/gateway";
 import { ROTATION_BLOCKED_TEXT, rotationBlockedText, type RotationBlockedDetail } from "@ramex-labs/irontrellis";
-import { WINDOWS_APPROVE_STEP } from "@ramex-labs/irontrellis/internal-memory/gateway";
-import { GatewayError, describeError, innerOf } from "./data.ts";
+import { GatewayError, describeError, innerOf, operatorStepOf } from "./data.ts";
 import { STORAGE_REMEDIES } from "./storage-generation.ts";
 import { CORE_REFUSALS } from "./gateway.ts";
 import { CORE_REFUSAL_ROWS, DEFAULT_STEP, GATEWAY_REFUSAL_ROWS, OPS_EFFECT_WORDS, UNUSABLE_SNAPSHOT } from "./refusal-rows.ts";
@@ -45,6 +45,14 @@ const CODE = /^[A-Z][A-Z0-9_]{2,59}$/;
 const RECORDED = new Set(["WRITTEN_UNATTESTED", "WRITTEN_PENDING", "COMMITTED_WITH_FINDING", "DISPOSITION_NOT_RECORDED"]);
 /** Refusals raised before a command does anything (its command line): "nothing" is true even for a multi-step command. */
 const BEFORE_START = new Set(["USAGE"]);
+/** WITNESS_UNAVAILABLE for an owner key change that is not finished (docs/reference/witness-operations.md §7.1): the witness may be well. */
+const KEY_CHANGE_PENDING = "An owner key change of this history is not finished, and every other write waits for it.";
+/** `closed`: the history asks its witnesses before every read (requireOnOpen); then no owner command works without them, --emergency included.
+ * `several`: a key change needs more than one signature; then --emergency can't record the prepared one. */
+const keyChangeStep = (closed: boolean, several: boolean): string => `Run irontrellis witness sync while the witnesses can be reached, then run this command again. ${closed
+  ? "This history takes no owner command without its witnesses, revocations included. If a revocation can't wait for them, stop the programs that act for the agent."
+  : several ? "The owner policy asks for more than one signature for a key change, so the prepared change can't be recorded here without a witness: wait for one. If a revocation can't wait, stop the agent outside IronTrellis. If no witness will ever decide, follow \"A key change that can't be finished\" in docs/reference/operator-keys.md."
+  : "If it can't wait for them (a revocation), run irontrellis owner rotate-key --emergency first: it records the prepared key change here without their answer. Then run this command again. Until a revocation has gone through, stop the programs that act for the agent."}`;
 /**
  * MR-183 (the Coordinator's ruling 2026-11-29T16:35:36Z): a multi-step command's refusal says "nothing" only for a code (and
  * reason) proven to be raised before any write, each by a no-write test that fails if that path writes. Every other refusal
@@ -108,7 +116,7 @@ const ERRNO_STEP: Readonly<Record<string, string>> = Object.freeze({
   EMFILE: "Close other programs or raise this process's open-file limit, then run the command again.",
   ENFILE: "Close other programs or raise the system's open-file limit, then run the command again.",
   ENOSPC: "Free space on the disk, then run the command again.",
-  EIO: "The disk may be failing: copy the case to a healthy disk and run the command there.",
+  EIO: "Stop programs using this case. Preserve the original and copy the case to healthy storage. Check the history, storage binding and outcome of the last command before deciding whether to retry. Resume in one place only.",
   EROFS: "Run the command where the file system is writable.",
   EBUSY: "Wait until no other program uses the file, then run the command again.",
   OTHER: "Check the file and its directory with the system's tools, then run the command again.",
@@ -133,25 +141,28 @@ function effectOf(code: string, reason: string | undefined, error: unknown, cont
 function blockedText(detail: unknown): ReturnType<typeof rotationBlockedText> | undefined {
   if (detail === null || typeof detail !== "object" || types.isProxy(detail)) return undefined;
   // Own data properties only, copied into a plain object before the table reads them.
-  const fields = ["token", "stage", "path", "architecture", "refusedBy", "promptDeclined", "folderCreatedBy", "recordsUnlisted", "storeKey", "recordNotWritten", "recordsFolderMissing", "promptPath"].map((k) => [k, ownData(detail, k)] as const);
+  const fields = ["token", "stage", "path", "architecture", "refusedBy", "promptDeclined", "folderCreatedBy", "recordsUnlisted", "storeKey", "recordNotWritten", "recordsFolderMissing", "promptPath", "approveFor"].map((k) => [k, ownData(detail, k)] as const);
   const d = Object.fromEntries(fields.filter(([, v]) => v !== undefined)) as Partial<RotationBlockedDetail>;
   if (typeof d.token !== "string" || !Object.hasOwn(ROTATION_BLOCKED_TEXT, d.token) || (d.stage !== "preparation" && d.stage !== "publication") || typeof d.path !== "string") return undefined;
-  const text = rotationBlockedText({ ...d, reason: "ROTATION_PUBLICATION_BLOCKED", mayHaveCommitted: false } as RotationBlockedDetail);
+  const whole = { ...d, reason: "ROTATION_PUBLICATION_BLOCKED", mayHaveCommitted: false } as RotationBlockedDetail, text = rotationBlockedText(whole);
   // MR-225 (5), MR-226: an approval refusal's next step on this surface is Core's approve step itself (the exact command, run by an
   // administrator in an elevated terminal), then the rerun.
   if (d.token === "HELPER_NOT_APPROVED" || d.token === "HELPER_APPROVAL_UNAVAILABLE" || d.token === "HELPER_REFUSED" || d.token === "HELPER_PROMPT_DECLINED")
-    return Object.freeze({ ...text, nextStep: WINDOWS_APPROVE_STEP.replace("<path>", d.path) + " Then run this command again. irontrellis doctor shows the state of the approval." });
+    return Object.freeze({ ...text, nextStep: rotationBlockedText({ ...whole, token: "HELPER_NOT_APPROVED" }).nextStep });
   return text;
 }
-function stepOf(code: string, reason: string | undefined, context: CompleteContext): string {
+function stepOf(code: string, reason: string | undefined, context: CompleteContext, own?: string): string {
   if (context.nextStep !== undefined) return context.nextStep;
+  // The refusing site's own step (data.ts withOperatorStep). verify keeps its rule: it reads a snapshot, and evidence is not changed.
+  if (own !== undefined && context.operation !== "verify") return own;
   const row = GATEWAY_REFUSAL_ROWS[code];
   const coreRow = (CORE_REFUSAL_ROWS as Readonly<Record<string, { nextStep: string }>>)[code];
   let step = (reason !== undefined ? row?.reasons?.[reason]?.nextStep : undefined)
     ?? (code === "STORAGE_UNAVAILABLE" && reason !== undefined && Object.hasOwn(STORAGE_REMEDIES, reason) ? STORAGE_REMEDIES[reason as keyof typeof STORAGE_REMEDIES] : undefined)
     ?? row?.nextStep ?? coreRow?.nextStep ?? DEFAULT_STEP;
   // r19 A3: verify reads a snapshot directory; a step it cannot carry out becomes the unusable-snapshot step.
-  if (context.operation === "verify" && /--history|--accept-rollback|--config/.test(step)) step = UNUSABLE_SNAPSHOT;
+  if (context.operation === "verify" && (/--history|--accept-rollback|--config/.test(step) ||
+    ["ADMISSION_MISMATCH", "DISPATCH_NOT_STARTED", "DISPATCH_STARTED", "PACK_EXISTS"].includes(code))) step = UNUSABLE_SNAPSHOT;
   return step;
 }
 /** The detail with the effect sentence (MR-175): a "nothing" claim never stands beside a possible or recorded effect. */
@@ -196,9 +207,13 @@ function build(error: unknown, context: CompleteContext): CompletedRefusal {
   const errno = ordinary ? fileErrno(error) : undefined;
   if (errno !== undefined) {
     const effect = effectOf("FILE_UNAVAILABLE", undefined, error, context);
+    // explained() put a fixed label before the cause ("the key file (keyFile) does not exist"): it names the file, never its path.
+    // Only when the cause's own fixed words follow it: any other text may repeat the system's message.
+    const words = describeError(Object.freeze({ code: ownData(error, "code") })), own = error instanceof GatewayError ? ownData(error, "detail") : undefined;
+    const label = typeof own === "string" && words !== ownData(error, "code") && own.endsWith(` ${words}`) ? own.slice(0, -words.length - 1).replace(/:$/, "").replace(/^the /, "The ") : undefined;
     return Object.freeze({ reason: "FILE_UNAVAILABLE", errorReason: errno.errno,
-      detail: withEffect(`${fileRole(errno.path, context.inputs)} could not be used: ${ERRNO_TEXT[errno.errno]} (${errno.errno}).`, effect, context),
-      nextStep: context.nextStep ?? ERRNO_STEP[errno.errno]! });
+      detail: withEffect(`${label ?? fileRole(errno.path, context.inputs)} could not be used: ${ERRNO_TEXT[errno.errno]} (${errno.errno}).`, effect, context),
+      nextStep: context.nextStep ?? operatorStepOf(error) ?? ERRNO_STEP[errno.errno]! });
   }
   // An error whose own message is a code token (throw new Error("INVALID_INPUT")) is that code, as the generic forms read it
   // before; any other message never leaves.
@@ -237,6 +252,7 @@ function build(error: unknown, context: CompleteContext): CompletedRefusal {
   const lineSentence = lineTemplate === undefined ? undefined : `The history file is not as IronTrellis wrote it: ${typeof linePosition === "number" && Number.isSafeInteger(linePosition) && linePosition >= 0 ? `record ${linePosition}: ` : ""}${lineTemplate.finding}`;
   // MR-352: INTERNAL_INVARIANT is a bug in IronTrellis, not damage: the operator reports it with the code and keeps the file.
   const bugStep = !gateway && reason === "INVALID_HISTORY" && errorReason === "INTERNAL_INVARIANT" ? INTERNAL_INVARIANT_STEP : undefined;
+  const rejectedStep = !gateway && reason === "INVALID_HISTORY" && errorReason === "HISTORY_REJECTED" ? HISTORY_REJECTED_STEP : undefined;
   let text: string;
   const detail = gateway ? ownData(error, "detail") : undefined;
   const row = GATEWAY_REFUSAL_ROWS[reason];
@@ -258,7 +274,10 @@ function build(error: unknown, context: CompleteContext): CompletedRefusal {
   // HELPER_NOT_APPROVED names the approve command and who runs it, on this surface as on the irontrellis command.
   const blocked = !gateway && reason === "READ_UNAVAILABLE" && errorReason === "ROTATION_PUBLICATION_BLOCKED" ? blockedText(ownData(error, "detail")) : undefined;
   if (blocked !== undefined) text = blocked.sentence;
+  // An unfinished owner key change blocks every other write; a revocation must not have to wait for a silent witness.
+  const keyChange = !gateway && reason === "WITNESS_UNAVAILABLE" && errorReason === "ROTATION_PENDING" ? keyChangeStep(ownData(ownData(error, "detail"), "requireOnOpen") === true, ownData(ownData(error, "detail"), "signaturesNeeded") !== undefined) : undefined;
+  if (keyChange !== undefined) text = KEY_CHANGE_PENDING;
   const effect = effectOf(reason, errorReason, error, context);
   return Object.freeze({ reason, ...(errorReason === undefined ? {} : { errorReason }),
-    detail: withEffect(text, effect, context, lineSentence), nextStep: context.nextStep ?? blocked?.nextStep ?? lineTemplate?.nextStep ?? bugStep ?? stepOf(reason, errorReason, context) });
+    detail: withEffect(text, effect, context, lineSentence), nextStep: context.nextStep ?? blocked?.nextStep ?? keyChange ?? lineTemplate?.nextStep ?? bugStep ?? rejectedStep ?? stepOf(reason, errorReason, context, operatorStepOf(error)) });
 }

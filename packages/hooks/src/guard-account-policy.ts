@@ -1,8 +1,8 @@
 /** Shared by the account installer and deciding hook. Load only after
  * the entry check and account selection on host calls. */
-import { HookError } from "./hook-error.ts";
+import { AccountInputError, HookError } from "./hook-error.ts";
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import {
   minimumWitnessPolicy, parseKeyReference, parseStrictJson, retiredOwnerKeyFilesForStrict,
   OWNER_KEY_REF_VERSION, OWNER_KEY_VERSION, OWNER_NEXT_KEY_REF_VERSION, OWNER_NEXT_KEY_VERSION,
@@ -10,7 +10,7 @@ import {
 import { validateConfig, type HookConfig } from "./config.ts";
 import { custodyOf } from "./protect.ts";
 import { accountLocation, readAccount, readApprovedPolicy, readBoundFile, selectAccountForEvent } from "./guard-account-reader.ts";
-import { ACCOUNT_LIMIT, AccountNeedsInstall, accountDigest, type AccountEntry } from "./guard-account.ts";
+import { ACCOUNT_LIMIT, PROJECT_CONFIG_NAME, AccountDiskChanged, AccountNeedsInstall, accountDigest, type AccountEntry } from "./guard-account.ts";
 import { accountSettingsPath, recordedSettingsMatch } from "./guard-account-host.ts";
 import { accountLaunchForm } from "./guard-entry.ts";
 import type { HookEvent, Protocol } from "./protocols/types.ts";
@@ -34,6 +34,13 @@ function reference(path: string, next: boolean, uid: number): Selectors["ownerRe
   requireFact(parsed.version === (next ? OWNER_NEXT_KEY_REF_VERSION : OWNER_KEY_REF_VERSION));
   parseKeyReference(parsed, "the reference");
   return fingerprint(path, text);
+}
+/** Whether the ssh-agent that holds the owner key is found through SSH_AUTH_SOCK alone. Nothing else of the reference is told. */
+export function ownerAgentByVariable(history: string, uid: number): boolean {
+  const parsed = parseStrictJson(readBoundFile(history + ".owner-key.json", uid, 65_536)) as { version?: unknown } | null;
+  if (parsed?.version !== OWNER_KEY_REF_VERSION) return false;
+  const { signer } = parseKeyReference(parsed, "the reference");
+  return signer.kind === "ssh-agent" && signer.socket === undefined;
 }
 export function approvedPolicy(path: string | null): Selectors["witnessPolicy"] {
   if (path === null) return null;
@@ -64,6 +71,9 @@ export function approvedHookConfig(row: AccountEntry, text: string): HookConfig 
     requireFact(raw !== null && typeof raw === "object" && !Array.isArray(raw));
     const s = row.selectors;
     const config = validateConfig({ ...raw, failOpen: s.failOpen }, chosen.path);
+    if (row.project && chosen.path !== join(row.project.path, PROJECT_CONFIG_NAME)) {
+      requireFact(config.protocol === row.host && config.historyId === s.historyId);
+    }
     requireFact((!row.project || config.project === row.project.path) && config.history === s.history &&
       (config.protocol === undefined || config.protocol === row.host) &&
       (config.historyId === undefined || config.historyId === s.historyId));
@@ -162,17 +172,22 @@ export function prepareAccountEvent(protocol: Protocol, args: readonly string[],
       event = protocol.parse(eventName, payload);
       requireFact(event.kind !== "ignored" && event.kind !== "malformed" && event.cwd && isAbsolute(event.cwd));
       requireFact(protocol.toolEvents.includes(eventName) === form.tool && form.tool === (event.kind === "tool"));
-    } catch { throw new HookError("The hook input could not be read.", "HOOK_INPUT_INVALID"); }
+    } catch {
+      // Ask only on refusal. Cursor accepts either of two identifiers. A selector failure is still an invalid event.
+      let missing = false;
+      try { missing = protocol.sessionIdOf(payload) === undefined; } catch { /* no reliable diagnosis */ }
+      throw new AccountInputError(missing ? "MISSING_SESSION_ID" : "INVALID_EVENT");
+    }
     const selected = selectAccountForEvent(protocol.id, route, argument, event);
-    const { invoked, policy, directory, project, accountHandler, home } = selected;
-    const config = verifiedConfig(protocol, selected);
+    const { invoked, policy, directory, project, accountHandler, home, otherProjects } = selected;
+    const config = { ...verifiedConfig(protocol, selected), otherProjects };
     const warning = event.kind === "session-start" && config.failOpen
       ? "IronTrellis is set to ALLOW tool calls when it fails for this installation. Run irontrellis doctor in your own terminal."
       : undefined;
     return Object.freeze({ event: accountEventAt(event, directory), eventName, invoked, policy, directory, accountHandler, warning,
       ...accountResources(policy, home, project, config) });
   } catch (error) {
-    if (error instanceof AccountNeedsInstall || (error instanceof HookError && error.code === "HOOK_INPUT_INVALID")) throw error;
+    if (error instanceof AccountNeedsInstall || error instanceof AccountDiskChanged || (error instanceof HookError && error.code === "HOOK_INPUT_INVALID")) throw error;
     throw new HookError("The account hook event could not be verified.");
   }
 }

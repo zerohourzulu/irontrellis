@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .canonical import is_content_hash
+from .canonical import TOOL_FAILURES, is_content_hash
 from .crypto.suites import suite_for
 from .events import OWNER_KEY_DIGEST_VERSION, control_authorization_hash, control_effect_hash, declared_digest_failure, owner_key_digest, validate_event  # noqa: F401 (re-exported)
 from .hashing import TRELLIS_FORMAT, hash_canonical
@@ -117,7 +117,7 @@ def _safe_int(value: Any) -> bool:
 
 
 def verify_head_attestation(attestation: Any, domain: dict[str, Any], keys: list[dict[str, Any]], algorithm: str) -> bool:
-    """True iff ``attestation`` is a well-formed head attestation signed by one of ``keys`` (id and scheme match). Never raises."""
+    """True iff ``attestation`` is a well-formed head attestation signed by one of ``keys`` (id and scheme match). Raises only ``TOOL_FAILURES``."""
     if not isinstance(attestation, dict):
         return False
     head, key_id = attestation.get("head"), attestation.get("keyId")
@@ -134,6 +134,8 @@ def verify_head_attestation(attestation: Any, domain: dict[str, Any], keys: list
         if not suite.is_signature(signature):
             return False
         return suite.verify(head_attestation_hash(domain, head, algorithm), signature, suite.normalize_credential(key["credential"]))
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return False
 

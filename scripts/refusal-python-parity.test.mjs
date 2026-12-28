@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const python = spawnSync("python3", ["-I", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); from irontrellis.refusals import ROWS; print(json.dumps(ROWS))", join(ROOT, "python", "src")], { encoding: "utf8" });
+const python = spawnSync("python3", ["-I", "-B", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); from irontrellis.refusals import ROWS; print(json.dumps(ROWS))", join(ROOT, "python", "src")], { encoding: "utf8" });
 const available = python.error === undefined && python.status === 0;
 
 test("Python refusal rows: a code shared with the irontrellis command has the same sentence and effect", { skip: available ? false : "python3 is not available on this machine (" + (python.error?.message ?? python.stderr?.trim() ?? "") + ")" }, async () => {
@@ -23,7 +23,7 @@ test("Python refusal rows: a code shared with the irontrellis command has the sa
     : Object.hasOwn(messages.CORE_MESSAGES, code) ? { sentence: messages.CORE_MESSAGES[code], effect: messages.CORE_MESSAGE_ROWS[code].effect } : undefined;
   const shared = Object.keys(rows).filter((code) => cli(code) !== undefined).sort();
   // The codes both surfaces print today: a code dropped from either table must be a deliberate change of this list.
-  assert.deepEqual(shared, ["FILE_UNAVAILABLE", "INTERNAL_ERROR", "INVALID_HISTORY", "UNSUPPORTED_VERSION"]);
+  assert.deepEqual(shared, ["FILE_UNAVAILABLE", "INTERNAL_ERROR", "INVALID_HISTORY", "INVALID_INPUT", "UNSUPPORTED_VERSION"]);
   for (const code of shared) {
     assert.equal(rows[code].sentence, cli(code).sentence, code + ": sentence");
     assert.equal(rows[code].effect, cli(code).effect, code + ": effect");

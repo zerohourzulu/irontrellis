@@ -44,6 +44,24 @@ export function checkLog(dataDir: string, trust: Readonly<{ verifierKey: string;
   const logPath = join(dataDir, LOG_FILE);
   const offsets: number[] = [];
   const lengths: number[] = [];
+  // The checkpoints are read before the log is opened: a witness that serves meanwhile appends an entry first and its checkpoint
+  // after it, so every checkpoint read here lies within the log read below (the order of a backup too, README "Backup").
+  const records: CheckpointRecord[] = [];
+  const checkpointProblems: CheckProblem[] = [], checkpointWarnings: string[] = [];
+  let checkpointLine = 0;
+  try {
+    const scan = scanLines(join(dataDir, CHECKPOINTS_FILE), (line) => {
+      checkpointLine = line.lineNumber;
+      try {
+        records.push(parseCheckpointLine(line));
+      } catch (error) {
+        checkpointProblems.push({ file: CHECKPOINTS_FILE, line: line.lineNumber, message: error instanceof Error ? error.message : String(error) });
+      }
+    });
+    if (scan.tornBytes > 0) checkpointWarnings.push(`${CHECKPOINTS_FILE} ends in a torn line of ${scan.tornBytes} bytes`);
+  } catch (error) {
+    checkpointProblems.push({ file: CHECKPOINTS_FILE, line: checkpointLine + 1, message: error instanceof Error ? error.message : String(error) });
+  }
   let fd: number | undefined;
   try {
     fd = openRegularFileSync(logPath); // a FIFO or device there is a problem, never blocked on
@@ -84,21 +102,8 @@ export function checkLog(dataDir: string, trust: Readonly<{ verifierKey: string;
     if (fd !== undefined) closeSync(fd);
   }
 
-  const records: CheckpointRecord[] = [];
-  let checkpointLine = 0;
-  try {
-    const scan = scanLines(join(dataDir, CHECKPOINTS_FILE), (line) => {
-      checkpointLine = line.lineNumber;
-      try {
-        records.push(parseCheckpointLine(line));
-      } catch (error) {
-        problems.push({ file: CHECKPOINTS_FILE, line: line.lineNumber, message: error instanceof Error ? error.message : String(error) });
-      }
-    });
-    if (scan.tornBytes > 0) warnings.push(`${CHECKPOINTS_FILE} ends in a torn line of ${scan.tornBytes} bytes`);
-  } catch (error) {
-    problems.push({ file: CHECKPOINTS_FILE, line: checkpointLine + 1, message: error instanceof Error ? error.message : String(error) });
-  }
+  problems.push(...checkpointProblems);
+  warnings.push(...checkpointWarnings);
   const logComplete = !problems.some((problem) => problem.file === LOG_FILE);
   let previousSize = -1, previousTime = -1;
   // 1.0.0-rc.3 (Astra-Sec task 4, finding 3): the outer `time` is not signed; check-log reports one that goes backwards or lies

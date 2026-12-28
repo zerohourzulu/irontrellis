@@ -9,7 +9,7 @@ import { fakeRekorV2 } from "../../core/test/helpers/fake-rekor.mjs";
 import { fakeTsa } from "../../core/test/helpers/fake-tsa.mjs";
 import { twoOfTwo, start, events, nthPrepared } from "./support/cosign-fixture.mjs";
 import { serve, pemOf } from "./support/rekor-fixture.mjs";
-import { expectedWord } from "./support/printed-command.mjs";
+import { printedAnchorCompletion } from "./support/anchor-advice.mjs";
 
 for (const earlyMove of [false, true]) test(earlyMove ? "head change before TSA leaves timestamps unavailable and completion uses the original paths" :
   "compound anchor with TSA, missing final signer and a new head completes offline with fresh signatures", async t => {
@@ -81,9 +81,9 @@ for (const earlyMove of [false, true]) test(earlyMove ? "head change before TSA 
   const args = ["anchor", "--complete", request.input.attemptId, "--history", h.history, "--cosign-dir", dir, "--cosign-timeout", "15s"];
   const missingDirectory = await spawn(["anchor", "--complete", request.input.attemptId, "--history", h.history]).done;
   assert.equal(missingDirectory.value.error.context.reason, "ANCHOR_SIGNATURES_REQUIRED", missingDirectory.stdout);
-  // The attempt id is printed as this platform's shell word (the test's own rule, support/printed-command.mjs): on Windows
-  // (PowerShell) one that starts with a digit is quoted.
-  assert.ok(missingDirectory.value.error.message.includes(`irontrellis anchor --complete ${expectedWord(request.input.attemptId)} --history <history> --cosign-dir <private-directory>`), missingDirectory.value.error.message);
+  // The printed command, each word quoted by this platform's rule, with the two placeholders filled. It is run below. It names
+  // the journal by its resolved path (on macOS the temporary folder is behind a link).
+  const printed = printedAnchorCompletion(missingDirectory.value.error.message, { attempt: request.input.attemptId, history: h.history, journal: realpathSync(journal), directory: dir });
   assert.equal(log.requests.length, 1);
   assert.equal(tsaCalls, earlyMove ? 0 : 2);
   assert.deepEqual(readFileSync(h.history), readFileSync(trusted));
@@ -100,7 +100,8 @@ for (const earlyMove of [false, true]) test(earlyMove ? "head change before TSA 
     assert.equal(rejected.value?.error?.code, "ANCHOR_RECEIPT_INVALID", rejected.stdout);
     assert.match(rejected.stdout, /another attempt, history file or disposition journal/);
   }
-  const completion = spawn(args);
+  // The printed command as it stands; the time limit is the test's own.
+  const completion = spawn([...printed.argv, "--cosign-timeout", "15s"]);
   const consent = await nthPrepared(dir, 1, completion);
   const second = await spawn(["cosign", consent, "--key", h.o2File, "--trusted-history", trusted, "--yes"]).done;
   assert.equal(second.code, 0, second.stdout + second.stderr);

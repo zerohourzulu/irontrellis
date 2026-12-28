@@ -122,7 +122,7 @@ test("ruling 20261122T170927Z G1, per-call with recordCalls, a templated request
   const closedAnswer = await g.run("read_incident", { document: "incident" });
   assert.deepEqual(closedAnswer, { status: "REFUSED", reason: "RUNTIME_NOT_CURRENT", mayHaveCommitted: false, detail: "the runtime admission is not current",
   // MR-173 (f22 step 3, G7): publicError adds the client's next step and the effect sentence (keys added, none renamed).
-  nextStep: "Start a new session, then make the call again.", outcome: "Nothing was dispatched." }, "the answer is unchanged");
+  nextStep: "Ask the operator of this gateway; the steps are in docs/reference/REFUSALS.md under RUNTIME_NOT_CURRENT.", outcome: "Nothing was dispatched." }, "the answer is unchanged");
   const added = events().slice(from);
   await g.close(); open = false; // waits for the side lines still running
   assert.equal(added.length, 1, "one record");

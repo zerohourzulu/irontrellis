@@ -3,7 +3,7 @@
 // realpathLooseChecked answer undefined (protect.ts then refuses the call, UNCHECKABLE_INPUT), where 4206473b took it as written
 // (POSIX) or as missing (win32) and compared a lexical path against the protected set. A lock file that cannot be examined is
 // refused, where 4206473b retried without end (no deadline check on that path). Controls: a component that is really missing.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

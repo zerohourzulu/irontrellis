@@ -17,6 +17,7 @@ import { openGatewaySharedCore, confirmRelay, relayCodeMessage, type SharedCore,
  *   intent through the execution API.
  */
 import { randomUUID } from "node:crypto";
+import { types } from "node:util";
 import type { JsonSchemaValidator } from "@modelcontextprotocol/server";
 import { Ajv, AjvJsonSchemaValidator, addFormats } from "@modelcontextprotocol/server/validators/ajv";
 import {
@@ -26,10 +27,12 @@ import {
   type AdapterSubmissionResult, type AuthorizationDomain, type ContentHash, type ExecutionDispatchContext, type HistoryStore, type LocalExecutionOptions, type ReplayState, type RuntimeSessionRecord,
   type WhyQueryResult, versionSetAtLeast,
 } from "@ramex-labs/irontrellis";
-import { GatewayError, algorithmFor, check, codeOf, data, defineField, durableCreate, exact, hash, id, innerOf, privateDirectory, readPrivate, same, type Json } from "./data.ts";
-import { CLIENT_STEPS, CORE_REFUSAL_ROWS } from "./refusal-rows.ts";
-import { approval, captureUpstream, connectUpstream, type ToolApproval, type UpstreamConfig, type UpstreamConnection, type UpstreamResult } from "./upstream.ts";
+import { GatewayError, algorithmFor, check, codeOf, data, PROFILE_DOMAIN, PROFILE_STEPS, withOperatorStep, defineField, durableCreate, exact, hash, id, privateDirectory, readPrivate, same, type Json } from "./data.ts";
+import { captureUpstream, causeOfCall, checkApproval, connectUpstream, type ToolApproval, type UpstreamConfig, type UpstreamConnection, type UpstreamResult } from "./upstream.ts";
 import { UpstreamFrameWindow, UpstreamRateLimited } from "./stdio.ts";
+import { readUpstreamEnvironment, type UpstreamEnvironment } from "./upstream-environment.ts";
+import { DescriptionWatch, checkDescription, describedTool } from "./tool-description.ts";
+import { RefusedToolWatch } from "./tool-refused.ts";
 import { UPSTREAM_RATE } from "#test-seams";
 /** A seam field only as the seam object's own data property (never from a prototype), as dispatch-files reads its seam. */
 function ownSeam<T extends object, K extends keyof T>(seams: T, key: K): T[K] | undefined {
@@ -37,23 +40,28 @@ function ownSeam<T extends object, K extends keyof T>(seams: T, key: K): T[K] | 
   return descriptor !== undefined && Object.hasOwn(descriptor, "value") ? (descriptor.value as T[K]) : undefined;
 }
 import { openAnchorBarrierFromIdentity, type BoundedAnchorBarrier as AnchorBarrier, type LiveAnchoringOptions, type SelectedAnchorReport, type AnchorHistoryIdentity, type AnchorHistoryProgress } from "./anchor-barrier.ts";
-import { appendBarrier, assertNotStopped, dispatchPaths, openBarrierIndex, readBarrierChain, readDispatchRequest, retainDispatchRequest } from "./dispatch-files.ts";
+import { appendBarrier, assertNotStopped, dispatchPaths, dispatchRequestLost, openBarrierIndex, readBarrierChain, readDispatchRequest, retainDispatchRequest, replyPresent } from "./dispatch-files.ts";
 import { openRecordLookup } from "./record-lookup.ts";
 import { clearRecordedStopping, createStopping, createAmbiguousStop, readAnyStop, stoppingExists, stoppingPath } from "./stopping-files.ts";
-import { readRecoveryPermit, recoveryPermitPresent, consumeRecoveryPermit, type RecoveryPermit } from "./recovery-permit.ts";
+import { PERMIT_VALID_MS, readRecoveryPermit, recoveryPermitPresent, tracePresent as traceInFolder, usedRecoveryPermitPresent, consumeRecoveryPermit, type RecoveryPermit } from "./recovery-permit.ts";
 import { DEFAULT_STORAGE_SLOT, STORAGE_REMEDIES, inspectStorageGeneration, inspectStorageGenerationView, checkStorageGeneration, predatesStorageRecovery, requireStorageGeneration, type StorageBinding } from "./storage-generation.ts";
 import { createGatewayStorageInspector, type GatewayStorageSnapshot } from "./shared-snapshot.ts";
 import type { PackedItemRequest } from "@ramex-labs/irontrellis/adapter";
-import { historyReaderText, LINE_REFUSAL_TEMPLATES } from "./history-reader-text.ts";
 import { beginRecordReadOperation, openRetainedRequestReader, recordReadBudget, type RecordReadBudget, type RetainedRequestReader } from "./retained-request.ts";
 import { markDispatchStart, h2Await } from "./h2-trace.ts";
-import { closedReason, gatewayBeforeInvokeFailure, recordPolicyFailure, type GatewayFailureStage } from "./before-invoke-failure.ts";
+import { answerRanOut, closedReason, gatewayBeforeInvokeFailure, historyAlarm, isServerFailure, recordAnchoredFailure, recordHistoryAlarm, recordPolicyFailure, type GatewayFailureStage } from "./before-invoke-failure.ts";
 import { hasHistoryDispatchEvidence } from "./dispatch-evidence.ts";
+import { judgeSent, mustSayMaybeSent, type Sent } from "./maybe-sent.ts";
+import { awaitingWitnessCheck } from "./operations-case.ts";
+import { operatorLine, startOperatorOutput } from "./operator-output.ts";
 import { RECORD_KINDS, createRecorder, upstreamReport, type ConnectorIdentity, type RecordKind, type Recorder } from "./records.ts";
 import { captureRelayOptions, checkRelayOpening, confirmRelayFolder, createRelayBinding, relayDispatchNotStarted, type RelayOptions, type RelayBinding, type RelayStepWriter, type RelayStop, type RelayHostFacts } from "./outbox-relay.ts";
 export type { RelayOptions } from "./outbox-relay.ts";
 import { buildRelayQueue, type RelayQueueQuery, type RelayQueueResult } from "./relay-queue.ts";
+import { CORE_REFUSALS, historyRefusal, isSafeCode, notAdmittedWords, outcomeRecorded, publicError, READ_ONLY_REMEDY, type DispatchState, type GatewayResult } from "./gateway-public-error.ts";
+export { CORE_REFUSALS, CORE_REFUSAL_ROWS, publicError, RATE_LIMIT_BEFORE_DISPATCH, READ_ONLY_REMEDY, type DispatchState, type GatewayResult } from "./gateway-public-error.ts";
 import { computedCode } from "./gateway-codes.ts";
+import { APPROVAL_CHANGED_MAYBE_SENT, APPROVAL_CHANGED_WAITING, APPROVAL_NEXT_MAYBE_SENT, APPROVAL_NEXT_WAITING, ENTRY_CHANGED_MAYBE_SENT, ENTRY_CHANGED_WAITING, ENTRY_NEXT_MAYBE_SENT, ENTRY_NEXT_WAITING, entryBeforeAdditions, onlyEntryDiffers, termsChanges } from "./server-entry-change.ts";
 
 // ---------------------------------------------------------------- types
 
@@ -65,6 +73,10 @@ export type Job = Readonly<{
   name: string; upstream: string; tool: string; businessKey: string; action: string; resource: string; role: string; tenure: string; approval: ToolApproval;
   /** Published annotations; default derives from `approval.annotations`, else a non-read-only, idempotent, open-world tool. */
   annotations?: ToolAnnotations;
+  /** The text the agent reads about this job after the gateway's fixed sentence (tool-description.ts); absent: the fixed sentence only. */
+  description?: string;
+  /** The digest of the server's own text when the operator approved the tool; a later text that differs from it is reported. */
+  descriptionDigest?: string;
   /** What the upstream's `structuredContent.irontrellis` reports are recorded for this job (format 2; needs the connector session). */
   records?: readonly RecordKind[];
 }>;
@@ -74,6 +86,10 @@ export type PerCallTool = Readonly<{
   /** Core action checked for each call; default: the upstream tool name. */
   action?: string;
   annotations?: ToolAnnotations;
+  /** As for jobs. */
+  description?: string;
+  /** The digest of the server's own text when the operator approved the tool; a later text that differs from it is reported. */
+  descriptionDigest?: string;
   /** As for jobs; `effect` and `receipt` need `recordCalls` (an admitted intent to bind to). */
   records?: readonly RecordKind[];
 }>;
@@ -99,8 +115,23 @@ export type PerCallOptions = CommonOptions & Readonly<{
 }>;
 export type GatewayOptions = ExactlyOnceOptions | PerCallOptions;
 export type ToolListing = Readonly<{ name: string; description: string; inputSchema: Json; annotations: ToolAnnotations }>;
-export type GatewayResult = Readonly<{ status: string; reason?: string; operationId?: string; upstreamResult?: UpstreamResult; [key: string]: unknown }>;
+/**
+ * `assertCurrent` stops a call only by throwing, and at once: it is asked again and again up to the send. It returns nothing (or
+ * `true`). Any other answer, `false` or a promise for example, refuses the call, and standard error says why.
+ */
 export type RunOptions = Readonly<{ assertCurrent?: () => void }>;
+const synchronousGuard = (guard: () => unknown): (() => void) => {
+  let told = false;
+  return () => {
+    const answer = guard();
+    if (answer === undefined || answer === true) return;
+    const promise = answer !== null && typeof answer === "object" && typeof (answer as { then?: unknown }).then === "function";
+    if (types.isPromise(answer)) void Promise.prototype.then.call(answer, undefined, () => undefined);
+    if (!told) operatorLine(`irontrellis: a call was refused, because assertCurrent answered ${promise ? "a promise" : "something other than undefined or true"}. It must check synchronously, throw to stop the call, and otherwise return nothing.\n`);
+    told = true;
+    check(false, "ACCESS_NOT_CURRENT");
+  };
+};
 export interface Gateway {
   readonly mode: GatewayMode;
   tools(): readonly ToolListing[];
@@ -135,14 +166,49 @@ const reservedToolNames = new Set(["irontrellis_status", "irontrellis_why"]);
  * The per-call path's notice where an attempt makes the outcome uncertain: a per-call gateway never repeats a call (each
  * call has a fresh operation id), so its remedy is to inspect and resolve with the provider, not to repeat a job.
  */
-export const PER_CALL_UNKNOWN_NOTICE = "An attempt may have reached the provider and its outcome is unknown; the gateway never sends this call again. Inspect: `irontrellis-mcp-ops inspect --config <gateway.json>`, and resolve the outcome with the provider before making a new call.";
+export const PER_CALL_UNKNOWN_NOTICE = "An attempt may have reached the provider. Resolve the outcome with the provider before making another call. Each new call starts a new operation.";
+/** BUSY: nothing was sent and nothing recorded for this call. */
+const BUSY_STEP = "Another call is running, and this gateway takes one at a time. Nothing was sent for this call. Make it again when the other one has ended.";
 /** The unrecorded per-call path's notice where the outcome is uncertain: nothing was recorded, so nothing can be inspected. */
 export const UNRECORDED_UNKNOWN_NOTICE = "The request reached the provider and its outcome is unknown; this call was not recorded and the gateway never sends it again. Resolve the outcome with the provider before making a new call.";
 /** GATEWAY-RATE-01, prefixed to the path's notice when the upstream connection closed on the frame rate with a call in flight. */
 export const RATE_LIMIT_AFTER_DISPATCH = "The upstream connection closed because the upstream sent more frames than the rate allows (GATEWAY-RATE-01: 1,024 in any 60 s) while this call was in flight. ";
-/** GATEWAY-RATE-01: a call refused before anything was recorded or sent. */
-export const RATE_LIMIT_BEFORE_DISPATCH = "Refused before dispatch: the upstream frame rate (GATEWAY-RATE-01: 1,024 frames in any 60 s) is used up. Nothing was recorded or sent; make the call again after retryAfterSeconds.";
-export const ATTEMPT_PRESENT_NOTICE = "An attempt may have reached the provider and cannot be closed as not dispatched. Inspect: `irontrellis-mcp-ops inspect --config <gateway.json>`. Repeat the same exactly-once gateway job with its original arguments for the recorded or unknown outcome; resolve any uncertainty with the provider.";
+export const ATTEMPT_PRESENT_NOTICE = "An attempt may have reached the provider and cannot be closed as not dispatched. Check the original job with irontrellis_status from a session with inspection permission. If the outcome is unclear, check with the provider before doing the work another way.";
+/** With live anchoring no run sends a job whose kept request is gone, and no permit changes that; so the notice names the two ways that do work. The look
+ * at the provider comes before both: with the file back, and no other trace of a sending, a run sends the job without a permit. */
+const REQUEST_LOST_NOTICE = "The kept request of this job is gone or can't be read, so this gateway can't send it, and a recovery permit doesn't change that. Whether the call was sent before is not known, so the owner looks at the provider first, once the provider has had its usual time to show a call. If the call is there, or there is any doubt, put nothing back and leave the job as it is; its outcome stays unknown here. Only if the provider shows that the call isn't there, the owner can put the request file back, or end this agent session and close the job with `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>`.";
+const PERMIT_INVALID_NOTICE = "The recovery permit is missing, expired, used or no longer matches the current history or storage. Run `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>`.";
+/** The answer about a job whose call may have been sent by an earlier run: never "not dispatched". A stop keeps its own status. */
+const outcomeUnknown = (reason: string, operationId: string) => ({ status: reason === "STOPPED" ? "STOPPED" : "OUTCOME_UNKNOWN", reason, operationId, mayHaveCommitted: true, externalOutcome: "NOT_PROVEN" }) satisfies GatewayResult;
+/** Jobs that a gateway of this process sent, by storage directory and operation. A second gateway on that directory can still be in the run that admitted
+ * the job when all files of the sending are lost: then that run must not count it as unsent. `runs` holds the runs under way, whose call may
+ * still wait for its reply; `sentHere` holds the last send: its time, and the permits that this process had seen for the job by then. Both say
+ * "sent" only, never "not sent". Such a job is not sent again by this process, unless the owner gave a permit after that. */
+type LastSend = Readonly<{ at: number; permits: ReadonlySet<ContentHash> }>;
+const sentHere = new Map<string, LastSend>(), runs = new Set<Readonly<{ key: string; sent: () => boolean }>>(), permitsSeen = new Map<string, ReadonlySet<ContentHash>>();
+const beingSent = (key: string): boolean => [...runs].some((run) => run.key === key && run.sent());
+const sentInThisProcess = (key: string): boolean => sentHere.has(key) || beingSent(key);
+// The path alone is enough: before every send a gateway finds the storage record of its folder by the path as text, and compares the path in it too
+// (storage-generation.ts). So on the same folder under another spelling it sends nothing. Row AG63 (attempt-gone.test.mjs) turns red if both are
+// ever loosened; then this key has to change too.
+const sendKey = (storage: string, operationId: string): string => `${storage}\0${operationId}`;
+/** Whether the owner gave this permit after the last send: an unused one from before can come back with an older copy of the folder. Both have to
+ * hold, because a clock can be wrong: this process had not seen it by then, and its time is later. In doubt the answer is no. */
+const givenAfterSend = (key: string, permit: RecoveryPermit): boolean => {
+  const last = sentHere.get(key);
+  return !beingSent(key) && (last === undefined || !last.permits.has(hash(permit)) && permit.expiresAt - PERMIT_VALID_MS > last.at);
+};
+/** What an earlier call leaves beside the file of the attempt: its barrier record, or the owner's permit that it used; and what this process knows. */
+const tracePresent = (storage: string, operationId: string): boolean => sentInThisProcess(sendKey(storage, operationId)) || traceInFolder(storage, operationId);
+/** For a job that the history does not show (an older one was put back), the owner's unused permit is a trace too: it is given only when the call may have been sent. */
+const olderTrace = (storage: string, operationId: string): boolean => tracePresent(storage, operationId) || recoveryPermitPresent(storage, operationId);
+// Names the command only. An agent may read this; what a second send needs is said by the command, to the owner who runs it.
+const PERMIT_REQUIRED_NOTICE = "This call did not dispatch. The host has no attempt or recovery permit, but an earlier external outcome is not proven. Run `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>` for owner review.";
+// No command helps once a permit was used, so none is named.
+const PERMIT_SPENT_NOTICE = "The owner's permit for one more send was used, so this call may have been sent. No second permit is given. The owner looks at the provider: if the work is there, this job stays as it is; if it is not there and is still wanted, the owner starts it as a new operation.";
+const PERMIT_KEPT_NOTICE = "This run stopped before the call, for the reason named here, and did not use the owner's permit. When the cause is gone, the same call uses the permit, as long as it still fits (15 minutes at most, and nothing else added to the history). Whether an earlier run sent the job is not known.";
+const permitNotice = (storage: string, operationId: string): string => usedRecoveryPermitPresent(storage, operationId) ? PERMIT_SPENT_NOTICE : PERMIT_INVALID_NOTICE;
+const PERMIT_READY_NOTICE = "The owner permitted one more send. The next run of this job uses the permit if it still fits. Whether the call was sent earlier is not known.";
 const STOPPING_NOTICE = "No dispatch-start record is present on this host. Owner review is required; the external outcome is not established. After checking the local attempt and external outcome, use `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>` if the reconciliation conditions are met.";
 const AMBIGUOUS_NOTICE = "Current accounting or authority identity could not be established. No dispatch was started by this check and the admission stays open. Run `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>` to recheck it. This local stop does not establish an external outcome.";
 function stopInfo(storage: string, operationId: string): Readonly<{ reason: "STOPPING" | "AMBIGUOUS_STOP"; notice: string }> {
@@ -160,179 +226,18 @@ export const RESERVED_TOOL_NAMES: ReadonlySet<string> = Object.freeze({
   [Symbol.iterator]: () => reservedToolNames.values(),
 });
 const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
-const SAFE_CODES: ReadonlySet<string> = new Set([
-  "CAPACITY_CONTROL_ONLY", "CAPACITY_EVENT_LIMIT", "CAPACITY_RESERVED", "CAPACITY_INCOMPATIBLE", "INVALID_INPUT", "TOOL_CHANGED", "CATALOG_LIMIT", "CATALOG_CONFLICT",
-  "RUNTIME_NOT_CURRENT", "OPERATION_CONFLICT", "HISTORY_CONFLICT", "HISTORY_LIMIT", "HISTORY_FILE_LIMIT", "ROLLBACK_DETECTED", "SIGNER_FAILED", "STORAGE_UNAVAILABLE",
-  "INSPECTION_DENIED", "UNKNOWN_TOOL", "INVALID_ARGUMENTS", "PROFILE_MISMATCH", "CLOCK_INVALID", "ACCESS_NOT_CURRENT", "NOT_A_JOB", "RESPONSE_LIMIT", "UNSUPPORTED_RESULT",
-  "UPSTREAM_UNAVAILABLE", "HOST_NOT_OWNED", "KEY_UNAVAILABLE", "WRITE_UNCONFIRMED", "TRANSITION_REJECTED", "CLOCK_AHEAD_OF_READER", "FORMAT_READ_ONLY", "HISTORY_IDENTITY_MISMATCH", "WITNESS_UNAVAILABLE",
-  "CHALLENGE_PROFILE_READ_ONLY", "INVALID_HISTORY", "UPSTREAM_RATE_LIMIT",
-]);
-/**
- * Item 5 of the H2 findings (Astra 20261110T022257Z): EVERY core error code has an explicit public form, so a core refusal
- * met on the pooled path is never flattened into GATEWAY_UNAVAILABLE. Each entry is the core code and one fixed, path-free
- * sentence (never the error's own message, which may hold a path or record content). INVALID_HISTORY also carries the
- * core's plain reason and record position (historyRefusal). COMMITTED_WITH_FINDING is not a refusal and is handled first.
- * refusal-codes.test.mjs reads the core's IronTrellisErrorCode list and fails on any code missing here.
- */
-export const CORE_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
-  CAPACITY_RESERVED: "the history's control-event reserve is reached; only control events can be written",
-  CAPACITY_INCOMPATIBLE: "the capacity settings are incompatible with this history",
-  CAPACITY_EVENT_LIMIT: "the history has reached its event limit",
-  CAPACITY_BATCH_UNSUPPORTED: "batched writes are not supported for this history",
-  CAPACITY_EXPECTED_HEAD_REQUIRED: "this write needs an expected head",
-  INVALID_INPUT: "the request was not valid",
-  INVALID_HISTORY: "the history failed verification",
-  HISTORY_LIMIT: "the history has reached a limit",
-  HISTORY_EXISTS: "a history already exists at the configured location",
-  PROFILE_MISMATCH: "the history does not match the gateway's configured profile",
-  CLOCK_INVALID: "the clock reading was not valid",
-  HISTORY_CONFLICT: "another writer changed the history; retry the call",
-  POLICY_EVIDENCE_UNAVAILABLE: "the policy evidence needed for this call is unavailable",
-  RUNTIME_NOT_CURRENT: "the runtime admission is not current",
-  OPERATION_CONFLICT: "this operation conflicts with one already recorded",
-  SIGNER_FAILED: "the signer did not sign",
-  RECEIPT_UNAVAILABLE: "the receipt is unavailable",
-  TRANSITION_REJECTED: "the history's rules decline this transition",
-  READ_UNAVAILABLE: "the history could not be read",
-  WRITE_UNCONFIRMED: "the write could not be confirmed",
-  ROLLBACK_DETECTED: "the history is behind a head already seen (rollback)",
-  CONTROL_AUTHORIZATION_INVALID: "the control authorization is not valid",
-  KEY_UNAVAILABLE: "a required key is unavailable",
-  KEY_MISMATCH: "the supplied key does not match the required key",
-  CAPACITY_CONTROL_ONLY: "only control events can be written now",
-  HISTORY_FILE_LIMIT: "the history file has reached its size limit",
-  MIGRATION_UNSUPPORTED: "this migration is not supported",
-  KEY_EXISTS: "a key already exists at the configured location",
-  ANCHOR_LOG_UNREADABLE: "the anchor log could not be read",
-  WITNESS_UNREADABLE: "the witness state could not be read",
-  WITNESS_STATE_CONFLICT: "The witness state update or release of its lock could not be confirmed. Check whether the change was recorded before acting again.",
-  WITNESS_UNAVAILABLE: "a required witness is unavailable",
-  WITNESS_SPLIT_VIEW: "the witnesses report different heads (split view)",
-  WITNESS_REJECTED: "a witness rejected the head",
-  FORMAT_READ_ONLY: "the history's format is read-only for writes",
-  CHALLENGE_PROFILE_READ_ONLY: "the process runs a verify-only profile; nothing is written",
-  MIGRATION_MARKER_INVALID: "the migration marker is not valid",
-  SNAPSHOT_STALE: "the snapshot was stale and is rebuilt from the history",
-  HISTORY_IDENTITY_MISMATCH: "the file is not the history this gateway is configured for",
-  ATTESTED_STATE_ROOT_MISMATCH: "an owner attestation names a state root this history does not have",
-  ATTESTED_HEAD_COMMITMENT_MISMATCH: "an owner attestation names a head this history does not have",
-  CHECKPOINT_MISMATCH: "a checkpoint disagrees with the history's own state",
-  DISPOSITION_NOT_RECORDED: "an override's disposition was not recorded",
-  COMMITTED_WITH_FINDING: "the write was committed and a later check found a problem",
-  DUTY_WRITER_REQUIRED: "this write needs the duty writer",
-  CAPACITY_EXCEEDED: "a hard capacity limit is reached",
-  EFFECT_LIMIT: "the intent has reached its effect limit",
-  COUNTERPARTY_SIGNATURE_INVALID: "the counterparty signature does not verify",
-  REFUSAL_NOT_REPRODUCED: "the recorded refusal could not be reproduced",
-  CLOCK_AHEAD_OF_READER: "the history's clock is ahead of this reader",
-  SESSION_FENCED: "the session is fenced",
-  OBSERVATION_DUPLICATE: "this observation is already recorded",
-  TRANSITION_INVALID: "the transition is not valid",
-});
-/** f22 step 2 (route C; MR-173): CORE_REFUSALS gains {nextStep, effect} per code in CORE_REFUSAL_ROWS (refusal-rows.ts), the same key set. */
-export { CORE_REFUSAL_ROWS } from "./refusal-rows.ts";
-/** f22 G7 (Q1): the codes whose innermost closed subreason may reach an MCP client as errorReason. Default closed; each
- * promotion is reviewed by Astra-Sec. STORAGE_UNAVAILABLE's subreasons are closed tokens it already names in storageReason;
- * in session it gives the loader's pair, as inspect does (§6). */
-const CLIENT_ERROR_REASON: ReadonlySet<string> = new Set(["STORAGE_UNAVAILABLE"]);
-/** MR-175: the effect sentence an MCP client reads (the effect token never leaves). */
-const RECORDED_CODES: ReadonlySet<string> = new Set(["COMMITTED_WITH_FINDING", "DISPOSITION_NOT_RECORDED", "WRITTEN_UNATTESTED", "WRITTEN_PENDING"]);
-/**
- * H2 (FABLE-REVIEW-01, MR-212): what the call site knows about this call's dispatch to the upstream tool. publicError cannot
- * know it, so it never assumes it: "Nothing was dispatched." is said only for NOT_DISPATCHED, which a call site passes only
- * where the request was not written (and, for a recorded execution, no attempt file is present). DISPATCHED: the request
- * was written to the upstream tool (it may have acted on it). UNKNOWN (the default): neither is proven.
- */
-export type DispatchState = "NOT_DISPATCHED" | "DISPATCHED" | "UNKNOWN";
-const NOTHING_DISPATCHED = "Nothing was dispatched.";
-const DISPATCHED_OUTCOME = "This call reached the upstream tool, which may have acted on it: do not repeat it before the operator of this gateway has checked what it did.";
-const POSSIBLE_OUTCOME = "This call may have been committed: do not repeat it before the operator of this gateway has checked the history.";
-/** The client step wherever the call may have taken effect: never one that invites the same call again (FABLE-REVIEW-01 H2). */
-const NO_REPEAT_STEP = "Do not repeat this call. Ask the operator of this gateway to check what it did first.";
-const clientOutcome = (code: string | undefined, mayHaveCommitted: boolean, dispatch: DispatchState): string => code !== undefined && RECORDED_CODES.has(code) ? "The change was recorded."
-  : dispatch === "DISPATCHED" ? DISPATCHED_OUTCOME
-  // Astra 20261213T041451Z section C: a witness side-file conflict may have replaced the side file, whatever its reason: possible.
-  : mayHaveCommitted || code === "WRITE_UNCONFIRMED" || code === "WITNESS_STATE_CONFLICT" || dispatch === "UNKNOWN" ? POSSIBLE_OUTCOME : NOTHING_DISPATCHED;
-/** H2: a step that invites the call again is replaced where the call may have taken effect; a "do not repeat" step stays. */
-const clientStepFor = (step: string, outcome: string): string => outcome === NOTHING_DISPATCHED || /^Do not repeat/.test(step) ? step : NO_REPEAT_STEP;
-/**
- * H2 bar G5 (refusal parity; the Coordinator, 10 Nov 2026): a history the core finds invalid DURING a session is refused with the
- * core's own code and reason, as a fresh open reports it, not as GATEWAY_UNAVAILABLE. Only one of Core's fixed reader texts is
- * passed ("record 1643: record integrity check failed", "history file has an incomplete record"; MR-318: Core's allow-list,
- * historyReaderText, replacing the lower-case shape check, which let a history's own identifiers through); anything else keeps
- * the code and drops the text.
- */
-function historyRefusal(error: unknown): Readonly<{ detail?: string; position?: number }> {
-  const e = error as { message?: unknown; detail?: unknown } | null;
-  const message = typeof e?.message === "string" ? e.message : "";
-  const position = (e?.detail as { position?: unknown } | null | undefined)?.position;
-  const at = typeof position === "number" && Number.isSafeInteger(position) && position >= 0 ? position : undefined;
-  // MR-346 (a): a line Core refuses as rewritten by another tool: Core's short finding and its closed code, with no command and no
-  // restore advice (the agent stops and reports the code to its operator; the operator's surfaces name the command).
-  const line = lineRefusalOf(error);
-  return {
-    ...(line !== undefined ? { detail: `The history file is not as IronTrellis wrote it: ${at === undefined ? "" : `record ${at}: `}${line.finding} Code: ${line.code}.` }
-      : historyReaderText(message) !== undefined ? { detail: historyReaderText(message)! } : {}),
-    ...(at === undefined ? {} : { position: at }),
-  };
+
+/** Until inspection succeeds, an admission says only that an earlier
+ * attempt is possible. After inspection, use the same answer when the
+ * execution path still cannot rule out dispatch. */
+export function priorJobRefusal(error: unknown, admitted: boolean): GatewayResult {
+  const answer = publicError(error, admitted ? "UNKNOWN" : "NOT_DISPATCHED");
+  // A before-dispatch rate limit has a wait notice and no uncertain outcome.
+  if (!admitted || answer.status !== "REFUSED" || answer.outcome === undefined) return answer;
+  return { ...answer, mayHaveCommitted: true, ...(answer.remedy === READ_ONLY_REMEDY
+    ? { remedy: READ_ONLY_REMEDY.replace(" and nothing is dispatched", "") } : {}) };
 }
-/** MR-346 (a): the line refusal (DUPLICATE_KEY, NOT_CANONICAL, LINE_ENDING) Core's detail.reason names, with its short finding. */
-function lineRefusalOf(error: unknown): Readonly<{ code: string; finding: string }> | undefined {
-  // Own data properties only (no getter runs), as the other surfaces read Core's detail.
-  const own = (o: unknown, k: string): unknown => { if (o === null || typeof o !== "object") return undefined; const d = Object.getOwnPropertyDescriptor(o, k); return d !== undefined && Object.hasOwn(d, "value") ? d.value : undefined; };
-  const reason = own(own(error, "detail"), "reason");
-  if (typeof reason !== "string" || !Object.hasOwn(LINE_REFUSAL_TEMPLATES, reason)) return undefined;
-  return { code: reason, finding: (LINE_REFUSAL_TEMPLATES as Readonly<Record<string, Readonly<{ finding: string }>>>)[reason]!.finding };
-}
-/** The bounded public form of any failure; unknown codes become GATEWAY_UNAVAILABLE. `dispatch`: what the call site knows of
- * this call's dispatch (FABLE-REVIEW-01 H2); a caller that does not know passes nothing, and the outcome then never says nothing was dispatched. */
-export function publicError(error: unknown, dispatch: DispatchState = "UNKNOWN"): GatewayResult {
-  const code = codeOf(error);
-  // CHECKPOINT-OUTCOME-01: the record IS committed and a step after it found a problem (rollback or tamper evidence). Never
-  // a refusal and never "unknown": its own status, so no client re-submits it (a re-submission would duplicate the record).
-  if (code === "COMMITTED_WITH_FINDING") {
-    const detail = (error as { detail?: { finding?: { code?: unknown } } } | null)?.detail;
-    const finding = typeof detail?.finding?.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(detail.finding.code) ? detail.finding.code : "UNKNOWN";
-    // f22 G7 (MR-175): keys added only; the client is told the call is recorded and must not be repeated.
-    return { status: "COMMITTED_WITH_FINDING", reason: finding, committed: true, mayHaveCommitted: true, nextStep: CORE_REFUSAL_ROWS.COMMITTED_WITH_FINDING.clientStep, outcome: "The change was recorded." };
-  }
-  const mayHaveCommitted = error !== null && typeof error === "object" && (error as { mayHaveCommitted?: unknown }).mayHaveCommitted === true;
-  // A-185.3 (fail closed): the read-only refusal on an opted-in older file names its remedy (a fixed sentence, no path).
-  // Version set 2.4 (design 02 §2.4, §2.6): a storage refusal names its reason and the fixed remedy for it.
-  const storageReason = error instanceof GatewayError && error.reason !== undefined && Object.hasOwn(STORAGE_REMEDIES, error.reason)
-    && (error.code === "STORAGE_UNAVAILABLE" || (error.code === "FORMAT_READ_ONLY" && error.reason === "STORAGE_GENERATION_REQUIRED"))
-    ? error.reason as keyof typeof STORAGE_REMEDIES : undefined;
-  const remedy = storageReason !== undefined ? { storageReason, remedy: STORAGE_REMEDIES[storageReason] }
-    : error instanceof GatewayError && error.code === "FORMAT_READ_ONLY" && error.detail !== undefined ? { remedy: READ_ONLY_REMEDY } : {};
-  if (error instanceof UpstreamRateLimited && error.reason === "BEFORE_DISPATCH") {
-    return { status: "REFUSED", reason: "UPSTREAM_RATE_LIMIT", mayHaveCommitted: false, dispatchPerformed: false, retryAfterSeconds: error.retryAfterSeconds, notice: RATE_LIMIT_BEFORE_DISPATCH };
-  }
-  // f22 G7 (MR-173, MR-175): every refusal gains a next step addressed to the operator (naming no command the agent could run)
-  // and its effect sentence; errorReason only for the opt-in codes (Q1).
-  const outcome = clientOutcome(code, mayHaveCommitted, dispatch);
-  // H2: a call whose request was written says so (keys added only); its outcome at the upstream tool is not proven.
-  const dispatched = dispatch === "DISPATCHED" ? { dispatchPerformed: true, externalOutcome: "NOT_PROVEN" } : {};
-  if (code !== undefined && Object.hasOwn(CORE_REFUSALS, code)) {
-    const history = code === "INVALID_HISTORY" ? historyRefusal(error) : {};
-    // MR-346 (a): for a line refusal the agent's step is to stop and report the code to its operator (no command it could run).
-    const line = code === "INVALID_HISTORY" ? lineRefusalOf(error) : undefined;
-    const step = line !== undefined ? `Stop, and report ${line.code} to the operator of this gateway.` : (CORE_REFUSAL_ROWS as Readonly<Record<string, { clientStep: string }>>)[code]!.clientStep;
-    // H2: HISTORY_CONFLICT's fixed sentence ends "retry the call"; where the call may have taken effect that clause is dropped.
-    const detail = outcome === NOTHING_DISPATCHED ? CORE_REFUSALS[code]! : CORE_REFUSALS[code]!.replace(/; retry the call$/, "");
-    // A side-file conflict names its closed subreason (OUTSIDE_CHANGE, WITNESS_LOCK_LOST, POLICY_CHANGED, ...) as errorReason.
-    const conflictReason = code === "WITNESS_STATE_CONFLICT" ? (error as { detail?: { reason?: unknown } } | null)?.detail?.reason : undefined;
-    const errorReason = typeof conflictReason === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(conflictReason) ? { errorReason: conflictReason } : {};
-    return { status: "REFUSED", reason: code, mayHaveCommitted, ...dispatched, detail, ...errorReason, ...remedy, ...history, nextStep: clientStepFor(step, outcome), outcome };
-  }
-  const reason = code !== undefined && SAFE_CODES.has(code) ? code : "GATEWAY_UNAVAILABLE";
-  const inner = innerOf(error);
-  const sub = CLIENT_ERROR_REASON.has(reason) && error instanceof GatewayError
-    ? (inner?.lift === "transparent" ? inner.reason ?? inner.code : error.reason) : undefined;
-  return { status: "REFUSED", reason, mayHaveCommitted, ...dispatched, ...remedy, ...(sub !== undefined && /^[A-Z][A-Z0-9_]{0,63}$/.test(sub) ? { errorReason: sub } : {}),
-    nextStep: clientStepFor(CLIENT_STEPS[reason] ?? CLIENT_STEPS.GATEWAY_UNAVAILABLE!, outcome), outcome };
-}
-/** A-185.3: what an opted-in deployment on a legacy or format-1 file is told when a call must be recorded. */
-export const READ_ONLY_REMEDY = "the history is legacy/format-1 and read-only (SPEC §16.1): calls that must be recorded are refused and nothing is dispatched; run `irontrellis migrate` to write";
+
 /** The durable operation id of a business job: derived from the domain and business key, never chosen by a caller. */
 export function operationIdentity(domain: AuthorizationDomain, businessKey: string): string {
   return "mcp:" + hash({ version: "irontrellis-mcp-job/1", domain, businessKey: id(businessKey) }, algorithmFor(domain)).slice(2);
@@ -354,6 +259,15 @@ export function toolAnnotations(explicit: unknown, approved: unknown, options: R
     openWorldHint: (a.openWorldHint as boolean | undefined) ?? true,
   });
 }
+const publishedSchema = (approved: ToolApproval): Json => ({ ...approved.inputSchema, additionalProperties: false });
+/** What an agent is given about a per-call tool, all of it. The gateway serves this, and `create` shows the owner this. */
+export const perCallListing = (t: Readonly<{ name: string; tool: string; description?: string; inputSchema: Json; published: ToolAnnotations }>): ToolListing => ({
+  name: t.name, inputSchema: data<Json>(t.inputSchema), annotations: t.published,
+  description: describedTool(`Call the operator-approved ${t.tool} tool. Every call is checked against the agent's current recorded authority before it is forwarded.`, t.description),
+});
+/** The same for a tool that is still to be written into gateway.json. */
+export const listingOf = (t: Readonly<{ name: string; tool: string; description?: string; approval: ToolApproval }>): ToolListing =>
+  perCallListing({ ...t, inputSchema: publishedSchema(t.approval), published: toolAnnotations(undefined, t.approval.annotations, { idempotent: false }) });
 /** The bounded, agent-readable summary of a WHY answer. */
 export function whySummary(why: WhyQueryResult): Json {
   if (why.epistemicStatus !== "ESTABLISHED") return { decision: "INDETERMINATE", epistemicStatus: why.epistemicStatus, code: why.code };
@@ -368,6 +282,8 @@ export function whySummary(why: WhyQueryResult): Json {
 const ajv = new Ajv({ strict: false, validateFormats: true, validateSchema: false, allErrors: true });
 addFormats(ajv);
 const schemaValidator = new AjvJsonSchemaValidator(ajv);
+/** Refuses an argument schema the gateway could not serve (`create` asks before it writes one down). */
+export const checkToolSchema = (schema: Json): void => { compileSchema({ ...schema, additionalProperties: false }); };
 function compileSchema(schema: Json): JsonSchemaValidator<Json> {
   try { return schemaValidator.getValidator<Json>(schema as never); } catch { return check(false, "INVALID_INPUT") as never; }
 }
@@ -406,7 +322,7 @@ async function openRuntime(options: CommonOptions & Readonly<{ storage?: string 
       const relayHost = options.storage === undefined ? undefined : Object.freeze({ historyFile: local.historyFile,
         storage: privateDirectory(options.storage), binding: Object.freeze({ id: options.storageId, slot: options.storageSlot ?? DEFAULT_STORAGE_SLOT }),
         algorithm: algorithmFor(local.domain) });
-      const shared = await h2Await("gateway/await-001", () => (openGatewaySharedCore({ ...local,
+      const openShared = () => h2Await("gateway/await-001", () => (openGatewaySharedCore({ ...local,
         ...(options.connectorSigner === undefined ? {} : { connectorSigner: options.connectorSigner }),
         ...(options.storage === undefined ? {} : { storageBinding: { id: options.storageId, slot: options.storageSlot ?? DEFAULT_STORAGE_SLOT } }),
         inspectOperation: created.inspect,
@@ -415,6 +331,8 @@ async function openRuntime(options: CommonOptions & Readonly<{ storage?: string 
           return relayDispatchNotStarted({ ...relayHost, records: retained }, intentId, facts);
         } }),
       })));
+      // The witnesses' answer the start has already may run out while this opens (a large history): then they are asked once more.
+      const shared = await openShared().catch((error: unknown) => { if (!awaitingWitnessCheck(error)) throw error; return openShared(); });
       openedShared = shared;
       const opened = created;
       const facts = shared.facts();
@@ -450,14 +368,14 @@ async function openRuntime(options: CommonOptions & Readonly<{ storage?: string 
   // open; naming the file's format (the core API's A-30 writer path) is not the opt-in here. An older file remains
   // read-only; the modern path above always uses the one Core-owned store.
   const warning = enforcementWarning(local.historyFile, state.format, local.enforceFromReadOnlyHistory === true);
-  if (warning !== undefined) process.stderr.write(`${warning}\n`);
+  if (warning !== undefined) operatorLine(`${warning}\n`);
   // A-38.1: on a format-2 history the gateway's refusal writes are bounded by recordBudgetMs (spooled past it, drained on the next call).
   // A-185.3: an opted-in older file is read-only for the gateway too: its format is not named (no older writer), and every
   // call that must be recorded is refused before dispatch (`readOnly`, fail closed); decisions still read the file.
   const localWithFormat: LocalExecutionOptions = local;
-  check(same(state.genesis.domain, local.domain), "PROFILE_MISMATCH");
+  check(same(state.genesis.domain, local.domain), "PROFILE_MISMATCH", PROFILE_DOMAIN);
   // E5/E6, or their format-2.1 editions E8/E9 (SPEC §5.1.1): read through the edition predicate, never a fixed hash.
-  check(policyEnablesAttemptDuties(state.genesis.adapterPolicyHash), "PROFILE_MISMATCH");
+  if (!policyEnablesAttemptDuties(state.genesis.adapterPolicyHash)) throw withOperatorStep(new GatewayError("PROFILE_MISMATCH", false, "the history was not created for a gateway: its adapter edition has no attempt duties"), PROFILE_STEPS.ADAPTER_EDITION);
   const session = state.runtimeSessions.get(id(local.session));
   check(session !== undefined && session.controllerId === local.controller, "RUNTIME_NOT_CURRENT");
   const own = options.connectorSigner;
@@ -481,7 +399,7 @@ async function witnessCheck(store: HistoryStore | undefined): Promise<void> {
 /** The live state; a mismatch between the file and the configured domain is a profile error, never a silent switch. */
 function readState(rt: Runtime): ReplayState {
   const state = legacyStore(rt).state();
-  check(same(state.genesis.domain, rt.local.domain), "PROFILE_MISMATCH");
+  check(same(state.genesis.domain, rt.local.domain), "PROFILE_MISMATCH", PROFILE_DOMAIN);
   return state;
 }
 /** Raw store access exists only while a path has not migrated or for an
@@ -526,6 +444,34 @@ function readOperation(rt: Runtime, intentId: string, positions: readonly number
   check(rt.shared !== undefined, "GATEWAY_UNAVAILABLE");
   return ((validated ? rt.shared.inspectOperationStatus(intentId, positions) : rt.shared.inspectOperationLocked(intentId, positions)) as GatewayStorageSnapshot).facts;
 }
+/** The bound of the waits below: Core's bound on a wait for the writer lock (writer-wait.ts WRITER_LOCK_WAIT_MS; writer-busy.test.mjs compares the two). */
+export const WRITER_BUSY_WAIT_MS = 5_000;
+const writerBusyPause = (waits: number): Promise<void> => h2Await("gateway/writer-busy-wait", () => new Promise<void>((resolve) => { setTimeout(resolve, Math.min(2 * 2 ** Math.min(waits, 5), 50)); }));
+/**
+ * TWO-GATEWAYS-1 (the Coordinator's ruling of 25 December 2026): a call's first checks wait for a writer lock that another
+ * writer holds for a moment (an owner command, a second gateway), as the later steps of the call do in Core. Only STORE_BUSY
+ * is waited for. `checks` only reads, nothing is recorded or sent before it ends, and every try runs all of it again: each
+ * check is made on the state that is read once the lock was free. `wanted` throws when the gateway closes or the call is no
+ * longer wanted; it is asked after every pause. A free lock gives the value at once, with no wait. Past the bound: STORE_BUSY.
+ */
+function whenWriterFree<T>(checks: () => T, wanted: () => void, budget: WriterWaitBudget = writerWaitBudget()): T | Promise<T> {
+  try { return checks(); } catch (error) { if (codeOf(error) !== "STORE_BUSY" || budget.left <= 0) throw error; }
+  const start = performance.now(), deadline = start + budget.left;
+  return (async () => {
+    try {
+      for (let waits = 0; ; waits++) {
+        await writerBusyPause(waits);
+        wanted();
+        try { return checks(); } catch (error) { if (codeOf(error) !== "STORE_BUSY" || performance.now() >= deadline) throw error; }
+      }
+    } finally { budget.left -= performance.now() - start; }
+  })();
+}
+/** What one call may still wait for the writer lock in the gateway's own reads, all of them together (WRITER_BUSY_WAIT_MS at first). Core's waits are its own. */
+type WriterWaitBudget = { left: number };
+const writerWaitBudget = (): WriterWaitBudget => ({ left: WRITER_BUSY_WAIT_MS });
+/** The least that the read after a recorded call's run may wait for the writer lock, whatever the call waited before. */
+const WRITER_BUSY_AFTER_RUN_MS = 2_000;
 function generationFor(rt: Runtime, storage: string, binding: StorageBinding, intentId: string, supplied?: SharedOperationFacts) {
   if (rt.shared === undefined) return requireStorageGeneration(rt.local.historyFile, storage, binding, readState(rt));
   const read = (facts: SharedOperationFacts) => {
@@ -572,14 +518,34 @@ function assertRuntimeCurrent(rt: Runtime, state: ReplayState, at: number, tenur
     check(state.roles.get(tenure.role)?.currentTenureId === tenure.tenure && t !== undefined && !t.closed && t.agentId === s.agentId, "RUNTIME_NOT_CURRENT");
   }
 }
+/**
+ * Why an approved upstream could not be reached, for the gateway's own stderr only: the client keeps its fixed answer, which
+ * names nothing of the operator's side. The line holds the upstream's id from gateway.json and a closed errno or code, never a
+ * path, an argument or anything the program printed.
+ */
+function upstreamNotConnected(upstream: string, error: unknown): Readonly<{ cause: string; line: string }> {
+  const code = codeOf(error), cause = code !== undefined && /^[A-Z][A-Z0-9_]{1,59}$/.test(code) ? code : "UNKNOWN";
+  const detail = cause === "ENOENT" ? 'its program was not found: "command" or "cwd" of this upstream names something that does not exist'
+    : cause === "EACCES" || cause === "EPERM" ? "this user may not run its program"
+      : "its program was started or tried, and did not complete the MCP handshake";
+  return { cause, line: JSON.stringify({ notice: "UPSTREAM_NOT_CONNECTED", upstream, cause, detail, nextStep: "Check this upstream's \"command\", \"args\" and \"cwd\" in gateway.json (after a Node update the path of Node may be another one), and run that command by hand." }) + "\n" };
+}
 function upstreamPool(configs: readonly UpstreamConfig[], timeout: number) {
   const servers = new Map<string, UpstreamConfig>();
-  for (const c of configs) { check(!servers.has(c.id)); servers.set(c.id, c); }
+  // Each server's own variables, read once here: a missing one refuses the start, and a reconnect uses the same values.
+  const environments = new Map<string, UpstreamEnvironment>();
+  for (const c of configs) { check(!servers.has(c.id)); servers.set(c.id, c); environments.set(c.id, readUpstreamEnvironment(c)); }
   const connections = new Map<string, Promise<UpstreamConnection>>();
+  // The operator's one line per upstream and cause (upstreamNotConnected), said again only after a connection or for another cause.
+  const told = new Map<string, string>();
   // GATEWAY-RATE-01: one frame window per upstream id for the gateway's life, so a reconnect does not reset the rate.
   const windows = new Map<string, UpstreamFrameWindow>();
+  let descriptions = new DescriptionWatch([]);
+  const refusedTools = new RefusedToolWatch();
   return {
     servers,
+    /** The configured tools whose approved description is compared with the server's own at each check. */
+    describe(tools: Iterable<Readonly<{ name: string; upstream: string; tool: string; description?: string; descriptionDigest?: string }>>): void { descriptions = new DescriptionWatch(tools); },
     connection(serverId: string): Promise<UpstreamConnection> {
       let pending = connections.get(serverId);
       if (pending === undefined) {
@@ -594,7 +560,13 @@ function upstreamPool(configs: readonly UpstreamConfig[], timeout: number) {
           window = new UpstreamFrameWindow(rate);
           windows.set(serverId, window);
         }
-        const p = connectUpstream(servers.get(serverId)!, timeout, { window });
+        const p = connectUpstream(servers.get(serverId)!, timeout, { window }, environments.get(serverId)!,
+          (listed) => { for (const line of descriptions.lines(serverId, listed)) operatorLine(line); },
+          (code, expected, now) => { const line = refusedTools.line(serverId, code, expected, now); if (line !== undefined) operatorLine(line); });
+        p.then(() => told.delete(serverId), (error: unknown) => {
+          const { cause, line } = upstreamNotConnected(serverId, error);
+          if (told.get(serverId) !== cause) { told.set(serverId, cause); operatorLine(line); }
+        });
         // GATEWAY-RATE-01: a connection that fails or later closes is evicted, so the next governed call reconnects and is
         // verified again before dispatch. A call whose reply was lost stays OUTCOME_UNKNOWN; nothing is re-dispatched.
         const evict = (): void => { if (connections.get(serverId) === p) connections.delete(serverId); };
@@ -657,6 +629,17 @@ const recordsOf = (value: unknown): readonly RecordKind[] | undefined => {
   check(Array.isArray(value) && value.length <= RECORD_KINDS.length && value.every((k) => RECORD_KINDS.includes(k as RecordKind)) && new Set(value).size === value.length, "INVALID_INPUT");
   return value as RecordKind[];
 };
+/** For the operator: what the server reported with a reply that is kept, and the history does not show as recorded. A repeat of the job does not record it. */
+function tellReportsMissing(op: RecordedCall, reply: UpstreamResult, recorded: Readonly<Record<string, unknown>>): void {
+  const kinds = op.records ?? [], said = kinds.length === 0 ? {} : upstreamReport(reply.structuredContent);
+  const how = (field: "effect" | "counterpartyReceipt") => recorded[field] as Readonly<{ recorded: boolean; reason?: string }> | undefined;
+  const missing = ([["effect", "effect"], ["receipt", "counterpartyReceipt"]] as const).filter(([kind, field]) => kinds.includes(kind) && said[field] !== undefined && how(field)?.recorded !== true);
+  if (missing.length === 0) return;
+  operatorLine(JSON.stringify({ notice: "UPSTREAM_REPORT_NOT_RECORDED", job: op.name, operationId: op.operationId,
+    reports: missing.map(([kind, field]) => ({ kind, reason: how(field)?.reason ?? "NOT_WRITTEN" })),
+    detail: "the server's reply is kept, but the history does not show what the server reported with it (effect: a measurement; receipt: its signed receipt)",
+    nextStep: "Keep the record folder: the reply there holds the report. Running the job again does not record it. With the reason RECORD_DEADLINE the write may still have finished; look in the history for this operation id." }) + "\n");
+}
 /** The denial code of an authorization answer (`DENY`), else the decision itself. */
 const denialCode = (evidence: Readonly<{ decision: string; code?: string }>): string => evidence.code ?? evidence.decision;
 
@@ -666,7 +649,7 @@ const denialCode = (evidence: Readonly<{ decision: string; code?: string }>): st
  * the adapter once and records the acknowledgment. Shared by exactly-once jobs
  * and per-call `recordCalls`.
  */
-type RecordedCall = Readonly<{ operationId: string; action: string; resource: string; role: string; tenure: string; upstream: string; approval: ToolApproval; args: Json; terms: Json; records?: readonly RecordKind[] }>;
+type RecordedCall = Readonly<{ name: string; operationId: string; action: string; resource: string; role: string; tenure: string; upstream: string; approval: ToolApproval; args: Json; terms: Json; records?: readonly RecordKind[] }>;
 function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding, pool: ReturnType<typeof upstreamPool>, mode: "exactly-once" | "per-call", barrier?: AnchorBarrier, relay?: RelayBinding) {
   // B3 §9.4: one record lookup per execution. "Attempt present" is the attempt file OR a packed entry (look, then list).
   // The listing is bounded by the history's admission count (§14 until the high-water record exists): the full state on the
@@ -681,7 +664,7 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
   };
   let knownAdmissions = 0;
   // A runtime that reads the full state (legacy, pooled) gives it to the loader for §10.1; a format-2 gateway does not, so its loader refuses those records.
-  const records = openRecordLookup({ storage, historyId: anchorIdentity(rt).historyId, lease: false,
+  const records = openRecordLookup({ storage, historyId: anchorIdentity(rt).historyId, lease: false, tell: operatorLine,
     allowance: () => (rt.shared === undefined ? readState(rt).intentAdmissions.size : knownAdmissions),
     // B3-W0-BOUND-01: a long-lived reader whose count predates a legitimate pack asks once more, outside any lock.
     ...(rt.shared === undefined ? { state: () => readState(rt) } : {}) });
@@ -751,11 +734,23 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
     const consumption = rt.shared === undefined ? readState(rt).intentConsumptions.get(operationId) : current(operationId).consumption;
     return retainedReport(attempt, report, identity, terms, consumption);
   };
+  /** The owner's unused permit for this job, when a run accepts it as it is now. Status asks the same question. */
+  const fittingPermit = (operationId: string, facts = current(operationId)): RecoveryPermit => {
+    const admission = facts.admission, selectedGeneration = generationFor(rt, storage, binding, operationId, facts);
+    const permit = readRecoveryPermit(storage, operationId), now = rt.local.now();
+    check(admission !== undefined && permit.historyId === facts.historyId && permit.admissionEventId === admission.admissionEventId &&
+      same(permit.admissionHead, admission.admissionHead) && same(permit.approvedHead, facts.head) && permit.generation === selectedGeneration.generationId &&
+      Number.isSafeInteger(now) && now < permit.expiresAt && permit.expiresAt - PERMIT_VALID_MS <= now && givenAfterSend(sendKey(storage, operationId), permit), "ADMISSION_MISMATCH");
+    return permit;
+  };
+  /** Jobs whose admission the run that is under way made itself, and which it has not sent. */
+  const unsent = new Set<string>();
   return {
-    getReport, paths, records, present, snapshotFor, requestFor,
+    getReport, paths, records, present, snapshotFor, requestFor, fittingPermit,
+    admittedHere: (operationId: string): boolean => unsent.has(operationId) && !sentInThisProcess(sendKey(storage, operationId)),
     /** Borrowed execution: the gateway alone closes its owner; the record lookup is this execution's own. */
     close() { records.release(); },
-    async execute(op: RecordedCall, assertCurrent: () => void, wasAdmitted: boolean, alreadyDenied?: () => Promise<GatewayResult | undefined>) {
+    async execute(op: RecordedCall, assertCurrent: () => void, wasAdmitted: boolean, alreadyDenied?: () => Promise<GatewayResult | undefined>, writerWait: WriterWaitBudget = writerWaitBudget()) {
       if (rt.readOnly !== undefined) throw new GatewayError("FORMAT_READ_ONLY", false, rt.readOnly);
       // One budget across movement/witness retries and before/after-anchor callbacks of this enclosing operation.
       const recordBudget = recordReadBudget();
@@ -768,8 +763,13 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
         const renewal = rt.shared?.renewWitness(); if (renewal !== undefined) await renewal;
         return value;
       };
-      const initialFacts = current(op.operationId);
-      const initialGeneration = generation(op.operationId);
+      // TWO-GATEWAYS-1: a call that this run does not find admitted has recorded and sent nothing, so its reads up to the admission
+      // wait for a busy writer lock too (whenWriterFree). Core checks the permission again when it admits the call. Not with
+      // live anchoring: there the request is kept in the record folder before these reads.
+      const stillWanted = assertCurrent;
+      const beforeAdmission = <T>(read: () => T): T | Promise<T> => wasAdmitted || barrier !== undefined ? read() : whenWriterFree(read, stillWanted, writerWait);
+      const entry = beforeAdmission(() => [current(op.operationId), generation(op.operationId)] as const);
+      const [initialFacts, initialGeneration] = entry instanceof Promise ? await entry : entry;
       const previousAdmission = initialFacts.admission;
       if (previousAdmission !== undefined && predatesStorageRecovery(initialGeneration, previousAdmission.admissionHead.position)) return {
         status: "OUTCOME_UNKNOWN", operationId: op.operationId, externalOutcome: "NOT_PROVEN", reason: "STORAGE_RECOVERED",
@@ -778,6 +778,7 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
       if (rt.readOnly !== undefined) throw new GatewayError("FORMAT_READ_ONLY", false, rt.readOnly);
       const userAssertCurrent = assertCurrent;
       assertCurrent = () => {
+        if (callIsNext && !forwardedThisRun) lookBeforeCall();
         barrier?.assertRunning();
         userAssertCurrent();
         // Revalidate before and after every asynchronous signature and poll.
@@ -796,26 +797,64 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
               // still requires fresh ALLOW from this same permission snapshot.
               if (relay !== undefined || permission.hasRelay) check(permission.decision === "ALLOW", "ACCESS_NOT_CURRENT");
             }
-            catch (error) { recordPolicyFailure(error); throw new GatewayError("ACCESS_NOT_CURRENT"); }
+            catch (error) { const wrapper = new GatewayError("ACCESS_NOT_CURRENT"); recordPolicyFailure(error, wrapper); throw wrapper; }
           }
           barrier.assertRunning();
         }
       };
-      const absent = () => !present(op.operationId);
-      const checkedPermit = (): RecoveryPermit => {
-        const facts = current(op.operationId), admission = facts.admission;
-        const selectedGeneration = generation(op.operationId);
-        const permit = readRecoveryPermit(storage, op.operationId), now = rt.local.now();
-        check(admission !== undefined && permit.historyId === facts.historyId && permit.admissionEventId === admission.admissionEventId &&
-          same(permit.admissionHead, admission.admissionHead) && same(permit.approvedHead, facts.head) && permit.generation === selectedGeneration.generationId &&
-          Number.isSafeInteger(now) && now < permit.expiresAt, "ADMISSION_MISMATCH");
-        return permit;
+      const absent = () => !present(op.operationId), sentKey = sendKey(storage, op.operationId);
+      /** The unused permit that lies there now counts as seen by this process, whoever put it there and whether or not a run uses it. */
+      const seePermit = (): void => {
+        try { const permit = readRecoveryPermit(storage, op.operationId); permitsSeen.set(sentKey, new Set([...permitsSeen.get(sentKey) ?? [], hash(permit)])); }
+        catch { /* none there, or used, or not readable: none that a run could accept */ }
       };
-      let permitResume = false;
-      if (barrier === undefined && wasAdmitted && absent() && recoveryPermitPresent(storage, op.operationId)) {
+      if (wasAdmitted) seePermit();
+      // callIsNext: Core asks noDispatchStart directly before every call, with no wait from there to the call. It asks at other moments too; after a
+      // yes there no call follows, and the look comes earlier than needed. It then refuses only a job that this process has sent.
+      let accepted: RecoveryPermit | undefined, lastLook: LastSend | undefined, callIsNext = false;
+      /** Before the barrier record and again as the last step before the call, with no wait up to the call: this process has not sent the job. */
+      const lookBeforeCall = (): void => {
+        check(!sentInThisProcess(sentKey) || accepted !== undefined && givenAfterSend(sentKey, accepted), "DISPATCH_STARTED");
+        seePermit(); // the owner can give or renew one while this run waits
+        const at = rt.local.now();
+        lastLook = { at: Number.isSafeInteger(at) ? Math.max(at, sentHere.get(sentKey)?.at ?? 0) : Infinity, permits: permitsSeen.get(sentKey) ?? new Set() };
+      };
+      const checkedPermit = (): RecoveryPermit => (accepted = fittingPermit(op.operationId));
+      /** The operation's barrier records while no attempt file exists. A barrier is written right before the attempt and the call, so
+       * with one and no attempt this host cannot say that nothing was sent: the attempt file may have been lost. */
+      const barrierWithoutAttempt = (): "NONE" | "PRESENT" | "UNREADABLE" => {
+        if (barrier === undefined || !absent()) return "NONE";
+        const admission = current(op.operationId).admission;
+        if (admission === undefined) return "NONE";
+        try { return readBarrierChain(storage, { operationId: op.operationId, admissionHead: admission.admissionHead } as ExecutionDispatchContext, barrier.profile).length > 0 ? "PRESENT" : "NONE"; }
+        catch { return "UNREADABLE"; } // beforeInvoke refuses it as ADMISSION_MISMATCH
+      };
+      /** With live anchoring: this job is sent only with the owner's permit. A barrier record is there, or this process sent it and all files of the sending are gone. */
+      const needsOwner = (): boolean => barrierWithoutAttempt() === "PRESENT" || absent() && sentInThisProcess(sentKey);
+      const maybeSentBefore = wasAdmitted && needsOwner();
+      const permitInvalid = (): GatewayResult => ({ ...outcomeUnknown("RECOVERY_PERMIT_INVALID", op.operationId), notice: permitNotice(storage, op.operationId) });
+      // A missing local permit stops this call. Establish the local no-attempt
+      // and no-recorded-dispatch facts under the writer lock; neither proves a
+      // historical external outcome if an individual attempt file was lost.
+      const permitRequired = (coreStatus: string): GatewayResult | undefined => {
+        if (!wasAdmitted || permitResume || forwardedThisRun || coreStatus !== "RECONCILIATION_ONLY") return undefined;
+        try {
+          const snapshot = rt.shared!.inspectOperationLocked(op.operationId) as GatewayStorageSnapshot;
+          const facts = snapshot.facts, side = snapshot.storage;
+          const missingPermit = side.status === "AVAILABLE" && side.generation !== null && facts.admission !== undefined &&
+            !predatesStorageRecovery(side.generation, facts.admission.admissionHead.position) && facts.lapse === undefined &&
+            !facts.dispatchEvidence && side.attempt.status === "ABSENT" && side.stop.status === "ABSENT" && side.permit.status === "ABSENT";
+          if (missingPermit) return { ...outcomeUnknown("RECOVERY_PERMIT_REQUIRED", op.operationId), notice: PERMIT_REQUIRED_NOTICE };
+        } catch { /* Any uncertainty keeps the original unknown outcome. */ }
+        return undefined;
+      };
+      let permitResume = false, permitLapsed = false, requestLostAtStart = false;
+      /** Why a run with a permit stopped before the call, when it did: this run sent nothing. */
+      let permitStop: string | undefined;
+      // A used permit without an attempt: a send had begun. checkedPermit refuses it, with live anchoring too.
+      if ((barrier === undefined || maybeSentBefore || usedRecoveryPermitPresent(storage, op.operationId)) && wasAdmitted && absent() && recoveryPermitPresent(storage, op.operationId)) {
         try { checkedPermit(); permitResume = true; }
-        catch { return { status: "NOT_DISPATCHED", reason: "RECOVERY_PERMIT_INVALID", operationId: op.operationId, dispatchPerformed: false,
-          notice: "The recovery permit is missing, expired, used or no longer matches the current history or storage. Run `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>`." }; }
+        catch { return permitInvalid(); }
       }
       const safelyAbsent = () => {
         const facts = current(op.operationId), selectedGeneration = generation(op.operationId), admission = facts.admission;
@@ -827,19 +866,44 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
         }
         return (admission === undefined || !predatesStorageRecovery(selectedGeneration, admission.admissionHead.position)) && absent();
       };
+      let forwardedThisRun = false;
+      const thisRun = { key: sentKey, sent: () => forwardedThisRun };
+      /** Core's own fact, established with the admission: it resumed one that was there already, whatever this gateway had read before. */
+      let coreResumed = false;
+      const admittedThisRun = (): boolean => !wasAdmitted && !coreResumed && !sentInThisProcess(thisRun.key);
+      /** Whether this job's call may have been sent, by the one judgement of maybe-sent.ts. What can't be read proves nothing. */
+      const judged = (): Sent => {
+        try {
+          const facts = current(op.operationId);
+          return judgeSent({ attempt: forwardedThisRun || !absent(), evidence: facts.dispatchEvidence, admittedNow: admittedThisRun() });
+        } catch { return !admittedThisRun() || forwardedThisRun ? "MAYBE" : "NOT_SENT"; }
+      };
+      /** With live anchoring: this job is admitted and not closed, and its kept request is gone. What the history can't show now is left to the other answers. */
+      const requestLost = (): boolean => {
+        if (barrier === undefined) return false;
+        let facts: ReturnType<typeof current>; try { facts = current(op.operationId); } catch { return false; }
+        return facts.admission !== undefined && facts.lapse === undefined && dispatchRequestLost(storage, op.operationId, facts.declaration?.data.termsCommitment, rt.algorithm);
+      };
+      const maySay = (): boolean => mustSayMaybeSent(judged(), () => barrier === undefined || tracePresent(storage, op.operationId) || requestLost());
       const noDispatch = (reason: string): GatewayResult => {
         barrier?.remember(op.operationId, reason);
+        // A job that only waits for its anchor report leaves no trace: it keeps DELAYED, and is sent when the report comes.
+        if (maySay()) return { ...outcomeUnknown(reason, op.operationId), ...(requestLost() ? { notice: REQUEST_LOST_NOTICE } : {}) };
         return { status: relay !== undefined && reason === "DELAYED" ? "NOT_DISPATCHED" : reason === "DELAYED" || reason === "STOPPED" ? reason : "NOT_DISPATCHED", reason, operationId: op.operationId, dispatchPerformed: false, externalOutcome: "NOT_PROVEN" };
       };
       // An orphan or malformed stop is still a stop: do not create a fresh
       // admission or start upstream discovery while that local entry exists.
       // B3 §9.3: a call the history does not show as admitted, with an attempt file or a packed entry, is never sent again.
       if (!wasAdmitted && present(op.operationId)) return {
-        status: "RECONCILIATION_ONLY", reason: records.hasEntry(op.operationId) ? "RECORD_PRESENT" : "ATTEMPT_PRESENT", operationId: op.operationId, externalOutcome: "NOT_PROVEN", notice: ATTEMPT_PRESENT_NOTICE,
+        status: "RECONCILIATION_ONLY", reason: records.hasEntry(op.operationId) ? "RECORD_PRESENT" : "ATTEMPT_PRESENT", operationId: op.operationId, externalOutcome: "NOT_PROVEN", notice: uncertainNotice,
       };
       if (!wasAdmitted && stoppingExists(storage, op.operationId)) return {
         status: "STOPPED", ...stopInfo(storage, op.operationId), operationId: op.operationId, externalOutcome: "NOT_PROVEN",
       };
+      // The folder knows of a sending, and its attempt is gone: a kept reply, or any trace of a job that this history does not show as
+      // admitted (an older history was put back). Asked before this run writes a trace of its own. Such a job is not admitted again: nothing is signed or sent.
+      if (absent() && (replyPresent(storage, op.operationId) || !wasAdmitted && olderTrace(storage, op.operationId)))
+        return { ...outcomeUnknown(wasAdmitted ? "DISPATCH_STATE_UNCERTAIN" : "ADMISSION_MISMATCH", op.operationId), notice: uncertainNotice };
       let upstream: UpstreamConnection | undefined;
       let dispatchContext: ExecutionDispatchContext | undefined, selected: SelectedAnchorReport | undefined, blockedReason: string | undefined;
       let relayStop: RelayStop | undefined;
@@ -855,6 +919,7 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
           !facts.recordedEffect && facts.obligationStatus !== "CANCELLED", "INTENT_NOT_OPEN");
       };
       if (barrier !== undefined && (!wasAdmitted || absent())) {
+        barrier.assertReportRoom(wasAdmitted); // before anything is kept or signed: no call is admitted that could not be sent
         try {
           if (wasAdmitted) {
             const facts = current(op.operationId), declaration = facts.declaration;
@@ -870,21 +935,27 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
             // Use the originally retained application arguments, never a freshly rendered request.
             op = { ...op, terms: retained.terms, args: data<Json>(retained.terms.arguments) };
           } else retainDispatchRequest(storage, { operationId: op.operationId, role: op.role, tenure: op.tenure, upstream: op.upstream, terms: op.terms }, rt.algorithm);
-        } catch (error) { return noDispatch(codeOf(error) === "STORAGE_UNAVAILABLE" ? "STORAGE_UNAVAILABLE" : "ADMISSION_MISMATCH"); }
+        } catch (error) {
+          // The history shows the job as closed: that stands, whatever became of its files. Status says the same.
+          let closed = false; try { closed = wasAdmitted && current(op.operationId).lapse !== undefined; } catch { /* the answer below */ }
+          if (closed) return { status: "NOT_DISPATCHED_AUTHORITY_LAPSED", operationId: op.operationId, externalOutcome: "NOT_PROVEN" };
+          return noDispatch(codeOf(error) === "STORAGE_UNAVAILABLE" ? "STORAGE_UNAVAILABLE" : "ADMISSION_MISMATCH");
+        }
       }
       if (!wasAdmitted) {
         // Denied work must not launch an upstream process; discovery precedes the signed admission.
         const denied = await awaitCurrent("gateway/await-010", () => (alreadyDenied?.()));
         if (denied !== undefined) return denied;
-        assertCurrent();
+        { const checked = beforeAdmission(assertCurrent); if (checked instanceof Promise) await checked; }
         upstream = await awaitCurrent("gateway/await-011", () => (pool.connection(op.upstream)));
         await awaitCurrent("gateway/await-012", () => (upstream!.verify(op.approval)));
         // GATEWAY-RATE-01: the call's reply slot is taken before the admission, so a call over the rate is refused with
         // nothing recorded or sent (UPSTREAM_RATE_LIMIT, BEFORE_DISPATCH).
         upstream.reserveCall();
-        assertCurrent();
+        { const checked = beforeAdmission(assertCurrent); if (checked instanceof Promise) await checked; }
       }
-      let report: Retained | undefined, forwardedThisRun = false, submitEntered = false;
+      let report: Retained | undefined, submitEntered = false;
+      let recorded: Record<string, unknown> = {};
       let durablyRecordedBefore: Readonly<{ operationId: string; head: unknown }> | undefined;
       const localUnavailable = (error: unknown) => {
         const code = codeOf(error);
@@ -892,7 +963,8 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
         const precise = ["WITNESS_UNAVAILABLE", "WITNESS_INVALID_RESPONSE", "ROLLBACK_DETECTED", "WITNESS_SPLIT_VIEW"].includes(code ?? "");
         const prior = rt.shared?.priorWitnessOutcome(error);
         if (prior !== undefined) durablyRecordedBefore ??= { operationId: op.operationId, head: prior.head };
-        const why = (error as { detail?: { reason?: unknown } } | undefined)?.detail?.reason;
+        const known = (error as { detail?: { reason?: unknown } } | undefined)?.detail?.reason;
+        const why = known === "ROTATION_PENDING" ? "UNREACHABLE" : known; // an owner key change under way is the operator's matter: to the client, no usable answer
         return { status: "OUTCOME_UNKNOWN" as const, canonicalDisposition: "OUTCOME_UNKNOWN",
           reason: precise ? code! : "LOCAL_RESULT_UNAVAILABLE",
           ...(witness && typeof why === "string" && ["NOT_CHECKED", "UNREACHABLE", "INVALID_ANSWER"].includes(why) ? { detail: { reason: why } } : {}),
@@ -927,7 +999,7 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
               check(barrier.eligible(context, current, selected.evidence.reportDigest) !== undefined, "DELAYED");
               assertCurrent();
               appendBarrier(storage, context, selected.evidence, barrier.profile, present);
-            } catch (error) { blockedReason = closedReason(error); return Promise.resolve(unknownOutcome(i as never)); }
+            } catch (error) { blockedReason = closedReason(error, "submit"); return Promise.resolve(unknownOutcome(i as never)); }
           } else assertCurrent();
           // A recovery can occur while waiting. Re-check generation and its boundary
           // under the same writer lock immediately before creating the attempt.
@@ -937,7 +1009,7 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
           } catch { blockedReason = "STORAGE_UNAVAILABLE"; return Promise.resolve(unknownOutcome(i as never)); }
           // invoke calls submit while holding the history writer lock. STOPPING
           // creation must use that same lock; presence alone blocks dispatch.
-          try { assertNotStopped(stoppingPath(storage, op.operationId)); } catch (error) { blockedReason = closedReason(error); return Promise.resolve(unknownOutcome(i as never)); }
+          try { assertNotStopped(stoppingPath(storage, op.operationId)); } catch (error) { blockedReason = closedReason(error, "submit-stop"); return Promise.resolve(unknownOutcome(i as never)); }
           let permit: RecoveryPermit | undefined;
           if (permitResume) {
             try { permit = checkedPermit(); }
@@ -968,7 +1040,8 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
           try { report = getReport(op.operationId, i, op.terms, recordBudget); return reportedOutcome(report, i, "RETRY"); } catch { return unknownOutcome(i as never); }
         }); },
       };
-      if (barrier !== undefined && wasAdmitted && !absent()) userAssertCurrent(); else assertCurrent();
+      if (barrier !== undefined && wasAdmitted && !absent()) userAssertCurrent();
+      else { const checked = beforeAdmission(assertCurrent); if (checked instanceof Promise) await checked; }
       await awaitCurrent("gateway/await-013", () => (rt.shared!.prepareWitness()));
       // The operation id is the intent id (a raw id, A-37.2): derived from the domain and business key (or a fresh value per
       // recorded call), so a repeat finds its admission under the same id in every format.
@@ -977,6 +1050,8 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
         const selectedGeneration = generation(op.operationId);
         check(current(op.operationId).historyId === record.historyId, "ADMISSION_MISMATCH");
         check(!predatesStorageRecovery(selectedGeneration, record.admissionHead.position), "STORAGE_UNAVAILABLE");
+        // This stop lets the session sign that nothing was dispatched. The missing file alone never says that.
+        check(judged() === "NOT_SENT", "OUTCOME_UNKNOWN");
         createStopping(storage, { version: "irontrellis-mcp-stopping/2", operationId: op.operationId, historyId: record.historyId,
           admissionEventId: record.admissionEventId, admissionHead: record.admissionHead, lapses: record.lapses }, present);
       };
@@ -1001,24 +1076,46 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
         recordAmbiguousStop,
         clearRecordedStop,
         async beforeInvoke(context: ExecutionDispatchContext) {
+          callIsNext = false; // this step can wait; Core asks again after it
+          coreResumed ||= context.resumed;
+          // The server ended while the session signed. Nothing is recorded or sent yet, and nothing can be written to it: the next run sends the call.
+          check(permitResume || upstream?.closed() !== true, "UPSTREAM_UNAVAILABLE");
+          let atServer = false; // the permit fits, and the tool server is asked
           try {
             if (permitResume) {
               checkedPermit(); assertNotStopped(stoppingPath(storage, op.operationId));
               dispatchContext ??= context;
+              atServer = true;
               if (upstream === undefined) { upstream = await awaitCurrent("gateway/await-014", () => (pool.connection(op.upstream))); await awaitCurrent("gateway/await-015", () => (upstream!.verify(op.approval))); assertCurrent(); }
               upstream.reserveCall();
             }
             return { status: "READY" as const };
-          } catch (error) { return { status: "NOT_DISPATCHED" as const, reason: error instanceof UpstreamRateLimited ? "UPSTREAM_RATE_LIMIT" : "RECOVERY_PERMIT_INVALID" }; }
+          } catch (error) {
+            const code = codeOf(error);
+            permitStop = !atServer ? "RECOVERY_PERMIT_INVALID" : isServerFailure(error) ? "UPSTREAM_UNAVAILABLE" : code !== undefined && isSafeCode(code) ? code : "GATEWAY_UNAVAILABLE";
+            return { status: "NOT_DISPATCHED" as const, reason: permitStop };
+          }
         },
       } : {
         resumeUndispatched: barrier.resumeUndispatched,
-        noDispatchStart: () => safelyAbsent(),
+        noDispatchStart: () => {
+          if (!safelyAbsent()) return false;
+          // Asked under the writer lock right before submit too, with no await between: so a stop or a missing permit is seen
+          // before submit appends a barrier record, and costs the owner no permit.
+          if (dispatchContext !== undefined && stoppingExists(storage, op.operationId)) return false;
+          // With a relay its own check right before the call refuses this, with its own reason (RELAY_STORAGE_MISMATCH).
+          if (relay === undefined && requestLost()) { requestLostAtStart = true; return false; }
+          if (!needsOwner()) return true; // unreadable: submit refuses it as ADMISSION_MISMATCH when it appends its own record
+          if (!permitResume) return false;
+          try { checkedPermit(); return true; } catch { permitLapsed = true; return false; }
+        },
         recordVisibleStop,
         recordAmbiguousStop,
         clearRecordedStop,
         async beforeInvoke(context: ExecutionDispatchContext, writer?: RelayStepWriter) {
           let stage: GatewayFailureStage = "dispatch-state";
+          callIsNext = false; // the wait for the report begins; Core asks again after it
+          coreResumed ||= context.resumed;
           try {
             check(absent(), "DISPATCH_STARTED");
             stage = "stopping";
@@ -1046,7 +1143,10 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
             stage = "reserve";
             upstream.reserveCall();
             stage = "barrier-wait";
-            selected = await awaitCurrent("gateway/await-018", () => (barrier.wait(context, (positions) => progress(op.operationId, positions), () => { assertCurrent(); assertDispatchState(context); }, deadline!, rt.local.now, relay === undefined ? undefined : reason => relay.live.remember(context.intentId, reason))));
+            selected = await awaitCurrent("gateway/await-018", () => (barrier.wait(context, (positions) => progress(op.operationId, positions), () => { assertCurrent(); assertDispatchState(context); }, deadline!, rt.local.now, relay === undefined ? undefined : reason => relay.live.remember(context.intentId, reason),
+              rt.shared === undefined ? undefined : { expiring: () => rt.shared!.witnessExpiring(), ask: () => rt.shared!.renewWitness() })));
+            // The server ended during the wait. No barrier record and no attempt exists yet, and nothing can be written to it: a later run sends the call.
+            if (selected !== undefined && upstream.closed()) return { status: "NOT_DISPATCHED" as const, reason: "UPSTREAM_UNAVAILABLE" };
             if (relay !== undefined) {
               stage = "relay-after-wait";
               check(writer !== undefined, "RELAY_WRITER_REQUIRED");
@@ -1064,15 +1164,17 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
         stageFirstAdmission: barrier === undefined,
         anchorPositions: () => barrier?.requestedPositions() ?? [],
         assertCurrent: (facts) => withFacts(facts, assertCurrent),
-        noDispatchStart: (_id, facts) => withFacts(facts, () => hooks.noDispatchStart()),
+        noDispatchStart: (_id, facts) => (callIsNext = withFacts(facts, () => hooks.noDispatchStart())),
         recordVisibleStop: (record, facts) => withFacts(facts, () => recordVisibleStop(record)),
         recordAmbiguousStop: (record, facts) => withFacts(facts, () => recordAmbiguousStop(record)),
         clearRecordedStop: (record, facts) => withFacts(facts, () => clearRecordedStop(record)),
       };
-      let result: Readonly<{ status: string; reason?: string; invocation?: Readonly<{ status: string }>; result?: Readonly<{ status: string }>; refusalRecorded?: boolean; refusal?: Readonly<{ eventId: string }>; refusalNotRecorded?: Readonly<{ reason: string }> }>;
+      let result: Readonly<{ status: string; reason?: string; admission?: Readonly<{ status: string; admissionMayHavePersisted?: boolean }>; invocation?: Readonly<{ status: string }>; result?: Readonly<{ status: string }>; refusalRecorded?: boolean; refusal?: Readonly<{ eventId: string }>; refusalNotRecorded?: Readonly<{ reason: string }> }>;
       let coreDispatchUncertain = false;
       let finalWitnessFacts: SharedOperationFacts | undefined, finalWitnessSnapshot: GatewayStorageSnapshot | undefined;
       try {
+      if (!wasAdmitted) unsent.add(op.operationId);
+      if (mode === "exactly-once") runs.add(thisRun);
       do {
         blockedReason = undefined;
         // A later Base refusal must not inherit relay provenance from a prior wait.
@@ -1092,7 +1194,15 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
             finalWitnessFacts = inspected.facts;
             finalWitnessSnapshot = inspected;
             withFacts(inspected.facts, () => generation(op.operationId));
-          } else generation(op.operationId);
+          } else {
+            // TWO-GATEWAYS-2: the read after the run waits for a busy writer lock (STORE_BUSY only), so that a call whose outcome
+            // the history holds is answered with it, and not as an unknown outcome. It reads; the answer is made from what it finds.
+            // It always has WRITER_BUSY_AFTER_RUN_MS to wait with, also when the waits before the admission used the call's bound:
+            // a refusal here would lose a real reply.
+            writerWait.left = Math.max(writerWait.left, WRITER_BUSY_AFTER_RUN_MS);
+            const read = whenWriterFree(() => generation(op.operationId), stillWanted, writerWait);
+            if (read instanceof Promise) await read;
+          }
         } catch (error) {
           // Once transmission starts, local failures cannot establish that the
           // service did nothing. Keep the outcome unknown, never a refusal.
@@ -1112,38 +1222,32 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
         if (facts.dispatchEvidence) return { status: "RECONCILIATION_ONLY", reason: "RECORDED_EVIDENCE", operationId: op.operationId, externalOutcome: "NOT_PROVEN" };
         return { status: "STOPPED", ...stopInfo(storage, op.operationId), operationId: op.operationId, externalOutcome: "NOT_PROVEN" };
       }
+      if (permitLapsed && absent()) return permitInvalid();
       if (result.reason === "DISPATCH_STATE_UNCERTAIN") return {
         status: "OUTCOME_UNKNOWN", reason: relayStop?.reason ?? blockedReason ?? result.reason, operationId: op.operationId, externalOutcome: "NOT_PROVEN",
         ...(relayStop?.relayWrite === undefined ? {} : { relayWrite: relayStop.relayWrite }),
       };
       if (relayConfirmRefusal !== undefined && absent()) return relayConfirmRefusal === "STORAGE_RECOVERED" || relayConfirmRefusal === "STORAGE_UNAVAILABLE"
         ? { status: "OUTCOME_UNKNOWN", reason: relayConfirmRefusal, operationId: op.operationId, externalOutcome: "NOT_PROVEN" }
-        : { ...noDispatch(relayConfirmRefusal), ...relayCodeMessage("call", relayConfirmRefusal) };
+        : { ...noDispatch(relayConfirmRefusal), ...relayCodeMessage("call", relayConfirmRefusal, maySay()) };
+      if (barrier !== undefined && needsOwner()) { const needed = permitRequired(result.status); if (needed !== undefined) return needed; }
       if (barrier !== undefined && absent() && current(op.operationId).admission !== undefined) {
         const reason = relayStop?.reason ?? blockedReason ?? result.reason ?? "INTENT_NOT_OPEN";
         return { ...noDispatch(reason), ...(relayStop?.relayWrite === undefined ? {} : { relayWrite: relayStop.relayWrite }),
-          ...(relay === undefined || relayStop === undefined || reason === "DELAYED" || reason === "STOPPED" ? {} : relay.describe(reason)) };
+          ...(relay === undefined || relayStop === undefined || reason === "DELAYED" || reason === "STOPPED" ? {} : relay.describe(reason, maySay())) };
       }
       // The core may answer with an existing consumption without calling reconcile: load the retained bytes and compare their digest.
       if (report === undefined) {
         try { const admission = current(op.operationId).admission; if (admission !== undefined) report = getReport(op.operationId, admission.adapterIdentity as unknown as Json, op.terms, recordBudget); } catch { /* stays unknown */ }
       }
-      // A missing local permit stops this call. Establish the local no-attempt
-      // and no-recorded-dispatch facts under the writer lock; neither proves a
-      // historical external outcome if an individual attempt file was lost.
-      if (barrier === undefined && wasAdmitted && !permitResume && !forwardedThisRun && report === undefined && result.status === "RECONCILIATION_ONLY") {
-        try {
-          const snapshot = rt.shared!.inspectOperationLocked(op.operationId) as GatewayStorageSnapshot;
-          const facts = snapshot.facts, side = snapshot.storage;
-          const missingPermit = side.status === "AVAILABLE" && side.generation !== null && facts.admission !== undefined &&
-            !predatesStorageRecovery(side.generation, facts.admission.admissionHead.position) && facts.lapse === undefined &&
-            !facts.dispatchEvidence && side.attempt.status === "ABSENT" && side.stop.status === "ABSENT" && side.permit.status === "ABSENT";
-          if (missingPermit) return { status: "NOT_DISPATCHED", reason: "RECOVERY_PERMIT_REQUIRED", operationId: op.operationId,
-            dispatchPerformed: false, mayHaveCommitted: true, externalOutcome: "NOT_PROVEN",
-            notice: "This call did not dispatch. The host has no attempt or recovery permit, but an earlier external outcome is not proven. Run `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>` for owner review." };
-        } catch { /* Any uncertainty keeps the original unknown outcome. */ }
-      }
+      if (requestLostAtStart && !forwardedThisRun && report === undefined && result.status === "RECONCILIATION_ONLY") return { ...outcomeUnknown("ADMISSION_MISMATCH", op.operationId), notice: REQUEST_LOST_NOTICE };
+      if (barrier === undefined && report === undefined) { const needed = permitRequired(result.status); if (needed !== undefined) return needed; }
       const invocation = result.invocation ?? result.result;
+      // TWO-GATEWAYS-5: no admission of this operation before this run, and none after it. A read that fails gives no advice.
+      const firstNonAdmission = (): boolean => {
+        if (wasAdmitted || previousAdmission !== undefined) return false;
+        try { return current(op.operationId).admission === undefined; } catch { return false; }
+      };
       const status = result.status === "NOT_AUTHORIZED" || result.status === "POLICY_REFUSED" ? "DENIED" : result.status === "NOT_ADMITTED" ? "REFUSED"
         : report !== undefined ? (forwardedThisRun ? "RESPONSE_RETAINED" : "RECONCILIATION_ONLY") : "OUTCOME_UNKNOWN";
       // The upstream's own reports (format 2, configured per job or tool): recorded once, when the reply was first retained.
@@ -1153,19 +1257,26 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
       const witnessedReports = writesReports && rt.shared!.witnessReadRequired();
       // An auxiliary failure alone does not erase the earlier canonical outcome.
       // Only an actual required witness gate can require renewal of this answer.
-      const recorded = writesReports ? await h2Await("gateway/await-020", () => (upstreamRecords(rt, op, report!.result, true))) : {};
+      recorded = writesReports ? await h2Await("gateway/await-020", () => (upstreamRecords(rt, op, report!.result, true))) : {};
       if (witnessedReports) await h2Await("gateway/witness-report-query", () => rt.shared!.inspectWitnessedOperation(op.operationId));
+      const noReply = forwardedThisRun ? upstream?.callFailure() : undefined; // why the call that this run sent has no reply to keep
       return {
         status, operationId: op.operationId, coreStatus: result.status, canonicalDisposition: invocation?.status ?? null,
+        // Core cannot tell whether the admission's line was written (a full disk): never told as a call without an effect.
+        ...(result.admission?.admissionMayHavePersisted === true ? { mayHaveCommitted: true } : {}),
         ...(relay !== undefined && forwardedThisRun ? { dispatchPerformed: true } : {}),
         externalOutcome: "NOT_PROVEN", enforcement: "GATEWAY_ADMISSION",
         // A notice only where an attempt leaves the outcome uncertain (never on a retained reply), worded for this path.
         ...(!absent() && status === "OUTCOME_UNKNOWN" ? (upstream?.failure() === "UPSTREAM_RATE_LIMIT"
-          ? { reason: "UPSTREAM_RATE_LIMIT", notice: RATE_LIMIT_AFTER_DISPATCH + uncertainNotice } : { notice: uncertainNotice }) : {}),
+          ? { reason: "UPSTREAM_RATE_LIMIT", notice: RATE_LIMIT_AFTER_DISPATCH + uncertainNotice } : { ...(noReply === undefined ? {} : { reason: noReply }), notice: uncertainNotice }) : {}),
         ...(barrier === undefined && wasAdmitted && !permitResume && !forwardedThisRun && absent() ?
           { notice: "A matching owner recovery permit is required to resume this admission. Run `irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <operation-id>` for review." } : {}),
+        // The outcome stays unknown: an earlier run may have sent the job. What this run met is said beside it.
+        ...(permitStop !== undefined && status === "OUTCOME_UNKNOWN" && absent() ? { reason: permitStop, mayHaveCommitted: true,
+          notice: permitStop === "RECOVERY_PERMIT_INVALID" ? permitNotice(storage, op.operationId) : PERMIT_KEPT_NOTICE } : {}),
         ...(forwardedThisRun && dispatchContext?.resumed ? { resumed: true } : {}),
         ...(status === "DENIED" ? { reason: result.status === "POLICY_REFUSED" ? "ADDITIONAL_POLICY" : "CORE_POLICY", ...refusalOf(result) } : {}),
+        ...(result.status === "NOT_ADMITTED" ? notAdmittedWords((result as { admission?: unknown }).admission, firstNonAdmission(), mode) : {}),
         ...(report === undefined ? {} : { upstreamResult: report.result, upstreamContentTrust: "UNTRUSTED_DATA" }), ...recorded,
       } satisfies GatewayResult;
       } finally { phaseFacts = previousFacts; phaseSnapshot = previousSnapshot; }
@@ -1186,7 +1297,9 @@ function recordedExecution(rt: Runtime, storage: string, binding: StorageBinding
           ...noDispatch(relayStop.reason), relayWrite: relayStop.relayWrite, ...relay.describe(relayStop.reason),
         };
         throw error;
-      }
+      } finally {
+        if (forwardedThisRun && report !== undefined) tellReportsMissing(op, (report as Retained).result, recorded);
+        unsent.delete(op.operationId); if (runs.delete(thisRun) && forwardedThisRun) sentHere.set(sentKey, lastLook ?? { at: Infinity, permits: new Set() }); }
     },
   };
   } catch (error) { records.release(); throw error; }
@@ -1200,14 +1313,14 @@ function prepareJobs(options: ExactlyOnceOptions, domain: AuthorizationDomain, s
   check(Array.isArray(options.operations) && options.operations.length > 0 && options.operations.length <= 32);
   const jobs = new Map<string, PreparedJob>(), business = new Set<string>();
   for (const input of options.operations) {
-    const j = exact(data(input), ["name", "upstream", "tool", "businessKey", "action", "resource", "role", "tenure", "approval"], ["annotations", "records"]) as unknown as Job;
+    const j = exact(data(input), ["name", "upstream", "tool", "businessKey", "action", "resource", "role", "tenure", "approval"], ["annotations", "records", "description", "descriptionDigest"]) as unknown as Job;
     recordsOf(j.records);
     check(TOOL_NAME.test(j.name) && !RESERVED_TOOL_NAMES.has(j.name) && !jobs.has(j.name));
     for (const k of ["upstream", "tool", "businessKey", "action", "resource", "role", "tenure"] as const) id(j[k]);
     check(servers.has(j.upstream) && !business.has(j.businessKey));
     business.add(j.businessKey);
-    check(same(approval(j.approval), j.approval) && j.approval.name === j.tool);
-    check(j.approval.inputSchema.type === "object", "INVALID_INPUT");
+    checkApproval(j.approval, j.tool, `operation "${j.name}"`);
+    checkDescription(j.description, j.descriptionDigest, `operation "${j.name}"`);
     const inputSchema: Json = { ...j.approval.inputSchema, additionalProperties: false };
     jobs.set(j.name, { ...j, inputSchema, validate: compileSchema(inputSchema), operationId: operationIdentity(domain, j.businessKey),
       published: toolAnnotations(j.annotations, j.approval.annotations, { idempotent: true }) });
@@ -1245,6 +1358,7 @@ function relayQueueFor(rt: Runtime, storage: string | undefined, binding: Storag
         return beginRecordReadOperation(rt.retained, operationId, selector => core.operationFacts(operationId, [], selector.packedItem ?? undefined));
       } } }),
     ...(relay === undefined ? {} : { live: relay.live.read, forget: relay.live.forget }),
+    ...(storage === undefined ? {} : { sentHere: (operationId: string) => sentInThisProcess(sendKey(storage, operationId)) }),
   }, query);
 }
 
@@ -1261,6 +1375,20 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
   const pool = upstreamPool(data<unknown[]>(options.upstreams).map(captureUpstream), timeout);
   check(pool.servers.size > 0 && pool.servers.size <= 8);
   const jobs = prepareJobs(options, rt.local.domain, pool.servers);
+  pool.describe(jobs.values());
+  /** The folder shows that this job was sent, whatever the history says. */
+  const tracedHere = (operationId: string): boolean => {
+    try { return execution.present(operationId) || olderTrace(storage, operationId); } catch { return true; } // what can't be looked at counts as there
+  };
+  const priorPossible = (name: string): boolean => {
+    const job = jobs.get(name);
+    if (!job) return false;
+    try {
+      if (tracedHere(job.operationId)) return true; // also when the history does not show the job
+      return rt.shared === undefined ? readState(rt).intentAdmissions.has(job.operationId)
+        : readOperation(rt, job.operationId, [], true).admission !== undefined;
+    } catch { return true; }
+  };
   const barrier = options.anchoring === undefined ? undefined : await h2Await("gateway/await-022", () => (openAnchorBarrierFromIdentity(options.anchoring!, anchorIdentity(rt), storage)));
   if (barrier !== undefined) rt.inspector?.bindBarrierProfile(barrier.profile);
   // A-183.2 (iii) / A-195.1: every status() under anchoring carries the profile class and, for TEST, its label.
@@ -1285,6 +1413,45 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
       };
     } catch { return { barrierChain: null, barrierChainStatus: "ADMISSION_MISMATCH", reliedOnBarrierDigest: null }; }
   };
+  /** Whether a run would accept the owner's permit now. If not, it was used, or it can't be read, or it no longer fits. */
+  const permitFits = (operationId: string, facts?: SharedOperationFacts): boolean => { try { execution.fittingPermit(operationId, facts); return true; } catch { return false; } };
+  const permitUnfit = (operationId: string): GatewayResult => ({ ...outcomeUnknown("RECOVERY_PERMIT_INVALID", operationId), notice: permitNotice(storage, operationId) });
+  /** status() without live anchoring, for a job of an earlier run without an attempt file: it may have been sent, and only the owner's permit sends it (again). */
+  const awaitsPermit = (operationId: string, facts?: SharedOperationFacts): GatewayResult => {
+    if (!recoveryPermitPresent(storage, operationId)) return { ...outcomeUnknown("RECOVERY_PERMIT_REQUIRED", operationId), notice: PERMIT_REQUIRED_NOTICE };
+    return permitFits(operationId, facts) ? { ...outcomeUnknown("DISPATCH_STATE_UNCERTAIN", operationId), notice: PERMIT_READY_NOTICE } : permitUnfit(operationId);
+  };
+  /** With live anchoring: the history shows the job as admitted and not closed, and its kept request is gone. */
+  const admittedRequestLost = (operationId: string, known?: SharedOperationFacts): boolean => {
+    if (barrier === undefined) return false;
+    let commitment: ContentHash | undefined;
+    try {
+      const facts = known ?? (rt.shared === undefined ? undefined : readOperation(rt, operationId, [], true));
+      if (facts !== undefined) { if (facts.admission === undefined || facts.lapse !== undefined) return false; commitment = facts.declaration?.data.termsCommitment; }
+      else { const state = readState(rt); if (!state.intentAdmissions.has(operationId) || state.admissionLapses.has(operationId)) return false; commitment = state.intentDeclarations.get(operationId)?.data.termsCommitment; }
+    } catch { return false; } // the history can't be read now: the other answers say so
+    return dispatchRequestLost(storage, operationId, commitment, rt.algorithm);
+  };
+  /** An admitted job without an attempt file. With a barrier record it is never "not started": the attempt may have been lost, and run
+   * says the same (RECOVERY_PERMIT_REQUIRED, or what the open wait says while the owner's permit is there). */
+  const undispatched = (operationId: string, admissionHead: ExecutionDispatchContext["admissionHead"], permitPresent: () => boolean, snapshot?: GatewayStorageSnapshot): GatewayResult => {
+    const listing = barrierListing(operationId, admissionHead, false, snapshot) as Readonly<{ barrierChain?: readonly unknown[] | null }>;
+    if (replyPresent(storage, operationId)) return { ...outcomeUnknown("DISPATCH_STATE_UNCERTAIN", operationId), notice: ATTEMPT_PRESENT_NOTICE, ...listing } as GatewayResult;
+    const shown = barrier?.status(operationId) ?? { status: "NOT_DISPATCHED", reason: "NOT_STARTED", dispatchPerformed: false };
+    if (barrier === undefined) return mustSayMaybeSent(judgeSent({ attempt: false, evidence: false, admittedNow: execution.admittedHere(operationId) }), () => true)
+      ? awaitsPermit(operationId, snapshot?.facts) : { ...shown, operationId } as GatewayResult;
+    const permitUsed = usedRecoveryPermitPresent(storage, operationId), requestLost = admittedRequestLost(operationId, snapshot?.facts);
+    if (!permitUsed && !requestLost && !sentInThisProcess(sendKey(storage, operationId)) && Array.isArray(listing.barrierChain) && listing.barrierChain.length === 0) return { ...shown, operationId, ...listing } as GatewayResult;
+    const { dispatchPerformed: _unproven, ...rest } = shown; // whether the call was sent before is not known
+    if (permitUsed) return { ...rest, ...permitUnfit(operationId), ...listing } as GatewayResult;
+    if (requestLost) return { ...rest, ...outcomeUnknown("ADMISSION_MISMATCH", operationId), notice: REQUEST_LOST_NOTICE, ...listing } as GatewayResult;
+    const damaged = !Array.isArray(listing.barrierChain); // run refuses such records as ADMISSION_MISMATCH
+    if (!damaged && permitPresent() && !permitFits(operationId, snapshot?.facts)) return { ...rest, ...permitUnfit(operationId), ...listing } as GatewayResult;
+    return { ...rest, ...(shown.status === "DELAYED" ? {} : { status: "OUTCOME_UNKNOWN" }),
+      ...(damaged ? (shown.reason === "NOT_STARTED" ? { reason: "ADMISSION_MISMATCH" } : {})
+        : permitPresent() ? (shown.reason === "NOT_STARTED" ? { reason: "DELAYED" } : {}) : { status: "OUTCOME_UNKNOWN", reason: "RECOVERY_PERMIT_REQUIRED", notice: PERMIT_REQUIRED_NOTICE }),
+      mayHaveCommitted: true, externalOutcome: "NOT_PROVEN", operationId, ...listing } as GatewayResult;
+  };
   const relay = relayBindingFor(rt, options, storage, binding, barrier);
   if (relay !== undefined) await relay.openSweep();
   const execution = recordedExecution(rt, storage, binding, pool, "exactly-once", barrier, relay);
@@ -1304,6 +1471,63 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
     version: "irontrellis-mcp-job/1", upstream: pool.servers.get(job.upstream), tool: job.tool, approval: job.approval,
     businessKey: job.businessKey, action: job.action, resource: job.resource, arguments: args,
   });
+  /** Whether the kept request of just this call is gone; for a history that changed, whose declaration can't be asked. What can't be read counts as gone. */
+  const ownRequestLost = (job: PreparedJob, input: unknown): boolean => {
+    try { return dispatchRequestLost(storage, job.operationId, hash(termsFor(job, data<Json>(input)), rt.algorithm), rt.algorithm); } catch { return true; }
+  };
+  /** What the job was recorded with: its attempt file, or with live anchoring its kept request. `terms` is absent when neither can be read whole. */
+  const recordedFor = (job: PreparedJob): Readonly<{ commitment: ContentHash; terms?: Json }> | undefined => {
+    if (rt.shared === undefined) return undefined;
+    const { facts, storage: side } = execution.snapshotFor(job.operationId), commitment = facts.declaration?.data.termsCommitment;
+    if (commitment === undefined || facts.admission === undefined) return undefined;
+    if (side.status === "AVAILABLE" && side.attempt.status === "PRESENT") {
+      const terms = side.attempt.contents.status === "AVAILABLE" ? data<Json>(side.attempt.contents.value.terms) : undefined;
+      return terms !== undefined && hash(terms, rt.algorithm) === commitment ? { commitment, terms } : { commitment };
+    }
+    if (barrier === undefined) return { commitment };
+    const kept = readDispatchRequest(storage, job.operationId, commitment, rt.algorithm);
+    check(kept.role === job.role && kept.tenure === job.tenure && kept.upstream === job.upstream, "ADMISSION_MISMATCH");
+    return { commitment, terms: kept.terms };
+  };
+  // A job's recorded terms never change, and the entries don't while this gateway runs: each job is compared once.
+  const comparedEntries = new Map<string, Readonly<{ args: unknown; changes: readonly string[]; approval: boolean }>>(), entryTold = new Set<string>();
+  const NO_CHANGES = { changes: [], approval: false };
+  const entryChangesFor = (job: PreparedJob, args?: Json): ReturnType<typeof termsChanges> => {
+    let known = comparedEntries.get(job.operationId);
+    if (known === undefined) {
+      const recorded = recordedFor(job);
+      if (recorded === undefined) return NO_CHANGES;
+      if (recorded.terms === undefined) {
+        if (args === undefined) return NO_CHANGES;
+        const now = termsFor(job, args), before = entryBeforeAdditions(now, (terms) => hash(terms, rt.algorithm) === recorded.commitment);
+        return before === undefined ? NO_CHANGES : termsChanges({ ...now, upstream: before }, now);
+      }
+      const now = termsFor(job, {});
+      known = { args: recorded.terms.arguments, ...(onlyEntryDiffers(recorded.terms, now) ? termsChanges(recorded.terms, now) : NO_CHANGES) };
+      comparedEntries.set(job.operationId, known);
+    }
+    return args === undefined || same(known.args, args) ? known : NO_CHANGES;
+  };
+  /** Adds one sentence to an answer that is already decided, when only the server's entry or the tool's approval stands between the job and its run or its reply.
+   * The agent isn't told what changed; the operator is, once for each job. Whatever can't be read leaves the answer as it is. */
+  const withEntryNotice = (result: GatewayResult, name: string, input?: unknown): GatewayResult => {
+    try {
+      const waits = (result.status === "NOT_DISPATCHED" || result.status === "DELAYED") && result.mayHaveCommitted !== true;
+      if (waits ? input !== undefined && result.reason !== "ADMISSION_MISMATCH" : result.status !== "OUTCOME_UNKNOWN" && result.reason !== "OPERATION_CONFLICT") return result;
+      const job = lookup(name);
+      if (comparedEntries.get(job.operationId)?.changes.length === 0) return result; // before the permission is asked, which is a look into the history too
+      if (inspectPolicy(job).decision !== "ALLOW") return result;
+      const { changes, approval } = entryChangesFor(job, input === undefined ? undefined : data<Json>(input));
+      if (changes.length === 0) return result;
+      if (!entryTold.has(job.operationId)) {
+        entryTold.add(job.operationId);
+        operatorLine(JSON.stringify({ notice: approval ? "TOOL_APPROVAL_CHANGED" : "SERVER_ENTRY_CHANGED", job: name, operationId: job.operationId, server: job.upstream, changes,
+          nextStep: approval ? (waits ? APPROVAL_NEXT_WAITING : APPROVAL_NEXT_MAYBE_SENT) : waits ? ENTRY_NEXT_WAITING : ENTRY_NEXT_MAYBE_SENT }) + "\n");
+      }
+      const told = approval ? (waits ? APPROVAL_CHANGED_WAITING : APPROVAL_CHANGED_MAYBE_SENT) : waits ? ENTRY_CHANGED_WAITING : ENTRY_CHANGED_MAYBE_SENT;
+      return { ...result, notice: typeof result.notice === "string" ? `${result.notice} ${told}` : told };
+    } catch { return result; }
+  };
   // B2-PACKING-06 §7.1: the one root listing of this open (legacy chains move into their folders only at version set 2.4
   // or later, which every released older reader refuses); calls then list only their own barrier folder, never the root.
   // PERCALL-01 (Coordinator ruling 021028Z): every exactly-once gateway holds it, anchored or not, because each call's record
@@ -1327,6 +1551,9 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
     try { await h2Await(boundary, () => (rt.recorder.withoutSession({ actorId: rt.session.agentId, action: job.action, resource: job.resource }))); }
     catch { /* recording is best effort and bounded; the refusal stands */ }
   };
+  /** For a job whose attempt file is not there: whether an answer has to say that an earlier run may have sent it. */
+  const maybeSentEarlier = (operationId: string, prior: boolean): boolean =>
+    mustSayMaybeSent(judgeSent({ attempt: false, evidence: false, admittedNow: !prior && !sentInThisProcess(sendKey(storage, operationId)) }), () => barrier === undefined || tracePresent(storage, operationId) || admittedRequestLost(operationId));
   const gateway: Gateway = {
     mode: "exactly-once",
     relayQueue(query = {}) {
@@ -1335,14 +1562,16 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
     },
     tools: () => [...jobs.values()].map((j) => ({
       name: j.name, inputSchema: data<Json>(j.inputSchema), annotations: j.published,
-      description: `Run the operator-approved ${j.tool} job exactly once. Repeating this job inspects its original attempt; it never creates a new business operation.`,
+      description: describedTool(`Run the operator-approved ${j.tool} job exactly once. Repeating this job inspects its original attempt; it never creates a new business operation.`, j.description),
     })),
-    async run(name, input, { assertCurrent = () => {} }: RunOptions = {}) {
-      if (closed) return publicError(new GatewayError("GATEWAY_UNAVAILABLE"), "NOT_DISPATCHED");
-      if (busy) return { status: "BUSY" };
+    async run(name, input, { assertCurrent: guard = () => {} }: RunOptions = {}) {
+      const assertCurrent = synchronousGuard(guard);
+      if (closed) return priorJobRefusal(new GatewayError("GATEWAY_UNAVAILABLE"), jobs.has(name));
+      if (busy) return { status: "BUSY", nextStep: BUSY_STEP };
       const leave = drain.enter();
       busy = true;
-      // H2: NOT_DISPATCHED until the execution starts; after that, a failure is NOT_DISPATCHED only while no attempt is present.
+      // Before execution, a refusal can concern an earlier admission.
+      let beforeExecution = true, prior = false;
       let dispatch: DispatchState = "NOT_DISPATCHED";
       try {
         check(!closed, "GATEWAY_UNAVAILABLE");
@@ -1360,10 +1589,13 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
         assertCurrent();
         const terms = termsFor(job, args), termsCommitment = hash(terms, rt.algorithm);
         const wasAdmitted = readOperation(rt, job.operationId).admission !== undefined;
+        prior = wasAdmitted || tracedHere(job.operationId);
         if (wasAdmitted) check(inspectPolicy(job).decision === "ALLOW", "INSPECTION_DENIED");
+        else comparedEntries.set(job.operationId, { args, ...NO_CHANGES }); // recorded with today's entry: no answer needs another look into the history
+        beforeExecution = false;
         dispatch = "UNKNOWN";
-        return await h2Await("gateway/await-025", () => (execution.execute(
-          { operationId: job.operationId, action: job.action, resource: job.resource, role: job.role, tenure: job.tenure, upstream: job.upstream, approval: job.approval, args, terms, ...(job.records === undefined ? {} : { records: job.records }) },
+        return withEntryNotice(await h2Await("gateway/await-025", () => (execution.execute(
+          { name: job.name, operationId: job.operationId, action: job.action, resource: job.resource, role: job.role, tenure: job.tenure, upstream: job.upstream, approval: job.approval, args, terms, ...(job.records === undefined ? {} : { records: job.records }) },
           assertCurrent, wasAdmitted,
           async () => {
             const policy = inspectPolicy(job, job.action, termsCommitment);
@@ -1373,27 +1605,48 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
             const refusal = await h2Await("gateway/await-026", () => (rt.recorder.decision({ actorId: rt.session.agentId, action: job.action, resource: job.resource })));
             return { ...denied, ...(refusal === undefined ? {} : { refusal }) };
           },
-        )));
+        ))), name, args);
       } catch (error) {
         if (dispatch === "UNKNOWN") {
           // The attempt file is written before any dispatch: its absence proves this job dispatched nothing.
           const started = jobs.get(name);
           try { if (started !== undefined && !execution.present(started.operationId)) dispatch = "NOT_DISPATCHED"; } catch { /* stays UNKNOWN */ }
         }
-        if (codeOf(error) === "FORMAT_READ_ONLY") return publicError(error, dispatch);
+        if (codeOf(error) === "FORMAT_READ_ONLY") return beforeExecution
+          ? priorJobRefusal(error, prior || priorPossible(name)) : priorJobRefusal(error, dispatch === "UNKNOWN");
         // CHECKPOINT-OUTCOME-01: a record of this call IS committed and a step after it found a problem. Reported as such,
         // never as OUTCOME_UNKNOWN or a refusal: whether the upstream call was dispatched is read from the attempt file.
         if (codeOf(error) === "COMMITTED_WITH_FINDING") {
           const job = jobs.get(name);
           let dispatched: boolean | undefined;
-          try { dispatched = job === undefined ? undefined : execution.present(job.operationId); } catch { dispatched = undefined; }
+          try { dispatched = job === undefined ? undefined : execution.present(job.operationId) || (maybeSentEarlier(job.operationId, prior) ? undefined : false); } catch { dispatched = undefined; }
           return { ...publicError(error, dispatch), ...(job === undefined ? {} : { operationId: job.operationId }),
             ...(dispatched === undefined ? {} : { dispatchPerformed: dispatched }), ...(dispatched === false ? {} : { externalOutcome: "NOT_PROVEN" }) };
         }
-        let historyUnavailable = false;
+        let historyUnavailable = false, alarm: string | undefined, looked: SharedOperationFacts | undefined;
         try {
           const known = jobs.get(name);
+          // The look into the history needs a current answer of a required witness. When it has run out, the witness is asked once more;
+          // without a new answer the look fails, and the outcome stays unknown.
+          const renewal = known === undefined ? undefined : rt.shared?.renewWitness();
+          if (renewal !== undefined) await renewal;
           const facts = rt.shared === undefined || known === undefined ? undefined : readOperation(rt, known.operationId, [], true);
+          looked = facts;
+          // The answer of the witness ran out, and the look shows the job as closed without a sending: the run says so, as status does. Asked first,
+          // because Core counts every recorded outcome as evidence of a sending, this one too.
+          if (!beforeExecution && known !== undefined && dispatch === "NOT_DISPATCHED" && facts?.lapse !== undefined && (renewal !== undefined || answerRanOut(error)) && !replyPresent(storage, known.operationId)) return {
+            status: "NOT_DISPATCHED_AUTHORITY_LAPSED", operationId: known.operationId, externalOutcome: "NOT_PROVEN" };
+          // What the history shows as sent was sent, also when the file of the attempt is gone.
+          if (!beforeExecution && known !== undefined && (facts === undefined ? hasHistoryDispatchEvidence(readState(rt), known.operationId) : facts.dispatchEvidence)) dispatch = "UNKNOWN";
+          // A job from an earlier run: the missing file of the attempt alone does not prove that it was not sent, the file can be lost.
+          // Neither does a relay entry that never became ANCHORED: the gateway writes one for any admitted job that has none, also for
+          // one that was sent while the relay was off. So the new answer of the witness changes nothing here, and the outcome stays
+          // unknown. The look itself worked, so the reason isn't the history.
+          if (!beforeExecution && known !== undefined && prior && dispatch === "NOT_DISPATCHED" && (renewal !== undefined || answerRanOut(error))) return outcomeUnknown("DISPATCH_STATE_UNCERTAIN", known.operationId);
+          // A job of an earlier run: its call may have been sent, the file of the attempt can be lost.
+          if (!beforeExecution && known !== undefined && dispatch === "NOT_DISPATCHED" && maybeSentEarlier(known.operationId, prior)) dispatch = "UNKNOWN";
+          if (beforeExecution && known) prior ||= tracedHere(known.operationId) || (facts === undefined
+            ? readState(rt).intentAdmissions.has(known.operationId) : facts.admission !== undefined);
           try { generationFor(rt, storage, binding, known?.operationId ?? "gateway:unknown", facts); }
           catch (storageError) {
             // Below 2.4 the same holds for STORAGE_GENERATION_REQUIRED: an admission from before the upgrade may have been sent.
@@ -1404,12 +1657,16 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
               if (job !== undefined && (facts?.admission !== undefined || rt.shared === undefined && readState(rt).intentAdmissions.has(job.operationId))) return {
                 status: "OUTCOME_UNKNOWN", reason: "STORAGE_UNAVAILABLE", operationId: job.operationId, externalOutcome: "NOT_PROVEN",
               };
-              return publicError(storageError, dispatch);
+              return priorJobRefusal(storageError, dispatch === "UNKNOWN");
             }
             throw storageError;
           }
-        } catch {
+        } catch (lookError) {
           historyUnavailable = true;
+          // An alarm is named, to the caller and to the operator, whether the call itself met it or only this look finds it.
+          const met = historyAlarm(codeOf(error));
+          alarm = met ?? historyAlarm(codeOf(lookError));
+          if (jobs.has(name) && alarm !== undefined) recordHistoryAlarm(met === undefined ? lookError : error, alarm);
           // If current history cannot be inspected, a known job might have an
           // earlier admission or effect. Preserve a detected history alarm while
           // avoiding a claim that the operation had no committed outcome.
@@ -1418,36 +1675,41 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
           // below, after its protected local-attempt check.
           if (job !== undefined && !(barrier !== undefined && ["ROLLBACK_DETECTED", "HISTORY_IDENTITY_MISMATCH", "HISTORY_CONFLICT"].includes(codeOf(error) ?? ""))) {
             const original = codeOf(error);
-            const reason = original === "STORAGE_UNAVAILABLE" ? original
-              : original === "ROLLBACK_DETECTED" || original === "HISTORY_IDENTITY_MISMATCH" || original === "HISTORY_CONFLICT" || original === "INVALID_HISTORY" ? original
-              : "HISTORY_UNAVAILABLE";
+            const reason = alarm ?? (original === "STORAGE_UNAVAILABLE" || original === "INVALID_HISTORY" ? original : "HISTORY_UNAVAILABLE");
             return { status: "OUTCOME_UNKNOWN", reason, operationId: job.operationId, externalOutcome: "NOT_PROVEN",
-              ...(original === "INVALID_HISTORY" ? { detail: CORE_REFUSALS.INVALID_HISTORY, ...historyRefusal(error) } : {}) };
+              ...(reason === "INVALID_HISTORY" ? { detail: CORE_REFUSALS.INVALID_HISTORY, ...historyRefusal(error) } : {}) };
           }
         }
         const code = codeOf(error), job = jobs.get(name);
         if (barrier !== undefined && job !== undefined && ["STOPPED", "STORAGE_UNAVAILABLE", "ACCESS_NOT_CURRENT", "RUNTIME_NOT_CURRENT", "CLOCK_INVALID", "CLOCK_AHEAD_OF_READER", "RESUME_HORIZON", "ROLLBACK_DETECTED", "HISTORY_IDENTITY_MISMATCH", "HISTORY_CONFLICT"].includes(code ?? "")) {
           try {
             const historyChanged = ["ROLLBACK_DETECTED", "HISTORY_IDENTITY_MISMATCH", "HISTORY_CONFLICT"].includes(code ?? "");
-            if (!execution.present(job.operationId) && (historyChanged || readOperation(rt, job.operationId, [], true).admission !== undefined)) {
+            const notSent = (facts: SharedOperationFacts): boolean => facts.admission !== undefined && !facts.dispatchEvidence;
+            if (!execution.present(job.operationId) && (historyChanged || notSent(looked ?? readOperation(rt, job.operationId, [], true)))) {
               const reason = historyChanged ? "HISTORY_DIVERGED" : code === "STOPPED" ? "STOPPED" : code === "RESUME_HORIZON" || code === "STORAGE_UNAVAILABLE" ? code : "ACCESS_NOT_CURRENT";
               barrier.remember(job.operationId, reason);
+              if (reason === "ACCESS_NOT_CURRENT") recordAnchoredFailure(error, code);
               // A-38.4 here too (Astra-Review 20261122T085604Z finding 1; the Coordinator's ruling 20261122T092627Z item 1): the
               // agent's session is not current, so the same bounded recorder runs once, before the unchanged anchored answer.
               if (code === "RUNTIME_NOT_CURRENT") await recordNotCurrent("gateway/await-047", job);
-              return { status: "NOT_DISPATCHED", reason, operationId: job.operationId, dispatchPerformed: false };
+              const sent = judgeSent({ attempt: false, evidence: false, admittedNow: !beforeExecution && !prior && !sentInThisProcess(sendKey(storage, job.operationId)) });
+              // A changed history can't say whether the job was admitted. The kept request of just this call, still whole, shows that its files are not all lost.
+              // One with other arguments shows nothing: a run that was denied leaves such a file too.
+              const requestLost = historyChanged ? ownRequestLost(job, input) : admittedRequestLost(job.operationId, looked);
+              return mustSayMaybeSent(sent, () => (historyChanged ? olderTrace : tracePresent)(storage, job.operationId) || requestLost) ? { ...outcomeUnknown(reason, job.operationId), ...(requestLost && !historyChanged ? { notice: REQUEST_LOST_NOTICE } : {}) }
+                : { status: "NOT_DISPATCHED", reason, operationId: job.operationId, dispatchPerformed: false };
             }
           } catch { /* Presence cannot be established; keep the bounded public failure. */ }
         }
         if (historyUnavailable && job !== undefined) return { status: "OUTCOME_UNKNOWN",
-          reason: code === "ROLLBACK_DETECTED" || code === "HISTORY_IDENTITY_MISMATCH" || code === "HISTORY_CONFLICT" || code === "INVALID_HISTORY" ? code : "HISTORY_UNAVAILABLE",
+          reason: alarm ?? (code === "INVALID_HISTORY" ? code : "HISTORY_UNAVAILABLE"),
           operationId: job.operationId, externalOutcome: "NOT_PROVEN",
-          ...(code === "INVALID_HISTORY" ? { detail: CORE_REFUSALS.INVALID_HISTORY, ...historyRefusal(error) } : {}) };
+          ...(alarm === undefined && code === "INVALID_HISTORY" ? { detail: CORE_REFUSALS.INVALID_HISTORY, ...historyRefusal(error) } : {}) };
         // A-38.4 (SPEC r5.2 §10.1.1 item 9(d)): the agent has no current session (fenced, terminated or expired), so the
         // gateway records a CONNECTOR refusal through its own session (records.ts withoutSession; nothing without one), with
         // the code Core derives as the hook does. Best effort: the answer below is the same whatever the recording gives.
         if (code === "RUNTIME_NOT_CURRENT" && job !== undefined) await recordNotCurrent("gateway/await-045", job);
-        return publicError(error, dispatch);
+        return withEntryNotice(priorJobRefusal(error, beforeExecution ? prior : dispatch === "UNKNOWN"), name, input);
       } finally {
         busy = false; leave();
       }
@@ -1491,13 +1753,13 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
           if (admission === undefined) {
             if (started) return { status: "RECONCILIATION_ONLY", reason: "ATTEMPT_PRESENT", operationId: job.operationId, externalOutcome: "NOT_PROVEN", notice: ATTEMPT_PRESENT_NOTICE, ...anchorClass };
             if (stopped) return { status: "STOPPED", ...stopDetails, operationId: job.operationId, externalOutcome: "NOT_PROVEN", ...anchorClass };
+            if (olderTrace(storage, job.operationId)) return { ...outcomeUnknown("ADMISSION_MISMATCH", job.operationId), notice: ATTEMPT_PRESENT_NOTICE, ...anchorClass };
             return { status: declared === undefined ? "NOT_STARTED" : "NOT_ADMITTED", operationId: job.operationId, dispatchPerformed: false, ...anchorClass };
           }
           if (!started && facts.lapse !== undefined) return { status: "NOT_DISPATCHED_AUTHORITY_LAPSED", operationId: job.operationId, externalOutcome: "NOT_PROVEN", ...anchorClass };
           if (!started && facts.dispatchEvidence) return { status: "RECONCILIATION_ONLY", reason: "RECORDED_EVIDENCE", operationId: job.operationId, externalOutcome: "NOT_PROVEN", ...anchorClass };
           if (!started && stopped) return { status: "STOPPED", ...stopDetails, operationId: job.operationId, externalOutcome: "NOT_PROVEN", ...anchorClass };
-          if (!started) return { ...(barrier?.status(job.operationId) ?? { status: "NOT_DISPATCHED", reason: "NOT_STARTED", dispatchPerformed: false }), operationId: job.operationId,
-            ...barrierListing(job.operationId, admission.admissionHead, false, snapshot) };
+          if (!started) return undispatched(job.operationId, admission.admissionHead, () => side.permit.status === "PRESENT", snapshot);
           let report: Retained | undefined;
           try {
             check(side.attempt.status === "PRESENT" && side.attempt.contents.status === "AVAILABLE" && side.report.status === "PRESENT" && side.report.contents.status === "AVAILABLE", "STORAGE_UNAVAILABLE");
@@ -1528,6 +1790,7 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
           if (stoppingExists(storage, job.operationId)) return {
             status: "STOPPED", ...stopInfo(storage, job.operationId), operationId: job.operationId, externalOutcome: "NOT_PROVEN", ...anchorClass,
           };
+          if (olderTrace(storage, job.operationId)) return { ...outcomeUnknown("ADMISSION_MISMATCH", job.operationId), notice: ATTEMPT_PRESENT_NOTICE, ...anchorClass };
           return { status: declared !== undefined ? "NOT_ADMITTED" : "NOT_STARTED", operationId: job.operationId, dispatchPerformed: false, ...anchorClass };
         }
         if (!execution.present(job.operationId) && state.admissionLapses.has(job.operationId)) return {
@@ -1539,10 +1802,7 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
         if (!execution.present(job.operationId) && stoppingExists(storage, job.operationId)) return {
           status: "STOPPED", ...stopInfo(storage, job.operationId), operationId: job.operationId, externalOutcome: "NOT_PROVEN", ...anchorClass,
         };
-        if (!execution.present(job.operationId)) return {
-          ...(barrier?.status(job.operationId) ?? { status: "NOT_DISPATCHED", reason: "NOT_STARTED", dispatchPerformed: false }), operationId: job.operationId,
-          ...barrierListing(job.operationId, admission.admissionHead, false),
-        };
+        if (!execution.present(job.operationId)) return undispatched(job.operationId, admission.admissionHead, () => recoveryPermitPresent(storage, job.operationId));
         let report: Retained | undefined;
         try {
           const attempt = readPrivate<Readonly<{ terms: Json & { upstream: unknown; approval: unknown } }>>(execution.paths(job.operationId).attempt);
@@ -1599,7 +1859,7 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
           notes: "Admission also requires matching original arguments, current runtime, role, schema and available capacity.",
         };
       } catch (error) {
-        return publicError(error, "NOT_DISPATCHED");
+        return priorJobRefusal(error, priorPossible(name));
       }
     },
     ...(rt.shared === undefined ? {} : { packState: ((work) => rt.shared!.withPackState(work)) as WithPackState }),
@@ -1615,7 +1875,7 @@ async function createExactlyOnceGateway(options: ExactlyOnceOptions): Promise<Ga
     }); },
   };
   return Object.freeze({ ...gateway, status(name: string): GatewayResult {
-    const result = gateway.status(name);
+    const result = withEntryNotice(gateway.status(name), name);
     if (!statusRelayNeeded) return result;
     try {
       const job = lookup(name); check(inspectPolicy(job).decision === "ALLOW", "INSPECTION_DENIED");
@@ -1638,14 +1898,14 @@ function prepareTools(options: PerCallOptions, servers: ReadonlyMap<string, Upst
   check(Array.isArray(options.tools) && options.tools.length > 0 && options.tools.length <= 64);
   const tools = new Map<string, PreparedTool>();
   for (const input of options.tools) {
-    const t = exact(data(input), ["name", "upstream", "tool", "resource", "approval"], ["action", "annotations", "records"]) as unknown as PerCallTool;
+    const t = exact(data(input), ["name", "upstream", "tool", "resource", "approval"], ["action", "annotations", "records", "description", "descriptionDigest"]) as unknown as PerCallTool;
     recordsOf(t.records);
     check(TOOL_NAME.test(t.name) && !RESERVED_TOOL_NAMES.has(t.name) && !tools.has(t.name));
     id(t.upstream); id(t.tool); id(t.resource);
     check(servers.has(t.upstream));
-    check(same(approval(t.approval), t.approval) && t.approval.name === t.tool);
-    check(t.approval.inputSchema.type === "object", "INVALID_INPUT");
-    const inputSchema: Json = { ...t.approval.inputSchema, additionalProperties: false };
+    checkApproval(t.approval, t.tool, `tool "${t.name}"`);
+    checkDescription(t.description, t.descriptionDigest, `tool "${t.name}"`);
+    const inputSchema = publishedSchema(t.approval);
     tools.set(t.name, { ...t, action: t.action === undefined ? t.tool : id(t.action), inputSchema, validate: compileSchema(inputSchema),
       published: toolAnnotations(t.annotations, t.approval.annotations, { idempotent: false }) });
   }
@@ -1665,6 +1925,7 @@ async function createPerCallGateway(options: PerCallOptions): Promise<Gateway> {
   const pool = upstreamPool(data<unknown[]>(options.upstreams).map(captureUpstream), timeout);
   check(pool.servers.size > 0 && pool.servers.size <= 8);
   const tools = prepareTools(options, pool.servers);
+  pool.describe(tools.values());
   const tenure = recordCalls ? { role: id(options.role), tenure: id(options.tenure) } : undefined;
   const storage = recordCalls ? privateDirectory(options.storage as string) : undefined;
   checkRelayRuntime(rt, options, storage);
@@ -1715,13 +1976,11 @@ async function createPerCallGateway(options: PerCallOptions): Promise<Gateway> {
       try { check(!closed, "GATEWAY_UNAVAILABLE"); exact(data(query), [], ["after", "recovered"]); return relayQueueFor(rt, storage, binding, [], relay, query); }
       catch (error) { return publicError(error, "NOT_DISPATCHED"); }
     },
-    tools: () => [...tools.values()].map((t) => ({
-      name: t.name, inputSchema: data<Json>(t.inputSchema), annotations: t.published,
-      description: `Call the operator-approved ${t.tool} tool. Every call is checked against the agent's current recorded authority before it is forwarded.`,
-    })),
-    async run(name, input, { assertCurrent = () => {} }: RunOptions = {}) {
+    tools: () => [...tools.values()].map(perCallListing),
+    async run(name, input, { assertCurrent: guard = () => {} }: RunOptions = {}) {
+      const assertCurrent = synchronousGuard(guard);
       if (closed) return publicError(new GatewayError("GATEWAY_UNAVAILABLE"), "NOT_DISPATCHED");
-      if (recordCalls && active > 0) return { status: "BUSY" };
+      if (recordCalls && active > 0) return { status: "BUSY", nextStep: BUSY_STEP };
       const leave = drain.enter();
       active++;
       let called: Readonly<{ tool: PreparedTool; args: Json }> | undefined;
@@ -1733,25 +1992,32 @@ async function createPerCallGateway(options: PerCallOptions): Promise<Gateway> {
         check(!closed, "GATEWAY_UNAVAILABLE");
         if (rt.shared !== undefined) await h2Await("gateway/await-033", () => (rt.shared!.prepareWitness())); else await h2Await("gateway/await-034", () => (witnessCheck(rt.store)));
         assertCurrent();
-        const tool = lookup(name), args = data<Json>(input);
-        if (storage !== undefined) generationFor(rt, storage, binding, "gateway:per-call");
-        check(tool.validate(args).valid, "INVALID_ARGUMENTS");
-        called = { tool, args };
-        const d = decide(tool, args);
+        const tool = lookup(name), args = data<Json>(input), writerWait = writerWaitBudget();
+        const first = whenWriterFree(() => {
+          if (storage !== undefined) generationFor(rt, storage, binding, "gateway:per-call");
+          check(tool.validate(args).valid, "INVALID_ARGUMENTS");
+          called = { tool, args };
+          return decide(tool, args);
+        }, () => { check(!closed, "GATEWAY_UNAVAILABLE"); assertCurrent(); }, writerWait);
+        const d = first instanceof Promise ? await first : first;
         if (d.decision !== "ALLOW") return await h2Await("gateway/await-035", () => (denied(tool, d)));
         if (execution !== undefined) {
           const terms = data<Json>({ version: "irontrellis-mcp-call/1", upstream: pool.servers.get(tool.upstream), tool: tool.tool, approval: tool.approval, action: tool.action, resource: d.resource, arguments: args });
           const operationId = "mcp-call:" + hash({ version: "irontrellis-mcp-call/1", domain: rt.local.domain, call: randomUUID() }, rt.algorithm).slice(2);
           executionId = operationId; dispatch = "UNKNOWN";
-          const result = await h2Await("gateway/await-036", () => (execution.execute({ operationId, action: tool.action, resource: d.resource, role: tenure!.role, tenure: tenure!.tenure, upstream: tool.upstream, approval: tool.approval, args, terms, ...(tool.records === undefined ? {} : { records: tool.records }) }, assertCurrent, false)));
-          return { ...result, status: result.status === "RESPONSE_RETAINED" ? "FORWARDED" : result.status, recorded: true, decision: "ALLOW", action: tool.action, resource: d.resource };
+          const result = await h2Await("gateway/await-036", () => (execution.execute({ name: tool.name, operationId, action: tool.action, resource: d.resource, role: tenure!.role, tenure: tenure!.tenure, upstream: tool.upstream, approval: tool.approval, args, terms, ...(tool.records === undefined ? {} : { records: tool.records }) }, assertCurrent, false, undefined, writerWait)));
+          // recorded: the call went the recorded way. outcomeRecorded: Core reports that the history holds its outcome. The session can end
+          // during the call; then the reply is real, and no outcome is recorded.
+          return { ...result, status: result.status === "RESPONSE_RETAINED" ? "FORWARDED" : result.status, recorded: true, outcomeRecorded: outcomeRecorded((result as GatewayResult).canonicalDisposition), decision: "ALLOW", action: tool.action, resource: d.resource };
         }
         assertCurrent();
         const upstream = await h2Await("gateway/await-037", () => (pool.connection(tool.upstream)));
         await h2Await("gateway/await-038", () => (upstream!.verify(tool.approval)));
         assertCurrent();
         // Re-check after discovery: the history may have moved while the upstream started.
-        const fresh = decide(tool, args);
+        // TWO-GATEWAYS-1: nothing is sent yet, so this check waits for a busy writer lock too.
+        const again = whenWriterFree(() => decide(tool, args), () => { check(!closed, "GATEWAY_UNAVAILABLE"); assertCurrent(); }, writerWait);
+        const fresh = again instanceof Promise ? await again : again;
         if (fresh.decision !== "ALLOW") return await h2Await("gateway/await-039", () => (denied(tool, fresh)));
         // GATEWAY-RATE-01: refused here (UPSTREAM_RATE_LIMIT, BEFORE_DISPATCH) while nothing is written to the upstream.
         upstream.reserveCall();
@@ -1761,8 +2027,8 @@ async function createPerCallGateway(options: PerCallOptions): Promise<Gateway> {
         dispatch = "DISPATCHED";
         try { upstreamResult = await h2Await("gateway/await-040", () => (upstream.call(tool.approval, args))); } catch (error) {
           // The request was written: a failure now cannot show the upstream did nothing.
-          if (upstream.failure() === undefined && codeOf(error) !== undefined && SAFE_CODES.has(codeOf(error)!)) throw error;
-          return { status: "OUTCOME_UNKNOWN", reason: upstream.failure() ?? "UPSTREAM_UNAVAILABLE", recorded: false, action: tool.action, resource: fresh.resource, externalOutcome: "NOT_PROVEN",
+          if (upstream.failure() === undefined && codeOf(error) !== undefined && isSafeCode(codeOf(error)!)) throw error;
+          return { status: "OUTCOME_UNKNOWN", reason: upstream.failure() ?? causeOfCall(codeOf(error)), recorded: false, action: tool.action, resource: fresh.resource, externalOutcome: "NOT_PROVEN",
             notice: (upstream.failure() === "UPSTREAM_RATE_LIMIT" ? RATE_LIMIT_AFTER_DISPATCH : "") + UNRECORDED_UNKNOWN_NOTICE };
         }
         // No intent is admitted for an unrecorded call: only an upstream refusal can be recorded (CONNECTOR).
@@ -1831,6 +2097,17 @@ export function createGateway(options: GatewayOptions): Promise<Gateway> {
   const mode = options.mode ?? "exactly-once";
   check(mode === "exactly-once" || mode === "per-call");
   const captured = { ...options, ...(relay === undefined ? {} : { relay }) };
-  return mode === "per-call" ? createPerCallGateway(captured as PerCallOptions) : createExactlyOnceGateway(captured as ExactlyOnceOptions);
+  startOperatorOutput();
+  const open = (): Promise<Gateway> => mode === "per-call" ? createPerCallGateway(captured as PerCallOptions) : createExactlyOnceGateway(captured as ExactlyOnceOptions);
+  // TWO-GATEWAYS-3: a start that meets another writer's lock (STORE_BUSY only) is made again, whole, within the same bound. A
+  // start that failed has closed what it opened and has served nothing.
+  return open().catch(async (error: unknown) => {
+    const deadline = performance.now() + WRITER_BUSY_WAIT_MS;
+    for (let waits = 0; ; waits++) {
+      if (codeOf(error) !== "STORE_BUSY" || performance.now() >= deadline) throw error;
+      await writerBusyPause(waits);
+      try { return await open(); } catch (next) { error = next; }
+    }
+  });
 }
 export { GatewayError };

@@ -6,7 +6,7 @@ import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountStartToken } from "./guard-entry.ts";
-import { ACCOUNT_LIMIT, CLAUDE_ENTRY_SHA256, claudeEntryPath, PROJECT_CONFIG_NAME, AccountNeedsInstall, accountDigest, decodeAccount, type AccountEntry, type GuardAccount } from "./guard-account.ts";
+import { ACCOUNT_LIMIT, CLAUDE_ENTRY_SHA256, claudeEntryPath, PROJECT_CONFIG_NAME, PROJECT_SIBLINGS, SECOND_ACCOUNT_VERSION, AccountDiskChanged, AccountNeedsInstall, accountDigest, decodeAccount, type AccountEntry, type GuardAccount } from "./guard-account.ts";
 
 type Location = Readonly<{ uid: number; home: string; directory: string; document: string; claudeEntry: string; pluginPin: string }>;
 
@@ -28,6 +28,24 @@ export function accountLocation(): Location {
 }
 
 const identity = (s: BigIntStats): string => s.dev + ":" + s.ino;
+
+const recordedPaths = (value: unknown): string[] => typeof value === "string" ? (isAbsolute(value) ? [value] : []) :
+  value !== null && typeof value === "object" ? Object.values(value).flatMap(recordedPaths) : [];
+
+/** A restart can give a disk another device number. The recorded path with
+ * the recorded file number also counts on the disk that holds the account's
+ * home now, unless another recorded path shows that the recorded device
+ * number is still in use. Identities written together were read together:
+ * if one of them has the present number, that disk was never renumbered.
+ * Every other disk is refused with a message of its own. */
+function checkIdentity(tree: GuardAccount, path: string, st: BigIntStats, recorded: string, together: readonly (string | undefined)[]): void {
+  if (identity(st) === recorded) return;
+  const [device, file] = recorded.split(":");
+  check(String(st.ino) === file);
+  const present = (p: string) => lstatSync(p, { bigint: true, throwIfNoEntry: false })?.dev;
+  if (st.dev !== present(accountLocation().home) || together.some(other => other?.startsWith(st.dev + ":")) ||
+      recordedPaths(tree.entries).some(p => p !== path && String(present(p)) === device)) throw new AccountDiskChanged();
+}
 
 function checkedDirectory(path: string, uid: number, privateDirectory: boolean): string {
   const st = lstatSync(path, { bigint: true });
@@ -110,6 +128,11 @@ export function readAccount(): GuardAccount {
   }
 }
 
+/** The history and hook config of every row. The rules for protected files (protect.ts) cover them in each project. */
+export function otherProjects(account: GuardAccount) {
+  return account.entries.map(row => Object.freeze({ history: row.selectors.history, config: (row.project?.config ?? row.defaults)!.path }));
+}
+
 /** Read only the fixed, owner-executable launcher in the OS account. */
 export function observedClaudeEntry(): string {
   const loc = accountLocation(), chain = accountDirectoryIdentity("guard");
@@ -149,7 +172,7 @@ export function readPolicySource(path: string, scope: AccountEntry["scope"]): st
 // Bind the account cache to the distribution, never to a digest supplied
 // by host settings, plugin metadata or the project. A matching copy says
 // nothing about which handlers the host actually invoked.
-const pluginRelease = "1.0.0-rc.4";
+const pluginRelease = "1.0.0-rc.5";
 const scriptDigest = "50f697ece0ccd97d1be66b5781a4c9c11e72c7509ce3878cfaca6c88bb143ed7";
 const hooksDigest = "b5d6f9f48e9579117849548ed08af0641c2a336bf30f9840bda20fd0227b1b16";
 export function installedPlugin(config: string, project: string | null) {
@@ -234,12 +257,29 @@ function matchingEntries(tree: GuardAccount, hostId: AccountEntry["host"], direc
       const st = lstatSync(at, { bigint: true });
       check(st.isDirectory() && st.ino > 0n);
       const id = identity(st);
-      if (ids.has(id) || paths.has(at)) check(ids.get(id) === at && paths.get(at) === id);
+      if (ids.has(id)) check(ids.get(id) === at);
+      const expected = paths.get(at);
+      if (expected !== undefined) checkIdentity(tree, at, st, expected, tree.entries.filter(row => row.project?.path === at).map(row => row.runtimeIdentity));
+      // A reserved sibling, including one supplied by a checkout, is
+      // a project boundary. Never load an unapproved sibling as policy.
       const bound = bindings.get(at);
+      const recorded = paths.has(at) ? tree.entries.filter(row => row.project?.path === at) : [];
+      for (const name of Object.values(PROJECT_SIBLINGS)) {
+        const path = join(at, name);
+        const present = lstatSync(path, { throwIfNoEntry: false });
+        if (present) check(present.isFile() && present.nlink === 1 && recorded.some(row => row.project?.config.path === path));
+      }
+      if (recorded.length && tree.version === SECOND_ACCOUNT_VERSION) check(bound);
       if (bound) {
         // Check the binding even if the first entry will use account
         // defaults. No disappearing or changed file can select defaults.
         const row = bound[0]!;
+        const original = join(at, PROJECT_CONFIG_NAME);
+        if (row.project?.config.path !== original) {
+          const boundary = recorded.find(item => item.project?.config.path === original);
+          check(boundary);
+          readApprovedPolicy(boundary);
+        }
         const text = readApprovedPolicy(row);
         check(bound.every(other => other.project?.config.sha256 === row.project?.config.sha256));
         check(identity(lstatSync(at, { bigint: true })) === id && realpathSync.native(at) === at);
@@ -256,7 +296,10 @@ function matchingEntries(tree: GuardAccount, hostId: AccountEntry["host"], direc
       Number(a.scope === "user") - Number(b.scope === "user"));
     const accountHandler = candidates.find(row => accountSource(row, tree.home, route, paths)) ?? null;
     return { candidates, project, projectText, accountHandler };
-  } catch { throw new HookError("The account hook configuration could not be verified."); }
+  } catch (error) {
+    if (error instanceof AccountDiskChanged) throw error;
+    throw new HookError("The account hook configuration could not be verified.");
+  }
 }
 
 /** Operator display only. A matching record is no proof of activation. */
@@ -274,9 +317,10 @@ export function matchAccount(tree: GuardAccount, call: AccountInvocation, direct
   return Object.freeze({ invoked, policy, accountHandler, project, projectText });
 }
 
-function verifyPrograms(row: AccountEntry, project: string | null) {
+function verifyPrograms(tree: GuardAccount, row: AccountEntry, project: string | null) {
   const runtime = lstatSync(row.runtime, { bigint: true });
-  check(runtime.isFile() && realpathSync.native(row.runtime) === row.runtime && identity(runtime) === row.runtimeIdentity);
+  check(runtime.isFile() && realpathSync.native(row.runtime) === row.runtime);
+  checkIdentity(tree, row.runtime, runtime, row.runtimeIdentity, [row.project?.identity]);
   check(accountDigest(readBoundFile(row.launcher.path, undefined, 1_048_576)) === row.launcher.sha256);
   if (row.host === "claude-code" && row.route !== "plugin") check(observedClaudeEntry() === CLAUDE_ENTRY_SHA256);
   if (row.route === "plugin") {
@@ -304,8 +348,8 @@ export function selectAccountForEvent(host: AccountEntry["host"], route: Account
     const actual = process.argv[1];
     check(actual && isAbsolute(actual) && realpathSync.native(actual) === launcher && invoked.launcher.path === launcher);
     check(realpathSync.native(process.execPath) === invoked.runtime);
-    verifyPrograms(invoked, match.project ?? directory);
-    if (policy !== invoked) verifyPrograms(policy, match.project ?? directory);
+    verifyPrograms(account, invoked, match.project ?? directory);
+    if (policy !== invoked) verifyPrograms(account, policy, match.project ?? directory);
     // A new directory with no project record may use user policy. The
     // directory itself cannot supply that policy, even on the first call.
     for (const row of account.entries) {
@@ -316,9 +360,9 @@ export function selectAccountForEvent(host: AccountEntry["host"], route: Account
     const text = policy.scope === "project" ? projectText : readApprovedPolicy(policy);
     check(text);
     return Object.freeze({ invoked, policy, accountHandler, directory,
-      project: match.project ?? directory, text, home: account.home });
+      project: match.project ?? directory, text, home: account.home, otherProjects: otherProjects(account) });
   } catch (error) {
-    if (error instanceof AccountNeedsInstall) throw error;
+    if (error instanceof AccountNeedsInstall || error instanceof AccountDiskChanged) throw error;
     throw new HookError("The account hook configuration could not be verified.");
   }
 }

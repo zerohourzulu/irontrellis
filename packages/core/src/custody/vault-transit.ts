@@ -27,8 +27,7 @@
  * covers both calls. Failures that are not about the key (unreachable, sealed, permission denied — a revoked or
  * expired token —, timeouts, malformed answers) are SIGNER_FAILED with `detail.reason`.
  */
-import { request as httpRequest, type IncomingMessage } from "node:http";
-import { request as httpsRequest } from "node:https";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { EngineError } from "../errors.ts";
@@ -256,9 +255,10 @@ function call(spec: SignerSpec, method: "GET" | "POST", path: string, token: str
         finish(undefined, { status: res.statusCode ?? 0, body: parsed, text });
       });
     };
-    let req: ReturnType<typeof httpRequest>;
+    let req: ClientRequest;
     try {
-      req = url.protocol === "https:" ? httpsRequest(url, options, onAnswer) : httpRequest(url, options, onAnswer);
+      // Fetched here, not imported at the top: only a call to Vault needs Node's web library.
+      req = url.protocol === "https:" ? process.getBuiltinModule("node:https").request(url, options, onAnswer) : process.getBuiltinModule("node:http").request(url, options, onAnswer);
     } catch (error) {
       finish(failed(`${where} cannot be asked (${(error as NodeJS.ErrnoException | undefined)?.code ?? "an error"}); nothing was signed`, { reason: "UNREACHABLE" })); // MR-491: an error's text can carry the URL
       return;

@@ -98,7 +98,7 @@ So records written with a session key stay unattested and unwitnessed until the 
 ## Dependencies and test oracles
 
 - The core has no external runtime dependencies. The MCP SDK packages (`@modelcontextprotocol/client` and `@modelcontextprotocol/server`) are pinned to exactly **2.3.0**.
-- The Python package verifies and evaluates legacy and format-1 histories. For format 2, see `conformance/python-format2-support`; it refuses a format-2 file.
+- The Python package verifies and evaluates legacy and format-1 histories. For format 2, see `conformance/python-format2-support`; it refuses a format-2 store, but can replay some format-2 events from a plain JSON array.
 - The frozen reference engines (`packages/reference-0.2` and `packages/reference-0.3`) are test oracles. They are private packages, not production dependencies.
 - Migration from a legacy history keeps a separate interpretation of the source for the signatures it preserves. It doesn't establish that the source was true.
 

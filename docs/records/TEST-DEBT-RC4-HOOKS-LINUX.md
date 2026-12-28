@@ -1259,3 +1259,11 @@ The counts above are for `packages/hooks`. Three rows elsewhere have the same ac
 So in the ordinary Linux run, no test runs the hook against a real witness after a rollback. One row does so on a disposable Linux account with a real installation: `packages/witness/test/rollback-installed-disposable.test.mjs`. Everywhere else it is a named skip, and a skip is not a pass. It must pass on both Node versions before the release.
 
 Nine tests in `packages/hooks/test/account-*.test.mjs` were skipped on Linux without a reason and were not counted above. They now say "the checkout account binding is macOS only". They too must pass in the Mac series.
+
+## Added after the final Linux run
+
+One row more has the account reason. It is in none of the counts above and must pass in the Mac series.
+
+| File | Row | What still runs on Linux |
+| --- | --- | --- |
+| `packages/hooks/test/claude-tool-names.test.mjs` | each tool added to the list is refused by the real protection() when its input names Claude Code's settings or the history, and left to the host otherwise | The rule for Claude Code's settings, on the same inputs, in the next row of that file |

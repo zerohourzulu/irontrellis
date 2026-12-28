@@ -7,7 +7,7 @@
 // ways: through the resolver the decision itself calls (fs.realpathSync.native, patched to swap right after it answers: this works
 // at 198c1a28 too), and through the product's own test hook between the decision and the read (setProfileReadHookForTests).
 // Every arm counts the requests (and the X-Vault-Token values) a loopback "Vault" listener gets.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs, { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";

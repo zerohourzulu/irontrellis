@@ -2,7 +2,7 @@
 // writes may have come after a write, so it says "possible", unless a no-write test lists it (PROVEN_PRE_WRITE); a write-class
 // errno (ENOSPC, EIO, EROFS, EDQUOT, EFBIG) is "possible" on every command; a read-only command (status, verify) keeps "Nothing
 // was changed." for any other errno. Build first: pnpm -r build.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeCliError } from "../dist/error-output.js";
 import { style } from "../dist/output.js";

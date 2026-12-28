@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,6 +70,7 @@ test("a session-signed write and a rotation-batch write: refused one MiB below t
   assert.equal(lines(historyFile), events + 1, "at the line the refusal is recorded");
 
   // quarantine rotation-batch: writes its marker after a whole-history open.
+  writeFileSync(historyFile + ".rotation.pending.json", "{}", { mode: 0o600 }); // without a record, a history that verifies is not marked (SR-8)
   e = edges(historyFile, "quarantine rotation-batch");
   before = listing(dir);
   const fenced = run(e.below, ["quarantine", "rotation-batch", "--history", historyFile]);

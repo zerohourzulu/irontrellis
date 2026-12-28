@@ -8,7 +8,7 @@
 // counterparties, handover) and a history with obligations, duties (no policy), receipts, consumptions, outcomes,
 // observations, a succession and handover, an owner-key rotation, anchors and witness bindings (every §7.2 kind but
 // `shadow`, which the migration tests pin).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

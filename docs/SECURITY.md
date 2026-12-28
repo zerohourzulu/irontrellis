@@ -14,15 +14,13 @@ Ada runs a coding agent under the IronTrellis hook (`irontrellis-hook`), on her 
 2. The agent runs `npm test`. It holds no `run-shell` grant, so the hook answers DENY and records the refusal, signed with the agent's session key.
 3. The agent tries to edit `irontrellis-hook.json`, the hook's own configuration. A protective rule refuses the call before the history is even opened, so this refusal leaves no record.
 
-A month later an auditor verifies the history against the history id and owner key that Ada published:
+A month later an auditor ([the commands](reference/auditor.md)) verifies the history against the history id and owner key that Ada published:
 
 | The auditor can establish | The auditor cannot establish |
 |---|---|
 | That every change of power was signed as the owner policy in force required: Ada's owner key granted `write-file`, until a set date | Who held the keys, or what they intended: on one OS user the agent could have read Ada's key and signed a grant to itself, and that grant would verify clean |
 | That each recorded admission, and each authority or budget refusal, reproduces on replay: the `npm test` refusal does | Every call the agent made, or what each call did: the file edits and the attempt on the hook's configuration left no record |
 | That the copy contains the heads its pin, anchors and consulted witnesses vouch for | That it is the latest copy: until the next owner write (here, the next session the hook admits), the refusal record can be cut off and the copy still verifies |
-
-The sections below explain each of these limits, and what to do about them.
 
 ## 1. What a verified history establishes
 
@@ -36,7 +34,7 @@ These checks establish a claim relative to the recorded prefix, its declared pol
 
 ### Owner control
 
-Control events need the owner authorization that applies at their position. Format-2 owner policies can require several distinct credentials, per-type thresholds and a human-class floor. Every supplied signature must verify, including surplus signatures. A lower threshold for a power-reducing event depends on the event's actual pre-event-state conditions, not only on its type.
+Control events need the owner authorization that applies at their position. Format-2 owner policies can require several distinct credentials, per-type thresholds and a human-class floor. Every supplied signature must verify, including surplus signatures. A lower threshold for taking power away counts only when the change really takes power away. That is judged from the history just before the change, not from the name of the change alone.
 
 Credential separation, committed-key recovery and the lapse and restoration rules of attested policies are implemented. They do not remove the need to protect signers.
 
@@ -84,7 +82,7 @@ On Windows a key rotation also starts Windows PowerShell ([what it runs](referen
 
 Use a different OS identity for the agent, or a signer the agent cannot read or drive. Keep the history, the owner configuration and the signer credentials outside the agent's writable area.
 
-A key reference prevents theft only if it removes key material from the host. It prevents unauthorized use only if the signer has its own access gate. Do not pass the owner's `SSH_AUTH_SOCK`, Vault token or KMS credentials into the agent's environment. `irontrellis doctor --as-agent` tests access from the agent's OS identity; it supplements an operational review rather than proving isolation.
+With a key reference, a signer signs without handing the private key to IronTrellis. A key file or export that remains can still be copied. A reference prevents unauthorized use only if the signer has its own access gate. Do not pass the owner's `SSH_AUTH_SOCK`, Vault token or KMS credentials into the agent's environment. `irontrellis doctor --as-agent` tests access from the agent's OS identity; it supplements an operational review rather than proving isolation.
 
 ### Operator records are advisory
 
@@ -101,7 +99,7 @@ The records name the account the operating system reports and how it signed in, 
 
 ### The coding-agent hook needs the owner key beside the history
 
-When it admits a new session, the hook signs its events with the one owner key beside the history (`<history>.owner-key.json`, a key file or a reference to its signer), and it cannot collect co-signatures. So in this release it cannot be used with a multi-signature owner policy or offline owner keys, and the same-user warning above applies in full ([Custody](CUSTODY.md) §9).
+When it admits a new session, the hook signs its events with the one owner key beside the history (`<history>.owner-key.json`, a key file or a reference to its signer), and it cannot collect co-signatures. So in this release it cannot be used with a multi-signature owner policy or offline owner keys, and the same-user warning above applies in full. It runs only in the agent's own account, so what is left is a signer that asks a person for each signature ([Custody](CUSTODY.md) §§1, 8 and 9).
 
 ### Keys and what they sign
 
@@ -114,13 +112,15 @@ Keep keys dedicated to this protocol: format-2 Ed25519 signatures sign raw 32-by
 
 ### When a key leaks
 
+For the steps, see [the first hour](reference/operator-first-hour.md).
+
 A leaked current owner credential can authorize whatever the current policy permits until it is removed. With a threshold policy, compromise analysis must count independent credentials and the per-event threshold. A valid signature proves that a key was used, not that the intended person approved. After a suspected compromise, review the events and revoke unauthorized power.
 
 A leaked session credential remains dangerous until it expires or is fenced. Advancing the agent's control epoch is the intended containment, subject to the applicable control authorization and storage conditions.
 
 ### 2.1 Pre-rotation and recovery
 
-Pre-rotation commits to replacement keys before they are used. Revealing a committed key requires proof of possession, so a leaked current key alone cannot substitute an arbitrary successor. This protects recovery only while the next key is outside the current key's compromise boundary. Move a generated next-key file off the agent host promptly; each rotation creates a new custody obligation.
+Pre-rotation commits to replacement keys before they are used. A rotation that reveals committed keys needs at least one valid proof of possession; if it carries an owner policy, or replaces keys under one, it needs exactly one for each revealed key. Only committed keys can be revealed, so a leaked current key alone cannot substitute an arbitrary successor. This protects recovery only while the next key is outside the current key's compromise boundary. Move a generated next-key file off the agent host promptly; each rotation creates a new custody obligation.
 
 | Situation | What pre-rotation does |
 |---|---|
@@ -137,13 +137,13 @@ Key-event bundles and qualified supersede handling are recovery mechanisms, not 
 
 ## 3. Freshness and rollback
 
-The strongest freshness claim is limited to the evidence actually consulted. A copy that verifies is consistent with itself; whether it is the latest copy depends on evidence held where an attacker cannot rewrite it.
+The strongest freshness claim is limited to the evidence actually consulted. A copy that verifies is consistent with itself; whether it is the latest copy depends on evidence held where an attacker cannot rewrite it. To check, see [Is this copy complete?](OPERATOR.md#is-this-copy-complete).
 
 ### Hook and gateway records wait for the owner key
 
 The hook's refusal records and the gateway's records are signed with session keys, not the owner key. A writer without the owner key cannot attest the new head: the pin carries the last owner attestation forward, and nothing is queued for the witnesses. The witness policy's limit on unwitnessed events (`maxUnwitnessedEvents`) refuses only owner writes, so it does not stop these records either.
 
-So those records stay unattested and unwitnessed until the next owner write (for example, the next session the hook admits), which attests and witnesses a head that includes them. Sooner, `irontrellis repin` attests the current head and `irontrellis witness sync` brings the witnesses up to it; each does one of the two. Until then, a copy cut back to the last owner-attested head still verifies.
+So those records stay unattested and unwitnessed until the next owner write (for example, the next session the hook admits), which attests and witnesses a head that includes them. Sooner, `irontrellis repin` attests the current head and `irontrellis witness sync` brings the witnesses up to it; each does one of the two. Until then, a copy cut back to the last owner-attested head still verifies. So run both before you hand over a copy; `UNWITNESSED_TAIL` in `verify`'s notes means that the witnesses don't hold the newest records yet.
 
 ### Where freshness evidence falls short
 
@@ -183,7 +183,9 @@ Event timestamps and default evaluation times are host claims. A monotone replay
 
 **Budgets follow event time (`EVENT_TIMESTAMP`).** Budget periods use the decision's `evaluationTime`, which for admissions and refusals equals the event timestamp, not the reader's wall clock. Fixed windows are half-open. A writer can advance event time into a later budget window; this is inherent in the time source.
 
-Budget headroom is a view over current records, not an authorization or a historical replay. Restoring an older attested copy can restore prior usage and erase later refusals or receipts, unless independent freshness evidence detects the rollback.
+If a request omitted the amount, replay adds zero to the amount used. What is left of a budget therefore can't tell you what the provider billed. Calls checked by the coding-agent hook aren't counted at all.
+
+Budget headroom is a view over current records, not an authorization or a historical replay. Restoring an older attested copy can restore prior usage and erase later refusals or receipts, unless independent freshness evidence detects the rollback. Run `irontrellis verify` before you rely on what is left of a budget.
 
 Three replay rules bound the recorded timeline. They restrict it; they do not authenticate wall-clock time.
 
@@ -205,7 +207,11 @@ An ALLOW proves neither dispatch nor completion. Receipt and outcome records est
 
 Refusing these answers has two costs. First, an action that is granted, but whose proof is too large to emit, is refused and recorded too, instead of being referred to the user; on a very large grant set, narrow or consolidate the grants. Second, while the history's newest event is dated after the host's clock, the hook refuses side-effecting calls until the clock passes it (`CAUSAL_TIME_INVALID`; more than 300 seconds ahead, `CLOCK_AHEAD_OF_READER`, as before). Keep the clocks of the owner's machine and the agent's host in step.
 
+**The gateway can refuse a permission check even when Core reached a decision.** The combined permission evidence and the copy with storage information each have a 1 MiB limit. Many revoked grants for one request can make a copy too large. A direct permission reply then says `REFUSED` with `OUTPUT_LIMIT_EXCEEDED`. An anchor check can instead report `ACCESS_NOT_CURRENT`. If the job was already admitted, have the operator check its earlier outcome before trying again. A smaller caller argument does not remove past grants from the evidence. Keep the call stopped. A different action with a narrower grant may still work for this agent. For separate work, the owner can give a new agent its own credentials and only the permissions that work requires. The old agent's history stays intact. A new identity does not authorize the refused action. In tests with 33, 34, 43, 44 and 100 revoked grants, a fresh matching grant for the same agent allowed the call once in each per-call mode, with and without recording.
+
 ### Refusals are scoped evidence
+
+**The agent shims record no authority refusal.** Through the OpenAI Agents SDK or LangGraph shim, a call the authority check refuses does not run, but the history does not show the attempt ([agent shims](../packages/agent-shims/README.md#what-the-history-shows-of-a-refused-call)).
 
 **The hook does not record its protective-rule refusals (`PROTECTED_PATH`, `UNCHECKABLE_INPUT`, `PROTECTED_COMMAND` or `PROTECTION_FAILED`).** The protective rules guard IronTrellis's own files and control commands, and the hook checks them before it opens the history. So in this release such a refusal leaves no record, and is not counted either: the call is still refused, but the history does not show the attempt. The hook records a refusal only when the grants decide DENY, when it refuses an INDETERMINATE answer (above), or when an agent without a current session tries a side-effecting call (through the hook's own connector session, when it has one), and only in format 2.
 
@@ -221,7 +227,28 @@ Declared classes and attested classes provide different assurance. Review attest
 
 Histories are plaintext. Grants, resources, identifiers and descriptions may expose sensitive information. Minimal query disclosure filters answers, not the stored file. Keep secrets and arbitrary tool input out of permanent resource names and descriptions. Commit to terms by digest where appropriate, and protect the external terms separately. A digest is not access control, nor a guarantee against guessing low-entropy content.
 
-The documented local store uses private file and directory modes; platform support and parent-directory permissions still matter. Never commit real histories, owner keys, session keys or signer credentials to source control. Back up the history, pin, anchors and relevant witness state together, with a protected, independent copy of freshness evidence. Do not restore past a witness's known head without following the explicit recovery procedure.
+`irontrellis-hook init` shows the names it writes into the history before it writes them. No single record can be removed. These names stay:
+
+| Name | Where it comes from |
+|---|---|
+| Owner, controller, agent, role and connector | `irontrellis-hook init` |
+| The computer's name | The connector's name contains it by default. If it must stay out, use `--connector-name` at the first setup, and give the same name if you run `init` again on that history. An override still records it, with the account |
+| The project path, which often contains a user name | `init` with `--allow`. Later grants and refused calls can add it too |
+
+IronTrellis's packages pass data only to these, and answer programs that call them:
+
+| To | What, and when |
+|---|---|
+| RAmEx Labs | Nothing. No IronTrellis program sends data there or looks for updates |
+| Remote witnesses you configure | At owner writes: the first record, the key changes, and the fingerprints, positions and times of later heads. `verify`, `witness status` and `doctor` ask them too, and so does every read when the history requires checks before reads (the default after `init --witness`) and the last answer is older than a minute ([what the witness learns](COMMISSIONING-DISCLOSURE.md#8-independent-witnesses-and-auditors)) |
+| A Rekor log and its timestamp authority | Only with `irontrellis anchor --kind rekor`: fingerprints, a signature and a public key. In a public log they stay for good |
+| A signer you configured | The hash to sign, and for Vault its token |
+| Tool servers behind the gateway | The calls it forwards. Such a server can pass them on |
+| A remote destination ([remote SDK](../packages/remote/README.md)) | The whole history, when your program uses it |
+| A public chain ([anchor outbox](../packages/anchor-outbox/README.md)) | Signed transactions with fingerprints, when your program uses it |
+| Your agent's host | Decisions, reasons and session briefings. The host can pass them to its model provider |
+
+The documented local store uses private file and directory modes; platform support and parent-directory permissions still matter. Never commit real histories, owner keys, session keys or signer credentials to source control. Back up the history, pin, anchors and relevant witness state together, with a protected, independent copy of freshness evidence, and the key files apart from these copies. Do not restore past a witness's known head without following the explicit recovery procedure.
 
 A failed append may report `WRITE_UNCONFIRMED` with `mayHaveCommitted: true`, and a signer or flush failure can occur after events became durable. Re-read and verify rather than retrying blindly. Torn lines require the documented recovery process; ordinary replay must not silently repair them.
 

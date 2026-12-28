@@ -5,7 +5,7 @@
 // AMOUNT_OVERFLOW, re-registration after retirement, a roleIds budget across a real handover (T6's budget half).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tracked } from "./support/tmp.mjs";
@@ -177,6 +177,33 @@ test("budgets through the API: declare, headroom, charge on admission, update (c
   assert.equal(tooMany.evidence.budgetId, "fill:017");
   await f.owner.closeBudget({ budgetId: "fill:017" });
   assert.equal(f.owner.authorize({ actor: "bea", action: "spend", resource: "petty-cash", amount: 1n }).decision, "ALLOW");
+});
+
+// The reader that keeps records outside memory cut the period number out of a text key with a position in bytes; with a
+// name outside ASCII it lost digits, and from the second period on the open failed.
+test("a carry-over budget named in Japanese: from the second period on, the history opens in the memory-saving reader as in the ordinary one", async (t) => {
+  const { openHistoryFacts } = await import("../src/adapter.ts");
+  const DAY = 86_400_000, id = "エージェント月次予算", f = await setup(t);
+  await f.owner.declareBudget(budget(id, { period: { kind: "FIXED_WINDOW", lengthMs: DAY, originMs: 0, carryUnused: true, carryCap: 50n }, amountCap: 100n }));
+  const open = () => {
+    const fd = openSync(f.config.historyFile, "r");
+    try {
+      const facts = openHistoryFacts({ history: { fd, size: fstatSync(fd).size }, witness: false, companions: { pin: { bytes: readFileSync(f.config.historyFile + ".head"), label: "history.jsonl.head" } } });
+      try { return facts.identity().head.hash; } finally { facts.close(); }
+    } finally { closeSync(fd); }
+  };
+  for (const day of [0, 1, 2, 12]) {
+    f.now(day * DAY + 200);
+    let runtime = f.runtime;
+    if (day > 0) {
+      const pair = generateKeyPair("ed25519", "key:day" + day);
+      await f.owner.admitRuntime({ session: "session:day" + day, agent: "bea", epoch: 1, key: pair.keyId, credential: pair.credential, expiresAt: day * DAY + 10_000 });
+      await f.owner.grant({ id: "spend:" + day, to: "bea", actions: ["spend"], resources: ["petty-cash"], expiresAt: day * DAY + 10_000 });
+      runtime = openLocalSimulation({ ...f.config, session: "session:day" + day, signHash: signHashWith(pair) });
+    }
+    assert.equal((await runtime.run(f.op("op:day" + day, { action: "spend", resource: "petty-cash", amount: 60n }))).status, "SIMULATION_RESULT");
+    assert.equal(open(), core.replay(f.owner.exportHistory()).state.head.hash, "day " + day);
+  }
 });
 
 test("the U53 closure of a usage counter (r4 §3.3, §7.2; Lean families u53-count-boundary): at admittedTransactionCount = 2^53 − 1 the next admission is DENY AMOUNT_OVERFLOW", async (t) => {
@@ -371,6 +398,23 @@ test("refusals: 'off' records nothing; a refusal on an unlimited history replays
   assert.equal(denied.status, "NOT_AUTHORIZED");
   assert.equal("refusal" in denied, false);
   assert.equal(types(f.owner).includes("REQUEST_REFUSED"), false);
+});
+
+test("a refused ROOT prohibition says which condition of the grant it misses; the rule is replay's and unchanged, and the way it names works", async (t) => {
+  const f = await setup(t);
+  const root = (id, extra) => f.owner.grant({ id, to: "bea", actions: ["read"], resources: ["r"], expiresAt: 1000, delegable: 1, ...extra });
+  await root("plain", { delegable: 0 }); await root("counted", { maxTransactions: 5 }); await root("summed", { maxCumulativeAmount: 5n }); await root("priced", { maxAmount: 5n });
+  await root("paired", { requires: ["read"] }); await root("open", {}); await root("later", { notBefore: 200 });
+  const bar = (id, extra = {}) => ({ id: `no-${id}`, root: id, subject: "bea", actions: ["read"], resources: ["r"], expiresAt: 900, ...extra });
+  const count = f.owner.exportHistory().length;
+  for (const [input, why] of [[bar("plain"), /delegable 0/], [bar("counted"), /maxTransactions or/], [bar("summed"), /maxTransactions or/], [bar("priced"), /has a maxAmount/], [bar("priced", { maxAmount: 6n }), /not higher/],
+    [bar("paired"), /requires other grants/], [bar("open", { resources: ["s"] }), /action or a resource/], [bar("open", { expiresAt: 1001 }), /its time/], [bar("later"), /its time/]]) {
+    await assert.rejects(f.owner.prohibit(input), (e) => e.code === "TRANSITION_REJECTED" && e.detail.code === "TRANSITION_INVALID" && /rejected: root prohibition not attenuated: /.test(e.message) && why.test(e.message), input.id);
+  }
+  assert.equal(f.owner.exportHistory().length, count, "nothing was written");
+  await f.owner.prohibit(bar("open"));
+  await f.owner.prohibit({ id: "global", global: true, subject: "bea", actions: ["read"], resources: ["incident:42"], expiresAt: 900 });
+  assert.equal(f.owner.authorize({ actor: "bea", action: "read", resource: "incident:42" }).evidence.code, "PROHIBITED");
 });
 
 test("receipts of amount-bearing intents (E5 T8 finding): the receipt policy compares a format-2 proof in its wire form, so create, record and verify succeed", async (t) => {

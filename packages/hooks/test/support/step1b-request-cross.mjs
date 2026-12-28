@@ -10,7 +10,7 @@ import { PROTOCOLS } from "../../dist/protocols/index.js";
 
 assert.equal(process.argv.length, 3);
 const reader = resolve(process.argv[2]);
-const clientVersion = "1.0.0-rc.4";
+const clientVersion = "1.0.0-rc.5";
 const ordinary = Buffer.from(JSON.stringify({ session_id: "s1", tool_name: "Read", tool_input: { file_path: "notes" }, command: "ls" }));
 const base = { args: ["claude-code", "PreToolUse"], clientVersion, startedAt: 1800000000101,
   cwd: "/example/app π", stdin: ordinary,
@@ -49,7 +49,7 @@ for (const [name, protocol] of Object.entries(PROTOCOLS))
 for (const args of [["other", "PreToolUse"], ["cursor", "PreToolUse"], ["codex", "unknown"]]) compare({ args }, "local");
 for (const cwd of ["", "relative"]) compare({ cwd }, "local");
 for (const version of ["", " ", "two words", "π"]) compare({ clientVersion: version }, "local");
-compare({ clientVersion: "1.0.0-rc.5" }, "CLIENT_VERSION");
+compare({ clientVersion: "1.0.0-rc.1" }, "CLIENT_VERSION");
 compare({ cwd: "/example/line\nfolder", stdin: Buffer.from("\ufeffπ世界😀\r\n") }, "MALFORMED_INPUT");
 compare({ stdin: Buffer.from(Array.from({ length: 128 }, (_, i) => i)) }, "MALFORMED_INPUT");
 for (const bytes of [[255], [0xc2], [0xe2, 0x82], [0xf0, 0x9f, 0x98], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80]])

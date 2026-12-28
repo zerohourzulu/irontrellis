@@ -7,7 +7,7 @@
 // mr481-paths-strict.test.mjs (createNewFollowsLinks), with the planted link put at the name just before the open (a fixed
 // name in a folder the guard has just made, or a random name guessed). Red first at a0ef71ee: the target received the
 // .gitignore text, the config or the settings, and the link was renamed into place. Contrast: no link, the files are written.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

@@ -14,7 +14,7 @@
 // and the known-root memo model did not exist.
 // MEM-01 3C-2 (3B-NOTES-02 2026-11-20T23:35Z, c16 Q4: owed to 3C): the event-record memo's model is registered (red on the
 // parent 873f1319: the file did not exist).
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -14,4 +14,5 @@ await startOps(process.argv);
 // recover-*, pack, reconcile-fenced; it has no MCP server mode), so it declares itself the operator's, at its entry, before any
 // policy read. The gateway's MCP server (dist/cli.js) declares nothing: an agent host starts it under the agent's account.
 (await import("@ramex-labs/irontrellis")).setWitnessPolicyReader("operator");
+(await import("./operator-output.ts")).startOperatorOutput(); // Core's lines for the operator, such as an owner key change that a revoke settled first
 await import("./ops-main.ts");

@@ -18,7 +18,7 @@
  *
  * Run alone with: node --test --experimental-strip-types test/candidate-index.test.mjs
  */
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import * as seamsLive from "#test-seams";
 import assert from "node:assert/strict";
 import { ACTIONS, RESOURCES, generateCandidateHistory } from "./helpers/candidate-history.mjs";

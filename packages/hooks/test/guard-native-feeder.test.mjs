@@ -59,7 +59,7 @@ function compile(t, source) {
 }
 
 test("rc.4 declines native installation on every platform before any preflight", () => {
-  const reason = "HOOKS_LAUNCHER_UNSUPPORTED. IronTrellis 1.0.0-rc.4 does not include a C client. Reinstall the ordinary hook.";
+  const reason = "HOOKS_LAUNCHER_UNSUPPORTED. IronTrellis 1.0.0-rc.5 does not include a C client. Reinstall the ordinary hook.";
   assert.throws(() => checkClient(), { message: reason });
   const file = fileURLToPath(new URL("../contrib/check-guard-client.mjs", import.meta.url));
   const cli = spawnSync(process.execPath, [file], { encoding: "utf8", timeout: 30000 });

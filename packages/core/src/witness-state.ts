@@ -133,7 +133,7 @@ export function storedPolicyOf(policy: ResolvedWitnessPolicy): StoredPolicy {
 }
 
 const bad = (path: string, why: string): EngineError =>
-  new EngineError("WITNESS_UNREADABLE", `witness state file ${path} is malformed (${why}); a rollback cannot be ruled out with it. Restore it, or remove it deliberately (the witnesses are asked again)`, { reason: "WITNESS_STATE_UNREADABLE", witnessPath: path });
+  new EngineError("WITNESS_UNREADABLE", `witness state file ${path} is malformed (${why}); a rollback cannot be ruled out with it. Stop writers, keep it untouched and make a private copy of it; ask for help before you replace or move it: it can hold alarms, queued statements and credentials that nothing else has`, { reason: "WITNESS_STATE_UNREADABLE", witnessPath: path });
 
 /**
  * MR-460 (MR-458 (a), Windows): how a side file was read, kept beside the document it gave (never written to the file): the

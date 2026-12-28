@@ -26,7 +26,7 @@ const WINDOWS_CAUSES: Readonly<Record<string, Readonly<{detail: string; nextStep
     nextStep: 'The temporary directory must be on an NTFS disk on this computer, not on a FAT or exFAT disk or a network share. Set TEMP (or TMP, if TEMP is not set) to a directory in your own user profile on an NTFS disk, and run the command again.'}),
   ENOSYS: Object.freeze({detail: 'This command keeps part of its working data in a private temporary file, and removes that file\'s name before it writes any data. This version of Windows cannot remove the name of a file that is open, so no data was written to the file.',
     nextStep: 'Run the command on Windows 10 version 1709 or later, or on Windows Server 2019 or later.'}),
-  EBUSY: Object.freeze({detail: 'This command keeps part of its working data in a private temporary file. Another program kept that file or its folder open for more than 3 seconds, so the command stopped before it wrote any data.',
+  EBUSY: Object.freeze({detail: 'This command keeps part of its working data in a private temporary file. Windows reported that file or its folder busy. The command stopped after retrying, before it wrote any data.',
     nextStep: 'Run the command again. If it stops the same way, an antivirus or indexing program is probably scanning the temporary directory: exclude the directory that TEMP names from that program, or set TEMP (or TMP, if TEMP is not set) to a directory it does not scan.'}),
   // MR-220 L4: true both for section 3A (restrict, confirm) and for a removal denied after the create (the body's name, the
   // run folder); the command may have used the file, so no "before" claim.
@@ -104,6 +104,7 @@ const REPLAY_CODES: ReadonlySet<string> = new Set(REPLAY_CODE_LIST);
 /** L3 (FABLE-REVIEW-01): the absolute-path guard (moved to history-reader-text.ts, MR-317; the same pattern). */
 export {ABSOLUTE_PATH} from './history-reader-text.ts';
 import {ABSOLUTE_PATH, historyReaderText, INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS, LINE_REFUSAL_TEMPLATES} from './history-reader-text.ts';
+import {HISTORY_REJECTED_STEP} from '@ramex-labs/irontrellis/internal-operator';
 /** f22 step 2: the shared own-data reader (refusalShape.ownData: own data properties only, never a Proxy). */
 const own = refusalShape.ownData;
 export type PublicOperation = 'snapshot' | 'verify' | 'inspect';
@@ -183,6 +184,7 @@ function remedy(phase: SnapshotFailurePhase): string | undefined {
   if (phase === 'INCOMPLETE') return 'The snapshot directory was started and is not complete. `verify` will refuse it. Delete it, then take the snapshot again.';
   return 'The snapshot directory may or may not be complete. Run `verify` on it. If `verify` refuses it, delete it, then take the snapshot again.';
 }
+const INSPECT_AGAIN = 'A running gateway that takes a call during the look causes this: run inspect again. If it happens every time, pause the calls or stop the gateway first, and make sure no restore, copy, backup or sync tool is working on the case.';
 /** One public form for the refusals of SPEC §10 (MEM-060 to MEM-063) and the MEM52 findings (FIX-PUBLIC-REFUSALS-01): the
  * code, Core's subreason (errorReason) and its positions, an outcome sentence for this operation, and a next step. It matches
  * Core's structured refusal by shape; only fixed text, closed-list tokens, field names, history ids and safe integers leave
@@ -192,6 +194,7 @@ export function publicRefusalDiagnostic(error: unknown, operation: PublicOperati
   const primary = replayClosePrimary(error);
   const outcome = operationOutcome(operation, phase);
   // r19 A3: verify reads a snapshot directory (no --history, no owner key); an altered or hand-made snapshot is discarded.
+  const paddedLine = 'Stop writers and keep the history unchanged: it can hold events that no snapshot has. Compare it with your last snapshot before you put anything in its place. docs/OPERATOR.md, "Incident playbook", has the steps.';
   const unusableSnapshot = 'This snapshot is not usable. Keep it as evidence, take a new snapshot of the live case, and verify that.';
   const work = findWorkRefusal(primary);
   if (work !== undefined) {
@@ -215,6 +218,9 @@ export function publicRefusalDiagnostic(error: unknown, operation: PublicOperati
   if (primary === null || typeof primary !== 'object' || types.isProxy(primary) || !(primary instanceof Error)) return undefined;
   const code = own(primary, 'code'), detail = own(primary, 'detail'), reason = own(detail, 'reason');
   if (primary instanceof GatewayError) {
+    // INS-1: inspect may run beside a gateway, so its words are its own, not the snapshot's.
+    if (operation === 'inspect' && code === 'WALK_CHANGED') return Object.freeze({reason: code,
+      detail: `A file of the case changed while inspect read it. ${outcome}`, nextStep: INSPECT_AGAIN});
     if (code === 'PRIVATE_FILE_TOO_LARGE') {
       const bytes = own(primary, 'historyBytes'), limit = own(primary, 'historyLimit');
       if (typeof bytes === 'bigint' && safeCount(limit) && bytes > limit && bytes <= 0x7fff_ffff_ffff_ffffn) {
@@ -271,7 +277,7 @@ export function publicRefusalDiagnostic(error: unknown, operation: PublicOperati
       else if (publicReason === 'RECORDS_AHEAD_OF_HISTORY') nextStep = STORAGE_REMEDIES.RECORDS_AHEAD_OF_HISTORY;
       else if (publicReason === 'RECORD_HEAD_MISMATCH') {
         nextStep = 'The history file may have been replaced. Stop writers and preserve the history, its pin and packed/ as evidence. Restore a verified history that contains the recorded heads and the pinned head. Never edit or remove packed records to match this history. If the owner deliberately keeps this history after investigating the mismatch, the owner runs `irontrellis verify --accept-rollback`, then `irontrellis-mcp-ops recover-storage --config <gateway.json> --new`. Calls admitted before then stay reconcile-only.';
-      } else if (publicCode === 'PACK_NAMESPACE_TOO_LARGE' || publicCode === 'PACK_UNKNOWN_ENTRY') {
+      } else if (publicCode === 'PACK_NAMESPACE_TOO_LARGE' || publicCode === 'PACK_UNKNOWN_ENTRY' || publicReason === 'PACK_INDEX_MISSING' || publicReason === 'SEGMENT_MISSING') {
         nextStep = GATEWAY_REFUSAL_ROWS[publicCode]!.reasons?.[publicReason]?.nextStep ?? GATEWAY_REFUSAL_ROWS[publicCode]!.nextStep;
       }
       return Object.freeze({reason: publicCode, errorReason: publicReason,
@@ -303,7 +309,7 @@ export function publicRefusalDiagnostic(error: unknown, operation: PublicOperati
       const position = own(detail, 'position');
       return Object.freeze({reason: code, errorReason: 'CHANGED_DURING_RUN', ...(safeCount(position) ? {position} : {}),
         detail: `The history file was replaced or written by something else while this command was running. The command stopped. ${outcome}`,
-        nextStep: 'Make sure no gateway, restore, copy, backup or sync tool is working on the history, then run the command again: it checks everything from the start.'});
+        nextStep: operation === 'inspect' ? INSPECT_AGAIN : 'Make sure no gateway, restore, copy, backup or sync tool is working on the history, then run the command again: it checks everything from the start.'});
     }
     if (reason === 'COMPANION_CHANGED_DURING_RUN') {
       if (source === 'anchors') return Object.freeze({reason: code, errorReason: reason,
@@ -337,10 +343,10 @@ export function publicRefusalDiagnostic(error: unknown, operation: PublicOperati
     // f22 G1: the degraded form, without a position.
     if (!safeCount(position)) return Object.freeze({reason: code, errorReason: reason,
       detail: `A line of the history is longer than 8,388,608 bytes. No line IronTrellis writes is that long: the file was edited or padded. ${outcome}`,
-      nextStep: operation === 'verify' ? unusableSnapshot : 'Restore the history from your last snapshot.'});
+      nextStep: operation === 'verify' ? unusableSnapshot : paddedLine});
     return Object.freeze({reason: code, errorReason: reason, position,
       detail: `Line ${position} of the history is longer than 8,388,608 bytes. No line IronTrellis writes is that long: the file was edited or padded. ${outcome}`,
-      nextStep: 'Restore the history from your last snapshot.'});
+      nextStep: paddedLine});
   }
   if (code === 'ANCHOR_LOG_UNREADABLE' && reason === code) {
     const line = own(detail, 'line');
@@ -433,7 +439,7 @@ function coreFinding(code: unknown, reason: unknown, detail: unknown, operation:
   if (code === 'WITNESS_STATE_CONFLICT') return make('The witness state update or release of its lock could not be confirmed. Check whether the change was recorded before acting again. Some files may have been written; check what was done with irontrellis witness status --no-remote --json.', 'Stop the other writers of this history, check the witness state file, then run the command again.');
   if (code === 'WITNESS_UNREADABLE') {
     if (sub === 'WITNESS_POLICY_UNREADABLE') return make('The witness policy file named by IRONTRELLIS_WITNESS_POLICY cannot be used, so a rollback cannot be ruled out.', 'Fix the file or the IRONTRELLIS_WITNESS_POLICY variable, then run the command again.', 'Fix the file or the IRONTRELLIS_WITNESS_POLICY variable, then run verify again.');
-    return make("The witness state file beside the history cannot be read, so it cannot be used to rule out a rollback.", 'Restore the witness state file, or move it aside deliberately: the remote witnesses are asked again and the bound witnesses stay in force. Then run the command again.');
+    return make("The witness state file beside the history cannot be read, so it cannot be used to rule out a rollback.", 'Stop writers, keep it untouched and make a private copy of it. Check its path, access and failure code. Ask for help before you replace or move it: it can hold alarms, queued statements and credentials that nothing else has (docs/OPERATOR.md, "Ask for help after a refusal").');
   }
   if (code === 'WITNESS_UNAVAILABLE') {
     if (sub === 'NOT_CHECKED') return make("This history's witness policy requires a remote witness check before it is read, and the check could not be completed.", 'Bring the remote witness back, or check the network path to it, then run the command again.', 'Bring the remote witness back, or check the network path to it, then run verify again.');
@@ -459,7 +465,9 @@ function coreFinding(code: unknown, reason: unknown, detail: unknown, operation:
     }
     // MR-352: INTERNAL_INVARIANT is a bug in IronTrellis, not damage: report it with the code and keep the history unchanged.
     if (shown === 'INTERNAL_INVARIANT') return Object.freeze({...make('An internal check that callers guarantee failed: this is a bug in IronTrellis, not damage to the history.', INTERNAL_INVARIANT_STEP, INTERNAL_INVARIANT_STEP), errorReason: shown, ...at});
-    const found = make(text !== undefined ? `The history file is damaged: ${text}.` : 'The history file is damaged, out of order or fails a signature or hash check.', 'Stop writers and keep the history as evidence. Restore it from your last verified snapshot or backup.');
+    // HISTORY_REJECTED does not prove damage: a library that can't check signatures gives it for a true history.
+    const found = shown === 'HISTORY_REJECTED' ? make(text !== undefined ? `The history did not pass its replay check: ${text}.` : 'The history did not pass its replay check.', HISTORY_REJECTED_STEP)
+      : make(text !== undefined ? `The history file is damaged: ${text}.` : 'The history file is damaged, out of order or fails a signature or hash check.', 'Stop writers and keep the history as evidence. Restore it from your last verified snapshot or backup.');
     // Membership in Core's closed set of replay codes is the whole test (not a shape), as for errorReason above.
     const rejectionCode = shown === 'HISTORY_REJECTED' && typeof rejection === 'string' && REPLAY_CODES.has(rejection) ? {rejectionCode: rejection} : {};
     // MR-352: every field make() gives is kept, except errorReason, which follows the closed-set rule.

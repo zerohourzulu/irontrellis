@@ -31,7 +31,8 @@ is generated from it by `node scripts/generate-override-notices.mjs`.
 | `repin.accept-rollback/1` | `repin --accept-rollback` | `0x15df3afd45b076acfa0f681a1b405c6c9659a8fb5c9539e51c2611bbfd5761ad` |
 | `migrate.accept-unpinned-source/1` | `migrate --accept-unpinned-source` | `0xafdfa3e83d63f347e524808f28a21a62096fd24252d4ed1ae67526cf5d8d4c4c` |
 | `new-history.reuse-existing-key/1` | `init --reuse-existing-key`, `migrate --reuse-existing-key` | `0x19450fee30b52ac5ace892c21b521038d9da384ba2ac42dc6276bdda39380b20` |
-| `new-history.no-next-key/1` | `init --no-next-key`, `migrate --no-next-key` | `0x24b466a4f1d28f9455112606efd9855ef24cbe2031ec69e60b3c0eef514c8a8d` |
+| `new-history.no-next-key/1` | retired: no path shows it | `0x24b466a4f1d28f9455112606efd9855ef24cbe2031ec69e60b3c0eef514c8a8d` |
+| `new-history.no-next-key/2` | `init --no-next-key`, `migrate --no-next-key` | `0xe39ef89ac94e225e725520d0a0d26c7efcb8cfd8f74fff750aead9e582713e89` |
 | `init.no-require-on-open/1` | `init --no-require-on-open` | `0xc697e73e0d1155d0b61937f494e02085b1e8ec3456d80e071cecfe20d97fab1e` |
 | `witness.allow-insecure-http/1` | `init --allow-insecure-http`, `witness add --allow-insecure-http` | `0x3adeebb5886f4d7f42262519356af44548cd122b124ed9ff8263670b8c5930af` |
 | `witness.add.allow-offline/1` | `witness add --allow-offline` | `0x7955035362d8a886de0194bebf63f5d3a1989f18656b99575ae82982679c37a3` |
@@ -366,7 +367,7 @@ and host as this machine reports them (unverified). No secrets.
 
 ## `new-history.no-next-key/1`
 
-First shipped in 1.0.0-rc.3. sha256 `0x24b466a4f1d28f9455112606efd9855ef24cbe2031ec69e60b3c0eef514c8a8d`.
+First shipped in 1.0.0-rc.3. Retired: no path shows it; a recorded id still resolves to this text. sha256 `0x24b466a4f1d28f9455112606efd9855ef24cbe2031ec69e60b3c0eef514c8a8d`.
 
 ```text
 --no-next-key: create the history without a committed next key
@@ -381,6 +382,38 @@ The trade-off: there is no next-key file to guard. But if the owner key is
 lost, no next key can replace it; if it is stolen, you can rotate it, but so
 can the thief. Undo, while you still hold the owner key:
   irontrellis owner commit-next-key
+
+Look first (nothing has been done yet): decide where a next key could live,
+such as another machine or a hardware key.
+
+Your comment is required: one line, up to 200 characters, at the prompt or
+with --reason. It is signed into this history for good, readable by anyone who
+can read it, with each notice's id, the time, the owner key, and the OS user
+and host as this machine reports them (unverified). No secrets.
+```
+
+## `new-history.no-next-key/2`
+
+First shipped in 1.0.0-rc.4. sha256 `0xe39ef89ac94e225e725520d0a0d26c7efcb8cfd8f74fff750aead9e582713e89`.
+
+```text
+--no-next-key: create the history without a committed next key
+
+What happened: by default a new history commits to a next owner key. Then a
+planned change of the owner key needs both keys, so a thief who has only the
+owner key can't make one. The next key replaces a lost owner key only if
+recovery was enabled while you still held the owner key.
+
+What this does: creates the history with no such commitment. The owner key
+alone can then replace the owner key.
+
+The trade-off: there is no next-key file to guard. But a thief who has the
+owner key can replace it and shut you out. And a lost owner key can't be
+replaced, so keep a second, protected copy of it. Undo, while you still hold
+the owner key:
+  irontrellis owner commit-next-key
+To enable recovery in the same step, add --owner-policy <file>
+(docs/OPERATOR.md 4.3).
 
 Look first (nothing has been done yet): decide where a next key could live,
 such as another machine or a hardware key.

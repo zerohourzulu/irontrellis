@@ -503,3 +503,21 @@ for (const remoteProof of [false, true]) test(`owner recover inside withDisposit
   assert.equal(state.overrideDispositions.get(d.intentId)?.path, "owner recover");
   assert.equal(core.replay(state.events).status, "ACCEPTED");
 });
+
+test("SR-2: a revealed next key whose proposed id another key has taken gets the next free owner:N, as in a rotation; a key that is in force, a key given twice and a taken id given for a key elsewhere are still refused", async (t) => {
+  const { config } = await recoverable(t);
+  const handle = open(config), as = (p, keyId) => ({ ...S(p), keyId });
+  const plan = (input) => handle.previewOwnerRecovery({ nextPublicKeys: [X1.credential], ownerPolicy: { threshold: 1, recovery: "COMMITTED_NEXT_KEYS" }, ...input });
+  const inForce = handle.ownerKeyStatus().ownerKeys.map((k) => k.keyId), idOf = (made, p) => made.ownerKeys.find((k) => k.credential === p.credential).keyId;
+  assert.ok(inForce.includes(O1.keyId));
+  const one = await plan({ revealed: [as(N1, O1.keyId)] });
+  assert.match(idOf(one, N1), /^owner:[0-9]+$/);
+  assert.ok(!inForce.includes(idOf(one, N1)));
+  const two = await plan({ revealed: [as(N1, "owner:next"), as(N2, "owner:next")] });
+  assert.equal(idOf(two, N1), "owner:next");
+  assert.match(idOf(two, N2), /^owner:[0-9]+$/);
+  assert.equal(idOf(await plan({ revealed: [S(N1)] }), N1), N1.keyId, "a free proposal is kept");
+  await assert.rejects(plan({ revealed: [as(O1, "owner:next")] }), code("INVALID_INPUT", "ALREADY_IN_FORCE"));
+  await assert.rejects(plan({ revealed: [as(N1, "a"), as(N1, "b")] }), code("INVALID_INPUT", "DUPLICATE_KEY"));
+  await assert.rejects(plan({ revealed: [S(N1)], revealedElsewhere: [{ keyId: O1.keyId, scheme: N2.scheme, credential: N2.credential }] }), code("INVALID_INPUT", "KEY_ID_USED"));
+});

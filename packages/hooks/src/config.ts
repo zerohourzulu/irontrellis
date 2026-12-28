@@ -13,7 +13,8 @@ import type { AuthorizationDomain } from "@ramex-labs/irontrellis";
 import { PROTOCOL_IDS, type ProtocolId } from "./protocols/types.ts";
 import { canonicalProject, readRegularFile } from "./paths.ts";
 import { causeToken } from "./cause-token.ts";
-import { reservedHookId } from "./argv.ts";
+import { PROJECT_SIBLINGS } from "./guard-account.ts";
+import { accountPlatform, reservedHookId } from "./argv.ts";
 
 export const CONFIG_FILE = "irontrellis-hook.json";
 export const CONFIG_ENV = "IRONTRELLIS_HOOK_CONFIG";
@@ -62,6 +63,8 @@ export type HookConfig = Readonly<{
   historyId: string | undefined;
   decisions: Decisions;
   policy: Policy;
+  /** The account's other projects: their history and hook config, protected here too. From the account record, never from this file. */
+  otherProjects?: readonly Readonly<{ history: string; config: string }>[];
 }>;
 
 // 1–128 Unicode scalar values (A-89.2, A-170.3; RA-10): the u flag counts code points, and a lone surrogate is refused.
@@ -150,7 +153,24 @@ export function lookupConfigFile(start: string): ConfigLookup {
     // MR-483 item 2: the entry itself first (lstat): only a name that is not there (ENOENT; ENOTDIR) lets the walk go on.
     try { lstatSync(candidate); } catch (error) {
       const code = codeOf(error);
-      if (code === "ENOENT" || code === "ENOTDIR") { const parent = dirname(dir); if (parent === dir) return { kind: "absent" }; dir = parent; continue; }
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        // Generic commands cannot infer a host or walk through a project
+        // whose original boundary is absent.
+        if (accountPlatform) for (const name of Object.values(PROJECT_SIBLINGS)) {
+          const file = resolve(dir, name);
+          try {
+            if (lstatSync(file, { throwIfNoEntry: false })) return { kind: "refused", path: file, why: "the original project policy is missing" };
+          } catch (second) {
+            // Below something that is not a folder (both looks say ENOTDIR) no policy can lie; every folder above it is still looked at.
+            if (code === "ENOTDIR" && codeOf(second) === "ENOTDIR") continue;
+            return { kind: "refused", path: file, why: "cannot inspect the project policy" };
+          }
+        }
+        const parent = dirname(dir);
+        if (parent === dir) return { kind: "absent" };
+        dir = parent;
+        continue;
+      }
       return { kind: "refused", path: candidate, why: typeof code === "string" ? code : "it cannot be examined" };
     }
     // The entry is there: what it leads to must be examinable too. A link that leads nowhere is refused, never the ancestor's config.

@@ -65,6 +65,11 @@ export function ownerKeyEpochAt(source: EpochSource, position: number): OwnerKey
 }
 /** A-91.4 `P(p)`: the owner approval policy in force at `position` as written (`undefined`: the default `{threshold: 1}`). */
 export const ownerPolicyAt = (source: EpochSource, position: number): OwnerPolicy | undefined => ownerKeyEpochAt(source, position)?.policy;
+/** For the text of a refusal about an unfinished key change: the signatures a key change needs now, when it is more than one. `--emergency` can't record the prepared change then. */
+export const keyChangeSignatures = (state: ReplayState): Readonly<{ signaturesNeeded?: number }> => {
+  const needed = rotationThreshold(state.ownerKeyEpochs.at(-1)?.policy);
+  return needed > 1 ? { signaturesNeeded: needed } : {};
+};
 /**
  * A-114.0 `t_set(p)`: the timestamp of the event that opened the epoch in force at `position` (the genesis for epoch 0).
  * Reads the replayed events; `undefined` when the opening event is not held (a bare epoch list).
@@ -524,6 +529,10 @@ export function isRestoration(event: CanonicalEvent, epoch: OwnerKeyEpoch | unde
   });
 }
 
+/** What the `OWNER_KEYS_ROTATED` event between two epochs changed: the owner keys, else the approval policy, else only the next-key commitment. */
+export const ownerKeyRotationKind = (before: OwnerKeyEpoch, after: OwnerKeyEpoch): "KEY" | "POLICY" | "COMMITMENT" =>
+  !keepsEveryOwnerKey(before.keys, after.keys) ? "KEY" : sameOwnerPolicy(before.policy, after.policy) ? "COMMITMENT" : "POLICY";
+
 /**
  * The `OWNER_KEYS_ROTATED` events behind a history's epochs, by kind: `keyRotations` changed the owner keys,
  * `policyRotations` kept every key and changed the owner approval policy as written (A-96.3), `commitmentRotations`
@@ -533,10 +542,9 @@ export function ownerKeyRotationCounts(source: EpochSource): Readonly<{ keyRotat
   const epochs = epochsOf(source);
   let commitmentRotations = 0, policyRotations = 0;
   for (let index = 1; index < epochs.length; index += 1) {
-    const before = epochs[index - 1]!, after = epochs[index]!;
-    if (!keepsEveryOwnerKey(before.keys, after.keys)) continue;
-    if (sameOwnerPolicy(before.policy, after.policy)) commitmentRotations += 1;
-    else policyRotations += 1;
+    const kind = ownerKeyRotationKind(epochs[index - 1]!, epochs[index]!);
+    if (kind === "COMMITMENT") commitmentRotations += 1;
+    else if (kind === "POLICY") policyRotations += 1;
   }
   return Object.freeze({ keyRotations: epochs.length - 1 - commitmentRotations - policyRotations, commitmentRotations, policyRotations });
 }

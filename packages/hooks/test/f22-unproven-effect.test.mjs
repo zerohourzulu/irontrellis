@@ -2,7 +2,7 @@
 // decisions it records), so a raw file error (FILE_UNAVAILABLE) proves nothing about the step it stopped: its failure line
 // says "possible", never "Nothing was changed.", for every errno (a write-class one included). Control: a refusal the hook
 // raises before it does anything (HOOK_INPUT_INVALID) keeps "Nothing was changed.". Build first: pnpm -r build.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hookFailureText, HookError } from "../dist/failure-text.js";
 

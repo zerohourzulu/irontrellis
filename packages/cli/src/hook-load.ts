@@ -35,13 +35,20 @@ function sibling(): string | undefined {
   return undefined;
 }
 
-function matchingPackage(root: string): boolean {
-  if (realpathSync(root) !== root) return false;
+function matchingVersion(root: string): string | null {
+  if (realpathSync(root) !== root) return null;
   const hooks = readManifest(join(root, "package.json"));
-  if (hooks === undefined) return false;
+  if (hooks === undefined) return null;
   const current = readManifest(join(cli, "package.json"));
   return current?.name === "irontrellis" && typeof current.version === "string" && current.version.length > 0 &&
-    hooks?.name === packageName && hooks.version === current.version;
+    hooks?.name === packageName && hooks.version === current.version ? hooks.version : null;
+}
+
+export function adjacentHooksVersion(): string | null {
+  try {
+    const root = sibling();
+    return root ? matchingVersion(root) : null;
+  } catch { return null; }
 }
 
 function contains(directory: string, path: string): boolean {
@@ -82,7 +89,7 @@ async function probe(): Promise<void> {
     const root = sibling();
     if (!root) return note("!NO_SIBLING");
     note("package.json");
-    if (!matchingPackage(root)) return note("!UNVERIFIED");
+    if (!matchingVersion(root)) return note("!UNVERIFIED");
     for (const folder of ["bin", "dist"]) {
       note(folder + "/");
       if (!lstatSync(join(root, folder)).isDirectory()) return note("!NOT_DIRECTORY");
@@ -113,7 +120,7 @@ export function checkHookLoad(excluded: readonly string[] | undefined): HookLoad
     const stat = lstatSync(root, { throwIfNoEntry: false });
     if (!stat) return undefined;
     if (!stat.isDirectory() || !excluded?.length || excluded.some(dir => contains(dir, root) || contains(dir, cli))) return unverified;
-    if (!matchingPackage(root)) return unverified;
+    if (!matchingVersion(root)) return unverified;
   } catch { return unverified; }
   let file = "bin/";
   try {

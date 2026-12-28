@@ -1,3 +1,4 @@
+import { SetOperations } from "./set-operations.ts";
 import {EVENT_TYPE_CODES} from './types.ts';
 import {OVERRIDE_HISTORY_PATHS} from './events.ts';
 import { windowsInoExact } from "./platform.ts";
@@ -522,7 +523,7 @@ constructor( ledger:OwnerMemoryLedger, tempParent:string){this.ledger=ledger;thi
 }
 
 /** Private structural method surface, not a native Map/subclass or an intrinsic-brand promise. */
-class IndexedRelaySet implements Set<string> {
+class IndexedRelaySet extends SetOperations<string> implements Set<string> {
 readonly runtime: EntityRuntime;
 readonly name: string;
 
@@ -530,7 +531,7 @@ readonly name: string;
  
  
  
-constructor( runtime:EntityRuntime, name:string){this.runtime=runtime;this.name=name;}
+constructor( runtime:EntityRuntime, name:string){super();this.runtime=runtime;this.name=name;}
  get size(){this.runtime.assertReadableMetadata();return this.runtime.index.size(this.name);}
  has(key:string){this.runtime.assertReadableMetadata();return this.runtime.index.has(this.name,key);}
  add(key:string):this{this.runtime.assertOpen();this.runtime.index.set(this.name,key);return this;}

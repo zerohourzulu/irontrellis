@@ -54,7 +54,7 @@ test("the hook still decides with the host's alternate-case project spelling", p
   const { env, project, alternate, same, input } = prepare(t);
   if (!same) return t.skip("Alternate capitalization requires a case-insensitive volume.");
   // MR-586 C. decideTool runs in THIS process, and its protective check asks the account reader for the account guard
-  // directory (src/protect.ts:291-294 observedTargets); with no account home bound it refuses every call first
+  // directory (src/protect.ts observedTargets); with no account home bound it refuses every call first
   // (UNCHECKABLE_INPUT, "the account guard directory cannot be determined"), so the grant decision this row is about was
   // never reached. macOS: bind this process's private checkout account home, once, as resume.test.mjs and
   // tripwire.test.mjs do. Linux binds none (MR-570 (ii)); a real Linux run skips above (a case-sensitive volume).

@@ -432,7 +432,7 @@ test("witness-cache seals with an asynchronous signer: an owner write seals what
  * real ssh-agent (the next key committed by reference) and the new next key committed by reference to a third agent key:
  * every window ends in one consistent state on the next open, with the reference files in the right places.
  */
-for (const [window, expectAppended] of [["after-stage", false], ["after-record", false], ["after-delivery", true], ["after-append", true], ["after-owner-key-swap", true]]) {
+for (const [window, expectAppended] of [["after-stage", false], ["after-record", true], ["after-delivery", true], ["after-append", true], ["after-owner-key-swap", true]]) {
   test(`crash window ${window} with the owner and next keys in an ssh-agent: recovered on the next open or write`, skipNoSsh, async (t) => {
     const dir = scratchDir(t);
     const agent = await startSshAgent(t, dir);

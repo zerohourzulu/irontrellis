@@ -42,6 +42,15 @@ test('changing policy identity cannot reinterpret a previously declared operatio
   const changed = openLocalEvidenceTool({ ...f.options, additionalPolicy: cedarPolicy(permit, policyJournal(f.journal)) });
   await assert.rejects(changed.collect(f.request), e => e.code === 'OPERATION_CONFLICT');
 });
+test('after an edit of the policy a finished collection is refused, but never as one that did not happen', async t => {
+  const f = await configured(t); assert.equal((await f.tool.collect(f.request)).packet.status, 'PACKET_VERIFIED');
+  const edited = openLocalEvidenceTool({ ...f.options, additionalPolicy: cedarPolicy(`// reviewed\n${permit}`, policyJournal(f.journal)) });
+  await assert.rejects(edited.collect(f.request), e => e.code === 'OPERATION_CONFLICT' && e.mayHaveCommitted === true);
+  assert.equal(readdirSync(f.options.outputDirectory).length, 1);
+  const refusedOnly = await configured(t, 'forbid(principal, action, resource);'); await refusedOnly.tool.collect(refusedOnly.request);
+  const changed = openLocalEvidenceTool({ ...refusedOnly.options, additionalPolicy: cedarPolicy(permit, policyJournal(refusedOnly.journal)) });
+  await assert.rejects(changed.collect(refusedOnly.request), e => e.code === 'OPERATION_CONFLICT' && e.mayHaveCommitted === false, 'declared, never admitted: nothing happened');
+});
 for (const flaw of ['identity', 'requestHash', 'exception', 'audit']) {
   test(`policy ${flaw} failure refuses the effect`, async t => {
     const f = await configured(t), original = f.policy;

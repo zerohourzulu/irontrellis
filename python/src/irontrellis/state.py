@@ -15,7 +15,7 @@ from .adapters import (
     policy_enables_attempt_duties, policy_enables_attempt_reviews, resolve_adapter_policy, same_adapter_evidence, validate_adapter_acknowledgment,
     validate_adapter_profile_for_policy,
 )
-from .canonical import BigInt, canonical_encode
+from .canonical import TOOL_FAILURES, BigInt, canonical_encode
 from .events import MAX_BOUND_WITNESSES, control_effect, hash_algorithm_of, session_credential
 from .hashing import LEGACY_FORMAT, TRELLIS_FORMAT, HistoryHasher, hash_canonical
 from .owner_keys import owner_key_event_transition
@@ -1063,6 +1063,8 @@ def _apply_witnesses_bound(s: ReplayState, event: dict[str, Any], position: int)
             entry = w["registration"]["entry"]
             try:
                 same_genesis = canonical_encode(entry.get("genesis")) == canonical_encode(s.events[0])
+            except TOOL_FAILURES:
+                raise
             except Exception:
                 same_genesis = False
             if entry.get("kind") != "REGISTERED" or entry.get("historyId") != s.event_history_hashes[0] or not same_genesis:

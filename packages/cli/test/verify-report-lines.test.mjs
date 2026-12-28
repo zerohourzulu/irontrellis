@@ -64,3 +64,32 @@ test("a plain verify refuses the first affected line in plain words and points t
   assert.match(all, /IronTrellis has not changed the file\./);
   assert.match(all, /irontrellis verify --report-lines/);
 });
+
+test("verify --report-lines on a format-2 history never says ok: null when nothing was checked, the refusal when a line cannot be read", (t) => {
+  const dir = tempDir(t), path = join(dir, "history.jsonl");
+  for (const args of [["init"], ["agent", "create", "bea"]]) assert.equal(cli(...args, "--history", path).status, 0, args.join(" "));
+  const healthy = cli("verify", "--history", path, "--report-lines", "--json");
+  assert.equal(healthy.status, 0, healthy.stdout);
+  assert.equal(JSON.parse(healthy.stdout).ok, null);
+  const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+  lines[1] = lines[1].replace("{", '{"version":"other",');
+  const bad = join(dir, "bad.jsonl");
+  writeFileSync(bad, lines.join("\n") + "\n");
+  const damagedTwo = cli("verify", "--history", bad, "--report-lines", "--json");
+  assert.equal(damagedTwo.status, 1, damagedTwo.stdout);
+  const { error } = JSON.parse(damagedTwo.stdout);
+  assert.deepEqual([error.code, error.context.reason, error.context.position], ["INVALID_HISTORY", "DUPLICATE_KEY", 1]);
+});
+
+test("verify --report-lines refuses the options it would not read", (t) => {
+  const dir = tempDir(t), path = join(dir, "history.jsonl");
+  writeFileSync(path, D26.join("\n") + "\n");
+  const valued = ["expect-history-id", "expect-owner-key", "expect-owner-keys", "anchors-file", "log-key", "log-origin", "tsa-chain", "witness"].map((name) => [`--${name}`, "0x" + "ab".repeat(32)]);
+  for (const extra of [...valued, ["--require-anchor"], ["--require-timestamp"]]) {
+    const r = cli("verify", "--history", path, "--report-lines", ...extra, "--json");
+    assert.equal(r.status, 1, extra.join(" ") + ": " + r.stdout);
+    const { error } = JSON.parse(r.stdout);
+    assert.equal(error.code, "USAGE", extra.join(" "));
+    assert.ok(error.message.includes(`not ${extra[0]}: `), error.message);
+  }
+});

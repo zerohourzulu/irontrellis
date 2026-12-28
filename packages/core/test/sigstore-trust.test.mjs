@@ -2,7 +2,7 @@
 // from constants. The data module is the documents' data; each document is the one its targets metadata lists; the
 // write log is the signing config's URL valid at the time asked, with the trusted root's key for it; and the
 // checkpoints Astra captured read-only on 4 Nov 2026 verify under the resolved keys.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";

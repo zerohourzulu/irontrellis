@@ -1,4 +1,4 @@
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { checkV2Request } from "./support/step1b-observations.mjs";
 import { checkDenial, checkHandBack, guardRequest, policyPrecedence } from "./support/step1b-outcomes.mjs";

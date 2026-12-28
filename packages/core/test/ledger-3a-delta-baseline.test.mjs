@@ -4,7 +4,7 @@
 // the same version was re-recorded without complaint, and the ledger closed ELIGIBLE. Now the last validated record stays
 // the baseline and such providers are enumerated and compared again until a pass completes. Controls: a real version
 // bump, and the restoration of a revoked grant, pass.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 import {dedicatedBuffer} from '../src/staging-buffer.ts';

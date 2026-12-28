@@ -13,7 +13,7 @@ import { isValidNonce } from "@ramex-labs/irontrellis/transparency";
 import { hashToken, tokenMatches, type WitnessConfig } from "./config.ts";
 import type { WitnessErrorCode } from "./state.ts";
 import { nextStepFor } from "./refusal-steps.ts";
-import type { Logger, Reply, Witness } from "./witness.ts";
+import type { Logger, NewEntryLimit, Reply, Witness } from "./witness.ts";
 import { HourlyRefusalCounter } from "@ramex-labs/irontrellis/internal-operator";
 
 export const BODY_LIMIT = 64 * 1024;
@@ -44,7 +44,8 @@ export class RateLimiter {
   readonly #now: () => number;
   readonly #maxKeys: number;
 
-  constructor(perMinute: number, now: () => number = Date.now, maxKeys = 100_000) {
+  /** `now` in milliseconds must never run backwards: a clock set back would take tokens away and refuse callers until it has caught up. */
+  constructor(perMinute: number, now: () => number = () => performance.now(), maxKeys = 100_000) {
     this.#perMinute = perMinute;
     this.#now = now;
     this.#maxKeys = maxKeys;
@@ -52,6 +53,14 @@ export class RateLimiter {
 
   /** 0 when a token was taken, else the seconds until one is available. Always 0 when the limit is disabled. */
   take(key: string): number {
+    const wait = this.wait(key);
+    const bucket = this.#buckets.get(key);
+    if (wait === 0 && bucket !== undefined) bucket.tokens -= 1;
+    return wait;
+  }
+
+  /** The seconds until a token is available, 0 when one is there now; takes none. Always 0 when the limit is disabled. */
+  wait(key: string): number {
     if (this.#perMinute <= 0) return 0;
     const now = this.#now();
     const rate = this.#perMinute / 60_000;
@@ -64,10 +73,7 @@ export class RateLimiter {
       bucket.tokens = Math.min(this.#perMinute, bucket.tokens + (now - bucket.at) * rate);
       bucket.at = now;
     }
-    if (bucket.tokens >= 1) {
-      bucket.tokens -= 1;
-      return 0;
-    }
+    if (bucket.tokens >= 1) return 0;
     return Math.max(1, Math.ceil((1 - bucket.tokens) / rate / 1000));
   }
 
@@ -295,13 +301,17 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
   const logger = options.logger ?? silent;
   const now = options.now ?? Date.now;
   const metrics = new Metrics();
-  const perIp = new RateLimiter(config.rateLimit.perIpPerMinute, now);
-  const perHistory = new RateLimiter(config.rateLimit.perHistoryPerMinute, now);
+  const perIp = new RateLimiter(config.rateLimit.perIpPerMinute, options.now);
+  // Two limits of the same size per history. Whatever an address posts for a history counts against that address alone; what
+  // the history itself is charged for is only a statement or key event that verified and is recorded (see the route below).
+  const perIpHistory = new RateLimiter(config.rateLimit.perHistoryPerMinute, options.now);
+  const perHistory = new RateLimiter(config.rateLimit.perHistoryPerMinute, options.now);
   // /healthz and /metrics: their own, more generous per-address bucket (probes never starve the API, nor the API the probes).
-  const monitoring = new RateLimiter(config.rateLimit.monitoringPerIpPerMinute, now);
+  const monitoring = new RateLimiter(config.rateLimit.monitoringPerIpPerMinute, options.now);
   const metricsTokenHashes = config.metricsToken === undefined ? undefined : [hashToken(config.metricsToken)];
   let adminTokenHashes = config.adminTokenHashes;
   let shuttingDown = false;
+  let closing: Promise<void> | undefined;
   const inFlight = new Set<Promise<void>>();
   // f25 P7: anyone who can reach the port can cause these refusals, so they are counted in memory by code and written as one
   // refusal-count line per hour in which there were any (at the hour's end, at the next refusal after it, and at close).
@@ -436,13 +446,25 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
         context.historyId = id;
         // Key events (rotations, a supersede) draw from their own per-history bucket: a flood of head
         // statements signed with a leaked key cannot starve the owner's delivery of the rotation that supersedes them.
-        const historyWait = perHistory.take(name === "/v1/histories/:id/heads" ? `history:${id}` : `key-events:${id}`);
-        if (historyWait > 0) throw new HttpError(429, "RATE_LIMITED", "too many requests for this history", { "retry-after": String(historyWait) });
+        const bucket = name === "/v1/histories/:id/heads" ? `history:${id}` : `key-events:${id}`;
+        // History ids are public, and a signed statement can be read from the log and sent again by anyone. So before the body
+        // is read only the sender's own share is drawn (it bounds the bodies and signatures one address can have checked), and
+        // the bucket all senders share is charged only for what verified and was recorded: nobody without an owner key can
+        // use it up and shut the owner out.
+        const addressWait = perIpHistory.take(`${bucket} ip:${context.ip}`);
+        if (addressWait > 0) throw new HttpError(429, "RATE_LIMITED", "too many requests for this history from this address", { "retry-after": String(addressWait) });
         const nonce = nonceParam(url);
         const { value, bytes } = await readJson(req, BODY_LIMIT);
         context.bytesIn = bytes;
-        out(name === "/v1/histories/:id/heads" ? await witness.submitHead(id, value, nonce)
-          : await witness.keyEvent(id, value, nonce));
+        const limit: NewEntryLimit = {
+          check: () => {
+            const historyWait = perHistory.wait(bucket);
+            if (historyWait > 0) throw new HttpError(429, "RATE_LIMITED", "too many new statements for this history", { "retry-after": String(historyWait) });
+          },
+          charge: () => { perHistory.take(bucket); },
+        };
+        out(name === "/v1/histories/:id/heads" ? await witness.submitHead(id, value, nonce, limit)
+          : await witness.keyEvent(id, value, nonce, "key-events", limit));
         return;
       }
       default:
@@ -507,8 +529,8 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
         resolve(server.address() as AddressInfo);
       });
     }),
-    close: async (graceMs = 10_000): Promise<void> => {
-      if (shuttingDown) return;
+    // A second call waits for the first: nobody hears "closed" while the lock is still held.
+    close: (graceMs = 10_000): Promise<void> => closing ??= (async (): Promise<void> => {
       shuttingDown = true;
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeIdleConnections();
@@ -519,7 +541,7 @@ export function createWitnessServer(options: WitnessServerOptions): WitnessServe
       await closed;
       if (hourly !== undefined) clearTimeout(hourly);
       flushRefusals();
-    },
+    })(),
     setAdminTokenHashes: (hashes: readonly string[]): void => {
       adminTokenHashes = hashes;
     },

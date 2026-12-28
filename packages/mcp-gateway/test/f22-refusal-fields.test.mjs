@@ -52,3 +52,15 @@ test("the output step renders every named field beside the detail, and the detai
   // The fields are not enumerable on the error: nothing else (an MCP client's publicError, a log) picks them up by accident.
   assert.deepEqual(Object.keys(error).includes("refusalFields"), false);
 });
+
+test("pack and reconcile-fenced on a per-call gateway: the next step says that they are not for it, not that gateway.json names the wrong history", async () => {
+  const { requireAttemptConfig } = await import("../dist/config.js");
+  let refused, err = "";
+  try { requireAttemptConfig({ mode: "per-call" }, true); } catch (error) { refused = error; }
+  assert.equal(refused?.code, "PROFILE_MISMATCH");
+  const stderr = new Writable({ write(chunk, _e, cb) { err += chunk; cb(); } });
+  await writeOpsRefusal(refused, { command: "pack", usage: "", snapshotDiagnostic: undefined, snapshotCompleted: false, stdout: stderr, stderr, setExitCode: () => {} });
+  const printed = JSON.parse(err.trim().split("\n").at(-1));
+  assert.match(printed.detail, /works on a gateway of mode "exactly-once"/);
+  assert.match(printed.nextStep, /^Nothing is to be done here: a gateway of mode "per-call" has no exactly-once jobs/);
+});

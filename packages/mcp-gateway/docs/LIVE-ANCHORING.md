@@ -29,9 +29,9 @@ Keep synthetic fixtures out of the trusted report directory. A synthetic report 
 ```mermaid
 flowchart TD
     N["New job: retain the request terms,<br/>then record the declaration and admission"] --> W["Wait outside the writer lock<br/>and read the report directory"]
-    M["Later run of an admitted job<br/>that has no start record"] --> W
+    M["Later run of an admitted job with neither<br/>a start record nor a barrier record,<br/>or with the owner's permit"] --> W
     W --> S{"Stopped, horizon passed, or access,<br/>session or admission no longer current?"}
-    S -->|Yes| X["Not dispatched, with the reason:<br/>no start record, no call"]
+    S -->|Yes| X["This run sent nothing, with the reason:<br/>no start record, no call"]
     S -->|No| E{"An eligible report?"}
     E -->|No, time left| W
     E -->|No, wait over| D["DELAYED: still admitted,<br/>a later run may try again"]
@@ -87,7 +87,7 @@ type LiveAnchoringOptions = Readonly<{
 | `waitMs` | 1,000 ms; an integer from 0 through 3,600,000 | How long one run waits for an eligible report |
 | `pollMs` | 100 ms; an integer from 1 through 60,000 | How often the report directory is read during a wait |
 | `resumeHorizon` | none | `{ kind: "HEAD_POSITIONS", limit }` |
-| `resumeUndispatched` | `true` | Whether a later run may dispatch an admission that has no start record |
+| `resumeUndispatched` | `true` | Whether a later run may dispatch an admission that has neither a start record nor a barrier record |
 | `allowTestProfile` | off | The opt-in a TEST-class profile needs |
 | `testBarrierMode` | `"CONSENSUS_VERIFIED"` | The mode a TEST profile's barrier is measured in |
 
@@ -97,7 +97,7 @@ The installer owns these options and callbacks. Do not expose the gateway handle
 
 **Directories.** `reportDirectory` and the stop file's parent must already be canonical, owner-only directories, without symlink traversal. Keep them outside agent write access. Report files are owner-only regular files with one hard link, read without following symlinks and checked for changes during reading. These are host custody requirements, not consensus proofs.
 
-**Timers.** A bounded wait expiring leaves the operation undispatched; a later job `run` may try again. The `waitMs` bound counts from the start of the run, not from the start of the wait: the admission, its signing and the upstream connection come first, so a slow admission leaves less of the wait, and one that takes longer than `waitMs` ends the run at once with `DELAYED`. Neither timer establishes finality. Setting `resumeUndispatched` to false disables this integration's narrow resumption of an existing undispatched admission.
+**Timers.** A bounded wait expiring leaves the operation undispatched; a later job `run` may try again. The `waitMs` bound counts from the start of the run, not from the start of the wait: the admission, its signing and the upstream connection come first, so a slow admission leaves less of the wait, and one that takes longer than `waitMs` ends the run at once with `DELAYED`. Neither timer establishes finality. Under a witness policy with `requireOnOpen`, a wait may last longer than one witness answer counts. The gateway then asks the witness again when a new report arrives, when its own history changes, and otherwise at most every 10 seconds; it never decides on an answer that has run out. Once `waitMs` is over, the wait begins no new question. A question already under way may still finish, followed by one full check, and a report found then is used. So a wait can last `waitMs` plus that one question and check. A question can take several requests, and each request ends after the witness's `timeoutMs`, 10 seconds by default. The first look at the start of a wait is always made, with a question if it needs one, even when `waitMs` is 0 or already used up. If the answer runs out during the last check, the run ends with `DELAYED` and nothing is sent. A withdrawal or a fence in its own history ends the wait at the next poll. A grant or session that ends by the clock writes nothing, so the gateway may notice that end late. When the witness answer needs refreshing and nothing else changes, the next check is due at the first poll after ten seconds. Polling and the witness reply can take longer. A report that arrives in between sends nothing. Setting `resumeUndispatched` to false disables this integration's narrow resumption of an existing undispatched admission.
 
 **Resume horizon.** The only supported `resumeHorizon` kind is `HEAD_POSITIONS`. Its nonnegative safe-integer `limit` bounds `current.head.position - admissionHead.position` on a resumed operation. An omitted horizon imposes no additional horizon. There is no host-time horizon option in this implementation. The configured value is surfaced in status; a limit failure is `RESUME_HORIZON`, with no new dispatch.
 
@@ -130,7 +130,13 @@ The report directory belongs to **one exact trust root**. Before the first diges
 
 Only the installer-selected qualified producer may publish live reports there. It must derive the fields from the selected profile, actual statement, transaction and prefix checks and the required node evidence; an agent-provided report, codec success or injected `qualified: true` is not an input path. Complete diagnostics and synthetic codec examples belong elsewhere. There is no built-in producer in this release that closes these evidence obligations.
 
-Each report file is named `<reportDigest without 0x>.json` and contains the exact canonical `irontrellis-anchor-verify-report/1` bytes. The gateway re-hashes the bytes, checks the filename and requires the closed report schema. It reads at most 4,096 digest-named files, with a 131,072-byte limit per report. A malformed recognized file fails the read; it is not silently skipped.
+Each report file is named `<reportDigest without 0x>.json` and contains the exact canonical `irontrellis-anchor-verify-report/1` bytes. The gateway re-hashes the bytes, checks the filename and requires the closed report schema. Each report may have at most 131,072 bytes. A malformed recognized file fails the read; it is not silently skipped.
+
+**Room for new reports.** The directory holds at most 4,096 reports. Above 3,840 no new call is admitted (`STORAGE_UNAVAILABLE`, reason `ANCHOR_REPORTS_FULL`): the last 256 places are for the reports of calls that already wait. Above 4,096 no call is sent, while `status` and a call that already has its report go on. From 3,500 reports the gateway writes one line on stderr. The operator makes room with `archiveAnchorReports({ reportDirectory, state, keep })`, exported by this package; the gateway may keep running. `state` is the replayed history of this trust root, for example `openHistoryStore(historyFile).state()` from Core: the step reads from it which admitted calls are not sent yet. Without it nothing moves.
+
+It moves old reports into `archive/` in the same directory. The cutoff is the `keep`th highest head position (256th by default) among the consistent reports labelled `L1_FINAL` or `CEMENTED`, or the admission position of the oldest call that is not sent yet, if that is lower. Only reports below the cutoff move. If fewer than `keep` reports qualify, nothing moves. Reports at the cutoff stay. Among active reports, the step also keeps detected contradictions, changes of node administration and reports at the highest relevant L1 head. To detect a contradiction it reads the archive too. Check the remaining count, which the step returns and writes on stderr. If it doesn't fall, an old call without a recorded result may hold the cutoff: reconcile it first.
+
+The step deletes nothing; a stop at any point is harmless, and a repeat moves the rest. Run one at a time. An archived report can't release a waiting call, but the gateway still reads it, and it still counts against a later report. So keep the archive with the directory, and let the producer look in both. Do not go back to an earlier release: it doesn't read the archive, so it can't see that a later report contradicts an archived one. Before the first move the step says so on stderr and writes a mark, `0000000000000000000000000000000000000000000000000000000000000000.json`, into the directory. It isn't a report. An earlier release that reads the marker as a report refuses the report check with `STORAGE_UNAVAILABLE`. Don't remove it.
 
 ## Which reports are eligible
 
@@ -176,11 +182,11 @@ The barrier wait runs outside the history writer lock. After it returns, the dis
 
 The operation response `<operation-stem>.report.json` is different from the finality report in `reportDirectory`. A retained response records what the upstream reported; it does not prove an external effect.
 
-**Barrier records.** The first barrier file is `<operation-stem>.barrier.json` with `barrierSeq: 0` and `previousBarrierDigest: null`. Subsequent files are `.barrier-1.json`, `.barrier-2.json`, and so on. Every record binds the operation and admission, the statement head and digest, the profile, chain, report label, mode and digest, and `resumed`. A resumed append uses `resumed: true` and hashes the preceding barrier record. The complete chain must be contiguous and re-hash, and every record must name the open trust root's profile and chain and the open barrier's mode; otherwise the chain gives `ADMISSION_MISMATCH`. Old barrier records are never overwritten or treated as proof of dispatch. A record's mode is `CONSENSUS_VERIFIED`, or `TRUSTED_NODE` only when its own chain and profile are the TEST pair.
+**Barrier records.** The first barrier file is `barriers/<operation-stem>/barrier-0.json` with `barrierSeq: 0` and `previousBarrierDigest: null`. Subsequent files in that folder are `barrier-1.json`, `barrier-2.json`, and so on. Every record binds the operation and admission, the statement head and digest, the profile, chain, report label, mode and digest, and `resumed`. A resumed append uses `resumed: true` and hashes the preceding barrier record. The complete chain must be contiguous and re-hash, and every record must name the open trust root's profile and chain and the open barrier's mode; otherwise the chain gives `ADMISSION_MISMATCH`. Old barrier records are never overwritten or treated as proof of dispatch. A record's mode is `CONSENSUS_VERIFIED`, or `TRUSTED_NODE` only when its own chain and profile are the TEST pair.
 
 ## Crashes, stops and status
 
-Absence of the operation's start record is the resumption condition, even when one or more barrier records exist. A later `run` of the same job may dispatch once only after all resume checks pass and it appends a new barrier record. An old report may be reused only after current re-evaluation. Once an attempt exists, the path is reconcile-only and does not append another barrier or invoke the upstream again. Only `ENOENT` under intact private storage proves absence; a malformed file or link does not.
+A later `run` of the same job may dispatch without the owner only when the operation has neither a start record nor a barrier record. A barrier record without a start record means that the call may have been sent: the gateway sends nothing and answers `RECOVERY_PERMIT_REQUIRED` until the owner gives a permit ([`reconcile-fenced`](OPERATIONS.md#reconcile-a-lapsed-admission)). It then dispatches once, after all resume checks, and appends a new barrier record. An old report may be reused only after current re-evaluation. Once an attempt exists, the path is reconcile-only and does not append another barrier or invoke the upstream again. Only `ENOENT` under intact private storage proves absence; a malformed file or link does not.
 
 The stop latch is existence-based: any entry at `stopFile`, including malformed or linked content, stops a new dispatch. It is checked during polling and around the attempt fsync. A stop while waiting makes zero calls and leaves no start record; the run reports `STOPPED` or an undispatched result with reason `STOPPED`, depending on the stopping boundary.
 
@@ -190,18 +196,25 @@ For exactly-once jobs, `status()` inspects retained state without contacting the
 
 | Retained state | `status()` reports |
 | --- | --- |
-| No admission | `NOT_STARTED`, or `NOT_ADMITTED` once declared |
-| An admission, no start record, a wait open in this process | `DELAYED` |
-| An admission, no start record, no wait open | `NOT_DISPATCHED`, with its remembered reason |
+| No admission, and no record of a call | `NOT_STARTED`, or `NOT_ADMITTED` once declared |
+| No admission, but a start record, a response, a barrier record or a permit: the history was put back from an older copy | `OUTCOME_UNKNOWN`, or `RECONCILIATION_ONLY` with a start record |
+| An admission that was closed as not sent, no start record | `NOT_DISPATCHED_AUTHORITY_LAPSED` |
+| An admission, none of these records, a wait open in this process | `DELAYED` |
+| An admission, none of these records, no wait open | `NOT_DISPATCHED`, with its remembered reason |
+| An admission, no start record, but a barrier record or a used permit | `OUTCOME_UNKNOWN`; while a wait is open in this process, `DELAYED` with `mayHaveCommitted: true` |
+| An admission, no start record, and the kept request (`<operation-stem>.request-<digest>.json`) is missing or unreadable | `OUTCOME_UNKNOWN` |
+| An admission, no start record, and the history records the call's reply, an effect or an outcome | `RECONCILIATION_ONLY` with the reason `RECORDED_EVIDENCE`, whatever the rows above say |
 | A start record and a retained response that verifies | `RESPONSE_RETAINED` |
 | A start record, no such response | `OUTCOME_UNKNOWN` |
 
-It never reports `OUTCOME_UNKNOWN` merely because barrier records exist. A repeat run may return `RECONCILIATION_ONLY`. With an admission, status also carries:
+Status can also answer `STOPPED` ([RECOVERY](RECOVERY.md#asking-without-repeating)).
+
+A job that waited and whose access was then withdrawn stays open. The gateway doesn't sign that it was not sent, because a missing file doesn't prove it. After the provider shows no such call, the owner closes it with `reconcile-fenced --provider-shows-no-call`. A repeat run may return `RECONCILIATION_ONLY`. With an admission, status also carries:
 
 - `barrierChain`: the operation's whole barrier chain, one entry per record in order with its digest, report digest, label and mode. A chain that does not validate is listed as `barrierChain: null` with `barrierChainStatus: "ADMISSION_MISMATCH"`. The gateway has no separate evidence-bundle export, so this listing is where the barrier chain appears.
 - `reliedOnBarrierDigest`: the record dispatch relied on, the last record once an attempt exists (none is appended after it), and `null` before.
 
-Under anchoring every status also carries `profileClass` (`PRODUCTION` or `TEST`), `barrierMode` and `classLabel`. Nothing dispatched under a TEST profile supports a production or live-anchoring claim. `dispatchPerformed: false` on status means that inspection did not dispatch; it does not prove no earlier call happened. Reasons remembered only in memory may return to `NOT_STARTED` after restart until the next check; the durable admission, start and response records determine the dispatch boundary.
+Under anchoring every status also carries `profileClass` (`PRODUCTION` or `TEST`), `barrierMode` and `classLabel`. Nothing dispatched under a TEST profile supports a production or live-anchoring claim. `dispatchPerformed: false` on status means that inspection did not dispatch; it does not prove no earlier call happened. Reasons remembered only in memory may return to `NOT_STARTED` after restart until the next check; the durable admission, the start and response records, the barrier records, a used permit and the kept request determine the dispatch boundary.
 
 ## Scope of the guarantee
 

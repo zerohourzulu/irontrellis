@@ -2,7 +2,7 @@
 // home folder cannot be examined: 4206473b answered "not sudo", so its records went to HOME's folder (another account's, under
 // sudo). Now it answers sudo: the account database's home, root's own. Two arms reach it on every host through the operator
 // seams (uid 0 and the platform); one runs as REAL root (LANE-2b, once, receipts on the Mac) with HOME where nothing is.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

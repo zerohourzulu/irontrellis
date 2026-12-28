@@ -32,6 +32,27 @@ process.stdout.write(JSON.stringify({ status: r.status, stdout: r.stdout, error:
   assert.deepEqual(JSON.parse(r.stdout).stdout, "x", `uid 65534 could not read the file: ${r.stdout}`);
 });
 
+const uid = process.geteuid?.();
+test("a login that is not the account's own stops the run before anything is started; the account's own, none and an unreadable one do not", { skip: process.platform !== "linux" || isRoot ? "login numbers are read on Linux, and root is not stopped" : false }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "itg-login-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mark = join(dir, "ran");
+  const as = (login) => spawnSync(process.execPath, [GUARD, "-e", "require('fs').writeFileSync(" + JSON.stringify(mark) + ", '')"], { encoding: "utf8", env: { ...process.env, IRONTRELLIS_TEST_LOGIN_FOR_GUARD_SELFTEST: login } });
+  for (const login of ["0", String(uid + 1)]) {
+    const r = as(login);
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(r.stderr.startsWith("TEST_LOGIN_DIFFERS: this run belongs to account " + uid + ", but its login is account " + login + " "), r.stderr);
+    assert.equal(r.stdout, "");
+    assert.equal(existsSync(mark), false, "nothing was started");
+  }
+  for (const login of [String(uid), "4294967295", "", "x"]) {
+    const r = as(login);
+    assert.equal(r.status, 0, login + ": " + r.stderr);
+    assert.equal(existsSync(mark), true, login);
+    rmSync(mark);
+  }
+});
+
 // MR-464 (the Coordinator's rule, 2026-12-07): a run that changes the real account's IronTrellis home fails. The real home is a fake
 // one here, through the guard's self-test seam (IRONTRELLIS_TEST_REAL_HOME_FOR_GUARD_SELFTEST); never the account's own.
 const withFakeHome = (t, { state = true } = {}) => {

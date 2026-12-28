@@ -29,16 +29,17 @@ import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
 
-from .canonical import MAX_SAFE_INTEGER, canonical_encode, is_content_hash, is_identifier
+from .canonical import MAX_SAFE_INTEGER, TOOL_FAILURES, canonical_encode, is_content_hash, is_identifier
 from .crypto import ed25519
 from .crypto.suites import SIGNATURE_SCHEMES, suite_for
-from .hashing import TRELLIS_FORMAT, HistoryHasher, hash_canonical
+from .hashing import TRELLIS2_FORMAT, TRELLIS_FORMAT, HistoryHasher, hash_canonical
 
 MERKLE_HASH_SIZE = 32
 ALG_ED25519 = 0x01
 MAX_NOTE_SIGNATURES = 100
 HEAD_STATEMENT_VERSION = "irontrellis-head-statement/1"
 WITNESS_ENTRY_VERSION = "irontrellis-witness-entry/1"
+WITNESS_ENTRY_VERSION_2 = "irontrellis-witness-entry/2"  # a recovery HEAD: named, not judged here (_newer_entry)
 WITNESS_ENTRY_KINDS = ("REGISTERED", "HEAD", "ROTATED", "EQUIVOCATION", "SUPERSEDED")
 WITNESS_RECEIPT_VERSION = "irontrellis-witness-receipt/1"
 
@@ -224,7 +225,7 @@ def consistency_proof(leaf_hashes: Sequence[bytes], from_size: int) -> list[byte
 
 def verify_inclusion(leaf: Any, index: Any, size: Any, proof: Any, root: Any) -> bool:
     """RFC 9162 §2.1.3.2: True iff ``proof`` shows the leaf hash ``leaf`` at ``index`` in the tree of ``size``
-    leaves with root ``root``. Never raises."""
+    leaves with root ``root``. Raises only ``TOOL_FAILURES``."""
     try:
         if not _is_hash(leaf) or not _is_hash(root) or not _is_size(index) or not _is_size(size) or not isinstance(proof, (list, tuple)):
             return False
@@ -248,6 +249,8 @@ def verify_inclusion(leaf: Any, index: Any, size: Any, proof: Any, root: Any) ->
             fn //= 2
             sn //= 2
         return sn == 0 and r == bytes(root)
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return False
 
@@ -256,7 +259,7 @@ def verify_consistency(from_size: Any, to_size: Any, from_root: Any, to_root: An
     """RFC 9162 §2.1.4.2: True iff ``proof`` shows the tree of ``from_size`` leaves with root ``from_root`` is a
     prefix of the tree of ``to_size`` leaves with root ``to_root``. As in the transparency-dev verifier,
     from_size 0 is consistent with anything given an empty proof, and equal sizes need equal roots and an empty
-    proof. Never raises."""
+    proof. Raises only ``TOOL_FAILURES``."""
     try:
         if not _is_size(from_size) or not _is_size(to_size) or not _is_hash(from_root) or not _is_hash(to_root) or not isinstance(proof, (list, tuple)):
             return False
@@ -291,6 +294,8 @@ def verify_consistency(from_size: Any, to_size: Any, from_root: Any, to_root: An
             fn //= 2
             sn //= 2
         return sn == 0 and fr == bytes(from_root) and sr == bytes(to_root)
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return False
 
@@ -488,6 +493,8 @@ def open_note(note: Any, verifier_keys: Any) -> OpenedNote:
         vkey, public_key = candidates[0]
         try:
             ok = len(signature) == 64 and ed25519.verify(public_key, body_bytes, signature)
+        except TOOL_FAILURES:
+            raise
         except Exception:
             ok = False
         if not ok:
@@ -614,18 +621,23 @@ def verify_signed_head_statement(signed: Any, owner_keys: Any) -> dict[str, Any]
     ``owner_keys`` is a callable ``position -> [owner key, ...]`` (like the TypeScript ``ownerKeysAt``), or
     anything :func:`irontrellis.owner_keys.owner_keys_at` accepts (a replay state or a list of key epochs).
     Returns ``{"ok": True}`` or ``{"ok": False, "reason": "MALFORMED" | "UNKNOWN_KEY" | "SIGNATURE_INVALID"}``.
-    Never raises: a raising ``owner_keys`` counts as ``UNKNOWN_KEY``."""
+    Raises only ``TOOL_FAILURES``, and never for what a callable ``owner_keys`` raises: that counts as ``UNKNOWN_KEY``."""
     if validate_signed_head_statement(signed) is not None:
         return {"ok": False, "reason": "MALFORMED"}
     position = int(signed["statement"]["head"]["position"])
-    try:
-        if callable(owner_keys):
+    if callable(owner_keys):
+        try:
             keys = owner_keys(position)
-        else:
+        except Exception:
+            return {"ok": False, "reason": "UNKNOWN_KEY"}
+    else:
+        try:
             from .owner_keys import owner_keys_at
             keys = owner_keys_at(owner_keys, position)
-    except Exception:
-        return {"ok": False, "reason": "UNKNOWN_KEY"}
+        except TOOL_FAILURES:
+            raise
+        except Exception:
+            return {"ok": False, "reason": "UNKNOWN_KEY"}
     key = None
     if isinstance(keys, (list, tuple)):
         key = next((c for c in keys if isinstance(c, dict) and c.get("keyId") == signed["keyId"] and c.get("scheme") == signed["scheme"]), None)
@@ -635,6 +647,8 @@ def verify_signed_head_statement(signed: Any, owner_keys: Any) -> dict[str, Any]
         suite = suite_for(key["scheme"])
         if suite.verify(head_statement_hash(signed["statement"]), signed["signature"], suite.normalize_credential(key["credential"])):
             return {"ok": True}
+    except TOOL_FAILURES:
+        raise
     except Exception:
         pass
     return {"ok": False, "reason": "SIGNATURE_INVALID"}
@@ -694,6 +708,8 @@ def validate_entry(entry: Any) -> str | None:
             return "genesis must be an event record"
         try:
             computed = HistoryHasher(TRELLIS_FORMAT).push(entry["genesis"])
+        except TOOL_FAILURES:
+            raise
         except Exception as error:
             return f"genesis is not canonically encodable: {error}"
         if computed != history_id:
@@ -765,9 +781,52 @@ def validate_entry(entry: Any) -> str | None:
         return f"kind must be one of {', '.join(WITNESS_ENTRY_KINDS)}"
     try:
         canonical_encode(entry)
+    except TOOL_FAILURES:
+        raise
     except Exception as error:
         return f"entry is not canonically encodable: {error}"
     return None
+
+
+def _as_format1(signed: Any) -> Any:
+    """``signed`` with a format-2 domain written as a format-1 one, for the checks both have; anything else unchanged."""
+    statement = signed.get("statement") if _is_record(signed) else None
+    domain = statement.get("domain") if _is_record(statement) else None
+    if not _is_record(domain) or domain.get("version") != "2":
+        return signed
+    return {**signed, "statement": {**statement, "domain": {**domain, "version": "1"}}}
+
+
+def _record_hash_2(previous: str | None, event: Any, position: int) -> str:
+    """SPEC §4.3: the format-2 record hash of ``event`` at ``position`` after the record hash ``previous``."""
+    from .format2 import RECORD_CHAIN_PREFIX
+    before = bytes(32) if previous is None else bytes.fromhex(previous[2:])
+    return "0x" + _sha256(RECORD_CHAIN_PREFIX, before, _sha256(canonical_encode(event).encode("utf-8")), position.to_bytes(8, "big")).hex()
+
+
+def _newer_entry(entry: Any) -> str | None:
+    """For an entry :func:`validate_entry` refuses: what this package does not implement (a format-2 history's entry, or a
+    version-2 recovery HEAD), when that is the only thing wrong with it; None for an entry with a defect of its own."""
+    if not _is_record(entry):
+        return None
+    kind, plain = entry.get("kind"), {key: _as_format1(value) if key in ("signedStatement", "chain", "first", "second") else value for key, value in entry.items()}
+    genesis = entry.get("genesis")
+    data = genesis.get("data") if _is_record(genesis) else None
+    versions = data.get("versions") if _is_record(data) else None
+    if kind == "REGISTERED" and _is_record(versions) and versions.get("eventSchemaVersion") == TRELLIS2_FORMAT:
+        whole = (_has_exact_keys(entry, ("version", "kind", "historyId", "receivedAt", "genesis")) and entry["version"] == WITNESS_ENTRY_VERSION and _is_u53(entry["receivedAt"])
+                 and entry["historyId"] == _record_hash_2(None, genesis, 0))
+        return "witness entry REGISTERED" if whole else None
+    if entry.get("version") == WITNESS_ENTRY_VERSION_2 and kind == "HEAD":
+        recovery = plain.pop("recovery", None)
+        if validate_entry({**plain, "version": WITNESS_ENTRY_VERSION}) is not None or not _is_record(recovery) or not _has_exact_keys(recovery, ("rotation", "previousHead")):
+            return None
+        rotation, before, statement = recovery["rotation"], recovery["previousHead"], entry["signedStatement"]["statement"]
+        if not _is_record(rotation) or rotation.get("type") != "OWNER_KEYS_ROTATED" or before is None or before != statement["previous"]:
+            return None
+        head = {"hash": _record_hash_2(before["hash"], rotation, int(before["position"]) + 1), "position": int(before["position"]) + 1, "canonicalTime": rotation.get("timestamp")}
+        return "witness entry HEAD of version 2 (a recovery)" if statement["head"] == head else None
+    return f"witness entry {kind}" if plain != entry and validate_entry(plain) is None else None
 
 
 # ---------------------------------------------------------------- receipts (docs/reference/witness-protocol.md §9.5)
@@ -782,9 +841,10 @@ def verify_witness_receipt(receipt: Any, trusted_verifier_keys: Any) -> dict[str
     receipt names), parses the checkpoint, checks its origin against ``receipt.witness.origin``, validates the
     entry, recomputes its leaf hash and verifies the inclusion proof.
 
+    A failure has the key ``unsupported`` when all that was checked is right and only the entry's format is not implemented here.
     Returns ``{"ok": True, "checkpoint": {"origin", "size", "root": bytes}, "index", "verifiedBy"}`` or
     ``{"ok": False, "reason", "message"}`` with the reasons of the TypeScript ``verifyWitnessReceipt``, in its
-    order. Never raises."""
+    order. Raises only ``TOOL_FAILURES``."""
     witness = receipt.get("witness") if _is_record(receipt) else None
     index = _js_integer(receipt.get("index")) if _is_record(receipt) else None
     if (not _is_record(receipt) or receipt.get("version") != WITNESS_RECEIPT_VERSION or not _is_record(witness)
@@ -796,10 +856,14 @@ def verify_witness_receipt(receipt: Any, trusted_verifier_keys: Any) -> dict[str
         opened = open_note(receipt["checkpoint"], trusted_verifier_keys)
     except NoteError as error:
         return _receipt_failure("NOTE_UNVERIFIED", f"{error.code}: {error}")
+    except TOOL_FAILURES:
+        raise
     except Exception as error:  # pragma: no cover - defensive
         return _receipt_failure("NOTE_UNVERIFIED", str(error))
     try:
         checkpoint = parse_checkpoint(opened.body)
+    except TOOL_FAILURES:
+        raise
     except Exception as error:
         return _receipt_failure("CHECKPOINT_MALFORMED", str(error))
     if checkpoint.origin != witness["origin"]:
@@ -807,10 +871,30 @@ def verify_witness_receipt(receipt: Any, trusted_verifier_keys: Any) -> dict[str
     entry = receipt.get("entry")
     try:
         problem = validate_entry(entry)
+    except TOOL_FAILURES:
+        raise
     except Exception as error:  # pragma: no cover - defensive
         problem = str(error)
     if problem is not None:
-        return _receipt_failure("ENTRY_MALFORMED", problem)
+        failure = _receipt_failure("ENTRY_MALFORMED", problem)
+        try:
+            feature = _newer_entry(entry)
+        except TOOL_FAILURES:
+            raise
+        except Exception:
+            feature = None
+        if feature is not None and _inclusion_failure(receipt, entry, index, checkpoint) is None:
+            failure["unsupported"] = feature
+        return failure
+    unproven = _inclusion_failure(receipt, entry, index, checkpoint)
+    if unproven is not None:
+        return unproven
+    return {"ok": True, "checkpoint": {"origin": checkpoint.origin, "size": checkpoint.size, "root": checkpoint.root}, "index": index,
+            "verifiedBy": opened.verified_by}
+
+
+def _inclusion_failure(receipt: Any, entry: Any, index: int, checkpoint: Checkpoint) -> dict[str, Any] | None:
+    """None when the inclusion proof leads from ``entry`` at ``index`` to the checkpoint's root, else the receipt's failure."""
     if index >= checkpoint.size:
         return _receipt_failure("INDEX_OUT_OF_RANGE", f"leaf index {index} is not below the checkpoint size {checkpoint.size}")
     proof: list[bytes] = []
@@ -821,12 +905,13 @@ def verify_witness_receipt(receipt: Any, trusted_verifier_keys: Any) -> dict[str
         proof.append(data)
     try:
         leaf = entry_leaf_hash(entry)
+    except TOOL_FAILURES:
+        raise
     except Exception as error:
         return _receipt_failure("ENTRY_MALFORMED", str(error))
     if not verify_inclusion(leaf, index, checkpoint.size, proof, checkpoint.root):
         return _receipt_failure("INCLUSION_INVALID", "the inclusion proof does not lead to the checkpoint root")
-    return {"ok": True, "checkpoint": {"origin": checkpoint.origin, "size": checkpoint.size, "root": checkpoint.root}, "index": index,
-            "verifiedBy": opened.verified_by}
+    return None
 
 
 # ---------------------------------------------------------------- witness-signed latest notes (docs/reference/witness-protocol.md §9.8)
@@ -845,6 +930,8 @@ def is_valid_nonce(nonce: Any) -> bool:
         return False
     try:
         raw = base64.urlsafe_b64decode(nonce + "=" * (-len(nonce) % 4))
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return False
     return MIN_NONCE_BYTES <= len(raw) <= MAX_NONCE_BYTES and base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") == nonce
@@ -956,7 +1043,7 @@ def verify_latest_note(note: Any, trusted_verifier_keys: Any, expect: Any = None
     """Opens a signed latest note with ``trusted_verifier_keys`` (never a key the answer names), parses it and checks it
     against what the client asked: ``expect`` is a dict with ``historyId`` and ``nonce`` (required: without them a
     replayed answer would pass) and optionally ``origin``; an expectation of any other shape (``None`` included) fails
-    closed with EXPECTATION_INVALID, checked first. Never raises: returns ``{"ok": True, "latest": fields, "verifiedBy":
+    closed with EXPECTATION_INVALID, checked first. Raises only ``TOOL_FAILURES``; returns ``{"ok": True, "latest": fields, "verifiedBy":
     [...]}`` or ``{"ok": False, "reason", "message"}`` with reasons EXPECTATION_INVALID, NOTE_UNVERIFIED,
     LATEST_MALFORMED, ORIGIN_MISMATCH, HISTORY_MISMATCH, NONCE_MISMATCH (the TypeScript ``verifyLatestNote``). To read
     an unverified answer, use :func:`open_note` and :func:`parse_latest_note`."""

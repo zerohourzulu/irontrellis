@@ -21,7 +21,6 @@ import { causeToken } from "./cause-token.ts";
 import { CLIENT_ENV, ENGINE_ENV, MAX_REQUEST_BYTES } from "./guard-limits.ts";
 export { CLIENT_ENV, ENGINE_ENV, MAX_REQUEST_BYTES };
 
-export const DAEMON_PROTOCOL = 2;
 const MEASUREMENT_PROTOCOL = 1;
 export const SOCKET_ENV = "IRONTRELLISD_SOCKET";
 /**

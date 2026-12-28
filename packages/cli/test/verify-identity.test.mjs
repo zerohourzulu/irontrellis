@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -160,6 +161,42 @@ test("4cb: a substitute history (the same events signed under new keys) passes o
   assert.equal(run(verifyArgs(original, "--expect-history-id", published.historyId, "--expect-owner-key", real.credential)).status, 0);
 });
 
+test("AUD-3: after a key change, the right history id with a later owner key is still refused (exit 1), and the text says which key it is; any other key keeps the words of a wrong history", (t) => {
+  const dir = tempDir(t), file = join(dir, "h.jsonl");
+  assert.equal(run(["--history", file, "init"]).status, 0);
+  const { historyId, ownerKeys: [first] } = json(verifyArgs(file)).doc.identity;
+  const rotated = run(["--history", file, "owner", "rotate-key", "--reason", "planned"]);
+  assert.equal(rotated.status, 0, rotated.stderr);
+  const publish = "\nFor readers, publish the history id and the FIRST owner keys (irontrellis verify shows both): a key change does not change them.\n";
+  assert.ok(rotated.stdout.includes(publish), rotated.stdout);
+  assert.ok(run(["--history", file, "owner", "status"]).stdout.includes(publish));
+  const status = json(["--history", file, "owner", "status"]).doc, present = status.ownerKeys[0].credential, from = status.fromPosition;
+  assert.notEqual(present, first);
+  assert.deepEqual(json(verifyArgs(file)).doc.identity.ownerKeys, [first], "the first keys stay what verify shows");
+  const NOT_NAMED = "This is not the history you named: its identity differs from the values you gave.";
+  const later = `The history id is the one you gave. ${present} is a later owner key in this file (from position ${from}), not one of its first owner keys. Ask the history's owner for the first owner keys: a key change does not change them.`;
+  const view = join(dir, "view.json");
+  writeFileSync(view, run(["export", "--history", file, "--view", "--records", "--attestations"]).stdout);
+  for (const args of [verifyArgs(file), ["export", "verify", view]]) {
+    const ask = (...keys) => ["--expect-history-id", historyId, ...keys.flatMap((k) => ["--expect-owner-key", k])];
+    assert.equal(run([...args, ...ask(first)]).status, 0);
+    const refused = run([...args, ...ask(present)]);
+    assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+    assert.match(refused.stdout, /OWNER_KEYS_MISMATCH: the first owner keys are /);
+    assert.ok(refused.stdout.includes(later) && !refused.stdout.includes(NOT_NAMED), refused.stdout);
+    const doc = json([...args, ...ask(present)]).doc;
+    assert.deepEqual([doc.ok, doc.identity.confirmed, doc.identity.mismatches.map((m) => m.code), doc.identity.laterOwnerKeys], [false, false, ["OWNER_KEYS_MISMATCH"], [{ key: present, fromPosition: from }]]);
+    // A key this history never had, alone or beside the later one; the later key without the history id, or with a wrong one.
+    const stranger = pair("owner:1", 0x4cb3f).credential;
+    for (const other of [ask(stranger), ask(present, stranger), ["--expect-owner-key", present], ["--expect-history-id", `0x${"ab".repeat(32)}`, "--expect-owner-key", present]]) {
+      const wrong = run([...args, ...other]);
+      assert.equal(wrong.status, 1);
+      assert.ok(wrong.stdout.includes(NOT_NAMED) && !wrong.stdout.includes("later owner key"), wrong.stdout);
+      assert.equal(json([...args, ...other]).doc.identity.laterOwnerKeys, undefined);
+    }
+  }
+});
+
 test("4cb: export verify checks the view's history id first and its first owner keys after the view verified", async (t) => {
   const dir = tempDir(t), o1 = pair("owner:1", 0x4cb41), forged = pair("owner:1", 0x4cb42);
   const file = await history(dir, "h", o1);
@@ -254,10 +291,14 @@ test("export verify: a view that starts after the genesis with no owner signatur
   assert.equal(transition.code, 0, transition.stderr);
   assert.equal(transition.doc.ok, true);
   assert.deepEqual([transition.doc.identity.confirmed, transition.doc.identity.ownerKeys], [false, null]);
+  // The keys the view carries confirm nothing here, but keys that differ from the given ones refuse it.
+  const otherKey = json(["export", "verify", genuine, ...UNAUTHENTICATED, "--expect-owner-key", pair("owner:1", 0x4cb5f).credential]);
+  assert.equal(otherKey.code, 1, "another owner's key: refused, not passed as unchecked");
+  assert.deepEqual([otherKey.doc.ok, otherKey.doc.code, otherKey.doc.identity.confirmed, otherKey.doc.identity.ownerKeys], [false, "OWNER_KEYS_MISMATCH", false, null]);
   const plain = run(["export", "verify", genuine, ...UNAUTHENTICATED]);
   assert.equal(plain.status, 0, plain.stderr);
   assert.match(plain.stdout, /^VERIFIED {2}export view/m);
-  assert.match(plain.stdout, /Only the transition was checked \(--allow-unauthenticated-start\)/);
+  assert.match(plain.stdout, /Only the transition was checked \(--allow-unauthenticated-start\): every hash and root was recomputed from what the view carries, except the projection head at position 2, which cannot be recomputed from it\. No owner signature covers its state at position 2, so/);
   // A fabricated start: an agent that never existed added to fromRecords, the root recomputed over them, the end set to
   // what the replay then gives. The engine's transition check passes it; export verify refuses it.
   const real = view.fromRecords.find((r) => r.kind === "agent");
@@ -279,6 +320,27 @@ test("export verify: a view that starts after the genesis with no owner signatur
   assert.equal(json(["export", "verify", write("whole.json", JSON.parse(whole.stdout))]).code, 0);
 });
 
+test("export verify: a view from the genesis and one from a start that a checkpoint signs say what was recomputed and what was compared with the owner's signature", async (t) => {
+  const dir = tempDir(t), o1 = pair("owner:1", 0x4cb61), file = join(dir, "h.jsonl");
+  const handle = await createLocalOwner({ historyFile: file, domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => 1000, signer: { ...publicKey(o1), signHash: signHashWith(o1) } });
+  await handle.createAgent({ id: "bea" });
+  await handle.checkpoint();
+  await handle.createAgent({ id: "cal" });
+  const start = handle.exportHistory().findIndex((e) => e.type === "STATE_CHECKPOINT") - 1;
+  await handle.flush(); handle.close();
+  assert.ok(start > 0);
+  for (const from of [0, start]) {
+    const exported = run(["export", "--history", file, "--from", String(from), "--records", "--attestations"]);
+    assert.equal(exported.status, 0, exported.stderr);
+    const path = join(dir, `from-${from}.json`);
+    writeFileSync(path, exported.stdout);
+    const verified = run(["export", "verify", path]);
+    assert.equal(verified.status, 0, verified.stdout + verified.stderr);
+    assert.match(verified.stdout, new RegExp(`from +position ${from} · root recomputed · ${from === 0 ? "GENESIS" : "STATE_CHECKPOINT"}`));
+    assert.match(verified.stdout, /Every hash and root the view states was recomputed from what it carries; for a start after the genesis, the projection head there was compared with the owner's signature instead\./);
+  }
+});
+
 // ---------------------------------------------------------------- post5-09: the re-check and what init publishes
 
 const { main } = await import("../dist/cli.js");
@@ -290,6 +352,65 @@ async function verifyHere(args) {
   return { code, doc: JSON.parse(stdout) };
 }
 const replace = (target, source) => { for (const suffix of ["", ".head"]) writeFileSync(`${target}${suffix}`, readFileSync(`${source}${suffix}`)); };
+
+test("AUD-5: the step that START_NOT_AUTHENTICATED names leads out: a start that a listed checkpoint covers passes, and so does 0", async (t) => {
+  const dir = tempDir(t), o1 = pair("owner:1", 0x4cb62), file = join(dir, "h.jsonl");
+  const handle = await createLocalOwner({ historyFile: file, domain: createLocalDomain(), owner: "operations", controller: "operator", now: () => 1000, signer: { ...publicKey(o1), signHash: signHashWith(o1) } });
+  await handle.createAgent({ id: "bea" });
+  await handle.checkpoint();
+  for (const id of ["cal", "dee", "eve"]) await handle.createAgent({ id });
+  const last = handle.exportHistory().length - 1;
+  await handle.flush(); handle.close();
+  const verified = (from) => {
+    const path = join(dir, `from-${from}.json`);
+    writeFileSync(path, run(["export", "--history", file, "--from", String(from), "--to", String(last), "--records", "--attestations"]).stdout);
+    return run(["export", "verify", path]);
+  };
+  // --attestations was given, but no checkpoint covers this start.
+  const refused = verified(last - 1);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /START_NOT_AUTHENTICATED: .*; export the view again with --attestations and with --from 0 or a position that a checkpoint covers \(irontrellis checkpoint list shows them\), or pass --allow-unauthenticated-start to check the transition alone/);
+  const covered = run(["--history", file, "checkpoint", "list"]).stdout.match(/covers position (\d+) /);
+  assert.ok(covered !== null && Number(covered[1]) > 0);
+  for (const from of [Number(covered[1]), 0]) assert.equal(verified(from).status, 0, `from ${from}`);
+});
+
+test("checkpoint verify without a checkpoint says that it had none to compare, in text and JSON; the exit code stays 0", (t) => {
+  const file = join(tempDir(t), "h.jsonl"), said = "History replay passed. No checkpoints to compare.";
+  assert.equal(run(["--history", file, "init"]).status, 0);
+  const verify = () => [run(["--history", file, "checkpoint", "verify"]), json(["--history", file, "checkpoint", "verify"])];
+  const [none, noneJson] = verify();
+  assert.deepEqual([none.status, noneJson.code, noneJson.doc.checkpoints, noneJson.doc.note], [0, 0, [], said]);
+  assert.ok(none.stdout.includes(`\n${said}\n`), none.stdout);
+  assert.doesNotMatch(none.stdout, /VERIFIED|state root was recomputed/);
+  assert.equal(run(["--history", file, "checkpoint", "create"]).status, 0);
+  const [one, oneJson] = verify();
+  assert.deepEqual([one.status, oneJson.doc.checkpoints.length, oneJson.doc.note], [0, 1, undefined]);
+  assert.ok(!one.stdout.includes(said)); assert.match(one.stdout, /VERIFIED  1 checkpoint against a full replay[^]*state root was recomputed/);
+});
+
+test("AUD table: checkpoint verify and anchor verify say what they did not compare, however they end", async (t) => {
+  const dir = tempDir(t), file = join(dir, "h.jsonl"), logKey = join(dir, "log.pem");
+  writeFileSync(logKey, generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }), { mode: 0o600 }); // any umask: a key file that others can write is refused
+  assert.equal(run(["--history", file, "init"]).status, 0);
+  const anchors = ["anchor", "verify", "--log-key", logKey, "--log-origin", "log.example"];
+  const says = (args, code, list) => {
+    const human = run(["--history", file, ...args]), doc = json(["--history", file, ...args]);
+    assert.deepEqual([human.status, doc.code], [code, code], human.stdout + human.stderr);
+    assert.ok(human.stdout.trimEnd().endsWith(`\nNot compared with: ${list.join(", ")}.`), human.stdout);
+    assert.deepEqual(doc.doc.notCompared, list);
+  };
+  const all = ["the published history id", "the published first owner keys", "a newer copy"];
+  says(["checkpoint", "verify"], 0, all); // no checkpoint yet
+  assert.equal(run(["--history", file, "checkpoint", "create"]).status, 0);
+  says(["checkpoint", "verify"], 0, all);
+  says(anchors, 1, all); // NO_REKOR_ANCHORS
+  // An older copy with its own pin passes: the list names it.
+  const older = [readFileSync(file), readFileSync(`${file}.head`)];
+  assert.equal(run(["--history", file, "agent", "create", "bea"]).status, 0);
+  writeFileSync(file, older[0]); writeFileSync(`${file}.head`, older[1]);
+  says(["checkpoint", "verify"], 0, all);
+});
 
 test("post5-09: a file replaced between the identity read and the verification is refused with HISTORY_CHANGED, also when it is put back before the re-check", async (t) => {
   const dir = tempDir(t), domain = createLocalDomain();

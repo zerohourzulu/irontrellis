@@ -29,7 +29,7 @@ import {
 import { withIndependentHistory, type IndependentBaseSource, type VerifiedBase } from "./cosign-base.ts";
 import { withFields } from "./refusal-text.ts";
 import { checkOperationRound, operationCommand, operationRounds, type OperationRound, OPERATION_REQUEST_VERSION, OPERATION_REPLY_VERSION } from "./cosign-operation.ts";
-import { CliError } from "./history.ts";
+import { CliError } from "./cli-error.ts";
 
 export const COSIGN_PREPARED_VERSION = "irontrellis-cosign-prepared/1";
 export const COSIGN_ENTRY_VERSION = "irontrellis-cosign-entry/1";
@@ -209,8 +209,12 @@ export function directoryAuthorizer(o: DirectoryAuthorizerOptions): ControlAutho
     const needsHuman = !!op?.anchorRecord || op?.effects[0]?.type === "WITNESSES_BOUND" || op?.effects[0]?.type === "WITNESSES_UNBOUND" || op && op.ordinal > 1 && ["irontrellis owner rotate-key", "irontrellis owner recover"].includes(operationCommand(op));
     const mustSign = op?.ordinal === 1 && op.remoteProofs ? op.remoteProofs : prepared.mustSign ?? [];
     o.log(`co-signatures needed for ${prepared.event.type} (${prepared.event.id}): ${need} more of ${prepared.required}${mustSign.length === 0 ? "" : `, and ${mustSign.join(", ")} (revealed committed next keys: each must sign, its signature is its proof of possession)`}; waiting until ${doc.expiresAt}`);
-    o.log(`  each other owner runs: irontrellis cosign ${file} --key <their owner key file>`);
-    if (mustSign.length > 0) o.log(`  each revealed next key runs: irontrellis cosign ${file} --key <its next-key file or reference>`);
+    // An operation is refused without the co-signer's own copy (COSIGN_BASE_REQUIRED), so the line names it.
+    const own = op ? " --trusted-history <their own copy of this history, not one from you>" : "";
+    o.log(`  each other owner runs: irontrellis cosign ${file} --key <their owner key file>${own}`);
+    if (mustSign.length > 0) o.log(`  each revealed next key runs: irontrellis cosign ${file} --key <its next-key file or reference>${own}`);
+    o.log(`  on another account or computer: they sign a copy of that file, under the same name, in a private folder of their own; put their answer here, owned by you and private (0600), as ${join(o.dir, `${stem}.<key id>.entry.json`)}${op ? "; do the same with the request of every further round" : ""}`);
+    if (op) o.log(`  ${STAY_OPEN}`);
     const malformed = new Map<string, { size: number; mtimeMs: number; polls: number }>();
     for (;;) {
       const names = readdirSync(o.dir);
@@ -509,20 +513,22 @@ export async function cosignFlow(path: string, keyFile: string, out: string | un
   confirm: (checked: CheckedPrepared) => Promise<void>, trustedHistory?: IndependentBaseSource): Promise<Readonly<{ written: string; keyId: string; eventId: string; checked: CheckedPrepared; signedRounds?: readonly { ordinal: number; eventId: string; entry: string }[] }>> {
   const prepared = checkPreparedText(path, readPreparedOnce(path));
   if (prepared.operation) return signDirectoryOperation(path, prepared, keyFile, out, confirm, trustedHistory);
+  // The command that asked stops at `expiresAt`: a later signature can never be used (an operation request checks its own deadline).
+  const onTime = () => {
+    if (Date.parse(String(prepared.doc.expiresAt)) <= Date.now()) throw new CliError("COSIGN_TIMEOUT", EXPIRED_REQUEST, { timeoutReason: "REQUEST_EXPIRED" });
+  };
+  onTime();
   const verified = trustedHistory === undefined ? undefined : verifyPreparedBase(prepared, trustedHistory, keyFile);
   const checked = verified?.result ?? prepared;
   await confirm(checked);
+  onTime();
   let now: string | undefined;
   try { now = readPreparedOnce(path); } catch { now = undefined; }
   if (now === undefined || sha256Text(now) !== checked.snapshotSha256) {
     throw withFields(new CliError("COSIGN_PREPARED_CHANGED", "the prepared file changed (or disappeared) after it was shown; nothing was signed. Read it again and run cosign again", { reason: "CHANGED_AFTER_DISPLAY" }), { path });
   }
   verified?.recheck();
-  return signChecked(path, checked, keyFile, out, verified?.recheck);
-}
-/** Signs a checked prepared event with the co-signer's key and writes one entry file next to it (or at `out`). */
-export async function cosignPrepared(path: string, keyFile: string, out: string | undefined): Promise<Readonly<{ written: string; keyId: string; eventId: string; checked: CheckedPrepared }>> {
-  return cosignFlow(path, keyFile, out, async () => {});
+  return signChecked(path, checked, keyFile, out, () => { onTime(); verified?.recheck(); });
 }
 /** Signs `checked` (the snapshot), never the file as it is now. */
 async function signChecked(path: string, checked: CheckedPrepared, keyFile: string, out: string | undefined, recheck?: () => void, expectedKeyId?: string): Promise<Readonly<{ written: string; keyId: string; eventId: string; checked: CheckedPrepared }>> {
@@ -606,6 +612,8 @@ export async function deadlineFirst<T>(clock: Readonly<{ deadline: number; monot
 }
 /** A co-signer's clock for a request's deadline, read once when the request is opened. */
 const requestDeadline = (deadline: number) => ({ deadline, monotonicDeadline: performance.now() + Math.max(0, deadline - Date.now()) });
+/** A co-signer whose command ended between two rounds cannot join the same operation again. */
+export const STAY_OPEN = "Each co-signer keeps that command open until the operation is finished. If it ends before that, start the operation again.";
 const EXPIRED_REQUEST = "This request's co-signing deadline has passed; it can no longer be approved.";
 
 export async function collectWitnessDisclosure(ceremony: { dir: string; monotonicDeadline: number }, state: ReplayState,
@@ -618,7 +626,7 @@ export async function collectWitnessDisclosure(ceremony: { dir: string; monotoni
   const authority = local.length ? { requesterApproval: local[0] } : { requesterProof: await signWitnessRequester(state, input, request, signer) };
   const text = JSON.stringify({ request, ...authority }, null, 2) + "\n", digest = sha256Text(text);
   const file = writeNoClobber(dir, stem + ".prepared.json", text, clock.check);
-  log("Witness registration requires additional owner consent. Each owner runs irontrellis cosign " + file + " --key <key> --trusted-history <independent history>.");
+  log("Witness registration requires additional owner consent. Each owner runs irontrellis cosign " + file + " --key <key> --trusted-history <their own copy of this history, not one from you>. " + STAY_OPEN);
   for (;;) {
     clock.check();
     const names = witnessDirectoryNames(dir).filter(name => name.startsWith(stem + ".") && name.endsWith(".entry.json"));
@@ -737,7 +745,7 @@ export async function collectAnchorDisclosure(state: ReplayState, request: Ancho
     refuseSupersededDisclosure(dir, stem);
     if (readPrivateJson(file, MAX_PREPARED_BYTES).hash !== digest) throw new CliError("COSIGN_PREPARED_CHANGED", "The published anchor proposal changed.");
   };
-  log("Anchor disclosure requires owner approval. Run irontrellis cosign " + file + " --key <key> --trusted-history <independent history>.");
+  log("Anchor disclosure requires owner approval. Run irontrellis cosign " + file + " --key <key> --trusted-history <their own copy of this history, not one from you>. " + STAY_OPEN);
   let collected = false;
   try {
     for (;;) {

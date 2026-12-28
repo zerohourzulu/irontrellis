@@ -162,6 +162,21 @@ export function parseArgs(argv: readonly string[], specs: readonly OptionSpec[])
   return Object.freeze({ positionals: Object.freeze(positionals), options });
 }
 
+/**
+ * Whether `argv` asks for the boolean `option` (--version) before it is parsed. Words behind a "--" are plain words and
+ * ask for nothing; a "--" that is the value of an option of `specs` ends nothing, as in parseArgs.
+ */
+export function asksFor(argv: readonly string[], option: string, specs: readonly OptionSpec[]): boolean {
+  const valued = new Set(specs.filter((spec) => spec.kind !== "boolean").map((spec) => `--${spec.name}`));
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (arg === "--") return false;
+    if (arg === option || arg === `${option}=true`) return true;
+    if (argv[i + 1] === "--" && valued.has(arg)) i += 1;
+  }
+  return false;
+}
+
 /** Typed accessors over a parsed option map. */
 export const str = (p: Parsed, name: string): string | undefined => p.options.get(name) as string | undefined;
 export const num = (p: Parsed, name: string): number | undefined => p.options.get(name) as number | undefined;

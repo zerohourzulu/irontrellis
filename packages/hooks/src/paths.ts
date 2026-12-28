@@ -50,6 +50,26 @@ export function parseRuntimePin(text: string): Readonly<{ node: string; launcher
 /** Per host session, the route a session was admitted under (route.ts): a config that vanishes later is refused, not "undecided". */
 export const routeSessionFile = (env: Readonly<Record<string, string | undefined>>, hostSessionId: string): string => join(defaultStateHome(env), "route-sessions", sessionFileName(hostSessionId));
 
+/**
+ * The names beside which a history's key files and side files are looked for: the configured one, and the real file's name when that
+ * differs (the owner's commands write beside the real file). `unresolved`: the configured name is a link, or can't be looked at, and
+ * where it leads can't be determined, so files beside the real file are unknown (never taken as none). A history that is no link
+ * has its files in that same folder. Its real name, asked from the system itself, differs in capitals, in a short (8.3) name on
+ * Windows, or through a linked folder; when the system gives none, the configured name is enough. A missing history: as configured.
+ */
+export function historyNames(history: string): Readonly<{ names: readonly string[]; unresolved: boolean }> {
+  const named = (real: string | undefined, unresolved: boolean) => Object.freeze({ names: Object.freeze(real === undefined || real === history ? [history] : [history, real]), unresolved });
+  let plain = false;
+  try { plain = !lstatSync(history).isSymbolicLink(); } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return named(undefined, false);
+  }
+  if (plain) {
+    try { return named(realpathSync.native(history), false); } catch { return named(undefined, false); }
+  }
+  const real = realpathLooseChecked(history);
+  return named(real, real === undefined);
+}
 export const ownerKeyPath = (history: string): string => `${history}.owner-key.json`;
 export const sessionsDir = (history: string): string => `${history}.sessions`;
 /** The hook's own connector session key (docs/API.md §2: agent `hooks:<host>`, admitted by init under the owner key). */
@@ -309,10 +329,15 @@ export async function withLockFile<T, H>(lockPath: string, run: () => Promise<T>
       const seen = readToken(lockPath);
       if (age > staleMs || ownerIsDead(seen)) {
         const aside = `${lockPath}.stale.${randomBytes(8).toString("hex")}`;
-        try { renameSync(lockPath, aside); } catch { continue; } // another copy moved it first
-        if (readToken(aside) !== seen) { try { linkSync(aside, lockPath); } catch { /* a newer lock exists: leave it */ } }
-        try { unlinkSync(aside); } catch { /* best effort */ }
-        continue;
+        let moved = true;
+        // Another copy moved it first (ENOENT): try again. One that cannot be moved (on Windows a program that has it open is
+        // enough) is waited for like a held lock: the same pause, and the same end when the time is up.
+        try { renameSync(lockPath, aside); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; moved = false; }
+        if (moved) {
+          if (readToken(aside) !== seen) { try { linkSync(aside, lockPath); } catch { /* a newer lock exists: leave it */ } }
+          try { unlinkSync(aside); } catch { /* best effort */ }
+          continue;
+        }
       }
       if (timedOut()) {
         if (options.held !== undefined) return options.held();
@@ -424,8 +449,15 @@ export type ResolveCache = {
   lstats: Map<string, string | null>;
   /** POSIX: the real path of a path (realpathLooseChecked); null: unknown (MR-483: kept as unknown, never a lexical path). */
   reals: Map<string, string | null>;
+  /** POSIX: the paths that a look found missing, and where the walk through a base folder ended. */
+  missing: Set<string>;
+  /** POSIX: of these, the paths whose own look said that nothing is there (ENOENT), and what a walk came to below one. */
+  gone: Set<string>;
+  bases: Map<string, Walked>;
 };
-export const newResolveCache = (): ResolveCache => ({ listings: new Map(), roots: new Map(), lstats: new Map(), reals: new Map() });
+/** Where a walk stands and the links it followed; "loop": past the link budget; undefined: unknown. */
+type Walked = Readonly<{ cur: string; links: number }> | "loop" | undefined;
+export const newResolveCache = (): ResolveCache => ({ listings: new Map(), roots: new Map(), lstats: new Map(), reals: new Map(), missing: new Set(), gone: new Set(), bases: new Map() });
 const WIN32_DEVICE_NAME = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)(?:\..*)?$/i;
 /**
  * A name a directory listing answers for exactly. Anything else (an 8.3 short form with ~digit, a trailing dot or space that
@@ -480,10 +512,43 @@ function realpathLooseCached(p: string, cache: ResolveCache, realpath: (path: st
 function posixPhysicalPath(raw: string, base: string, cache?: ResolveCache): string;
 function posixPhysicalPath(raw: string, base: string, cache: ResolveCache | undefined, strict: true): string | undefined;
 function posixPhysicalPath(raw: string, base: string, cache?: ResolveCache, strict = false): string | undefined {
-  // Joined as text, not with join/resolve: those collapse `..` lexically, which is the mistake this function avoids.
-  const input = isAbsolute(raw) ? raw : `${resolve(base)}/${raw}`;
-  const queue = input.split("/").filter((s) => s !== "");
-  let cur = "/", links = 0;
+  // The base folder and then the path in it, as text, not with join/resolve: those collapse `..` lexically, which is the mistake
+  // this function avoids. The way through the base is walked once per call: a long command can hold thousands of words.
+  let from: Walked = { cur: "/", links: 0 };
+  if (!isAbsolute(raw)) {
+    from = cache?.bases.has(base) ? cache.bases.get(base) : posixWalk(resolve(base), from, cache, strict);
+    cache?.bases.set(base, from);
+  }
+  const walked = typeof from === "object" ? posixWalk(raw, from, cache, strict) : from;
+  if (walked === undefined) return undefined;
+  // MR-483 item 3: past the link budget (a loop), a strict caller gets realpathLooseChecked's answer (unknown stays unknown).
+  if (walked === "loop") return strict ? realpathLooseChecked(resolve(base, raw)) : realpathLoose(resolve(base, raw));
+  const cur = walked.cur;
+  // MR-483 item 3: the end of the walk, and the cache, keep UNKNOWN for a strict caller (realpathLoose would give the lexical path).
+  if (cache === undefined) return strict ? realpathLooseChecked(cur) : realpathLoose(cur);
+  const real = realOfWalked(cur, cache);
+  return real !== null ? real : strict ? undefined : resolve(cur);
+}
+/** realpathLooseChecked of a path that was walked: below a missing name it is the real path of the folder above, and the name. */
+function realOfWalked(cur: string, cache: ResolveCache): string | null {
+  const names: string[] = [];
+  let at = cur;
+  while (!cache.reals.has(at) && cache.missing.has(at)) { names.push(basename(at)); at = dirname(at); }
+  if (!cache.reals.has(at)) cache.reals.set(at, realpathLooseChecked(at) ?? null);
+  const above = cache.reals.get(at) ?? null, real = above === null ? null : names.length === 0 ? above : join(above, ...names.reverse());
+  cache.reals.set(cur, real);
+  return real;
+}
+/** Whether nothing can be at a path that the system calls too long: one name of it is too long, or it lies below one that is not there. */
+export function tooLongToBeThere(path: string, cache: ResolveCache): boolean {
+  if (process.platform === "win32") return false;
+  if (notThere("ENAMETOOLONG", path)) return true;
+  const walked = posixWalk(path, { cur: "/", links: 0 }, cache, true);
+  return typeof walked === "object" && cache.gone.has(walked.cur);
+}
+function posixWalk(path: string, from: Readonly<{ cur: string; links: number }>, cache: ResolveCache | undefined, strict: boolean): Walked {
+  const queue = path.split("/").filter((s) => s !== "");
+  let { cur, links } = from;
   while (queue.length > 0) {
     const segment = queue.shift()!;
     if (segment === ".") continue;
@@ -496,25 +561,24 @@ function posixPhysicalPath(raw: string, base: string, cache?: ResolveCache, stri
       try { if (lstatSync(next).isSymbolicLink()) link = readlinkSync(next); } catch (error) {
         // Missing (notThere: ENOENT, ENOTDIR, a component too long to exist): taken as written. MR-481: any other failure is not
         // "missing": strict callers get undefined.
-        const code = (error as { code?: unknown } | null)?.code;
-        if (strict && !notThere(code, next)) return undefined;
+        // A path past the system's limit is missing only below one that a look of its own found missing: a long command is tried as
+        // one path too, and gets the answer that a shorter one gets. Below a folder that is there it stays unknown.
+        const code = (error as { code?: unknown } | null)?.code, below = code === "ENAMETOOLONG" && cache?.gone.has(cur) === true;
+        if (strict && !below && !notThere(code, next)) return undefined;
+        if (below || code === "ENOENT") cache?.gone.add(next);
+        if (below || notThere(code, next)) cache?.missing.add(next);
       }
       cache?.lstats.set(next, link ?? null);
     }
     if (link !== undefined) {
-      // MR-483 item 3: past the link budget (a loop), a strict caller gets realpathLooseChecked's answer (unknown stays unknown).
-      if ((links += 1) > 40) return strict ? realpathLooseChecked(resolve(base, raw)) : realpathLoose(resolve(base, raw));
+      if ((links += 1) > 40) return "loop";
       if (isAbsolute(link)) cur = "/";
       queue.unshift(...link.split("/").filter((s) => s !== ""));
       continue;
     }
     cur = next;
   }
-  // MR-483 item 3: the end of the walk, and the cache, keep UNKNOWN for a strict caller (realpathLoose would give the lexical path).
-  if (cache === undefined) return strict ? realpathLooseChecked(cur) : realpathLoose(cur);
-  if (!cache.reals.has(cur)) cache.reals.set(cur, realpathLooseChecked(cur) ?? null);
-  const real = cache.reals.get(cur) ?? null;
-  return real !== null ? real : strict ? undefined : resolve(cur);
+  return { cur, links };
 }
 
 /**
@@ -528,13 +592,19 @@ const HOST_PLATFORM = process.platform;
 /**
  * MR-481: whether a failed look at `path` means nothing is there: ENOENT; ENOTDIR (a component is not a folder); ENAMETOOLONG only
  * when no file of that name can exist. On Windows that is always so (Node uses long-path names, so the system says it only past
- * its 32,767-character limit). On POSIX only when a component is longer than the name limit (255 bytes): a whole path past
+ * its 32,767-character limit). On POSIX only when the system calls one name of it too long (nameTooLong): a whole path past
  * PATH_MAX made of short components can name a real file (reached from a deep folder by relative steps), so it is unknown.
  */
 function notThere(code: unknown, path: string): boolean {
   if (code === "ENOENT" || code === "ENOTDIR") return true;
   if (code !== "ENAMETOOLONG") return false;
-  return HOST_PLATFORM === "win32" || path.split("/").some((part) => Buffer.byteLength(part) > 255);
+  return HOST_PLATFORM === "win32" || path.split("/").some(nameTooLong);
+}
+/** Whether the system itself calls this one name too long, asked with nothing before it. No system refuses one of up to 255 bytes;
+ * past that it isn't counted here: macOS counts characters, and has files whose names take more bytes. */
+function nameTooLong(name: string): boolean {
+  if (Buffer.byteLength(name) <= 255) return false;
+  try { lstatSync("/" + name); return false; } catch (error) { return (error as { code?: unknown } | null)?.code === "ENAMETOOLONG"; }
 }
 export function realpathLoose(p: string): string {
   return realpathLooseChecked(p) ?? resolve(p);

@@ -19,7 +19,7 @@ After building the core package, run the supplement explicitly.
 ```sh
 node conformance/v2-admin-horizon/generate.mjs --check
 node conformance/v2-admin-horizon/check.mjs
-node conformance/run.mjs --suite v2-admin-horizon --adapter conformance/adapters/node.mjs
+node scripts/with-test-seams.mjs conformance/run.mjs --suite v2-admin-horizon --adapter conformance/adapters/node.mjs
 ```
 
 The adapter compares the protocol result. The local check also verifies each prefix, administrative authorization, time, causal links and exact refusal position and reason. The generator compares the committed vectors and manifest byte for byte with fresh output. Running it without `--check` writes the two generated files.

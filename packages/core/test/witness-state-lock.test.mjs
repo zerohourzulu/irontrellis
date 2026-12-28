@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { tracked } from "./support/tmp.mjs";
+import { clearSentinel, overlaps, readEvents, showEvents } from "./support/witness-tenures.mjs";
 
 const { readWitnessState, witnessStatePathFor } = await import("../src/witness-state.ts");
 const MODULE = new URL("../src/witness-state.ts", import.meta.url).href;
@@ -30,9 +31,9 @@ function setup() {
   const statePath = witnessStatePathFor(join(dir, "history.jsonl"));
   return { dir, statePath, lockPath: statePath + ".lock", observer: join(dir, "observer.log") };
 }
-/** Starts one writer process. `rules` go to the fs gate preload. The writer is killed if it runs longer than `boundMs`. */
+/** Starts one writer process, with the sentinel (support/witness-tenures.mjs). `rules` go to the fs gate preload. The writer is killed if it runs longer than `boundMs`. */
 function start(ws, id, spec = {}, rules = []) {
-  const full = { id, dir: ws.dir, module: MODULE, statePath: ws.statePath, lockPath: ws.lockPath, observer: ws.observer, ...spec };
+  const full = { id, dir: ws.dir, module: MODULE, statePath: ws.statePath, lockPath: ws.lockPath, observer: ws.observer, sentinel: true, ...spec };
   const env = { ...process.env, W1_FSGATE: JSON.stringify({ id, observer: ws.observer, lockPath: ws.lockPath, statePath: ws.statePath, rules }) };
   const cp = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", GATES, CHILD, JSON.stringify(full)], { env, stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
@@ -47,25 +48,16 @@ async function until(condition, what, ms = 15000) {
   const end = Date.now() + ms;
   while (!condition()) { if (Date.now() > end) throw new Error("timed out waiting for " + what); await sleep(5); }
 }
-function events(ws) {
-  if (!existsSync(ws.observer)) return [];
-  return readFileSync(ws.observer, "utf8").split("\n").filter((l) => l !== "").map((line) => { const at = line.indexOf(" "); return { id: line.slice(0, at), ev: line.slice(at + 1) }; });
-}
-/** Pairs of writers that were inside at the same time: a tenure runs from a writer's "inside" to its next "unlock" (or "killed"). */
-function overlaps(list) {
-  const open = new Set(), found = [];
-  for (const { id, ev } of list) {
-    if (ev === "inside") { for (const other of open) if (other !== id) found.push(other + " was inside when " + id + " entered"); open.add(id); }
-    else if ((ev === "unlock" || ev === "killed") && open.has(id)) open.delete(id);
-  }
-  return found;
-}
+const events = (ws) => readEvents(ws.observer);
+/** No two writers inside at once, by the log and by the sentinel; a failure shows the log. */
+function assertExclusive(ws) { const log = events(ws); assert.deepEqual(overlaps(log), [], "no two writers inside at once" + showEvents(log)); }
 const contended = (ws, id) => events(ws).some((e) => e.id === id && e.ev.startsWith("contended "));
 /** Kills a writer inside its update (it cannot write a result) and records that its tenure ended. */
 async function kill(ws, writer, id) {
   writer.cp.kill("SIGKILL");
   const end = await writer.ended;
   appendFileSync(ws.observer, id + " killed\n");
+  clearSentinel(ws.dir);
   assert.equal(end.signal, "SIGKILL", "the writer was killed, not ended by itself");
 }
 const show = (value) => JSON.stringify(value);
@@ -78,7 +70,7 @@ test("T1 a live holder whose lock looks older than 10 s stays exclusive: the sec
   const bEnd = await b.ended;
   writeFileSync(go, "");
   await a.ended;
-  assert.deepEqual(overlaps(events(ws)), [], "no two writers inside at once");
+  assertExclusive(ws);
   assert.equal(a.result().ok, true, show(a.result()));
   assert.equal(b.result().ok, false, "b must not get in while a holds the lock: " + show(b.result()));
   assert.equal(b.result().code, "STORE_BUSY", show(b.result()));
@@ -92,21 +84,55 @@ test("T1 a live holder whose lock looks older than 10 s stays exclusive: the sec
   assert.equal(doc.policy?.witnesses[0]?.verifierKey, KEY, "b's policy survives");
 });
 
-test("T2 concurrent writers that stall with an old-looking lock: every accepted update is in the file on reopen, and no refused one", async () => {
-  const ws = setup();
-  const writers = [0, 1, 2].map((k) => start(ws, "w" + k, { edit: { kind: "pending", base: 100 * (k + 1) }, repeat: 6, backdate: true, stallMs: 40, collect: true }));
+/** Three writers, six updates each, with locks that look old. Both findings at once: who was inside with whom, and what the file holds. */
+async function contend(ws, rules = []) {
+  const writers = [0, 1, 2].map((k) => start(ws, "w" + k, { edit: { kind: "pending", base: 100 * (k + 1) }, repeat: 6, backdate: true, stallMs: 40, collect: true }, rules));
   const ends = await Promise.all(writers.map((w) => w.ended));
-  assert.deepEqual(overlaps(events(ws)), [], "no two writers inside at once");
-  const accepted = [];
+  const log = events(ws), accepted = [], failed = [];
   for (const [k, w] of writers.entries()) {
     const r = w.result();
-    assert.equal(r.ok, true, "w" + k + " failed other than busy: " + show(r) + " " + ends[k].stderr);
-    for (const i of r.accepted) accepted.push(100 * (k + 1) + i);
+    if (r.ok !== true) failed.push("w" + k + " failed other than busy: " + show(r) + " " + ends[k].stderr);
+    else for (const i of r.accepted) accepted.push(100 * (k + 1) + i);
   }
+  const positions = readWitnessState(ws.statePath).pending.map((item) => item.head.position);
+  assert.deepEqual({ inside: overlaps(log), failed, lost: accepted.filter((p) => !positions.includes(p)), unasked: positions.filter((p) => !accepted.includes(p)), twice: positions.length - new Set(positions).size },
+    { inside: [], failed: [], lost: [], unasked: [], twice: 0 },
+    "no two writers inside at once, and exactly the accepted pending statements are there (a busy update wrote nothing)" + showEvents(log));
   assert.ok(writers.some((_, k) => contended(ws, "w" + k)), "the writers did meet each other's locks");
   assert.ok(accepted.length >= 6, "the writers made progress: " + accepted.length + " accepted");
-  const positions = readWitnessState(ws.statePath).pending.map((item) => item.head.position).sort((x, y) => x - y);
-  assert.deepEqual(positions, accepted.sort((x, y) => x - y), "exactly the accepted pending statements are there (a busy update wrote nothing)");
+  return log;
+}
+
+test("T2 concurrent writers that stall with an old-looking lock: every accepted update is in the file on reopen, and no refused one", async () => {
+  await contend(setup());
+});
+
+test("T2 a writer held up between the release of its lock and the note of it has left: the next writer's entry is not an overlap", async () => {
+  const log = await contend(setup(), [{ on: "before-unlock-note", action: "sleep", ms: 60, every: true }]);
+  assert.ok(log.some((e) => e.ev === "gate-sleep before-unlock-note"), "guard: the writers were held up there");
+});
+
+test("the reading of the log: a tenure ends before its release, a failed release ends nothing, and a real second entry is found", () => {
+  const read = (...lines) => overlaps(lines.map((line) => ({ id: line.slice(0, 2), ev: line.slice(3) })));
+  assert.deepEqual(read("w2 inside", "w2 publish", "w2 leaving", "w0 inside", "w2 unlock", "w0 leaving", "w0 unlock"), [], "w0 entered after w2 released its lock and before w2 noted it");
+  assert.deepEqual(read("w2 inside", "w0 inside", "w2 leaving", "w2 unlock"), ["w2 was inside when w0 entered"], "a second writer inside");
+  assert.deepEqual(read("w2 inside", "w2 leaving", "w2 stayed EACCES", "w0 inside"), ["w2 was inside when w0 entered"], "the lock was not released");
+  assert.deepEqual(read("w2 inside", "w0 leaving", "w0 unlock", "w0 inside"), ["w2 was inside when w0 entered"], "w0 removed w2's lock: only a writer's own release ends its tenure");
+  assert.deepEqual(read("w2 inside", "w2 killed", "w0 inside"), [], "a killed writer's tenure ended with it");
+  assert.deepEqual(read("w0 inside", "w0 sentinel EEXIST"), ["w0 found another writer's sentinel (EEXIST)"], "the sentinel speaks for itself");
+});
+
+test("control: a planted writer that takes a lock for its age (the rule of releases up to 1.0.0-rc.3.1) is caught by the log and by the sentinel", { skip: POSIX ? false : "Windows refuses to remove a lock its holder keeps open" }, async () => {
+  const ws = setup(), go = join(ws.dir, "a.go");
+  const a = start(ws, "a", { edit: { kind: "headRefused", origin: ORIGIN }, hold: go, backdate: true });
+  await until(() => existsSync(a.inside), "a inside");
+  const b = start(ws, "b", { edit: { kind: "policy", origin: ORIGIN } }, [{ on: "steal-old-lock" }]);
+  await b.ended;
+  writeFileSync(go, "");
+  await a.ended;
+  const log = events(ws);
+  assert.ok(log.some((e) => e.id === "b" && e.ev === "stole"), "guard: b took a's lock" + showEvents(log));
+  assert.deepEqual(overlaps(log), ["a was inside when b entered", "b found another writer's sentinel (EEXIST)"], showEvents(log));
 });
 
 test("T3 the lock of a holder that was killed inside its update is recovered at once, without waiting for its age", async () => {
@@ -144,7 +170,7 @@ test("T4 two writers that find the same dead holder's lock: only one gets in at 
   else await until(() => existsSync(r1.inside) || existsSync(r2.inside), "one of them entering");
   writeFileSync(r2go, "");
   await Promise.all([r1.ended, r2.ended]);
-  assert.deepEqual(overlaps(events(ws)), [], "no two writers inside at once");
+  assertExclusive(ws);
   assert.equal(r1.result().ok, true, show(r1.result()) + " " + show(events(ws)));
   assert.equal(r2.result().ok, true, show(r2.result()) + " " + show(events(ws)));
   const positions = readWitnessState(ws.statePath).pending.map((item) => item.head.position).sort((x, y) => x - y);
@@ -212,7 +238,7 @@ test("T11 a remembered split-view alarm survives a concurrent update of the same
   writeFileSync(go, "");
   await a.ended;
   if (!b.result().ok) { const again = start(ws, "b2", { edit: { kind: "latestCheckpoint", origin: ORIGIN } }); await again.ended; assert.equal(again.result().ok, true, show(again.result())); }
-  assert.deepEqual(overlaps(events(ws)), [], "no two writers inside at once");
+  assertExclusive(ws);
   const entry = readWitnessState(ws.statePath).witnesses[ORIGIN];
   assert.equal(entry?.splitView?.message, "split view seen by a", "the alarm survives");
   assert.equal(entry?.latest?.head?.position, 5, "the answer survives");

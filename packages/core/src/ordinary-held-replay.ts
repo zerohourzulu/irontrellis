@@ -124,8 +124,6 @@ export function finishOrdinaryMemoryReport(owner:unknown):OrdinaryMemoryReport{
   return captureData({version:'irontrellis-memory/1',mode:'ORDINARY',...values,maxRss},4096,64,2)as OrdinaryMemoryReport;
  }catch(error){p.memoryFailed=true;p.memoryPrimary=error;throw error;}
 }
-/** Factory provenance only; neither a structural copy nor a string flag admits a source owner. */
-export function requireOrdinaryHeldReplay(owner:unknown):void{query(owner,()=>undefined);}
 function createOwner(fd:number,identity:Identity,state:MutableReplayState,hashes:ContentHash[],source:OrdinarySourceData,judgment:ReturnType<typeof judgeInspectReplay>,session:ReadSession|undefined,held:readonly Held[],policyPath:string|undefined,witness:Readonly<{remoteWitnessCheck:'NOT_REQUIRED'|'SKIPPED'}>,unprovenCompanions:boolean,providedIdentities:Port['providedIdentities']={}):OrdinaryHeldReplay{
  const p:Port={providedIdentities,fd,identity,state,hashes,source,judgment,session,held,policyPath,witness,closeFailed:false,closePrimary:undefined,memoryFailed:false,memoryPrimary:undefined,unprovenCompanions,experimentalBatches:new WeakSet(),experimentalBatch:0,closed:false,depth:0,failed:false,primary:undefined};
  const owner:OrdinaryHeldReplay=Object.freeze({

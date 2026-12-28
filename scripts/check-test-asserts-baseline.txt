@@ -1,5 +1,5 @@
 # 1.0.0-rc.4 test debt per MR-582 A (cleared next release).
-# The 90 findings of scripts/check-test-asserts.mjs that are older than this release: each is an exit-2 assertion with no byte comparison on
+# The 88 findings of scripts/check-test-asserts.mjs that are older than this release: each is an exit-2 assertion with no byte comparison on
 # the same result, in a test file that 1.0.0-rc.3.2 already had. They are debt, not approvals: the nine reviewed exceptions are in
 # scripts/check-exit-streams.mjs with their reasons.
 # One finding per line, by its whole identifier: path:line:column:SHA-256 of the assertion's text. An edit or a move of an
@@ -16,7 +16,6 @@ packages/hooks/test/mr513-lite-mode.test.mjs:21:5:a72402d93fb77603d323dcf1e40abc
 packages/hooks/test/support/win-shell.mjs:98:19:1fffeb2bb6af10b81f24af098bade4074d47d2b3e660231fc844b51dc83eae3b
 packages/mcp-evidence/test/wire.test.mjs:198:3:48ade27b1f0d25fd232f2ae64df97a4c78da93edddf05a36b2fc2d4492cf68d6
 packages/mcp-evidence/test/wire.test.mjs:206:3:f6d249e668dc5eb276718b983992f573cf18d0d68c249c2eb9340b4d4caf21d4
-packages/mcp-gateway/test/anchor-barrier.test.mjs:534:209:6f73145e3788e6f7b2a5d3d8e6a5a400767db7d5f9a5ce014ce2019308fd273e
 packages/mcp-gateway/test/anchored-walk-win32.test.mjs:137:3:84f54ecc41cfc413e25451bb201cb2cf643416c645a4afb90589561e91258b5d
 packages/mcp-gateway/test/anchored-walk-win32.test.mjs:139:3:5834570d33d7faff81233093c9a1827627fa9792d64f1e4dc56c023dd3a8752d
 packages/mcp-gateway/test/anchored-walk-win32.test.mjs:156:3:9250ff3ddde2db218b77478fad427df64418dfb03ba3cdb68331655d07dd5192
@@ -74,7 +73,6 @@ packages/mcp-gateway/test/relay-rollback-contract.test.mjs:260:13:de4fe012f471f0
 packages/mcp-gateway/test/relay-storage-recovery.test.mjs:482:5:da19d77faed07e0611e26fccdc6de8e7bb32c9f36d261d1c7a3ab601d98c297c
 packages/mcp-gateway/test/rso-1-recover-storage-order.test.mjs:111:3:04c85fe6ba1eb4f48c33d526cedce8c22271022282a6ed2f1e588e11a1028de8
 packages/mcp-gateway/test/rso-1-recover-storage-order.test.mjs:46:3:04c85fe6ba1eb4f48c33d526cedce8c22271022282a6ed2f1e588e11a1028de8
-packages/mcp-gateway/test/snapshot2.test.mjs:667:13:04c85fe6ba1eb4f48c33d526cedce8c22271022282a6ed2f1e588e11a1028de8
 packages/mcp-gateway/test/start-config-at-spawn.test.mjs:42:5:8ab63694c868c3362cc28e7c2b30dc5913a08920f9538183ad1ac6dcc2c2f99d
 packages/mcp-gateway/test/start-config-at-spawn.test.mjs:48:5:e6525c92edcc1868552b0eeaca33cb39c5d2978702e33d96d683dc3e1d437bba
 packages/mcp-gateway/test/witness.test.mjs:167:3:5a957983ca4e7f917f2998b8097cfa47f5a2040d18266ba66722ef2334348872

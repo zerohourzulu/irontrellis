@@ -8,7 +8,7 @@ So custody comes down to one question: **who can ask the key to sign?** Keep bot
 
 Your coding agent runs as your own OS user, and the owner key is a file in your home directory. The agent's shell can read that file, sign a grant to itself and append it. Replay accepts the grant, because the signature is valid.
 
-In an ssh-agent the key can no longer be copied, but the agent can still ask the ssh-agent to sign, unless each use needs your approval or the agent cannot reach the socket. A signer stops theft; only a gate on the signer stops use.
+The signer can sign without handing the private key to IronTrellis. Protect any remaining key files and restrict who can request signatures. With an ssh-agent, your coding agent can still ask it to sign, unless each use needs your approval or the agent cannot reach the socket.
 
 **Established:** this release supports key files, ssh-agent, Vault Transit, command and programmatic signers. A signature returned through a key reference is verified locally before use. A programmatic signer's control signatures are checked before the append, but its pin attestation is written as returned: the next open refuses a bad one, and `verify` reports it (`PIN_ATTESTATION_INVALID`).
 
@@ -85,6 +85,8 @@ irontrellis owner rotate-key --next-key-ref <file>
 ```
 
 Rotation promotes the incoming reference, archives the outgoing one and commits a fresh successor. By default that successor is a newly generated next-key file on this host; `--new-next-public-key` or `--new-next-key-ref` commits to one held elsewhere instead. Staged references follow the same recovery procedure as key files.
+
+**Whoever holds the next key can become the owner.** If recovery is enabled and a key change needs one signature, the next key alone replaces the owner keys, and the old owner key no longer counts. With committed-key recovery, count every eligible current and next credential held by the same person. If that person meets the threshold and the other policy conditions, they can replace the other owners alone. Plan for the day [an owner leaves](reference/owner-leaves.md).
 
 Do not remove a retired signer until every required witness has received its rotation; a witness added later may need it too. See [pre-rotation](reference/custody-signers.md#5-pre-rotation-with-keys-held-elsewhere), [owner policies](reference/owner-policy.md) and [witness rotation](WITNESS.md#7-owner-key-rotation).
 

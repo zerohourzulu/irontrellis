@@ -4,7 +4,7 @@
 // giving two error answers and pairing every later answer with the wrong request. Each case runs against node.mjs,
 // reference-node.mjs and, when Python can import the package, python.py. The frozen legacy adapter
 // (conformance/legacy/adapters/node.mjs) still uses readline (KNOWN-ISSUES). Build first (`pnpm build`).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";

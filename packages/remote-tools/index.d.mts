@@ -55,7 +55,9 @@ export interface CooperativeClient {
 }
 /** Trusted application keys and pinned destination; never expose this whole handle to an agent. */
 export declare function createCooperativeClient(options: Readonly<{
-  url: string; serviceId: string; coordinatorPrivateKey: KeyObject; servicePublicKey: KeyObject; timeoutMs?: number;
+  url: string; serviceId: string; coordinatorPrivateKey: KeyObject; servicePublicKey: KeyObject;
+  /** How long one request may take: 10,000 ms by default, 20 to 10,000. */
+  timeoutMs?: number;
 }>): CooperativeClient;
 
 export type StoredAttempt = Readonly<{
@@ -92,7 +94,7 @@ export type CooperativeExecutionResult = Readonly<{
   serviceReport: CooperativeReply | null;
   externalOutcome: 'NOT_PROVEN';
   revocationBoundary: 'DESTINATION_ACKNOWLEDGED_CHECKPOINT';
-  /** Why the run stopped before anything was dispatched, in plain words: the destination refused the checkpoint (one possible cause is its REQUIRE_OWNER policy; a clock or history conflict also refuses it). The recorded outcome is unchanged. */
+  /** Why the run did not end SUBMITTED, in plain words: the destination refused the checkpoint (one possible cause is its REQUIRE_OWNER policy; a clock or history conflict also refuses it), it is full (CAPACITY_EXHAUSTED), it did not answer within the client's timeoutMs or could not be reached, or the executor is closed. The recorded outcome is unchanged. */
   diagnostic?: string;
 }>;
 export interface CooperativeExecutor {

@@ -24,7 +24,7 @@ import hashlib
 from dataclasses import replace
 from typing import Any
 
-from .canonical import CanonicalError, BigInt, canonical_encode
+from .canonical import TOOL_FAILURES, CanonicalError, BigInt, canonical_encode
 from .crypto import ed25519
 from .crypto.suites import suite_for
 from .events import (
@@ -1055,6 +1055,8 @@ def _verify_attestation_signature(attestation: dict[str, Any], s: Format2State, 
         body = {"version": HEAD_ATTESTATION_VERSION_2, "domain": s.genesis["domain"], "head": {"hash": h, "position": p, "canonicalTime": c},
                 "stateRoot": root, "projectionHead": projection}
         return _verify(key["scheme"], hash_canonical(body, "sha256"), attestation["signature"], key["credential"])
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return False
 

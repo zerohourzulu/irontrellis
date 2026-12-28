@@ -4,7 +4,7 @@
 // denial (replay keeps the corpus valid), so the test plants the finding's test-only corpus fault: an orphan usage entry makes
 // validateCorpus return INVALID_DELEGATION. decisionEvidence calls are counted through an in-memory, test-only instrumentation.
 // At Q the over-cap case built the list (1 call), so the call-count assertion fails there; the answers are equal at both heads.
-import assert from 'node:assert/strict';
+import "../../../scripts/test-runner-only.mjs"; import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {registerHooks} from 'node:module';

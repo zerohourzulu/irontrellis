@@ -37,8 +37,6 @@
  * conflicts with a head the witness holds; the witness keeps accepting
  * statements that extend its latest head.
  */
-import { get as httpGet } from "node:http";
-import { get as httpsGet } from "node:https";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { canonicalEncode } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
@@ -312,6 +310,8 @@ export type KeyEventResult =
   | Readonly<{ kind: "STALE_PREVIOUS"; latest: RemoteWitnessedHead | null; message: string }>
   | Readonly<{ kind: "NOT_REGISTERED" }>
   | Readonly<{ kind: "REJECTED"; code: string; message: string; hint?: string; status: number }>;
+/** What the `POST …/key-events` itself was answered: `keyEvent` can still throw after a 200 or 201, when a check of that answer fails. */
+export type KeyEventPost = { status?: number };
 /** The body of `POST …/key-events`: the event, the heads around it, and the statement for its head (and a supersede `chain`). */
 export type KeyEventDelivery = Readonly<{
   event: unknown; previousHead: Readonly<{ hash: ContentHash; position: U53 }>; eventHead: Readonly<{ hash: ContentHash; position: U53 }>;
@@ -343,12 +343,12 @@ export interface RemoteWitness {
   /** `POST /v1/histories/:id/heads`. */
   submit(signed: SignedHeadStatement): Promise<SubmitResult>;
   /** `POST /v1/histories/:id/key-events` (docs/WITNESS.md §7, §9.2): an owner key rotation (a commitment-only one included), with the statement for its head. */
-  keyEvent(historyId: ContentHash, body: KeyEventDelivery): Promise<KeyEventResult>;
+  keyEvent(historyId: ContentHash, body: KeyEventDelivery, post?: KeyEventPost): Promise<KeyEventResult>;
   /** `GET /v1/histories/:id/heads/:position`; `undefined` when the witness holds no head there. */
   head(historyId: ContentHash, position: number): Promise<RemoteWitnessedHead | undefined>;
   /** `GET /v1/proofs/consistency` (raw proof; `checkpoint()` and every response already check consistency). */
   consistency(from: number, to: number): Promise<readonly Uint8Array[]>;
-  /** `GET /v1/entries?start=&end=` (end exclusive, at most 1000). */
+  /** `GET /v1/entries?start=&end=` (end exclusive, at most 1000 entries and 3 MiB a page: the next page starts at `start` plus the number of entries given). */
   entries(start: number, end: number): Promise<readonly WitnessEntry[]>;
 }
 
@@ -408,7 +408,8 @@ export function remoteWitness(config: RemoteWitnessConfig, options: Readonly<{ t
 function freshConnectionGet(url: string, headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<Awaited<ReturnType<WitnessFetch>>> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
-    const get = target.protocol === "https:" ? httpsGet : httpGet;
+    // Fetched here, not imported at the top: only this retry needs Node's web library, and every hook check loads this file.
+    const get = target.protocol === "https:" ? process.getBuiltinModule("node:https").get : process.getBuiltinModule("node:http").get;
     // One outcome only: an answer over the limit, an aborted body or a close before its end refuses, and nothing settles twice.
     let settled = false;
     // A rejection here has no code of its own: #call wraps it as WITNESS_UNAVAILABLE.
@@ -868,7 +869,7 @@ class RemoteWitnessClient implements RemoteWitness {
     return Object.freeze({ kind: "REJECTED" as const, code, message, status: reply.status, ...(hint === undefined ? {} : { hint }) });
   }
 
-  async keyEvent(historyId: ContentHash, body: KeyEventDelivery): Promise<KeyEventResult> {
+  async keyEvent(historyId: ContentHash, body: KeyEventDelivery, post?: KeyEventPost): Promise<KeyEventResult> {
     const at = (head: Readonly<{ hash: ContentHash; position: U53 }>) => ({ hash: head.hash, position: head.position });
     const request = {
       event: body.event, previousHead: at(body.previousHead), eventHead: at(body.eventHead),
@@ -876,6 +877,7 @@ class RemoteWitnessClient implements RemoteWitness {
     };
     const nonce = newNonce();
     const reply = await this.#call("POST", `/v1/histories/${historyId}/key-events?nonce=${nonce}`, request);
+    if (post !== undefined) post.status = reply.status;
     const response = reply.json;
     if (reply.status === 200 || reply.status === 201) {
       if (!isRecord(response) || !isEpochs(response.epochs) || (response.latest !== null && !isRecord(response.latest))) throw this.#invalid("malformed key-event response");

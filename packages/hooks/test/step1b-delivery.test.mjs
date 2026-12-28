@@ -1,5 +1,5 @@
 // MR-539 §2. Offline contract examples for the guard and both clients. No connection, delivery or effects.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";

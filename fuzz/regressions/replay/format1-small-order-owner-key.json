@@ -1,0 +1,71 @@
+{
+ "id": "format1-small-order-owner-key",
+ "target": "replay",
+ "found": "check of python/ against packages/core, 2026-12-25 (PYTHON-1)",
+ "description": "A format-1 history whose Ed25519 owner key is a small-order point: the first control event is CONTROL_AUTHORIZATION_INVALID in both engines, although its signature satisfies the plain equation.",
+ "rootCause": "The TypeScript suite checks S < L, a canonical R and A, and an A not of small order (A-32.1) in every history format (known issue 9). The Python suite did so for format 2 only, so replay() accepted this history.",
+ "fix": "python crypto/suites.py: the ed25519 suite verifies with ed25519.verify_strict.",
+ "input": {
+  "events": [
+   {
+    "id": "event:handover:3",
+    "type": "DEPLOYMENT_INITIALIZED",
+    "timestamp": 100,
+    "data": {
+     "adapterPolicyHash": "0x00c3498e2744943663475d0187ca979cdd09763b88427781883693c4b8c163a7",
+     "canonicalLineageId": "lineage:handover:1",
+     "domain": {
+      "deploymentId": "irontrellis-conformance-v1",
+      "protocol": "irontrellis",
+      "version": "1"
+     },
+     "finality": "LOCAL_ONLY",
+     "globalPolicySourceId": "policy:handover:2",
+     "nextKeyDigests": [
+      "0xec02d39d050ad408f7a0fa6a75604753cc9e4fafc6f78262a2026f3181832762"
+     ],
+     "ownerKeys": [
+      {
+       "keyId": "owner:1",
+       "scheme": "ed25519",
+       "credential": "0x0100000000000000000000000000000000000000000000000000000000000000"
+      }
+     ],
+     "policyVersion": "irontrellis-local-owner/1",
+     "rootRecognitionPolicy": "declared-principal-root/0.2",
+     "timeSource": "EVENT_TIMESTAMP",
+     "versions": {
+      "administrativeAuthorizationVersion": "continuity-administrative-authorization/0.2",
+      "authorizationProofVersion": "continuity-authorization-proof/0.2",
+      "controlAuthorizationVersion": "irontrellis-control-authorization/1",
+      "eventSchemaVersion": "irontrellis-event/1",
+      "historyHashAlgorithm": "sha256",
+      "queryEnvelopeVersion": "continuity-query-envelope/0.2",
+      "receiptSchemaVersion": "irontrellis-receipt/1",
+      "runtimeAuthorizationVersion": "continuity-runtime-authorization/0.2",
+      "signatureScheme": "ed25519"
+     }
+    }
+   },
+   {
+    "id": "event:handover:4",
+    "type": "PRINCIPAL_CREATED",
+    "timestamp": 100,
+    "data": {
+     "controlAuthorization": {
+      "keyId": "owner:1",
+      "signature": "0xb862409fb5c4c4123df2abf7462b88f041ad36dd6864ce872fd5472be363c5b10700000000000000000000000000000000000000000000000000000000000000"
+     },
+     "principalId": "operations"
+    }
+   }
+  ]
+ },
+ "expect": {
+  "ts": {
+   "status": "REJECTED",
+   "code": "CONTROL_AUTHORIZATION_INVALID",
+   "position": 1
+  }
+ }
+}

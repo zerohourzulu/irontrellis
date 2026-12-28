@@ -8,7 +8,7 @@
 //  NONE   a refused line leaves no slab, scope or fallback behind and the ledger stays usable.
 // Red on the parent (M8 commit): tables, bodiesInMemory, commandTables and unclassified are accepted; the reserve reaches
 // 6 lines x 8 widths x 16 KiB = 786,432 bytes, untracked.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 

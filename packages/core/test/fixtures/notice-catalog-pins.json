@@ -96,6 +96,10 @@
   {
    "noticeId": "hook.init.allow-run-shell/2",
    "sha256": "0xd6353f0d7e60743f7e5544753649792dcd4d6bfcb22113ab222ec21e1d07833f"
+  },
+  {
+   "noticeId": "new-history.no-next-key/2",
+   "sha256": "0xe39ef89ac94e225e725520d0a0d26c7efcb8cfd8f74fff750aead9e582713e89"
   }
  ]
 }

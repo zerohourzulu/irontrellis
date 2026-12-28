@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonicalEncode, isU53, type ContentHash } from "@ramex-labs/irontrellis";
 import { data, durableCreate, exact, privateDirectory, readPrivate, syncDirectory } from "@ramex-labs/irontrellis-mcp-gateway/data";
@@ -109,14 +109,24 @@ export class AnchorOutbox {
   #jobPath(d:ContentHash):string {return join(this.directory,"jobs",d,"job.json");}
   #historyPath(namespace:ContentHash):string {return join(this.directory,"histories",namespace);}
   #account():string {return join(this.directory,"accounts",this.selectedProfile.chainId,this.selectedProfile.publisher);}
+  /** The numbers of one folder's files. Their count is checked where they are used. */
+  #listed(dir:string,prefix:string):number[] {
+    const name=new RegExp("^"+prefix+"-[1-9][0-9]*\\.json$");
+    return existsSync(dir)?readdirSync(privateDirectory(dir)).filter(n=>name.test(n)).map(n=>Number(n.slice(prefix.length+1,-5))):[];
+  }
+  /** Every number from 1 on lies in the folder or, for finished attempts, in its archive. The folder is listed first: a record on its way into the archive is never missed. */
   #numbered(dir:string,prefix:string):number[] {
-    if(!existsSync(dir))return [];
-    const numbers=readdirSync(privateDirectory(dir)).filter(n=>new RegExp("^"+prefix+"-[1-9][0-9]*\\.json$").test(n)).map(n=>Number(n.slice(prefix.length+1,-5))).sort((a,b)=>a-b);
-    need(numbers.length<=4096 && numbers.every((n,i)=>Number.isSafeInteger(n)&&n===i+1),"JOURNAL_CENSUS_INVALID");return numbers;
+    const numbers=[...new Set([...this.#listed(dir,prefix),...this.#listed(join(dir,"archive"),prefix)])].sort((a,b)=>a-b);
+    need(numbers.length<=LIMITS.accountAttempts && numbers.every((n,i)=>Number.isSafeInteger(n)&&n===i+1),"JOURNAL_CENSUS_INVALID");return numbers;
   }
   #generation():number {return this.#numbered(this.#account(),"active").length;}
-  #active(generation=this.#generation()):string {return join(this.#account(),"active-"+generation+".json");}
-  #terminal(r:AttemptRecord):string {return join(this.#account(),"terminal-"+r.accountGeneration+".json");}
+  /** An account record where it lies now. Where both folders have the name, the archived record counts: the other is the late create of a claim that lost. */
+  #accountFile(name:string):string {
+    const live=join(this.#account(),name),archived=join(this.#account(),"archive",name);
+    return existsSync(archived)||(!existsSync(live)&&existsSync(archived))?archived:live;
+  }
+  #active(generation=this.#generation()):string {return this.#accountFile("active-"+generation+".json");}
+  #terminal(r:AttemptRecord):string {return this.#accountFile("terminal-"+r.accountGeneration+".json");}
   #terminalRecord(r:AttemptRecord):Record<string,unknown>|null {
     if(!existsSync(this.#terminal(r)))return null;
     const t=fields(readPrivate(this.#terminal(r)),["version","attemptId","accountGeneration","status","nextNonce","reclaimStatementDigest","clearanceDigest"]);
@@ -126,8 +136,9 @@ export class AnchorOutbox {
     return t;
   }
   #append(dir:string,value:unknown,label:string):string {
-    this.#directory(dir);
-    for(let n=0;n<LIMITS.observations;n++){const path=join(dir,n+".json");if(existsSync(path)){readPrivate(path);continue;}try{this.#write(path,value,label);return path;}catch(e){if(code(e)!=="EEXIST")throw e;}}
+    this.#directory(dir);let equal:string|undefined;
+    for(let n=0;n<LIMITS.observations;n++){const path=join(dir,n+".json");if(existsSync(path)){if(digest(readPrivate(path))===digest(value))equal??=path;continue;}if(equal!==undefined)break;try{this.#write(path,value,label);return path;}catch(e){if(code(e)!=="EEXIST")throw e;}}
+    if(equal!==undefined)return equal; // an equal record is not stored again, so opening never uses up the journal
     throw new OutboxError("JOURNAL_LIMIT");
   }
   #reservation(nonce:number):string {return join(this.directory,"reservations",this.selectedProfile.chainId,this.selectedProfile.publisher,`${nonce}.json`);}
@@ -213,7 +224,7 @@ export class AnchorOutbox {
       transaction:storedTransaction(transaction),attemptNumber:this.#numbered(join(this.directory,"jobs",identity.statementDigest),"attempt").length+1,accountGeneration:this.#generation()+1};
     this.#refreshExposure();need(!existsSync(join(this.#account(),"publisher-exposed.json")),"PUBLISHER_EXPOSED");
     if(record.accountGeneration>1){const previous=this.#readAttempt(readPrivate(this.#active(record.accountGeneration-1)));
-      need(existsSync(this.#terminal(previous)),"ACCOUNT_BUSY");
+      if(!existsSync(this.#terminal(previous)))throw new OutboxError("ACCOUNT_BUSY",previous.attemptId);
       const terminal=this.#terminalRecord(previous)!;
       need(terminal.version==="irontrellis-anchor-outbox-terminal/1"&&terminal.attemptId===previous.attemptId&&terminal.accountGeneration===previous.accountGeneration&&terminal.nextNonce===transaction.nonce,"NONCE_BINDING_INVALID");
       if(terminal.reclaimStatementDigest!==null)need(terminal.reclaimStatementDigest===identity.statementDigest&&transaction.nonce===previous.identity.nonce,"RECLAIM_BYTES_INVALID");
@@ -226,8 +237,16 @@ export class AnchorOutbox {
       need(["irontrellis-outbox-reclaim/1","irontrellis-outbox-conflict-reuse/1"].includes(allowed.version as string)&&allowed.statementDigest===identity.statementDigest&&allowed.originalAttemptId===original.attemptId&&hash(allowed.clearanceDigest)&&(allowed.unsignedTxDigest===null||allowed.unsignedTxDigest===identity.unsignedTxDigest),"RECLAIM_BYTES_INVALID");
       need(!existsSync(this.#reservation(transaction.nonce)+".reclaimed.json"),"RECLAIM_ALREADY_USED");
     }
+    // Refused before anything is written: a claim never succeeds and then stands in the way of the calls that finish it.
+    if(record.accountGeneration>LIMITS.accountAttempts)throw new OutboxError("ACCOUNT_ATTEMPT_LIMIT",undefined,"ACCOUNT_ATTEMPT_LIMIT: this publisher account has used all "+LIMITS.accountAttempts+
+      " attempts of this journal; nothing was written. To go on, open the same directory with a new trust root that names another publisher (README, \"A new trust root\").");
+    if(this.#listed(this.#account(),"active").length>=LIMITS.attempts)throw new OutboxError("ACCOUNT_ARCHIVE_DUE",undefined,"ACCOUNT_ARCHIVE_DUE: this publisher account holds "+LIMITS.attempts+
+      " attempts; nothing was written. Call archiveFinished(), then claim again.");
+    need(record.attemptNumber<=LIMITS.attempts,"JOB_ATTEMPT_LIMIT");
     // One account-wide create wins, before either nonce reservation or job attempt.
     try {this.#write(this.#active(record.accountGeneration),record,"ACCOUNT_RESERVATION");} catch(e) {if(code(e)==="EEXIST") throw new OutboxError("ACCOUNT_BUSY");throw e;}
+    // Another process claimed, finished and archived this number since it was read above: this claim lost.
+    need(!existsSync(join(this.#account(),"archive","active-"+record.accountGeneration+".json")),"ACCOUNT_BUSY");
     this.#reserveNonce(record);
     this.#sameCreate(this.#attemptPath(record),record,"ATTEMPT");
     return Object.freeze({attemptId,identity,transaction,feePolicy:this.selectedProfile.feePolicy,replacementAllowed:false});
@@ -235,7 +254,7 @@ export class AnchorOutbox {
   #attemptPath(r:AttemptRecord,suffix=""):string {return join(this.directory,"jobs",r.identity.statementDigest,`attempt-${r.attemptNumber}${suffix}.json`);}
   #readAttempt(input:unknown):AttemptRecord {
     const r=exact(data(input),["version","attemptId","identity","namespaceId","transaction","attemptNumber","accountGeneration"]);
-    need(r.version==="irontrellis-anchor-outbox-attempt/1" && hash(r.attemptId) && hash(r.namespaceId) && isU53(r.attemptNumber) && Number(r.attemptNumber)>0&&Number(r.attemptNumber)<=4096 && isU53(r.accountGeneration)&&Number(r.accountGeneration)>0&&Number(r.accountGeneration)<=4096,"ATTEMPT_FENCED");
+    need(r.version==="irontrellis-anchor-outbox-attempt/1" && hash(r.attemptId) && hash(r.namespaceId) && isU53(r.attemptNumber) && Number(r.attemptNumber)>0&&Number(r.attemptNumber)<=4096 && isU53(r.accountGeneration)&&Number(r.accountGeneration)>0&&Number(r.accountGeneration)<=LIMITS.accountAttempts,"ATTEMPT_FENCED");
     const identity=exact(r.identity,["statementDigest","profileManifestHash","adapterIdentity","chainId","destination","publisherAddress","nonce","unsignedTxDigest"]);
     need(hash(r.namespaceId),"ATTEMPT_BINDING_INVALID");
     const historical=restoreProfile(readPrivate(join(this.directory,"profiles",r.namespaceId,"trust-root.json")));
@@ -298,6 +317,21 @@ export class AnchorOutbox {
     let observed:unknown;try {observed=await this.#connector.submitOnce(submission);} catch {observed={status:"UNKNOWN",transactionHash:signed.transactionHash,reason:"AMBIGUOUS_SEND"};}
     this.#observation(r,signed.transactionHash,observed);return this.status(attemptId);
   }
+  /** Only on the caller's own call: the stored signed bytes once more, so the same transaction with the same nonce, which the chain
+   * includes at most once, also when the first send arrives late. Sends only while the node knows neither the transaction nor a used
+   * nonce; any other answer is only reconciled. Never signs, and never runs from advanceAttempt or reconcileAttempt. */
+  async resendAttempt(attemptId:ContentHash):Promise<unknown> {
+    const r=this.#activeRecord(attemptId);if(existsSync(this.#terminal(r))||!existsSync(this.#attemptPath(r,".submission-started")))return this.status(attemptId);
+    this.#recoverObservedHalt(r);const signed=await this.#signed(r);
+    const submission=Object.freeze({attemptId,statementDigest:r.identity.statementDigest,transactionHash:signed.transactionHash,signedTransaction:signed.raw,publisher:r.identity.publisherAddress,nonce:r.identity.nonce});
+    let seen:Record<string,unknown>|null=null;
+    try {seen=fields(await this.#connector.reconcile(submission),["status","transactionHash","reason"],["mode","dispatchAllowed"]);} catch {/* no answer: reconciled below */}
+    if(seen===null||seen.status!=="UNKNOWN"||seen.transactionHash!==signed.transactionHash||seen.reason!=="EXACT_HASH_ABSENT_NONCE_NOT_MINED")return this.reconcileAttempt(attemptId);
+    this.#currency(r,"BEFORE_SEND");
+    let observed:unknown;try {observed=await this.#connector.submitOnce(submission);} catch {observed={status:"UNKNOWN",transactionHash:signed.transactionHash,reason:"AMBIGUOUS_SEND"};}
+    try {this.#observation(r,signed.transactionHash,observed);} catch(e) {if(code(e)!=="OBSERVATION_LIMIT")throw e;} // a full store must not close this way out
+    return this.status(attemptId);
+  }
   #readObservations(r:AttemptRecord):Readonly<Record<string,unknown>>[] {
     const dir=join(this.directory,"jobs",r.identity.statementDigest,"attempt-"+r.attemptNumber+".observations");
     if(!existsSync(dir))return [];
@@ -330,7 +364,8 @@ export class AnchorOutbox {
       try {this.#write(path,{version:"irontrellis-anchor-outbox-observation/1",attemptId:r.attemptId,transactionHash:txHash,status:o.status,reason:o.reason,evidence:"RPC_OBSERVED"},"OBSERVATION");appended=true;break;}
       catch(e) {if(code(e)!=="EEXIST") throw e;}
     }
-    need(appended,"OBSERVATION_LIMIT");
+    // A full store takes no further open answer; an inclusion or a contradiction still ends or halts the attempt.
+    need(appended||(o.status!=="UNKNOWN"&&o.status!=="PENDING"),"OBSERVATION_LIMIT");
     if (o.status==="CONSUMED_BY_OTHER" || o.status==="CONFLICT") this.#halt(o.status==="CONFLICT"?"OUTBOX_CONFLICT":"CONSUMED_BY_OTHER",r.attemptId);
   }
   async reconcileAttempt(attemptId:ContentHash):Promise<unknown> {
@@ -353,14 +388,17 @@ export class AnchorOutbox {
   }
   status(attemptId:ContentHash):Readonly<Record<string,unknown>> {
     need(hash(attemptId),"INVALID_INPUT");
-    const generations=this.#numbered(this.#account(),"active"),found=generations.map(n=>this.#readAttempt(readPrivate(this.#active(n)))).filter(r=>r.attemptId===attemptId);
+    const generations=this.#numbered(this.#account(),"active"),live=new Set(this.#listed(this.#account(),"active"));
+    const wanted=(numbers:number[])=>numbers.map(n=>this.#readAttempt(readPrivate(this.#active(n)))).filter(r=>r.attemptId===attemptId);
+    let found=wanted(generations.filter(n=>live.has(n)));if(found.length===0)found=wanted(generations.filter(n=>!live.has(n)));
     need(found.length>0,"ATTEMPT_FENCED");const r=found[found.length-1]!,signed=existsSync(this.#attemptPath(r,".signed")),started=existsSync(this.#attemptPath(r,".submission-started")),signing=existsSync(this.#attemptPath(r,".sign-started"));
     const accountHalt=this.#unresolved()?.record??null,historyHalt=this.#unresolved(r.namespaceId)?.record??null;
     const terminal=this.#terminalRecord(r);
     const clearances=this.#clearanceRecords();
     const observations=this.#readObservations(r);
-    return Object.freeze({attemptId,statementDigest:r.identity.statementDigest,namespaceId:r.namespaceId,nonce:r.identity.nonce,
-      status:terminal!==null?terminal.status:accountHalt!==null||historyHalt!==null?"HALTED":started?"OUTCOME_UNKNOWN":signed?"SIGNED_READY_FIRST_SEND":signing?"SIGNING_UNCERTAIN":"RESERVED",
+    const now=terminal!==null?terminal.status:accountHalt!==null||historyHalt!==null?"HALTED":started?"OUTCOME_UNKNOWN":signed?"SIGNED_READY_FIRST_SEND":signing?"SIGNING_UNCERTAIN":"RESERVED";
+    return Object.freeze({attemptId,statementDigest:r.identity.statementDigest,namespaceId:r.namespaceId,nonce:r.identity.nonce,status:now,
+      ...(now==="OUTCOME_UNKNOWN"?{nextStep:"Call reconcileAttempt until the attempt ends. If it keeps answering UNKNOWN, the transaction may never have reached the node: resendAttempt sends the same signed bytes again, which can never make a second transaction."}:{}),
       signingStarted:signing,signed,submissionStarted:started,accountHalt,historyHalt,terminal,observations,clearances,publisherExposed:clearances.some(c=>c.keyExposure==="COMPROMISE_SUSPECTED"),feePolicy:this.selectedProfile.feePolicy,replacementAllowed:false,...publicState});
   }
   async #observeNonce(nonce:number,r:AttemptRecord|null,txHash:Hex|null):Promise<ClearanceObservation> {
@@ -371,6 +409,25 @@ export class AnchorOutbox {
   }
   #finish(r:AttemptRecord,status:string,nextNonce:number,reclaimStatementDigest:ContentHash|null,clearanceDigest:ContentHash|null=null):void {
     this.#sameCreate(this.#terminal(r),{version:"irontrellis-anchor-outbox-terminal/1",attemptId:r.attemptId,accountGeneration:r.accountGeneration,status,nextNonce,reclaimStatementDigest,clearanceDigest},"TERMINAL");
+  }
+  /**
+   * Moves the two account records of every finished attempt except the latest into `archive/` beside them, so that new claims have
+   * room. Nothing is deleted or changed, and nothing unfinished moves. The latest attempt stays, because the next claim is checked
+   * against it. Nonce reservations and the job's own records (signed bytes, submission start) stay where they are, so an archived
+   * attempt can't be sent again and its nonce can't be claimed again. A record is always in one of the two folders and every call
+   * reads both, so a stop at any point leaves a whole journal and a repeat moves the rest. Run one at a time for a journal.
+   */
+  archiveFinished():Readonly<{archived:number;remaining:number}> {
+    const account=this.#account(),live=this.#listed(account,"active"),finished=this.#numbered(account,"active").slice(0,-1),late=new Set([...live,...this.#listed(account,"terminal")]);
+    let archived=0;const archive=finished.some(n=>late.has(n))?this.#directory(join(account,"archive")):join(account,"archive");
+    for(const n of finished.filter(n=>late.has(n))){
+      const r=this.#readAttempt(readPrivate(this.#active(n)));need(r.accountGeneration===n,"ATTEMPT_FENCED");
+      if(this.#terminalRecord(r)===null)continue;
+      for(const name of ["active-"+n+".json","terminal-"+n+".json"])if(existsSync(join(account,name))&&!existsSync(join(archive,name))){
+        this.#hook?.("before:ARCHIVE");renameSync(join(account,name),join(archive,name));this.#hook?.("after:ARCHIVE");if(name.startsWith("active-"))archived++;}
+    }
+    if(existsSync(archive)){syncDirectory(archive);syncDirectory(account);}
+    return Object.freeze({archived,remaining:this.#listed(account,"active").length});
   }
   /** Full A169 signed schema; a separately invoked read-only adapter must agree
    * before effects. All returned chain observations remain unqualified. */
@@ -390,7 +447,9 @@ export class AnchorOutbox {
     // the separately queried observation disagrees and the halt stays.
     const dir=this.#directory(join(this.directory,"clearances",this.selectedProfile.chainId,this.selectedProfile.publisher));
     let path:string|undefined;
-    for(let n=0;n<LIMITS.observations;n++){const candidate=join(dir,c.nonce+"-"+n+".json");if(existsSync(candidate)){decodeClearance(Buffer.from(canonicalEncode(readPrivate(candidate))),this.selectedProfile);continue;}
+    for(let n=0;n<LIMITS.observations;n++){const candidate=join(dir,c.nonce+"-"+n+".json");if(existsSync(candidate)){
+        // The same signed record is kept once: asking again until the node agrees never uses up the room for this nonce.
+        if(digest(decodeClearance(Buffer.from(canonicalEncode(readPrivate(candidate))),this.selectedProfile))===clearanceDigest){path=candidate;break;}continue;}
       try{this.#write(candidate,c,"CLEARANCE");path=candidate;break;}catch(e){if(code(e)!=="EEXIST")throw e;}}
     need(path!==undefined,"CLEARANCE_LIMIT");
     if(c.keyExposure==="COMPROMISE_SUSPECTED")this.#sameCreate(join(this.#account(),"publisher-exposed.json"),

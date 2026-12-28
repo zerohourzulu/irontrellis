@@ -1,6 +1,6 @@
 // The shared place vectors (test/fixtures/place-vectors.json): the core lock's placeMatches gives the verdict each case names.
 // The gateway host lease reads the same file (its placeMatches is private to operations.ts; see the file's note).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 

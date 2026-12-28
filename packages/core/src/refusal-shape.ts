@@ -96,5 +96,27 @@ function statesEffect(text: string, effect: RefusalEffect): boolean {
   return text.split(/(?<=\.)\s+|;\s+/).some((part) => NONE_CLAIM.test(part.trim()));
 }
 
+// Only these literals may appear in the operator line. Never stringify an exception.
+const ACCESS_CODES = ["ACCESS_NOT_CURRENT", "CLOCK_AHEAD_OF_READER", "CLOCK_INVALID", "RUNTIME_NOT_CURRENT",
+  "UPSTREAM_UNAVAILABLE", "WITNESS_INVALID_RESPONSE", "WITNESS_SPLIT_VIEW", "WITNESS_UNAVAILABLE",
+  "READ_UNAVAILABLE", "INVALID_INPUT", "OUTPUT_LIMIT_EXCEEDED",
+  "ROLLBACK_DETECTED", "HISTORY_IDENTITY_MISMATCH", "HISTORY_CONFLICT"] as const;
+
+function accessClass(error: unknown): string {
+  if (error === null || typeof error !== "object" || types.isProxy(error) || !types.isNativeError(error)) return "Other";
+  const prototype = Object.getPrototypeOf(error);
+  if (prototype === TypeError.prototype) return "TypeError";
+  if (prototype === RangeError.prototype) return "RangeError";
+  if (prototype === SyntaxError.prototype) return "SyntaxError";
+  if (prototype === ReferenceError.prototype) return "ReferenceError";
+  return "Error";
+}
+
+function accessNotice(source: "core" | "gateway", stage: string, code: unknown, error: unknown): string {
+  const inner = ACCESS_CODES.find(item => item === code) ?? "UNLISTED";
+  return JSON.stringify({ notice: "ACCESS_NOT_CURRENT", source, stage, inner,
+    ...(inner === "UNLISTED" ? { class: accessClass(error) } : {}) }) + "\n";
+}
+
 /** The one runtime symbol of this module on the internal bridge. */
-export const refusalShape = Object.freeze({ ownData, ownToken, isToken, FILE_ERRNO, ERRNO_TEXT, errnoReason, fileErrno, effectSentence, withoutNoneClaims, statesEffect });
+export const refusalShape = Object.freeze({ accessNotice, ownData, ownToken, isToken, FILE_ERRNO, ERRNO_TEXT, errnoReason, fileErrno, effectSentence, withoutNoneClaims, statesEffect });

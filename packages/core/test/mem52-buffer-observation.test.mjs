@@ -1,4 +1,4 @@
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 import {dedicatedBuffer} from '../src/staging-buffer.ts';

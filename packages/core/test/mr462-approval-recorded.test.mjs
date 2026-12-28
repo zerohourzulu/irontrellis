@@ -5,7 +5,7 @@
 // stands either way. Forced win32 on every host: the approval step and the store reads are the f24 stand-in (support/f24-standin.mjs),
 // the record folder a test folder (seam records). (c): the step to restore the folder names the WHOLE %ProgramData%\IronTrellis.
 // Red at 198c1a28: no recorded field.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const sc = await import('./support/f24-scenarios.mjs');

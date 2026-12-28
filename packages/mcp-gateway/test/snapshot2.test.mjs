@@ -10,12 +10,13 @@ import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { canonicalEncode, openHistoryStore } from '@ramex-labs/irontrellis';
+import { canonicalEncode, openHistoryStore, ownerKeyPathFor } from '@ramex-labs/irontrellis';
 import { WALK } from '#test-seams';
 import { setup } from './fixtures.mjs';
 import { readGatewayConfig } from '../dist/config.js';
 import { createGateway } from '../dist/gateway.js';
-import { inspectCase, packCase, snapshotCase, verifySnapshot } from '../dist/operations.js';
+import { inspectCase, packCase, recoverAttemptStorage, snapshotCase, verifySnapshot } from '../dist/operations.js';
+import { snapshotFailureDiagnostic } from '../dist/snapshot-public-error.js';
 import { parseIndex } from '../dist/pack-format.js';
 import { encodeRecord } from '../dist/pack-records.js';
 import {packedRecovery, unusableSnapshot} from './support/packed-refusal-steps.mjs';
@@ -178,6 +179,32 @@ test('S5: a pending index or a temporary in packed/ refuses PACK_RECOVERY_NEEDED
   }
 });
 
+test('an interrupted pack and a missing --config each print their own next step, never the one for a case of another format', async (t) => {
+  const c = await packedCase(t), step = (name, location) => {
+    const dir = join(c.root, name);
+    try { snapshotCase({ ...c.location, directory: dir, ...location }); } catch (error) { assert.equal(existsSync(dir), false); return snapshotFailureDiagnostic(error, 'BEFORE_TARGET'); }
+    assert.fail('not refused');
+  };
+  const bare = step('bare', {}); assert.deepEqual([bare.reason, bare.errorReason], ['SNAPSHOT_UNSUPPORTED', 'CONFIGURATION_REQUIRED']);
+  assert.match(bare.nextStep, /with --config <gateway\.json>/); assert.doesNotMatch(bare.nextStep, /migrate/);
+  writeFileSync(join(c.config.storage, 'packed', 'seg-00000002.index.pending.json'), '{}', { mode: 0o600 });
+  const pending = step('pending', { configFile: c.configFile }); assert.deepEqual([pending.reason, pending.errorReason], ['SNAPSHOT_UNSUPPORTED', 'PACK_RECOVERY_NEEDED']);
+  assert.match(pending.nextStep, /^Run irontrellis-mcp-ops pack --config <gateway\.json>, then take the snapshot again/); assert.doesNotMatch(pending.nextStep, /migrate/);
+});
+
+test('a final index whose segment is gone refuses the snapshot before the target exists (verify would refuse the copy), names the file, and is taken once the file is back', async (t) => {
+  const c = await packedCase(t), segment = join(c.config.storage, 'packed', 'seg-00000001.jsonl'), aside = join(c.root, 'segment.aside'), dir = join(c.root, 'snap');
+  renameSync(segment, aside);
+  let line;
+  try { snapshotCase({ ...c.location, directory: dir, configFile: c.configFile }); } catch (error) { line = snapshotFailureDiagnostic(error, 'BEFORE_TARGET'); }
+  assert.ok(line !== undefined, 'no snapshot without the segment'); assert.equal(existsSync(dir), false);
+  assert.deepEqual([line.reason, line.errorReason], ['PACK_TAMPERED', 'SEGMENT_MISSING']);
+  assert.match(line.detail, /seg-00000001\.jsonl is missing.*No snapshot was created\.$/); assert.match(line.nextStep, /Restore the missing segment from a verified backup/);
+  renameSync(aside, segment);
+  snapshotCase({ ...c.location, directory: dir, configFile: c.configFile });
+  assert.equal(verifySnapshot(dir).status, 'PRIVATE_SNAPSHOT_VERIFIED');
+});
+
 test('S7: a segment and index spliced in from another case, with a consistent manifest, refuse at verify (the snapshot\'s own history only)', async (t) => {
   const a = await packedCase(t, 'a'), b = await packedCase(t, 'b'), dir = join(a.root, 'snap');
   snapshotCase({ ...a.location, directory: dir, configFile: a.configFile });
@@ -270,15 +297,36 @@ test('05 route A (forced on Linux through the walk seam): group-writable, other-
   // The loosened ancestor is a grandparent only the target sits under. Loosening the case's own root is refused earlier
   // by the record directory's private check, and loosening the target's parent by snapshot's own 0700-parent check (both
   // STORAGE_UNAVAILABLE, gate1 s2q-03 and s2q-04); route A's ancestry check is the one that sees a loosened grandparent.
-  const out = join(c.root, 'out'), parent = join(out, 'parent');
+  const out = join(c.root, 'out'), parent = join(out, 'parent'), reached = [];
   mkdirSync(parent, { recursive: true, mode: 0o700 }); chmodSync(out, 0o700);
   for (const [mode, what] of [[0o770, 'group-writable'], [0o702, 'other-writable'], [0o1700, 'sticky']]) {
     const dir = join(parent, `snap-${mode.toString(8)}`);
     chmodSync(out, mode);
-    try { assert.throws(() => snapshotCase({ ...c.location, directory: dir, configFile: c.configFile }), (e) => e.code === 'PRIVATE_FILE_INVALID' && e.detail.includes(out) && /owner-only/.test(e.detail), what); }
+    try { assert.throws(() => snapshotCase({ ...c.location, directory: dir, configFile: c.configFile }), (e) => e.code === 'PRIVATE_FILE_INVALID' && e.detail.includes(out) && /is not a private ancestor/.test(e.detail) && /Move the case to a private location\./.test(e.detail), what); reached.push(what); }
     finally { chmodSync(out, 0o700); }
     assert.equal(existsSync(dir), false, what);
   }
+  assert.deepEqual(reached, ['group-writable', 'other-writable', 'sticky'], 'each mode was refused');
+});
+
+test('an upper folder that this user may pass but not read is named, with the step for a folder above', { skip: process.platform === 'win32' || process.getuid() === 0 ? 'needs a folder this user cannot read (Windows has no such mode, root reads all)' : process.platform !== 'linux' && nonPrivateAncestor() !== undefined ? `the test machine's temporary directory has a non-private ancestor (${nonPrivateAncestor()}), which refuses first` : false }, async (t) => {
+  const c = await packedCase(t), out = join(c.root, 'out'), parent = join(out, 'parent'), dir = join(parent, 'snap');
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const take = () => spawnSync(process.execPath, [fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url)), 'snapshot', '--config', c.configFile, '--directory', dir], { encoding: 'utf8' });
+  t.after(() => { try { chmodSync(out, 0o700); } catch { /* gone */ } });
+  chmodSync(out, 0o311);
+  const r = take();
+  chmodSync(out, 0o755);
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /FILE_UNAVAILABLE/);
+  const line = JSON.parse(r.stderr.trim().split('\n').at(-1));
+  assert.deepEqual([line.reason, line.errorReason, line.path], ['FILE_UNAVAILABLE', 'EACCES', out]);
+  assert.match(line.detail, /^The upper folder named in path could not be used: permission was denied \(EACCES\)\. No snapshot was created\.$/);
+  assert.match(line.nextStep, /^This command opens every folder above.*Give this user read access to the folder in path/);
+  assert.equal(existsSync(dir), false);
+  const again = take();
+  assert.equal(again.status, 0, again.stderr);
 });
 
 test('05 route A: an ancestor owned by another user refuses (needs a second account: run only as root)', { skip: typeof process.getuid !== 'function' || process.getuid() !== 0 ? 'needs root to give a directory to another uid; docs/TESTING.md says when it last ran' : false }, async (t) => {
@@ -666,6 +714,7 @@ test('M31 bound packed findings give the MR-90 recovery step', async t => {
             assert.ifError(child.error);
             assert.equal(child.status, 2, child.stderr);
             assert.equal(child.stdout, '');
+            assert.ok(child.stderr.includes(reason), child.stderr);
             const view = JSON.parse(child.stderr);
             views[command] = view;
             if (command === 'verify') {
@@ -688,4 +737,18 @@ test('M31 bound packed findings give the MR-90 recovery step', async t => {
       } finally { unlinkSync(join(packed, file)); }
     });
   }
+});
+
+test('a snapshot leaves out the file that ties the storage to its place: a restored case is refused until recover-storage --new', async (t) => {
+  const c = await packedCase(t), copy = join(c.root, 'copy'), back = join(c.root, 'back'), history = join(back, 'history.jsonl');
+  const ties = (dir) => readdirSync(dir).filter((n) => /[.]attempt-storage-[0-9a-f]{64}[.]json$/.test(n)).length;
+  snapshotCase({ ...c.location, directory: copy, configFile: c.configFile });
+  assert.deepEqual([ties(dirname(c.local.historyFile)), ties(copy)], [1, 0]);
+  privateCopy(copy, back);
+  cpSync(ownerKeyPathFor(c.local.historyFile), ownerKeyPathFor(history));
+  const configFile = join(back, 'gateway.json');
+  writeFileSync(configFile, JSON.stringify({ ...JSON.parse(readFileSync(configFile, 'utf8')), historyFile: history, storage: join(back, 'records') }), { mode: 0o600 });
+  await assert.rejects(recoverAttemptStorage(configFile), (e) => e.code === 'STORAGE_UNAVAILABLE' && e.reason === 'GENERATION_MISMATCH');
+  assert.equal((await recoverAttemptStorage(configFile, { new: true })).status, 'STORAGE_RECOVERED');
+  assert.equal(ties(back), 1);
 });

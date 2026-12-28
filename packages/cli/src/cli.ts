@@ -5,9 +5,10 @@
  * (`detail`: the engine's message when the sentence does not already carry it;
  * `context`: the engine's machine-readable detail, e.g. the lock path).
  */
-import { formatOptions, parseArgs, type Parsed } from "./args.ts";
+import { asksFor, formatOptions, parseArgs, type Parsed } from "./args.ts";
 import { COMMANDS, type Command, type Outcome } from "./commands.ts";
 import { GLOBAL_OPTIONS, locateCommand } from "./global-options.ts";
+import { runSupport, supportHelp, supportIntent } from "./doctor-support.ts";
 import { demo } from "./demo.ts";
 import { CliError, forgetOpenedHistory, parseTime, readNotes, withStderrSink, type Global } from "./history.ts";
 import { BRIEF_GROUP_NAMES, autoBriefingStep } from "./commands.ts";
@@ -58,9 +59,20 @@ export function mainHelp(s: Style): string {
 
 export function commandHelp(s: Style, c: Command): string {
   const lines = [header(s), "", `usage: irontrellis ${c.usage}`, "", `  ${c.summary}`, ""];
+  if (c.name === "grant" || c.name === "delegate") {
+    lines.push("  On Linux, Codex 0.179.0 sent no hook event for later input to a command.",
+               "  Omit run-shell if you need each input checked.", "");
+  }
+  if (c.name === "doctor") lines.push(...supportHelp, "");
   if (c.options.length > 0) lines.push(dim(s, "options"), formatOptions(c.options), "");
   lines.push(dim(s, "global options"), formatOptions(GLOBAL_OPTIONS));
   return `${lines.join("\n")}\n`;
+}
+
+function familyHelp(s: Style, word: string, members: readonly Command[]): string {
+  const width = Math.max(...members.map((c) => c.name.length));
+  return [header(s), "", `usage: irontrellis ${word} <command> [options]`, "",
+    ...members.map((c) => `  ${c.name.padEnd(width)}  ${c.summary}`), "", `irontrellis ${members[0]!.name} --help shows the options of one command.`].join("\n") + "\n";
 }
 
 const globalOf = (p: Parsed): Global => ({
@@ -82,19 +94,40 @@ export async function main(argv: readonly string[], io: { stdout: (text: string)
   return withStderrSink(io.stderr, () => runMain(argv, io));
 }
 
+// What may stand beside --help and --version: how the text is printed. Beside anything else they may be a value that a script passes on
+// (--resource "$R"), and exit 0 would read as the command's own answer: the help goes to stderr then, with exit 2, and nothing runs.
+const HOW_PRINTED: ReadonlySet<string> = new Set(["--json", "--json=true", "--no-color", "--color=false"]);
+const HELP: ReadonlySet<string> = new Set(["--help", "--help=true", "-h", "help"]), VERSION_ASKED: ReadonlySet<string> = new Set(["--version", "--version=true", "version"]);
+const NOT_ALONE = 'nothing was done: --help and --version stand alone. A value that begins with "-" goes in one word with its option (--option=value) or after "--".\n';
+
 async function runMain(argv: readonly string[], io: { stdout: (text: string) => void; stderr: (text: string) => void }): Promise<number> {
   // --no-color before the command is parsed, so help and errors honour it too (the parser accepts it as the global "color").
   const s = style(undefined, argv.includes("--no-color") || argv.includes("--color=false") ? false : undefined);
   const json = wantsJson(argv);
   forgetOpenedHistory();
   try {
-    if (argv.length === 0 || argv[0] === "--help" || argv[0] === "help") { io.stdout(mainHelp(s)); return 0; }
-    if (argv[0] === "--version" || argv[0] === "version") { io.stdout(json ? toJson({ irontrellis: VERSION }) : `irontrellis ${VERSION}\n`); return 0; }
+    const own = argv.filter((arg) => !HOW_PRINTED.has(arg));
+    if (argv.length === 0 || (own.length === 1 && HELP.has(own[0]!))) { io.stdout(mainHelp(s)); return 0; }
+    if (own.length === 1 && VERSION_ASKED.has(own[0]!)) { io.stdout(json ? toJson({ irontrellis: VERSION }) : `irontrellis ${VERSION}\n`); return 0; }
     const { command, name, rest } = locate(argv);
+    const beside = rest.filter((arg) => !HOW_PRINTED.has(arg));
+    if (command !== undefined && beside.length === 1 && beside[0] !== "help" && HELP.has(beside[0]!)) { io.stdout(commandHelp(s, command)); return 0; }
+    // Behind a "--" they are plain words: the command runs with them. A -h beside another argument is left to the parser, which refuses every short option.
+    const specs = [...GLOBAL_OPTIONS, ...(command?.options ?? [])];
+    if ((HELP.has(argv[0]!) && argv[0] !== "-h") || VERSION_ASKED.has(argv[0]!) || ((name === "" || command !== undefined) && (asksFor(rest, "--help", specs) || asksFor(rest, "--version", specs)))) {
+      io.stderr(`${command === undefined ? mainHelp(s) : commandHelp(s, command)}\n${NOT_ALONE}`);
+      return 2;
+    }
     // MR-436 U2: operator-store is not a command on Windows (commands.ts registers it off win32 only); it is refused plainly there.
     if (command === undefined && process.platform === "win32" && argv[0] === "operator-store") throw new CliError("OPERATOR_STORE_NOT_INITIALIZED", undefined, { reason: "NOT_ON_WINDOWS" });
+    // The first word of two-word commands: its help, asked alone, is the list of them. Without it that word stays an unknown command.
+    const members = command === undefined && beside.length === 1 && HELP.has(beside[0]!) ? ALL.filter((c) => c.name.startsWith(name + " ")) : [];
+    if (members.length > 0) { io.stdout(familyHelp(s, name, members)); return 0; }
     if (command === undefined) throw new CliError("UNKNOWN_COMMAND", name === "" ? "no command given" : `unknown command "${name}"`);
-    if (rest.includes("--help") || rest.includes("--help=true")) { io.stdout(commandHelp(s, command)); return 0; }
+    // Keep support validation and collection out of the ordinary refusal recorder and read notes.
+    if (command.name === "doctor" && supportIntent(rest)) {
+      return withStderrSink(() => {}, () => runSupport(rest, io));
+    }
     const parsed = parseArgs(rest, [...GLOBAL_OPTIONS, ...command.options]);
     const g: Global = { ...globalOf(parsed), command: command.name };
     const outcome: Outcome = await command.run(parsed, g);

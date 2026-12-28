@@ -272,6 +272,55 @@ test("KI 22 handover: abandonSuccession closes a stuck succession with a co-sign
   assert.equal(h.handle.verify().ok, true);
 });
 
+/** A signer that does its part until the seal is asked for, then fails with `failure`. */
+const failingAtSeal = (failure) => {
+  const local = signerFromKeyPair(O1), state = { fail: false };
+  const signer = Object.freeze({ keyId: local.keyId, scheme: local.scheme, credential: local.credential, signHash: async (hash, context) => { if (state.fail) throw failure; return local.signHash(hash, context); } });
+  return { signer, state };
+};
+const coded = (code, message) => Object.assign(new Error(message), { code });
+for (const [name, make, reason] of [
+  ["the co-signer's deadline passes (the command line's COSIGN_TIMEOUT)", () => ({ seal: () => { throw coded("COSIGN_TIMEOUT", "nobody signed in time"); } }), "NO_SIGNER"],
+  ["the co-signer's deadline passes (the owner API's reason)", () => ({ seal: () => { throw new core.IronTrellisError("INVALID_INPUT", false, "nobody signed in time", { reason: "COSIGN_TIMEOUT" }); } }), "NO_SIGNER"],
+  ["the co-signer refuses", () => ({ seal: () => { throw new Error("I do not sign this"); } }), "SIGNER_FAILED"],
+  ["the co-signer gives no signature", () => ({ seal: () => [] }), "NO_SIGNER"],
+  ["this handle's signer breaks off", () => failingAtSeal(new core.EngineError("SIGNER_FAILED", "the agent went away")), "SIGNER_FAILED"],
+  ["this handle's key is no longer in the agent", () => failingAtSeal(new core.EngineError("KEY_UNAVAILABLE", "the agent does not list the key")), "NO_SIGNER"],
+]) {
+  test(`KI 22 handover, the seal is not signed: ${name}: the handover is recorded, the seal is reported as missing, and the same succeed adds it`, async (t) => {
+    const { seal, signer, state } = make();
+    const h = await handoverBase(t, { signer });
+    const done = await h.handle.succeed(SUCC, { authorize: async (p) => {
+      if (p.event.id.endsWith(":transfer") && state !== undefined) { const entries = await byO2(p); state.fail = true; return entries; }
+      return p.event.type === "STATE_CHECKPOINT" && seal !== undefined ? seal() : byO2(p);
+    } });
+    assert.equal(done.status, "HANDOVER_RECORDED");
+    assert.deepEqual(done.eventIds, ["handover:h:1:retire", "handover:h:1:transfer"]);
+    assert.deepEqual([done.checkpoint.code, done.checkpoint.reason], ["CHECKPOINT_SUPPRESSED", reason]);
+    assert.equal(h.state().events.at(-1).id, "handover:h:1:transfer", "no seal is written");
+    if (state !== undefined) state.fail = false;
+    const again = await h.handle.succeed(SUCC, { authorize: byO2 });
+    assert.equal(again.checkpoint, undefined);
+    assert.equal(h.state().events.at(-1).id, "handover:h:1:checkpoint");
+    assert.equal(h.handle.verify().ok, true);
+  });
+}
+for (const [name, seal, cause] of [
+  ["an invalid signature that was given (the command line's COSIGN_ENTRY_INVALID)", () => { throw coded("COSIGN_ENTRY_INVALID", "the signature of owner:2 does not verify"); }, "the signature of owner:2 does not verify"],
+  ["a rollback the co-signer's side found", () => { throw new core.IronTrellisError("ROLLBACK_DETECTED"); }, "ROLLBACK_DETECTED"],
+  ["the history file is cut back meanwhile, and nobody signs", (h) => { const lines = readFileSync(h.historyFile, "utf8").split("\n"); writeFileSync(h.historyFile, `${lines.slice(0, -2).join("\n")}\n`); throw coded("COSIGN_TIMEOUT", "nobody signed in time"); }],
+  ["the history file is changed meanwhile, and nobody signs", (h) => { writeFileSync(h.historyFile, readFileSync(h.historyFile, "utf8").replace("operations", "0perations")); throw coded("COSIGN_TIMEOUT", "nobody signed in time"); }],
+]) {
+  test(`KI 22 handover, a finding at the seal is still a finding: ${name}`, async (t) => {
+    const h = await handoverBase(t);
+    await assert.rejects(h.handle.succeed(SUCC, { authorize: async (p) => p.event.type === "STATE_CHECKPOINT" ? seal(h) : byO2(p) }), (e) => {
+      assert.equal(e.code, "COMMITTED_WITH_FINDING");
+      if (cause !== undefined) assert.match(JSON.stringify(e.detail), new RegExp(cause));
+      return true;
+    });
+  });
+}
+
 test("KI 22 rotation: a prepared rotation from another handle, or one another call already committed, is INVALID_INPUT, never a TypeError (Astra 174501Z)", async (t) => {
   const w1 = await startFakeWitness({ seed: 71 });
   t.after(() => w1.close());

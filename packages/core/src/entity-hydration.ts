@@ -109,10 +109,6 @@ export function hydrateIntent(r: EntityRecord, context: IntentContext) {
 export function deriveUsage(key: string, r: EntityRecord): UnorderedEntry<Value<MutableReplayState["usageCounters"]>> {
   return Object.freeze({ key, value: Object.freeze({ authorityId: r.authorityId as string, admittedTransactionCount: num(r.admittedTransactionCount, "usage.admittedTransactionCount"), admittedCumulativeAmount: amountField(r.admittedCumulativeAmount, "usage.admittedCumulativeAmount") }), order: "ITERATION_UNSUPPORTED" });
 }
-/** state-rebuild.ts:451: the actual declaration position exists for resident budgets. */
-export function deriveBudget(r: EntityRecord): PositionedEntry<Value<MutableReplayState["budgets"]>> {
-  return positioned(r.budgetId as string, r, num(r.declaredAtPosition, "budget.declaredAtPosition"));
-}
 /** state-rebuild.ts:452: whole rebuild's key sort is not a source position or a bounded iteration API. */
 export function deriveBudgetUsage(key: string, r: EntityRecord): UnorderedEntry<Value<MutableReplayState["budgetUsage"]>> {
   return Object.freeze({ key, value: r, order: "ITERATION_UNSUPPORTED" });

@@ -37,6 +37,12 @@ export const WITNESS_NEXT_STEPS = Object.freeze({
 /** The next step for an HTTP refusal code (a code outside the union gets INTERNAL's). */
 export const nextStepFor = (code: string): string => Object.hasOwn(WITNESS_NEXT_STEPS, code) ? WITNESS_NEXT_STEPS[code as WitnessErrorCode] : WITNESS_NEXT_STEPS.INTERNAL;
 
+/** The step for a server lock that is in the way (log.ts acquireServerLock): the lock says nothing about the data, so no backup is named. */
+export const WITNESS_LOCK_STEP = "Do not restore a backup for this: the lock says nothing about the data. If a witness server already runs on this data directory, on any computer or in any container, use that one, or stop it first. Only if none runs (a hard stop left the lock), start it once with --force-unlock. The exact commands for Docker and systemd: docs/reference/witness-service.md, \"A lock left after a hard stop\".";
+
+/** The step of a second `init`: the directory holds a witness already. */
+export const WITNESS_INITIALIZED_STEP = "This directory already holds a witness, and its key and log stay as they are: start it with irontrellis-witness serve --data <dir>. For another witness, name another directory with --data.";
+
 type Effect = "none" | "possible";
 /** FABLE-REVIEW-01 M3: the command's commands that only read; a raw file error elsewhere may have stopped a write part-way. */
 export const WITNESS_READ_ONLY: ReadonlySet<string> = new Set(["check-log", "help", "verifier-key"]);
@@ -47,7 +53,7 @@ export const WITNESS_COMMAND_ROWS: Readonly<Record<string, Readonly<{ nextStep: 
   USAGE: { effect: "none", nextStep: "Run irontrellis-witness --help for usage." },
   INPUT_TOO_LARGE: { effect: "none", nextStep: "Pass a smaller input, or a regular file instead of a pipe, then run the command again." },
   CONFIG: { effect: "none", nextStep: "Fix the configuration the message names (irontrellis-witness init writes one), then run the command again." },
-  DATA: { effect: "none", nextStep: "Check the witness data directory the message names; restore it from a backup if it is damaged, then run the command again." },
+  DATA: { effect: "none", nextStep: "Check the witness data directory the message names. If a file is damaged or incomplete, keep the service stopped, preserve the directory and run irontrellis-witness check-log on a private copy. If the only problem is one line of checkpoints.jsonl that is not JSON, follow docs/reference/witness-service.md §4.6 on that copy. Otherwise compare the witness identity and the checkpoint roots with the evidence your clients kept, and do not serve or replace files if that evidence is incomplete. Never put an older backup in place: it is a rollback for clients that saw a later checkpoint." },
   FILE_UNAVAILABLE: { effect: "none", nextStep: "Check that the files the command names are present and readable by this user, then run the command again." },
   REFUSED: { effect: "none", nextStep: "Check the input the command names (a verifier key, a key-event bundle), then run the command again." },
   INTERNAL: { effect: "possible", nextStep: "Check the witness data directory (irontrellis-witness check-log), then report this to the maintainers with the command you ran." },

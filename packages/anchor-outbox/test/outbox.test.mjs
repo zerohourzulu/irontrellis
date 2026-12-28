@@ -1,12 +1,14 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import assert from 'node:assert/strict';
-import {readFileSync,mkdtempSync,chmodSync,readdirSync,linkSync,realpathSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,chmodSync,existsSync,readdirSync,linkSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {canonicalEncode,hashCanonical} from '@ramex-labs/irontrellis';
-import {signSyntheticClearance} from '../../../conformance/anchor-attempt/synthetic-signing-generator.mjs';
+import {signSyntheticClearance,publicPublisher} from '../../../conformance/anchor-attempt/synthetic-signing-generator.mjs';
 import {keccak256,serializeTransaction} from 'viem';
 import {openAnchorOutbox,encodeRawStatementCall,decodeClearance,createSingleHttpSender} from '../src/index.ts';
 import { tracked } from "./support/tmp.mjs";
@@ -323,4 +325,185 @@ test('CR-A195-01: the internal test entry admits only the exact synthetic pair; 
  for(const [chainId,profileId] of [['eip155:31337','synthetic-other'],['eip155:31337',PRODUCTION_ANCHORING_PROFILE.profileId],['eip155:1','synthetic-local-anchor']]){
   const p=await onPair(chainId,profileId);await refuseAsync(()=>openAnchorOutboxInternalForTests(p.options),'TRUST_ROOT_INVALID:T6');assert.equal(p.counts.immutableRead,0,`${chainId} ${profileId}`);
  }
+});
+// ---------------------------------------------------------------- a journal's fixed limits never shut its user out
+test('opening a journal again stores an equal instance read once',async()=>{
+ const s=setup();for(let n=0;n<3;n++)await s.open();
+ const dir=join(s.d,'profiles',f.trustRoot.namespaceId,'observations');assert.deepEqual(readdirSync(dir),['0.json']);
+});
+test('a journal that an earlier release filled with 128 equal instance reads opens, and its attempt goes on',async()=>{
+ const s=setup(),o=await s.open();enqueue(o);claim(o);const dir=join(s.d,'profiles',f.trustRoot.namespaceId,'observations'),bytes=readFileSync(join(dir,'0.json'));
+ for(let n=1;n<128;n++)writeFileSync(join(dir,n+'.json'),bytes,{mode:0o600});
+ const resumed=await s.open();await resumed.advanceAttempt(f.attemptId);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
+ assert.equal(readdirSync(dir).length,128);assert.deepEqual(readFileSync(join(dir,'127.json')),bytes);
+});
+async function fullOfPending(s,o){
+ enqueue(o);claim(o);await o.advanceAttempt(f.attemptId);await o.reconcileAttempt(f.attemptId);
+ const dir=join(s.d,'jobs',f.identity.statementDigest,'attempt-1.observations'),pending=readFileSync(join(dir,'1.json')); // the record that each further PENDING answer writes
+ for(let n=2;n<128;n++)writeFileSync(join(dir,n+'.json'),pending,{mode:0o600});
+ assert.equal(o.status(f.attemptId).observations.length,128);await refuseAsync(()=>o.reconcileAttempt(f.attemptId),'OBSERVATION_LIMIT');
+}
+test('an attempt with 128 stored observations still finishes when its transaction is included',async()=>{
+ const s=setup(),o=await s.open();await fullOfPending(s,o);
+ s.control.reconcile={status:'INCLUDED_SUCCESS',transactionHash:f.transactionHash,reason:'SYNTHETIC_INCLUDED'};
+ s.control.observed={accountNonce:1,txAtNonce:f.transactionHash,bytesMatchOurs:true,includedStatementDigest:f.identity.statementDigest,l1Level:1,observedAt:1};
+ assert.equal((await o.reconcileAttempt(f.attemptId)).status,'INCLUDED_SUCCESS');assert.equal(o.status(f.attemptId).observations.length,128);
+ assert.equal((await s.open()).status(f.attemptId).terminal.nextNonce,1);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
+});
+for(const [status,haltCode] of [['CONSUMED_BY_OTHER','CONSUMED_BY_OTHER'],['CONFLICT','OUTBOX_CONFLICT']])
+ test('an attempt with 128 stored observations still halts on '+status,async()=>{
+  const s=setup(),o=await s.open();await fullOfPending(s,o);s.control.reconcile={status,transactionHash:f.transactionHash,reason:'SYNTHETIC_CONTRADICTION'};
+  const now=await o.reconcileAttempt(f.attemptId);assert.equal(now.status,'HALTED');assert.equal(now.accountHalt.haltCode,haltCode);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
+ });
+test('a claim refused because an attempt is open names that attempt',async()=>{
+ const s=setup(),o=await s.open();enqueue(o);fault(s,'after:ACCOUNT_RESERVATION');assert.throws(()=>claim(o),crashed);
+ const resumed=await s.open();let busy;assert.throws(()=>claim(resumed),e=>{busy=e;return e.code==='ACCOUNT_BUSY';});assert.equal(busy.attemptId,f.attemptId);
+ await resumed.advanceAttempt(busy.attemptId);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
+});
+// ---------------------------------------------------------------- the first send never arrived, or arrived late
+const absent={status:'UNKNOWN',transactionHash:f.transactionHash,reason:'EXACT_HASH_ABSENT_NONCE_NOT_MINED'};
+const included=s=>{s.control.reconcile={status:'INCLUDED_SUCCESS',transactionHash:f.transactionHash,reason:'SYNTHETIC_INCLUDED'};
+ s.control.observed={accountNonce:1,txAtNonce:f.transactionHash,bytesMatchOurs:true,includedStatementDigest:f.identity.statementDigest,l1Level:1,observedAt:1};};
+async function brokenSend(){
+ const s=setup(),wire=[];s.options.connector.submitOnce=async x=>{s.counts.send++;wire.push(x.signedTransaction);if(wire.length===1)throw new Error('SYNTHETIC_NODE_AWAY');return s.control.submit;};
+ s.control.reconcile=absent;const o=await s.open();enqueue(o);claim(o);return {s,o,wire,sent:await o.advanceAttempt(f.attemptId)};
+}
+test('a send that never arrived: the status names the way out, and resendAttempt sends the same bytes on request only',async()=>{
+ const {s,wire,sent}=await brokenSend();assert.equal(sent.status,'OUTCOME_UNKNOWN');assert.match(sent.nextStep,/reconcileAttempt.*resendAttempt/);
+ const o=await s.open();await o.advanceAttempt(f.attemptId);await o.reconcileAttempt(f.attemptId);assert.equal(wire.length,1); // never by itself
+ assert.equal((await o.resendAttempt(f.attemptId)).status,'OUTCOME_UNKNOWN');assert.deepEqual(wire,[f.signedTransaction,f.signedTransaction]);
+ included(s);const done=await o.reconcileAttempt(f.attemptId);assert.equal(done.status,'INCLUDED_SUCCESS');assert.equal(done.nextStep,undefined);
+ assert.equal((await o.resendAttempt(f.attemptId)).status,'INCLUDED_SUCCESS');assert.deepEqual([s.counts.sign,s.counts.send],[1,2]);
+});
+for(const late of ['before','after'])test('the first send arrives late, '+late+' the resend: one transaction, included once',async()=>{
+ const {s,o,wire}=await brokenSend(),pool=new Set(),arrive=raw=>pool.add(keccak256(raw)); // a node keeps one transaction per hash
+ const submit=s.options.connector.submitOnce;s.options.connector.submitOnce=async x=>{const r=await submit(x);arrive(x.signedTransaction);return r;};
+ s.options.connector.reconcile=async()=>pool.has(f.transactionHash)?{...absent,status:'PENDING',reason:'SYNTHETIC_PENDING'}:absent;
+ const again=await s.open();if(late==='before')arrive(wire[0]);
+ await again.resendAttempt(f.attemptId);if(late==='after')arrive(wire[0]);
+ assert.equal(wire.length,late==='before'?1:2);assert.deepEqual([...pool],[f.transactionHash]);
+ s.options.connector.reconcile=async()=>s.control.reconcile;included(s);const last=await s.open();
+ assert.equal((await last.reconcileAttempt(f.attemptId)).terminal.nextNonce,1);await last.resendAttempt(f.attemptId);assert.equal(s.counts.sign,1);assert.equal(wire.length,late==='before'?1:2);
+});
+test('resendAttempt sends nothing before the first send, without a clear answer, when stopped, or on a halt',async()=>{
+ const fresh=setup(),x=await fresh.open();fresh.control.reconcile=absent;enqueue(x);claim(x);assert.equal((await x.resendAttempt(f.attemptId)).status,'RESERVED');assert.deepEqual([fresh.counts.sign,fresh.counts.send],[0,0]);
+ const {s,o,wire}=await brokenSend();
+ for(const answer of [{...absent,reason:'READ_OBSERVATION_INCOMPLETE'},{...absent,status:'PENDING'},{...absent,transactionHash:'0x'+'cc'.repeat(32)},null]){s.control.reconcile=answer;assert.equal((await o.resendAttempt(f.attemptId)).status,'OUTCOME_UNKNOWN');}
+ s.control.reconcile=absent;s.control.halt=true;await assert.rejects(()=>o.resendAttempt(f.attemptId),e=>e.message==='SYNTHETIC_STOPPED');s.control.halt=false;
+ s.control.reconcile={...absent,status:'CONSUMED_BY_OTHER'};assert.equal((await o.resendAttempt(f.attemptId)).status,'HALTED');
+ s.control.reconcile=absent;await refuseAsync(()=>o.resendAttempt(f.attemptId),'OUTBOX_HALTED');assert.equal(wire.length,1);
+});
+test('resendAttempt still works when the store of observations is full',async()=>{
+ const {s,o,wire}=await brokenSend(),dir=join(s.d,'jobs',f.identity.statementDigest,'attempt-1.observations');
+ await o.reconcileAttempt(f.attemptId);const record=readFileSync(join(dir,'1.json'));for(let n=2;n<128;n++)writeFileSync(join(dir,n+'.json'),record,{mode:0o600});
+ await refuseAsync(()=>o.reconcileAttempt(f.attemptId),'OBSERVATION_LIMIT');await o.resendAttempt(f.attemptId);assert.equal(wire.length,2);
+ included(s);assert.equal((await o.reconcileAttempt(f.attemptId)).status,'INCLUDED_SUCCESS');
+});
+test('an open attempt of the old trust root is finished under the old root, and the new root then claims the next nonce',async()=>{
+ const {deriveNamespace}=await import('@ramex-labs/irontrellis-mcp-gateway');const {s}=await brokenSend();
+ const payload={...f.trustRoot.manifest,supersedes:{namespaceId:f.trustRoot.namespaceId,destination:f.trustRoot.destination,lastStatementDigest:f.identity.statementDigest,lastHead:{hash:f.statement.head.hash,position:f.statement.head.position}}};
+ const derived=deriveNamespace(canonical(payload)),root={version:'irontrellis-profile-trust-root/1',manifest:payload,manifestHash:derived.manifestHash,namespaceId:derived.namespaceId,destination:'0x000000000000000000000000000000000000beef'};
+ const openNew=()=>openAnchorOutboxInternalForTests({...s.options,trustRootBytes:canonical(root),observeImmutables:async()=>canonical({destination:root.destination,namespaceId:root.namespaceId,publisher:payload.publisher,chainId:payload.chain.id})});
+ const next=await openNew(),st={...f.statement,profile:{id:payload.id,manifestHash:root.manifestHash},chain:{id:payload.chain.id,destination:root.destination}};
+ const job=next.enqueueAnchor({statementBytes:canonical(st),attestationBytes:canonical(f.attestation)}),prepared=next.prepareTransaction({statementDigest:job.statementDigest,nonce:1,gas:tx.gas,gasPrice:tx.gasPrice});
+ const claimNew=o=>o.claimAttempt({statementDigest:job.statementDigest,transaction:prepared.transaction});
+ assert.throws(()=>claimNew(next),e=>e.code==='ACCOUNT_BUSY'&&e.attemptId===f.attemptId);
+ for(const call of ['advanceAttempt','reconcileAttempt','resendAttempt'])await refuseAsync(()=>next[call](f.attemptId),'ATTEMPT_FENCED');
+ const old=await s.open();await old.resendAttempt(f.attemptId);included(s);assert.equal((await old.reconcileAttempt(f.attemptId)).status,'INCLUDED_SUCCESS');
+ assert.equal(claimNew(await openNew()).identity.nonce,1);assert.deepEqual([s.counts.sign,s.counts.send],[1,2]);
+});
+for(const option of ['adapterIdentity','feePolicy'])test('another '+option+' refuses the open, and the old one opens the journal again',async()=>{
+ const s=setup(),o=await s.open();enqueue(o);claim(o);
+ await refuseAsync(()=>openAnchorOutboxInternalForTests({...s.options,[option]:'synthetic-changed'}),'JOURNAL_CONFLICT');assert.equal((await s.open()).status(f.attemptId).status,'RESERVED');
+});
+// ---------------------------------------------------------------- 4,096 attempts: refused before the limit, never dead after it
+const accountOf=s=>join(s.d,'accounts',f.identity.chainId,f.identity.publisherAddress),includedAt=(nonce,hash)=>({accountNonce:nonce+1,txAtNonce:hash,bytesMatchOurs:true,includedStatementDigest:f.identity.statementDigest,l1Level:1,observedAt:1});
+/** The account record of attempt n (nonce n-1) as the outbox writes it: of a statement of its own, or of the fixture's. */
+function attemptRecord(n,statementDigest=hashCanonical({statement:n},'sha256')){
+ const transaction={...tx,nonce:n-1},identity={...f.identity,statementDigest,nonce:n-1,unsignedTxDigest:keccak256(serializeTransaction(transaction))},{data,...rest}=transaction;
+ return {version:'irontrellis-anchor-outbox-attempt/1',attemptId:hashCanonical(identity,'sha256'),identity,namespaceId:f.trustRoot.namespaceId,
+  transaction:{...rest,gas:String(tx.gas),gasPrice:String(tx.gasPrice),value:String(tx.value),dataChunks:data.slice(2).match(/.{1,4096}/g)},attemptNumber:1,accountGeneration:n};
+}
+function plant(dir,n,finished=true){
+ const r=finished?attemptRecord(n):attemptRecord(n,f.identity.statementDigest);writeFileSync(join(dir,'active-'+n+'.json'),JSON.stringify(r),{mode:0o600});
+ if(finished)writeFileSync(join(dir,'terminal-'+n+'.json'),JSON.stringify({version:'irontrellis-anchor-outbox-terminal/1',attemptId:r.attemptId,accountGeneration:n,status:'INCLUDED_SUCCESS',nextNonce:n,reclaimStatementDigest:null,clearanceDigest:null}),{mode:0o600});
+ return r.attemptId;
+}
+async function planted(count,open=false){
+ const s=setup(),o=await s.open();enqueue(o);mkdirSync(accountOf(s),{recursive:true,mode:0o700});const ids=[];
+ for(let n=1;n<=count;n++)ids.push(plant(accountOf(s),n,!(open&&n===count)));return {s,o,ids};
+}
+const claimAt=(o,nonce)=>o.claimAttempt({statementDigest:f.identity.statementDigest,transaction:{...tx,nonce}});
+/** Really signs, sends (to the counter) and includes one attempt. */
+async function finish(s,o,id,nonce){
+ const signed=await publicPublisher().signTransaction({...tx,nonce}),hash=keccak256(signed);s.control.signResult=signed;s.control.submit={status:'UNKNOWN',transactionHash:hash,reason:'SYNTHETIC_AMBIGUOUS'};
+ await o.advanceAttempt(id);s.control.reconcile={status:'INCLUDED_SUCCESS',transactionHash:hash,reason:'SYNTHETIC_INCLUDED'};s.control.observed=includedAt(nonce,hash);
+ assert.equal((await o.reconcileAttempt(id)).status,'INCLUDED_SUCCESS');
+}
+test('with 4,096 attempts the next claim is refused before it writes, everything still answers, and after archiveFinished claims go on',async()=>{
+ const {s,o,ids}=await planted(4096),account=accountOf(s);
+ assert.throws(()=>claimAt(o,4096),e=>e.code==='ACCOUNT_ARCHIVE_DUE'&&/4096 attempts.*archiveFinished/.test(e.message));assert.equal(existsSync(join(account,'active-4097.json')),false);assert.deepEqual(readdirSync(join(s.d,'reservations')),[]);
+ assert.equal(o.status(ids[4095]).status,'INCLUDED_SUCCESS');assert.equal(o.status(ids[0]).status,'INCLUDED_SUCCESS');
+ const files=readdirSync(account).length;assert.deepEqual(o.archiveFinished(),{archived:4095,remaining:1});
+ assert.deepEqual(readdirSync(account).sort(),['active-4096.json','archive','terminal-4096.json']);assert.equal(readdirSync(join(account,'archive')).length,files-2);
+ const resumed=await s.open(),next=claimAt(resumed,4096);assert.equal(resumed.status(next.attemptId).status,'RESERVED');
+ await finish(s,resumed,next.attemptId,4096);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);
+ assert.equal(resumed.status(ids[0]).status,'INCLUDED_SUCCESS');assert.deepEqual((await s.open()).archiveFinished(),{archived:1,remaining:1});
+});
+test('a journal that an earlier release took to an open attempt 4,097 finishes it, and archiving never moves it',async()=>{
+ const {s,o,ids}=await planted(4097,true),open=ids[4096];
+ assert.equal(o.status(open).status,'RESERVED');assert.deepEqual(o.archiveFinished(),{archived:4096,remaining:1});assert.equal(existsSync(join(accountOf(s),'active-4097.json')),true);
+ await finish(s,o,open,4096);assert.deepEqual([s.counts.sign,s.counts.send],[1,1]);assert.equal(claimAt(o,4097).identity.nonce,4097);
+});
+test('an archived attempt is never signed or sent again, and its nonce is never claimed again',async()=>{
+ const s=setup(),o=await s.open();enqueue(o);claim(o);await finish(s,o,f.attemptId,0);const second=claimAt(o,1);await finish(s,o,second.attemptId,1);
+ assert.deepEqual(o.archiveFinished(),{archived:1,remaining:1});assert.deepEqual([s.counts.sign,s.counts.send],[2,2]);
+ for(const each of [o,await s.open()]){
+  assert.equal(each.status(f.attemptId).status,'INCLUDED_SUCCESS');await refuseAsync(()=>each.advanceAttempt(f.attemptId),'ATTEMPT_FENCED');await refuseAsync(()=>each.reconcileAttempt(f.attemptId),'ATTEMPT_FENCED');await refuseAsync(()=>each.resendAttempt(f.attemptId),'ATTEMPT_FENCED');
+  refuse(()=>claimAt(each,0),'NONCE_BINDING_INVALID');
+ }
+ // Even a latest record that names the used nonce again does not free it: the reservation of a nonce is never archived.
+ const path=join(accountOf(s),'terminal-2.json');writeFileSync(path,JSON.stringify({...JSON.parse(readFileSync(path,'utf8')),nextNonce:0}));refuse(()=>claimAt(o,0),'NONCE_ALREADY_RESERVED');
+ assert.deepEqual([s.counts.sign,s.counts.send],[2,2]);
+});
+test('a stop at any point of archiveFinished leaves a whole journal, and a repeat moves the rest',async()=>{
+ for(let stop=0;stop<12;stop++){
+  const {s,o,ids}=await planted(4,true);let point=0;s.control.hook=p=>{if(p.endsWith(':ARCHIVE')&&point++===stop)throw new Error('SYNTHETIC_CRASH');};
+  assert.throws(()=>o.archiveFinished(),crashed);s.control.hook=()=>{};const resumed=await s.open();
+  for(const id of ids.slice(0,3))assert.equal(resumed.status(id).status,'INCLUDED_SUCCESS',String(stop));
+  assert.equal(resumed.status(ids[3]).status,'RESERVED');refuse(()=>claimAt(resumed,4),'ACCOUNT_BUSY');
+  assert.equal(resumed.archiveFinished().remaining,1);assert.deepEqual(readdirSync(accountOf(s)).sort(),['active-4.json','archive']);assert.equal(readdirSync(join(accountOf(s),'archive')).length,6);
+  assert.equal(resumed.status(ids[0]).status,'INCLUDED_SUCCESS');
+ }
+});
+test('a claim that slept while another process claimed, finished and archived its number loses',async()=>{
+ const {s,o}=await planted(1),other=await s.open(),account=accountOf(s);
+ s.control.hook=p=>{if(p!=='before:ACCOUNT_RESERVATION')return;s.control.hook=()=>{};plant(account,2);plant(account,3,false);assert.equal(other.archiveFinished().archived,2);};
+ refuse(()=>claimAt(o,1),'ACCOUNT_BUSY');assert.deepEqual(readdirSync(join(s.d,'reservations')),[]);
+ assert.equal(o.status(attemptRecord(2).attemptId).status,'INCLUDED_SUCCESS');assert.equal(o.status(attemptRecord(3,f.identity.statementDigest).attemptId).status,'RESERVED');assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
+});
+test('a statement with 4,096 attempts refuses a further one before the account is taken',async()=>{
+ const s=setup(),o=await s.open();enqueue(o);const dir=join(s.d,'jobs',f.identity.statementDigest);for(let n=1;n<=4096;n++)writeFileSync(join(dir,'attempt-'+n+'.json'),'{}',{mode:0o600});
+ refuse(()=>claim(o),'JOB_ATTEMPT_LIMIT');assert.equal(existsSync(join(accountOf(s),'active-1.json')),false);
+});
+test('one signed clearance, asked again until the node agrees, is kept once and still clears the halt',async()=>{
+ const s=setup(),o=await s.open();await uncertainty(s,o);const bytes=canonical(f.clearances[0].record);s.control.observed={...zeroObservation,accountNonce:1,txAtNonce:'0x'+'cc'.repeat(32),bytesMatchOurs:false,l1Level:1};
+ for(let n=0;n<129;n++)assert.equal((await o.clearHalt({clearanceBytes:bytes})).status,'CLEARANCE_OBSERVATION_MISMATCH');
+ s.control.observed=zeroObservation;assert.equal((await o.clearHalt({clearanceBytes:bytes})).status,'CLEARED');
+ assert.equal(readdirSync(join(s.d,'clearances',f.identity.chainId,f.identity.publisherAddress)).length,1);assert.deepEqual([s.counts.sign,s.counts.send],[0,0]);
+});
+test('an account ends at 65,536 attempts: the last is accepted, the next refused before it writes, and a new publisher goes on in the same directory',async t=>{
+ const {deriveNamespace}=await import('@ramex-labs/irontrellis-mcp-gateway'),{s,o}=await planted(0),account=accountOf(s),archive=join(account,'archive');mkdirSync(archive,{mode:0o700});
+ // Only the names of archived records are read here, so 65,534 of them are answered without files.
+ const names=Array.from({length:65534},(_,n)=>'active-'+(n+1)+'.json'),real=fs.readdirSync;fs.readdirSync=(dir,...rest)=>dir===archive?names:real(dir,...rest);syncBuiltinESMExports();t.after(()=>{fs.readdirSync=real;syncBuiltinESMExports();});
+ plant(account,65535);const last=claimAt(o,65535);await finish(s,o,last.attemptId,65535);assert.equal(o.status(last.attemptId).status,'INCLUDED_SUCCESS');
+ const before=readdirSync(account).sort();assert.throws(()=>claimAt(o,65536),e=>e.code==='ACCOUNT_ATTEMPT_LIMIT'&&/65536 attempts.*another publisher/.test(e.message));
+ assert.deepEqual(readdirSync(account).sort(),before);assert.equal(o.status(last.attemptId).status,'INCLUDED_SUCCESS');
+ const publisher='0x00000000000000000000000000000000000b0b01',payload={...f.trustRoot.manifest,publisher,supersedes:{namespaceId:f.trustRoot.namespaceId,destination:f.trustRoot.destination,lastStatementDigest:f.identity.statementDigest,lastHead:{hash:f.statement.head.hash,position:f.statement.head.position}}};
+ const derived=deriveNamespace(canonical(payload)),root={version:'irontrellis-profile-trust-root/1',manifest:payload,manifestHash:derived.manifestHash,namespaceId:derived.namespaceId,destination:'0x000000000000000000000000000000000000beef'};
+ const openNew=d=>openAnchorOutboxInternalForTests({...s.options,directory:d,trustRootBytes:canonical(root),observeImmutables:async()=>canonical({destination:root.destination,namespaceId:root.namespaceId,publisher,chainId:payload.chain.id})});
+ const first={statementBytes:canonical({...f.statement,profile:{id:payload.id,manifestHash:root.manifestHash},chain:{id:payload.chain.id,destination:root.destination}}),attestationBytes:canonical(f.attestation)};
+ const elsewhere=await openNew(directory());refuse(()=>elsewhere.enqueueAnchor(first),'ENOENT'); // the new root needs the old journal's records
+ const next=await openNew(s.d),job=next.enqueueAnchor(first),transaction=next.prepareTransaction({statementDigest:job.statementDigest,nonce:0,gas:tx.gas,gasPrice:tx.gasPrice}).transaction;
+ assert.equal(next.status(next.claimAttempt({statementDigest:job.statementDigest,transaction}).attemptId).status,'RESERVED');
 });

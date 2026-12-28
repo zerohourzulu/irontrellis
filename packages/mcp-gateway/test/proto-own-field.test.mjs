@@ -1,7 +1,7 @@
 // Astra 20261110T025119Z (core input.ts captureData) and the same assignment-copy pattern elsewhere: an own JSON "__proto__"
 // key is an ordinary field. Assigning it (result[key] = …) runs Object.prototype's legacy setter, which drops a scalar or null
 // and can replace the copy's prototype. The gateway's own captureData and core's wireAmounts must keep it as an own field.
-import { test } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureData } from '../dist/data.js';
 import { wireAmounts } from '../../core/dist/canonical.js';

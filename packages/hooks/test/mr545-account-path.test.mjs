@@ -6,7 +6,7 @@
 // boundCheckoutAccount below; on Linux they are skipped by name, MR-574). No other row uses a seam. The rows that need the real
 // account home (readAccount, selectAccountForEvent, install --write, --remove) run unseamed on a disposable account:
 // scripts/verify-install.mjs --confirmed-install (MR-545 addenda 03 and 12).
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, lstatSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -153,7 +153,7 @@ for (const [name, attempt] of Object.entries(TAMPERED)) {
 }
 
 test("[pure] account.json reading: an older or newer format number asks for a reinstall and grants nothing", only, () => {
-  for (const version of ["irontrellis-guard-account/0", "irontrellis-guard-account/2"]) {
+  for (const version of ["irontrellis-guard-account/0", "irontrellis-guard-account/3"]) {
     assert.throws(() => decodeAccount(image([entry()], { version }), UID, HOME), (error) => error instanceof AccountNeedsInstall && error.message === REFUSED);
   }
 });

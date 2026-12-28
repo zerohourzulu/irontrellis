@@ -13,21 +13,23 @@
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { openHistoryStore, ownerKeysAt } from "@ramex-labs/irontrellis";
-import { runAccountHook, runHook, openOwner, decideTool, failOpenForRoute, replyFailure, sessionAdmitted, foreignAccountLaunch, foreignParent, type HookIo, type RouteValue } from "./hook.ts";
+import { runAccountHook, runHook, openOwner, decideTool, failOpenForRoute, replyFailure, sessionAdmitted, foreignAccountLaunch, foreignParent, type HookIo, type RouteValue, type SessionKeyProblem } from "./hook.ts";
 import { accountLaunchForm, ACCOUNT_REFUSAL, unverifiedEntryMessage } from "./guard-entry.ts";
 import { pluginEnabled, pluginEvent, pluginShellWarning, readChoices, routeStatus, statusLine, writeChoice } from "./route.ts";
 import { homeShort, powershellQuote, printedWord, shellPath, shellQuote } from "./protect.ts";
-import { CONFIG_ENV, loadConfig, loadConfigFile } from "./config.ts";
+import { CONFIG_ENV, CONFIG_FILE, loadConfig, loadConfigFile } from "./config.ts";
 import { canonicalProject, defaultStateHome } from "./paths.ts";
 import { accountPlatform, COMMAND_GRAMMAR, configurationProblem, expiryTime, flag, MAX_GRANT_ACTIONS, parse, sessionReleaseArgument, singleGrantResource, str } from "./argv.ts";
 import { protocolFor, PROTOCOL_IDS, type Protocol } from "./protocols/index.ts";
-import { HookError, hookFailureText } from "./failure-text.ts";
+import { ADDED_READ_ONLY } from "./protocols/claude-code.ts";
+import { AccountInputError } from "./hook-error.ts";
+import { HookError, hookFailure, hookFailureText } from "./failure-text.ts";
 import { eventKindOf, failureClass, persistCommandFailure, persistFailure } from "./operator-lines.ts";
 import { handOver } from "./handover.ts";
-import { describeChanges, hookCommand, hookExecArgv, init, initStateRoot, install, listSessions, pinRuntime, releaseSessions } from "./setup.ts";
+import { describeChanges, heldSessionText, hookCommand, hookExecArgv, init, initStateRoot, install, listSessions, pinRuntime, releaseSessions, unsignedHeadText, type LastingNames } from "./setup.ts";
 
 /** MR-487 (3): the refusal of an event this hook will not answer as another account (never failOpen), and its record line. */
 async function refuseForeign(protocol: Protocol, eventName: string, error: HookError): Promise<{ stdout: string; stderr: string; exitCode: number }> {
@@ -100,11 +102,18 @@ init options:
   --controller <id>    controller id (default controller:irontrellis-hook)
   --agent-id <id>      the agent as recorded in the history
   --role <id>          role to appoint the agent to (default role:coding-agent)
+  --connector-name <n> name for the hook's own agent, hooks:<n>, which stays in the history for good
+                       default this computer's name; 1 to 64 characters from a-z, 0-9, . and -
+                       give the same name when you run init again on the same history
   --allow <a,b>        grant up to ${MAX_GRANT_ACTIONS} distinct actions on repo:<project> now (none by default)
   --expires <t>        expiry of that grant: ms, ISO-8601 or +7d (default +30d)
   --i-understand-same-user-risk
                        required with --allow run-shell: on one OS user, run-shell can read the owner key,
                        so a run-shell grant is equivalent to owner authority
+                       On Linux, Codex 0.179.0 sent no hook event for later input to a running command.
+  --renew-connector <connector agent> --history <absolute path> --history-id <verified ID>
+                       owner only, after loss of a connector key. Fences a current connector
+                       session before admission. Keep hosts closed. No policy or grant changes.
   --force              rewrite an existing irontrellis-hook.json
   --verbose            print every step and the full warnings${accountPlatform ? "" : " (also for choose 2)"}; by default, a few lines with each
                        warning in one sentence (irontrellis doctor explains them)
@@ -165,13 +174,17 @@ export function statusDirectory(input: unknown): string | undefined {
   return choices.find((path): path is string => typeof path === "string" && path !== "");
 }
 
-async function accountPayload(stream: Readable): Promise<Readonly<Record<string, unknown>> | undefined> {
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readBytes(stream));
-    const value: unknown = JSON.parse(text);
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-  } catch { /* Rendering and recording an input refusal belong to runAccountHook. */ }
-  return;
+async function accountPayload(stream: Readable): Promise<Readonly<Record<string, unknown>> | AccountInputError> {
+  // Keep refusal rendering and recording in runAccountHook. Never carry parser text or input bytes.
+  let bytes: Buffer, text: string, value: unknown;
+  try { bytes = await readBytes(stream); }
+  catch { return new AccountInputError("INPUT_UNREADABLE"); }
+  try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { return new AccountInputError("INPUT_NOT_UTF8"); }
+  try { value = JSON.parse(text); }
+  catch { return new AccountInputError("INPUT_NOT_JSON"); }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return new AccountInputError("INPUT_NOT_OBJECT");
+  return value as Record<string, unknown>;
 }
 
 // ---------------------------------------------------------------- commands
@@ -223,6 +236,21 @@ export function windowsChoiceGuidance(choice: "declined" | "use-hook", project: 
     "After review, replace --dry-run with --write on the install command.\n";
 }
 
+// choose 2 takes no option of init's: name the command that does. Its line stands under the names, before the history is written.
+export const windowsConnectorGuidance = (project: string): string =>
+  `choose 2 cannot set the connector's name. For a project that is not set up yet, run in PowerShell: irontrellis-hook init --agent claude-code --dir ${powershellQuote(project)} --connector-name <name>`;
+
+/** What init leaves in the history for good, by its exact names. */
+export function staysText(names: LastingNames): string {
+  // Quoted and escaped: a path may hold a line break or a character that reorders the line.
+  const q = (text: string): string => JSON.stringify(text).replace(/[\x7f-\x9f\p{Cf}\p{Zl}\p{Zp}]/gu, c => "\\u{" + c.codePointAt(0)!.toString(16) + "}");
+  return `These names stay in the history for good; no command changes or removes them later: owner ${q(names.owner)}, controller ${q(names.controller)}, ` +
+    `agent ${q(names.agent)}, role ${q(names.role)}, connector ${q(names.connector)}. ` +
+    (names.connectorNameFrom === "computer" ? "The connector's name is made from this computer's name (for a new history, --connector-name sets another). " : "") +
+    (names.grantResource === null ? "init records no project path without --allow; a later grant or a refused call can add it."
+      : `The grant adds the project path: ${q(names.grantResource)}.`);
+}
+
 async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => number, chosen: boolean): Promise<number> {
   const out = (text: string): void => { io.stdout.write(text); };
   const err = (text: string): void => { io.stderr.write(text.endsWith("\n") ? text : `${text}\n`); };
@@ -232,10 +260,25 @@ async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => nu
   const home = io.env.HOME !== undefined && io.env.HOME !== "" ? io.env.HOME : homedir();
   const short = (p: string): string => homeShort(p, home), word = (p: string): string => shellPath(p, home);
   const directory = resolve(io.cwd, str(o, "dir") ?? ".");
+  if (protocol.id === "codex" && allow.includes("run-shell")) {
+    err("WARNING: On Linux, Codex 0.179.0 sent no hook event for later input to a running command. Omit run-shell if you need that input checked.");
+  }
+  let copy: string | undefined;
   const result = await init({
     protocol, project: directory, history: str(o, "history"), stateHome: defaultStateHome(io.env), owner: str(o, "owner"), controller: str(o, "controller"),
-    agentId: str(o, "agent-id"), roleId: str(o, "role"), allow, expiresAt: expiryTime(str(o, "expires") ?? "+30d", now()), force: flag(o, "force"),
+    agentId: str(o, "agent-id"), roleId: str(o, "role"), connectorName: str(o, "connector-name"), allow, expiresAt: expiryTime(str(o, "expires") ?? "+30d", now()), force: flag(o, "force"),
     acceptSameUserRisk: flag(o, "i-understand-same-user-risk"), now, showPath: short,
+    beforeRewrite: file => err(`If setup succeeds, --force will replace ${JSON.stringify(file)}.` + (accountPlatform
+      ? " If the new contents differ from an approved project policy, that installation refuses calls until you review and approve it again."
+      : "") + (protocol.id === "claude-code"
+      ? ` The new file has this release's default rules, which differ from those of earlier releases. IronTrellis no longer asks before these tools and leaves them to Claude Code's own permissions: ${ADDED_READ_ONLY.join(", ")}. ReadMcpResourceTool now needs a call-mcp grant for its server.`
+      : "")),
+    afterRewrite: done => { copy = done.copy; },
+    // In every mode, and with or without a terminal: printed, never asked.
+    beforeHistoryWrite: names => err(staysText(names) + (chosen && process.platform === "win32" ? `\n${windowsConnectorGuidance(directory)}` : "")),
+  }).catch((error: unknown) => {
+    if (copy !== undefined) err(`init failed after it had replaced the settings file. The old file, with your own rules, is kept at ${short(copy)}.`);
+    throw error;
   });
   const project = result.config.project;
   const pluginSelected = chosen || (protocol.id === "claude-code" && pluginEnabled(project, io.env) &&
@@ -248,19 +291,25 @@ async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => nu
   const notes = notice ? [...result.notes, notice] : result.notes;
   const installPreview = `irontrellis-hook install ${protocol.id}${onPlugin ? " --plugin" : ""} --scope project --dir ${shellQuote(project)}`;
   const publish = publishable(result.history);
+  const lost = result.replacedSettings;
+  const replaced = lost === undefined ? undefined : `Your own rules in this project were replaced by the defaults: ${lost.settings.join(", ")}. The old file is kept at ${short(lost.copy)}. ` +
+    (lost.otherHistory ? "Copy only your rules from it, not the whole file: it names the old history." : "Copy only your rules from it.") +
+    (accountPlatform ? " An installation that approved the old rules refuses calls until you review and approve the new file." : "");
   const verbose = flag(o, "verbose");
+  const unsigned = (): number => { if (result.signaturePending) err(`\n${unsignedHeadText(result.history, result.signaturePending === "this run")}`); return result.signaturePending ? 4 : 0; };
   // The warnings go to stderr, so they are seen even with --json.
   if (flag(o, "json") || verbose) err(`\n${warnings.join("\n\n")}\n`);
+  if (flag(o, "json") && replaced !== undefined) err(replaced);
   if (flag(o, "json")) {
     const guidance = accountPlatform ? { installationRequired: true, installPreview } : { pluginRoute: pluginSelected };
-    out(`${JSON.stringify({ configFile: result.configFile, history: result.history, stateDir: result.stateDir, ownerKey: result.ownerKey, created: result.created, steps: result.steps, grant: result.grant ?? null, gitignores: result.gitignores, warnings, notes, ...guidance, publish }, null, 2)}\n`);
-    return 0;
+    out(`${JSON.stringify({ configFile: result.configFile, history: result.history, stateDir: result.stateDir, ownerKey: result.ownerKey, created: result.created, steps: result.steps, grant: result.grant ?? null, gitignores: result.gitignores, staysInHistory: result.staysInHistory, ...(result.signaturePending ? { signaturePending: true } : {}), ...(lost === undefined ? {} : { replacedSettings: lost }), warnings, notes, ...guidance, publish }, null, 2)}\n`);
+    return unsigned();
   }
   const inside = initStateRoot(project, directory, result.stateDir) !== undefined;
   const newSession = "Start a new Claude Code session in this project: the guard admits a session when it starts.";
   if (verbose) {
     out(`irontrellis-hook init (${protocol.name})\n${result.steps.map((s) => `  ${s}\n`).join("")}`);
-    out(`state: ${result.stateDir} holds the history, the owner key, session keys and handovers (0700/0600)${inside ? "" : ". It is outside the project. Check that version control excludes it and back it up separately."}\n`);
+    out(`state: ${result.stateDir} holds the history, the owner key, session keys and handovers (${process.platform === "win32" ? "the folder's access list decides who can read them" : "0700/0600"})${inside ? "" : ". It is outside the project. Check that version control excludes it and back it up separately."}\n`);
   } else {
     out(`${accountPlatform || windows ? `Prepared ${short(project)} for ${protocol.name}. Run install before using the hooks.`
       : chosen ? `IronTrellis is set up here (the plugin route). ${newSession}`
@@ -270,6 +319,7 @@ async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => nu
     // The warnings stay, one sentence each (stderr, as above); doctor explains them.
     err(`\nWarnings (irontrellis doctor ${word(result.history)} explains them; --verbose shows every note):\n${notes.map((n) => `  - ${n}`).join("\n")}\n`);
   }
+  if (replaced !== undefined) err(`\n${replaced}`);
   // On account platforms the enabled plugin is a suggestion only.
   const next = [
     ...(accountPlatform ? [`  ${installPreview}`, "  # Review the preview, then repeat with --write in your own terminal."]
@@ -291,7 +341,7 @@ async function initCommand(o: ReturnType<typeof parse>, io: CliIo, now: () => nu
   out(`\nPublish these where readers can check them independently of this file:\n  history id  ${publish.historyId}\n${publish.ownerKeys.map((k) => `  owner key   ${k}\n`).join("")}`);
   out(`A reader checks them with${shellNote}: irontrellis --history ${word(result.history)} verify --expect-history-id ${publish.historyId}${publish.ownerKeys.map((k) => ` --expect-owner-key ${k}`).join("")}\n`);
   if (!accountPlatform && verbose && onPlugin) out(`${chosen ? "IronTrellis is set up here (the plugin route)." : "You're on the plugin route: the IronTrellis plugin is enabled here, so no hook install is needed."} ${newSession}\n`);
-  return 0;
+  return unsigned();
 }
 
 /** The start step's plan (start-plan.ts), exported here too for the tests that call it with the command graph loaded. */
@@ -369,8 +419,38 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     return usage(problem);
   }
   // `--version` alone has no positional: check it before the usage fallback, or it prints the usage and exits 1.
+  // Beside another argument they may be a value that a script passes on, and exit 0 would read as the command's own answer.
+  if ((flag(o, "help") || flag(o, "version")) && (o.flags.size > 1 || o.positionals.length > (flag(o, "version") ? 0 : first === "session" ? 2 : 1))) {
+    err(USAGE + "\nnothing was done: --help and --version stand alone.");
+    return 2;
+  }
   if (!flag(o, "help") && (flag(o, "version") || first === "version")) { out(`${VERSION}\n`); return 0; }
   if (first === undefined || flag(o, "help") || first === "help") { out(USAGE); return first === undefined && !flag(o, "help") ? 1 : 0; }
+  if (first === "init" && str(o, "renew-connector")) {
+    // No generic failure record on the history, including when the owner key is absent.
+    let announced = false;
+    try {
+      const { renewConnector } = await import("./connector-renewal.ts");
+      const result = await renewConnector({ agent: str(o, "renew-connector")!, history: str(o, "history")!,
+        historyId: str(o, "history-id")! }, now, async message => {
+        await new Promise<void>((done, fail) => io.stderr.write(message + "\n", error => error ? fail(error) : done()));
+        announced = true;
+      });
+      out(flag(o, "json") ? JSON.stringify(result) + "\n" :
+        (result.renewed ? "Connector session admitted. Verify the history and new head before reopening the host." :
+          "The current connector key matches its session. No renewal needed.") + "\n");
+      if (result.signaturePending) err((result.renewed ? "" : "No connector renewal was needed. ") + unsignedHeadText(str(o, "history")!, result.renewed));
+      return result.signaturePending ? 4 : 0;
+    } catch (error) {
+      const code = hookFailure(error).code;
+      const signing = code === "KEY_UNAVAILABLE" ? "The owner key was unavailable. " :
+        code === "SIGNER_FAILED" ? "The owner signer could not complete a signature or head attestation. " : "";
+      err(announced ? signing + "Connector renewal was not confirmed. The epoch or session may have changed. Keep hosts closed and verify the history, pinned head and connector key before retrying." +
+        ((error as { signaturePending?: unknown }).signaturePending ? "\n" + unsignedHeadText(str(o, "history")!, true) + "\nThen run the renewal again." : "") :
+        error instanceof HookError ? error.message : signing + "Cannot verify the connector history, owner key or current session. Check the absolute path and history ID.");
+      return 1;
+    }
+  }
   // Keep previews, status and obsolete choices out of the generic error
   // handler below. Even a command failure record would be a write.
   if (accountPlatform && (first === "install" || first === "choose" || first === "pin-runtime")) {
@@ -414,7 +494,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         const scope = str(o, "scope") === "user" ? "user" : "project";
         const location = str(o, scope === "user" ? "account-policy" : "dir")!;
         const result = await operator.removeAccountEntry({ host: protocol.id,
-          route: flag(o, "client") ? "client" : route, scope, location }, write);
+          route: flag(o, "client") ? "client" : route, scope, location }, write, flag(o, "json"));
         out(result.text + "\n");
         if (!flag(o, "json") && !result.written)
           err(`Preview only. Check the entry and paths, then ${writeStep.toLowerCase()} in your own terminal to remove it.`);
@@ -423,7 +503,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       if (flag(o, "record-only")) {
         const scope = str(o, "scope") === "user" ? "user" : "project";
         const location = str(o, scope === "user" ? "account-policy" : "dir")!;
-        const review = await operator.revokeFailOpen({ host: protocol.id, route, scope, location }, write);
+        const review = await operator.revokeFailOpen({ host: protocol.id, route, scope, location }, write, flag(o, "json"));
         out(review.text + "\n");
         if (!flag(o, "json") && review.changed && !review.written)
           err(`Preview only. ${writeStep} in your own terminal to turn off fail-open for this entry.`);
@@ -436,7 +516,8 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         flag(o, "no-fail-open") ? { failOpen: false } : {};
       const result = await operator.installAccount({ host: protocol.id, route, ...approval, ...scope }, write, flag(o, "json"));
       if (result.written) {
-        out(flag(o, "json") ? JSON.stringify(result) + "\n" : "Installation saved. Check host activation before relying on the hooks.\n");
+        const held = flag(o, "json") ? undefined : heldSessionText(scope.scope === "user" ? scope.policy : join(scope.directory, CONFIG_FILE), now());
+        out(flag(o, "json") ? JSON.stringify(result) + "\n" : "Installation saved. Check host activation before relying on the hooks.\n" + (held === undefined ? "" : held + "\n"));
       } else {
         out(result.preview + "\n");
         if (!flag(o, "json")) err(`Preview only. Review these settings, then ${writeStep.toLowerCase()} in your own terminal.`);
@@ -519,19 +600,25 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         return decision.verdict === "deny" ? 2 : 0;
       }
       case "session": {
-        const config = loadConfig(io.env, resolve(io.cwd, str(o, "dir") ?? "."));
+        const config = loadConfig(io.env, resolve(io.cwd, str(o, "dir") ?? ".")), problems: SessionKeyProblem[] = [];
+        // A record that could not be checked may hold a key: it is named, and the command does not end as if all were well.
+        const sayProblems = (): void => {
+          if (problems.length > 0) err(`These could not be checked or released, so a session key may still be held:\n${problems.map((p) => `  ${JSON.stringify(p.path)}: ${p.why}\n`).join("")}Restore access to them, or remove a damaged record yourself. Then run this command again.`);
+        };
         if (second === "list") {
-          const entries = listSessions(config, now());
-          if (flag(o, "json")) { out(`${JSON.stringify(entries, null, 2)}\n`); return 0; }
-          out(entries.length === 0 ? `no session keys held for ${config.agentId}\n` : entries.map((e) => `${e.released ? "released" : e.current ? "live    " : "stale   "}  ${e.hostSessionId ? sessionReleaseArgument(e.hostSessionId) : "?"}  ${e.sessionId}  ${e.keyFile}\n`).join(""));
-          return 0;
+          const entries = listSessions(config, now(), problems);
+          sayProblems();
+          if (flag(o, "json")) { out(`${JSON.stringify(entries, null, 2)}\n`); return problems.length > 0 ? 1 : 0; }
+          out(entries.length === 0 ? problems.length > 0 ? "" : `no session keys held for ${config.agentId}\n` : entries.map((e) => `${e.released ? "released" : e.current ? "live    " : "stale   "}  ${e.hostSessionId ? sessionReleaseArgument(e.hostSessionId) : "?"}  ${e.sessionId}  ${e.keyFile}\n`).join(""));
+          return problems.length > 0 ? 1 : 0;
         }
         if (second === "release") {
           const host = o.positionals[2];
           if (host === undefined && !flag(o, "all")) throw new HookError("session release needs a host session id or --all");
-          const released = releaseSessions(config, host, now());
+          const released = releaseSessions(config, host, now(), problems);
+          sayProblems();
           out(released.length === 0 ? "nothing released\n" : released.map((e) => `released ${e.hostSessionId ?? "?"} (${e.sessionId})\n`).join(""));
-          return released.length === 0 ? 1 : 0;
+          return released.length === 0 || problems.length > 0 ? 1 : 0;
         }
         throw new HookError("session needs list or release");
       }
@@ -552,10 +639,14 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
           const code = await initCommand(parse(["init", "--agent", "claude-code", ...(dir === undefined ? [] : ["--dir", dir]), ...(flag(o, "verbose") ? ["--verbose"] : [])]), io, now, true);
           // MR-473: choose 2 is the plugin route, which is not supported on Windows in this release.
           const noShell = pluginShellWarning(io.env, dir === undefined ? undefined : resolve(io.cwd, dir));
-          if (code === 0 && noShell !== undefined) err(`WARNING: ${noShell}.`);
+          if (code === 0 && noShell !== undefined) err(`WARNING: ${noShell}${dir === undefined ? "." : ""}`);
           return code;
         }
         const status = routeStatus(io.env, resolve(io.cwd, str(o, "dir") ?? "."));
+        const asked = str(o, "dir");
+        if (asked !== undefined && canonicalProject(resolve(io.cwd, asked)) !== status.project) {
+          throw new HookError(`choose: --dir names ${resolve(io.cwd, asked)}, but CLAUDE_PROJECT_DIR names ${status.project}. No choice was changed. Clear CLAUDE_PROJECT_DIR in this terminal, or leave --dir out`);
+        }
         const picks = numbered !== undefined ? [numbered, ...["status", "decline", "use-hook", "reset"].filter((f) => flag(o, f))] : ["status", "decline", "use-hook", "reset"].filter((f) => flag(o, f));
         if (picks.length !== 1) throw new HookError("choose needs exactly one of 1, 2, 3, --status, --decline, --use-hook, --reset");
         const describeStatus = (s: typeof status): string => [

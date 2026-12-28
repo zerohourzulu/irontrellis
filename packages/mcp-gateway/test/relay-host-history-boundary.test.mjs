@@ -15,7 +15,7 @@ import { openRelayProducer } from '../../core/test/support/relay-fixture.mjs';
 
 const ROOT = new URL('../../../', import.meta.url);
 const OPS = fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url));
-const OPERATIONS = new URL('../dist/operations.js', import.meta.url).href;
+const OPERATIONS = new URL('../dist/operations-relay.js', import.meta.url).href;
 const BINDING = new URL('../dist/outbox-relay.js', import.meta.url).href;
 const STORE = new URL('../../core/dist/store.js', import.meta.url).href;
 const ADAPTER = new URL('../../core/dist/adapter.js', import.meta.url).href;
@@ -30,7 +30,7 @@ function save(name, value, raw = false) {
 
 function sourceAudit() {
   const selected = {
-    'packages/mcp-gateway/src/operations.ts': ['relayHostCheck'],
+    'packages/mcp-gateway/src/operations-relay.ts': ['relayHostCheck'],
     'packages/mcp-gateway/src/outbox-relay.ts': ['relayDispatchNotStarted'],
     'packages/mcp-gateway/src/retained-request.ts': ['selectorData', 'openRetainedRequestReader', 'readRetainedEvidence'],
     'packages/mcp-gateway/src/record-lookup.ts': ['readMember', 'readLiveFamily'],

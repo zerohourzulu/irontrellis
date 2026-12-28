@@ -5,7 +5,7 @@
 //        group, the id may belong to an unrelated new group leader. A running signer's group is still killed.
 // The Windows arm runs on every host with process.platform forced to "win32" and taskkill stood in for (as in
 // mr426-b-row44.test.mjs); the POSIX arm runs the real signer and watches process.kill.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

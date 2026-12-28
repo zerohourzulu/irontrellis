@@ -34,6 +34,16 @@ export function withFields<E extends object>(error: E, fields: Readonly<Record<s
   Object.defineProperty(error, "refusalFields", { value: Object.freeze(kept), enumerable: false });
   return error;
 }
+/**
+ * A new key file that the command made and leaves there, and what to do with it: said before the code's own next step. Kept beside the
+ * error, because Core's errors are frozen and take no field.
+ */
+const keptKeys = new WeakMap<object, Readonly<{ keyFile: string; step: string }>>();
+export function withKeptKey(error: unknown, keyFile: string, step: string): unknown {
+  if (error !== null && typeof error === "object") keptKeys.set(error, Object.freeze({ keyFile, step }));
+  return error;
+}
+export const keptKeyOf = (error: unknown): Readonly<{ keyFile: string; step: string }> | undefined => (error !== null && typeof error === "object" ? keptKeys.get(error) : undefined);
 /** The detail keys of engine errors that carry a path (they are fields, never sentence text). */
 // MR-491: a signer failure names the key reference FILE (referencePath), never the socket or address in it.
 export const CONTEXT_PATH_KEYS = Object.freeze(["pinPath", "anchorLogPath", "lockPath", "witnessPath", "keyPath", "nextKeyFile", "plan", "journal", "referencePath"] as const);

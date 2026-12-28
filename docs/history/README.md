@@ -157,6 +157,8 @@ Both measured September's format-1 and legacy builds on a small 2-vCPU machine. 
 
 **[Performance and scale, 26 September 2026](PERFORMANCE-2026-09-26.md):** how cost grows with size. Opening a format-1 history took about 0.13 ms per event: 1.57 s at 10,000 events, 12.9 s at 100,000 and 123 s at 1,000,000, with a 3,140 MiB memory peak. At the 1 GiB file limit, about 1.4 million events, an open took 182 s, and `verify` needed more memory than Node's default. Once open, a warm decision took 30 to 75 µs, and a write that waits for a witness 15.0 ms, against 2.9 ms in the background.
 
+Correction of 26 December 2026 to section 10 of that report, which says that the quick check always catches a slowdown of an order of magnitude: the quick check compares each measured time with a fixed budget. All 16 timings in its table would still pass at ten times the values shown. The report itself stays unchanged.
+
 ## What these findings left open
 
 Most findings were fixed. These documented limits trace back to them:

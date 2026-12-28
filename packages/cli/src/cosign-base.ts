@@ -8,7 +8,7 @@ import { assertRotationAuthorityAvailable, pendingRotationPathFor, canonicalEnco
   closeTrustedInput, openTrustedInput, trustedInputHook, trustedInputRefusal,
   type Signer, type ControlAuthorizationEntry, type ReplayState, type SignedHeadStatement, type TrustedInputRefusal, type WitnessReceipt } from "@ramex-labs/irontrellis";
 import { readRegularFileSync, writeAllSync } from "@ramex-labs/irontrellis/platform";
-import { CliError } from "./history.ts";
+import { CliError } from "./cli-error.ts";
 
 export type IndependentBaseSource = Readonly<{ history: string; evidence?: string; witnessKey?: string; requesterKeyId?: string }>;
 export type VerifiedBase = Readonly<{

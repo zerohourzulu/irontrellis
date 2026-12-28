@@ -135,6 +135,12 @@ export {
   normalizedGrant, normalizedConstraints, constraintsAreAttenuated, combineConstraints, sameDomain,
   administrativeTransitionEffect,
 } from "./authority.ts";
+/**
+ * `authorizeState` answers for the supplied state and evaluation time only, and it reserves nothing. Before acting, authorize
+ * the exact request against the current trusted history and time, including the current session, role tenure and remaining
+ * budget. A request that is not `consequential` is answered without looking at the session or the tenure. For work that
+ * consumes a limit use a recording path (`openLocalExecution(...).run`), which decides again before it records.
+ */
 export const {
   authorizeState, evaluateReceiptPolicy, createAdministrativePolicyProof, validateIntentAdmissionTransition,
   validateAdministrativeTransition,
@@ -331,8 +337,12 @@ export {
   EQUIVOCATION_WARNING, SUPERSEDE_WARNING, NO_COMMITMENT_WARNING, bindingPolicyOf, witnessBindingEvent,
 } from "./witness-session.ts";
 export const { boundWitnessesOf, boundRegistrationOf, boundPolicyOf, signStatement, verifySignedStatement }: typeof witnessSessionApi = publicStateAnswers(witnessSessionApi);
-export type { RemoteWitnessReport, RemoteWitnessStatus, WitnessStatusReport, WitnessView, WitnessBindingAction, BindingWitness, AcceptedLossRecord } from "./witness-session.ts";
+export type { PendingWitnessRotation, RemoteWitnessReport, RemoteWitnessStatus, WitnessStatusReport, WitnessView, WitnessBindingAction, BindingWitness, AcceptedLossRecord } from "./witness-session.ts";
 export type { AnchorTarget, AnchorKind, AnchorContext, AnchorLogEntry, AnchorLogHead, AnchorLogStatus, AnchorResult, VerifyOptions, PinnedHeadStatus, VerificationReport } from "./anchor.ts";
+
+// Core's lines for the operator go to the function a program gives here (docs/reference/api-runtime.md).
+export { setOperatorOutput } from "./operator-output.ts";
+export type { OperatorOutput } from "./operator-output.ts";
 
 // ---------------------------------------------------------------- local host API, capacity, migration
 export {

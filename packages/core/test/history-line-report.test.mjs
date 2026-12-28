@@ -1,7 +1,7 @@
 // F1C (founder decision 3): reportHistoryLines, the read-only line report behind `irontrellis verify --report-lines`. It reads a
 // legacy or format-1 history to the end and lists every line that is not as it was written, with whether its record hash
 // still matches, and it writes nothing (the file's bytes, modification time and directory listing are unchanged).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

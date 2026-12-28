@@ -11,7 +11,7 @@ import { closeSync, lstatSync, openSync, opendirSync, readSync, unlinkSync } fro
 import { basename, dirname, join, resolve } from "node:path";
 import { admittedSince, isFormat2_4Versions, readGenesisLine, storageGenerationView, TRELLIS2_FORMAT, versionSetAtLeast, type ReplayState, type StorageGenerationRecordView, type StorageGenerationView } from "@ramex-labs/irontrellis";
 import { replaceFileSync } from "@ramex-labs/irontrellis/platform";
-import { GatewayError, check, durableCreate, hash, privateDirectory, readPrivate, same, syncDirectory } from "./data.ts";
+import { GatewayError, check, durableCreate, hash, privateDirectory, readPrivate, same, syncDirectory, withOperatorStep } from "./data.ts";
 import { closeBudgetCheckpoint } from "./close-budget.ts";
 
 export const STORAGE_PAIR_VERSION = "irontrellis-storage-generation/2";
@@ -55,11 +55,12 @@ export const STORAGE_REMEDIES = Object.freeze({
   STORAGE_GENERATION_REQUIRED: "upgrade to 2.4 (irontrellis upgrade --to 2.4), then irontrellis-mcp-ops recover-storage",
   GENERATION_UNRECORDED: "No storage recovery is recorded for this configuration's storage: an owner must check the attempt directory and run `irontrellis-mcp-ops recover-storage --config <gateway.json>`.",
   GENERATION_UNPUBLISHED: "The history records a storage generation that the attempt directory does not show yet: run `irontrellis-mcp-ops recover-storage --config <gateway.json>` (no flag) to publish it.",
-  GENERATION_PUBLISHED_ELSEWHERE: "This storage generation is already published to another attempt directory. Use that directory, or record a new recovery generation with `irontrellis-mcp-ops recover-storage --config <gateway.json> --new`.",
+  GENERATION_PUBLISHED_ELSEWHERE: "This storage generation is already published to another attempt directory. Use that directory if it is there. Stop every gateway and check the directory and its mount (irontrellis-mcp-ops inspect --config <gateway.json>). Only if it is the right one, and with no undo: irontrellis-mcp-ops recover-storage --config <gateway.json> --new. Earlier calls can then become outcome unknown; keep the records. Guide: OPERATIONS.md, \"Recover attempt storage\".",
   GENERATION_SCAN_LIMIT: `Storage publication scan exceeds ${MAX_PUBLICATION_DIRECTORY_ENTRIES} total directory entries or ${MAX_PUBLICATION_ANCHOR_CANDIDATES} exact anchor-family candidates. Keep all files; have an owner review and correct the history directory layout, then retry the same command. Repeating \`--new\` cannot resolve this scan limit.`,
   GENERATION_ANCHOR_INVALID: "A storage-publication anchor is unreadable, malformed or inconsistent. Keep it; have the owner inspect and restore the named anchor before retrying. Do not delete anchors or repeat `--new`.",
-  GENERATION_MISMATCH: "The attempt directory's storage generation does not match the history: an owner must check the attempt directory, then run `irontrellis-mcp-ops recover-storage --config <gateway.json> --new`.",
+  GENERATION_MISMATCH: "The attempt directory's storage generation does not match the history. Stop every gateway and check the directory and its mount (irontrellis-mcp-ops inspect --config <gateway.json>). Only if it is the right one, and with no undo: irontrellis-mcp-ops recover-storage --config <gateway.json> --new. Without --new that command signs nothing in this case and says, where it can, which part of the directory's record differs. Earlier calls can then become outcome unknown; keep the records. Guide: OPERATIONS.md, \"Recover attempt storage\".",
   STORAGE_ID_MISMATCH: "The configuration, the history and the attempt directory name different storage ids: an owner must check which storage this configuration is meant to use.",
+  ANCHOR_REPORTS_FULL: "The gateway holds too many anchor reports, and nothing was sent. Ask the operator to archive finished anchor reports, then ask for the same call again.",
   // B3 §13 (spec r3), the fixed sentences.
   RECORDS_AHEAD_OF_HISTORY: "The record directory has acted on a later history than this file holds. Nothing was deleted and no call is sent. Put the newer history file back. If the older history is the one to keep, the owner accepts that with `irontrellis verify --accept-rollback`, then runs `irontrellis-mcp-ops recover-storage --config <gateway.json> --new`; calls admitted before then stay reconcile-only.",
   PACK_TAMPERED: "A file in packed/ does not match the record it belongs to. Nothing was deleted and no call is sent. Compare packed/ with your last snapshot; restore the missing or changed file.",
@@ -70,6 +71,17 @@ export const STORAGE_REMEDIES = Object.freeze({
 export type StorageRefusalReason = Exclude<keyof typeof STORAGE_REMEDIES, "STORAGE_GENERATION_REQUIRED">;
 
 const refuse = (reason: StorageRefusalReason): never => { throw new GatewayError("STORAGE_UNAVAILABLE", false, STORAGE_REMEDIES[reason], reason); };
+
+/** Everything else agrees, so the directory is the recorded one, or a restore or clone of its whole disk: only the owner can tell. */
+const DEVICE_ONLY_STEP = "A restart of the machine, or attaching the disk again, can change the device number. A disk that was restored or cloned looks the same here. Make sure that it was a restart: see when the machine was last started, and look in the backup program, the virtual machine's host or the cloud console for a restore, a snapshot that was taken back or a clone of this disk or of the history since the gateway last ran. Then an owner runs `irontrellis-mcp-ops recover-storage --config <gateway.json> --new`. Its cost: jobs admitted before it can only be reconciled; they are never sent again.";
+/** GENERATION_MISMATCH that names, without their values, the parts of the directory's record that are no longer true. */
+function refuseDirectory(recorded: StoragePair, dir: string, identity: ReturnType<typeof directoryIdentity> | undefined, generationAgrees: boolean): never {
+  const parts = [...(recorded.storage === dir ? [] : ["path"]), ...(identity === undefined || identity.directoryDevice === recorded.directoryDevice ? [] : ["device number"]),
+    ...(identity === undefined || identity.directoryInode === recorded.directoryInode ? [] : ["file number"])];
+  if (parts.length === 0) return refuse("GENERATION_MISMATCH");
+  const error = new GatewayError("STORAGE_UNAVAILABLE", false, `The attempt directory is not as its record says. What differs: ${parts.join(", ")}.`, "GENERATION_MISMATCH");
+  throw generationAgrees && parts.join() === "device number" ? withOperatorStep(error, DEVICE_ONLY_STEP) : error;
+}
 
 function paths(historyFile: string, storage: string) {
   const dir = privateDirectory(storage);
@@ -184,7 +196,7 @@ export function checkStorageGeneration(historyFile: string, storage: string, bin
   if (exact(marker) && exact(anchor) && same(marker, anchor)) {
     let identity;
     try { identity = directoryIdentity(p.dir); } catch { return refuse("GENERATION_MISMATCH"); }
-    if (!same(identity, { directoryDevice: marker.directoryDevice, directoryInode: marker.directoryInode })) return refuse("GENERATION_MISMATCH");
+    if (!same(identity, { directoryDevice: marker.directoryDevice, directoryInode: marker.directoryInode })) return refuseDirectory(marker, p.dir, identity, true);
     return Object.freeze({ ...marker, recoveryHeadPosition: record.recoveryHeadPosition });
   }
   // GENERATION_UNPUBLISHED only when the latest generation was never published, so no operation can have run under it: the
@@ -211,7 +223,8 @@ export function checkStorageGeneration(historyFile: string, storage: string, bin
   if (anchorBehind && markerBehind && proof !== undefined && !proof(record.eventPosition)) return refuse("GENERATION_UNPUBLISHED");
   // A file naming another id that is not this slot's retired predecessor: the three sources disagree.
   if (files.some((f) => f !== "ABSENT" && f !== "INVALID" && f.storageId !== record.storageId && !retiredLast(f))) return refuse("STORAGE_ID_MISMATCH");
-  return refuse("GENERATION_MISMATCH");
+  const recorded = files.find((f): f is StoragePair => f !== "ABSENT" && f !== "INVALID");
+  return recorded === undefined ? refuse("GENERATION_MISMATCH") : refuseDirectory(recorded, p.dir, identity, false);
 }
 
 /**

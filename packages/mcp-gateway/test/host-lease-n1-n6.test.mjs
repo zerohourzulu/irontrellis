@@ -49,6 +49,16 @@ test("N1: recover-dead-host judges a pid only in its own place: a version-1 reco
     const line = JSON.parse(r.stderr.trim().split("\n").pop());
     assert.deepEqual([line.reason, line.errorReason, line.nextStep], ["HOST_RECOVERY_UNVERIFIED", "PLACE_UNPROVEN", PLACE_STEP], label + ": " + r.stderr);
   }
+  if (process.platform === "linux") {
+    // The same machine after a restart, or a copy of it: refused with the same code and reason, and what is known is said. What the
+    // operator's statement then permits is in host-lease-earlier-boot.test.mjs.
+    const boot = "00000000-0000-4000-8000-000000000000", bytes = plant(lock, { ...own, pid: gone, nonce: "nonce-n1-boot", started: "2020-01-01T00:00:00.000Z", identity: own.identity.replace(own.place.boot, boot), place: { ...own.place, boot } });
+    const r = spawnSync(process.execPath, [OPS, "recover-dead-host", "--storage", storage], { encoding: "utf8", timeout: 60_000 }), line = JSON.parse(r.stderr.trim().split("\n").pop());
+    assert.deepEqual([r.status, line.reason, line.errorReason], [2, "HOST_RECOVERY_UNVERIFIED", "PLACE_UNPROVEN"]); assert.equal(r.stdout, ""); assert.match(r.stderr, /"reason":"HOST_RECOVERY_UNVERIFIED"/);
+    assert.match(line.detail, /from before this machine was last started, or from another machine that this one is a copy of or shares its image with\b/);
+    assert.match(line.nextStep, /^Nothing was removed\. If this machine is a copy of another, or both were made from the same image, stop: /);
+    assert.deepEqual(readFileSync(lock), bytes, "nothing removed");
+  }
   plant(lock, { ...own, pid: gone, nonce: "nonce-n1-own" });
   assert.equal(ops.recoverDeadHost(storage).status, "DEAD_HOST_LEASE_REMOVED", "its own place: removed");
   assert.equal(existsSync(lock), false);

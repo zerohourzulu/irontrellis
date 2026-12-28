@@ -35,6 +35,7 @@ import type { HistoryFactsIdentity, CompanionByteIdentity, InspectPackedFacts, I
 import { snapshotInspectWitness } from './inspect-witness-snapshot.ts';
 import type { WorkHooks } from '@ramex-labs/irontrellis/internal-memory/work-file';
 
+// Keep the cycle with packed readers so only these factories can register a live owner in the private collections.
 const FACT_OWNERS = new WeakSet<object>(), CLOSED_FACT_OWNERS = new WeakSet<object>();
 const FACT_GUARDS = new WeakMap<object, () => void>();
 type StateRead = <T>(operation: (state: ReplayState) => T) => T;

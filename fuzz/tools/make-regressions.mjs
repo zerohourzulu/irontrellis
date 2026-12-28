@@ -67,6 +67,23 @@ add({
   });
 }
 
+{
+  // The owner key is the identity point (order 1): R = [7]B, S = 7 satisfies the plain Ed25519 equation for any message.
+  const [genesis, principal] = JSON.parse(readFileSync(join(ROOT, 'conformance/v1/histories/handover-v1.json'), 'utf8'));
+  const { ed25519PointOps: point } = await import('../../packages/core/dist/crypto/ed25519-point.js');
+  const hex = (...parts) => `0x${Buffer.concat(parts.map((part) => Buffer.from(part))).toString('hex')}`;
+  genesis.data.ownerKeys = [{ keyId: 'owner:1', scheme: 'ed25519', credential: hex(point.identity()) }];
+  principal.data.controlAuthorization = { keyId: 'owner:1', signature: hex(point.base(7n), point.toBytes(7n)) };
+  add({
+    id: 'format1-small-order-owner-key', target: 'replay', found: 'check of python/ against packages/core, 2026-12-25 (PYTHON-1)',
+    description: 'A format-1 history whose Ed25519 owner key is a small-order point: the first control event is CONTROL_AUTHORIZATION_INVALID in both engines, although its signature satisfies the plain equation.',
+    rootCause: 'The TypeScript suite checks S < L, a canonical R and A, and an A not of small order (A-32.1) in every history format (known issue 9). The Python suite did so for format 2 only, so replay() accepted this history.',
+    fix: 'python crypto/suites.py: the ed25519 suite verifies with ed25519.verify_strict.',
+    input: { events: [genesis, principal] },
+    expect: { ts: { status: 'REJECTED', code: 'CONTROL_AUTHORIZATION_INVALID', position: 1 } },
+  });
+}
+
 // ---------------------------------------------------------------- store (files derived from conformance/v1/histories/rotation-v1.jsonl)
 
 const rotationText = readFileSync(join(ROOT, 'conformance/v1/histories/rotation-v1.jsonl'), 'utf8');

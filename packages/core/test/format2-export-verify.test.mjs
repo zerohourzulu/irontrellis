@@ -1,7 +1,7 @@
 // The verifier of SPEC §15 / addendum A-27 (`verifyExportView`): views from the genesis and from later positions
 // (rebuilt from `fromRecords` + `referencedEvents`), the key-event epochs and the attestations of both ends,
 // JSON round trips, the read-only formats, a resumed store's export, and tampering with every part of a view.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
@@ -232,4 +232,143 @@ test("verifyExportView: legacy and format-1 views (no roots) verify their events
     assert.deepEqual(JSON.parse(JSON.stringify(core.exportViewState(store.state(), input))), JSON.parse(JSON.stringify(core.exportViewState(full, input))), `${from}..${to}`);
   }
   store.close();
+});
+
+test("verifyExportView: a view from the genesis that carries fromRecords is refused when they do not give from.stateRoot", () => {
+  const view = roundTrip(core.exportView(EVENTS, { fromPosition: 0, toPosition: 39, include: ALL }));
+  okReport(core.verifyExportView(view), "pristine");
+  for (const [label, mutate] of [
+    ["an owner key changed", (r) => { r.find((x) => x.kind === "ownerKeyEpoch").record.keys[0].credential = `0x${"11".repeat(32)}`; }],
+    ["a record dropped", (r) => { r.pop(); }],
+    ["a record listed twice", (r) => { r.push(r.at(-1)); }],
+    ["a record added", (r) => { r.push({ kind: "agent", key: "mallory", record: { agentId: "mallory" } }); }],
+  ]) {
+    const copy = roundTrip(view);
+    mutate(copy.fromRecords);
+    const report = core.verifyExportView(copy);
+    assert.equal(report.ok, false, `${label}: accepted`);
+    assert.match(report.failures.join(" | "), /fromRecords do not reproduce from\.stateRoot\/recordCount/, label);
+    assert.equal(report.from.verified, false, label);
+  }
+});
+
+test("verifyExportView: a view from the genesis whose from.projectionHead is null is refused when the history has a projection", () => {
+  const view = roundTrip(core.exportView(EVENTS, { fromPosition: 0, toPosition: 39 }));
+  assert.notEqual(view.from.projectionHead, null);
+  okReport(core.verifyExportView(view), "pristine");
+  const report = core.verifyExportView({ ...view, from: { ...view.from, projectionHead: null } });
+  assert.equal(report.ok, false, "accepted");
+  assert.match(report.failures.join(" | "), /projectionHead are not the genesis state's/);
+});
+
+test("verifyExportView: a view from the genesis that carries a referenced event is refused (there is no position before from)", () => {
+  const view = roundTrip(core.exportView(EVENTS, { fromPosition: 0, toPosition: 39, include: ALL }));
+  assert.deepEqual(view.referencedEvents, []);
+  okReport(core.verifyExportView(view), "pristine");
+  const { event } = view.events[5];
+  for (const [label, body] of [["the event itself", event], ["another body", { ...event, data: { note: "never recorded" } }]]) {
+    const report = core.verifyExportView({ ...view, referencedEvents: [{ position: 5, event: body }] });
+    assert.equal(report.ok, false, `${label}: accepted`);
+    assert.match(report.failures.join(" | "), /referencedEvents\[5\]: not a position before from/, label);
+  }
+});
+
+test("verifyExportView: an event whose type or amount has no projection row is a failure that names it, never an exception", () => {
+  const view = roundTrip(core.exportView(EVENTS, { fromPosition: 0, toPosition: 39, include: ALL }));
+  const budget = view.events.findIndex((e) => typeof e.event.data.amountCap === "string");
+  assert.ok(budget > 0, "the history declares a budget");
+  for (const [index, mutate] of [[2, (e) => { e.type += "x"; }], [budget, (e) => { e.data.amountCap += "x"; }]]) {
+    const copy = roundTrip(view);
+    mutate(copy.events[index].event);
+    const report = core.verifyExportView(copy);
+    assert.equal(report.ok, false);
+    assert.match(report.failures.join(" | "), new RegExp(`events\\[${index}\\]: projectionRow is not the §12 row`));
+  }
+});
+
+test("verifyExportView: an unknown key in an event, its row, an inclusion path or fromCheckpoint is INVALID_INPUT (A-65.1): no hash covers it", async (t) => {
+  const dir = histories.tempDir("irontrellis-export-keys-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { config, events } = await histories.richHistory(dir);
+  const owner = histories.openLocalOwner({ ...config, witness: false });
+  const at = events.findIndex((e) => e.type === "STATE_CHECKPOINT") - 1;
+  const ranged = roundTrip(owner.exportView({ fromPosition: at, toPosition: events.length - 1, include: { ...ALL, inclusion: [{ kind: "genesis", key: "0" }] } }));
+  const identity = roundTrip(owner.exportView({ fromPosition: at, toPosition: at, include: ALL }));
+  owner.close?.();
+  for (const [label, view, pick] of [
+    ["event row", ranged, (v) => v.events[1]], ["event", ranged, (v) => v.events[1].event], ["referenced event", ranged, (v) => v.referencedEvents[1].event],
+    ["key event", ranged, (v) => v.keyEvents[0].event], ["inclusion path", ranged, (v) => v.inclusion[0]],
+    ["fromCheckpoint", identity, (v) => v.attestations.fromCheckpoint],
+  ]) {
+    okReport(core.verifyExportView(view), `${label}: pristine`);
+    const copy = roundTrip(view);
+    pick(copy).approvedBy = "the owner";
+    const report = core.verifyExportView(copy);
+    assert.deepEqual([report.ok, report.code], [false, "INVALID_INPUT"], `${label}: ${report.failures.join("; ")}`);
+  }
+});
+
+test("verifyExportView: every value of a view with all options, changed once and set to null once, is refused; the exceptions are listed with their reason", async (t) => {
+  const dir = histories.tempDir("irontrellis-export-values-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let tick = 100;
+  const owner = await core.createLocalOwner({ historyFile: join(dir, "history.jsonl"), domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: () => (tick += 1), witness: false });
+  await owner.createAgent({ id: "bea" });
+  await owner.grant({ id: "pay", to: "bea", actions: ["pay"], resources: ["vendor"], expiresAt: 900, maxAmount: 2500n });
+  await owner.checkpoint();
+  await owner.rotateOwnerKey();
+  await owner.createAgent({ id: "cal" });
+  const events = owner.exportHistory(), head = events.length - 1, checkpoint = events.findIndex((e) => e.type === "STATE_CHECKPOINT");
+  const view = (from, to) => roundTrip(owner.exportView({ fromPosition: from, toPosition: to, include: { ...ALL, inclusion: [{ kind: "genesis", key: "0" }, { kind: "agent", key: "bea" }] } }));
+  // From the genesis; from a start that a checkpoint in range signs; from an unsigned start; one position with fromCheckpoint; one with both head attestations.
+  const views = [view(0, head), view(checkpoint - 1, head), view(checkpoint, head), view(checkpoint - 1, checkpoint - 1), view(head, head)];
+  owner.close?.();
+  // Accepted with a note, and the report claims no more: the end is then not authenticated (`irontrellis export verify` refuses such a start).
+  const EXCEPTIONS = {
+    "attestations.from.keyId": ["from", /attestations\.from: the head attestation is signed by .*, not a key the established epochs know/],
+    "attestations.to.keyId": ["to", /attestations\.to: the head attestation is signed by .*, not a key the established epochs know/],
+    fromAuthenticated: ["from", /the exporter says from is authenticated but the view carries nothing that shows it/],
+  };
+  const other = (v) => typeof v === "number" ? v + 1 : typeof v === "boolean" ? !v : v === null ? `0x${"ab".repeat(32)}` : /^0x[0-9a-f]+$/.test(v) ? v.slice(0, -1) + (v.endsWith("0") ? "1" : "0") : `${v}x`;
+  const paths = (v, path = []) => v !== null && typeof v === "object" ? Object.entries(v).flatMap(([key, item]) => paths(item, [...path, key])) : [path];
+  const seen = new Set();
+  let tried = 0;
+  for (const pristine of views) {
+    const label = `${pristine.from.position}..${pristine.to.position}`;
+    okReport(core.verifyExportView(pristine), label);
+    for (const path of paths(pristine)) for (const change of [other, () => null]) {
+      const copy = roundTrip(pristine), parent = path.slice(0, -1).reduce((at, key) => at[key], copy), last = path.at(-1), before = parent[last];
+      parent[last] = change(before);
+      if (parent[last] === before) continue;
+      const name = path.join("."), report = core.verifyExportView(copy);
+      tried += 1;
+      if (!report.ok) { assert.ok(report.failures.length > 0, `${label} ${name}: refused without a reason`); continue; }
+      const [end, note] = EXCEPTIONS[name] ?? assert.fail(`${label} ${name}: ${JSON.stringify(before)} -> ${JSON.stringify(parent[last])} accepted`);
+      assert.equal(report[end].authenticated, null, `${label} ${name}`);
+      assert.match(report.notes.join("\n"), note, `${label} ${name}`);
+      seen.add(name);
+    }
+  }
+  assert.ok(tried > 2000, `${tried} changes`);
+  assert.deepEqual([...seen].sort(), Object.keys(EXCEPTIONS).sort(), "every listed exception still occurs");
+});
+
+test("verifyExportView: an unknown key in a head attestation or its head is INVALID_INPUT and named (A-65.1): its signature does not cover it", async (t) => {
+  const dir = histories.tempDir("irontrellis-export-attestation-keys-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { config, events } = await histories.richHistory(dir);
+  const owner = histories.openLocalOwner({ ...config, witness: false });
+  const head = events.length - 1;
+  for (const [from, ends] of [[0, ["to"]], [head, ["from", "to"]]]) {
+    const view = roundTrip(owner.exportView({ fromPosition: from, toPosition: head, include: ALL }));
+    okReport(core.verifyExportView(view), `${from}: pristine`);
+    for (const end of ends) for (const pick of [(a) => a, (a) => a.head]) {
+      const copy = roundTrip(view);
+      pick(copy.attestations[end]).approvedBy = "the owner";
+      const report = core.verifyExportView(copy);
+      assert.deepEqual([report.ok, report.code], [false, "INVALID_INPUT"], `${from}: ${end}`);
+      assert.match(report.failures.join(" | "), new RegExp(`attestations\\.${end} has an unknown key approvedBy`));
+    }
+  }
+  owner.close?.();
 });

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createEvidenceContext,intentDecisionEvidence,sessionLifecycleEvidence,tenureLifecycleEvidence,agentLifecycleEvidence,MAX_RESULT_EVIDENCE,boundedResult,simpleDenial} from '../src/authority-evidence.ts';
 const wrap=e=>boundedResult(simpleDenial('v','REPLAY_VERIFIED','INTENT_MISMATCH',e),'v','REPLAY_VERIFIED');

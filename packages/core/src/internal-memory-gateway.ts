@@ -11,6 +11,7 @@ export { openCombinedReplaySession } from "./combined-replay-session.ts";
 export type { CombinedReplaySession } from "./combined-replay-session.ts";
 export { entityRuntime } from "./entity-runtime.ts";
 export { EngineError } from "./errors.ts";
+export { permissionSnapshotLimit } from "./input.ts";
 // MR-417, MR-476 D: the gateway's exit waits for a command signer's pending tree kill (Windows) and says each one it could not confirm.
 export { treeKillOutcomes, type TreeKillOutcome } from "./custody/command.ts";
 export { ABSOLUTE_PATH, historyReaderText, INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS, LINE_REFUSAL_TEMPLATES } from "./history-reader-text.ts";

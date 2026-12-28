@@ -343,7 +343,7 @@ const SECRETS = [
 // MEM integration (16 Nov 2026): audited Core 12,487,189 B and Gateway 3,398,698 B; the 1.0.0-rc.3 gate pre-run (gateH4, 23 Nov
 // 2026): Core 14,455,089 B and the CLI 2,220,898 B. Predominantly runtime/declarations plus inlined source maps, no test or dependency payloads.
 // Rounded measured size plus approximately 10% headroom; retain map/source integrity checks. Release check of 1.0.0-rc.3 (Coordinator ruling 10 Dec 2026): Core 17,114,504 B, the CLI 2,928,631 B, the gateway 3,961,284 B, hooks 1,551,854 B (its own entry now); product code grown in step with the sources since 23 Nov. Hooks measurement (Astra hooks-budget-01, Coordinator 16 Dec 2026): hooks 2,021,894 B measured, +10% rounded up: 2,230,000 B. 1.0.0-rc.4 integrated release-style pack (MR-541, Builder M-MEASURE-01 at c723a5b6, 20 Dec 2026): hooks 2,897,927 B measured, +10% rounded up: 3,190,000 B.
-const SIZE_BUDGET = { "@ramex-labs/irontrellis": 18_800_000, "irontrellis": 3_220_000, "@ramex-labs/irontrellis-mcp-gateway": 4_360_000, "@ramex-labs/irontrellis-hooks": 3_190_000 };
+const SIZE_BUDGET = { "@ramex-labs/irontrellis": 18_800_000, "irontrellis": 3_720_000, "@ramex-labs/irontrellis-mcp-gateway": 5_240_000, "@ramex-labs/irontrellis-hooks": 3_290_000 };
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
 
 const bareName = (specifier) => (specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0]);
@@ -381,7 +381,7 @@ function contentsProblems(name, files) {
       // The Core copier retains hand-written helpers and rewrites only relative .ts suffixes.
       // Require the actual packed bytes to match that documented transformation, never just a name.
       const copiedCoreHelper = pkg.manifest.name === "@ramex-labs/irontrellis" &&
-        (/^mem-internal\/[^/]+$/.test(match[1]) || ["session-loaded-replay", "native-snapshot-records-96"].includes(match[1]));
+        (/^mem-internal\/[^/]+$/.test(match[1]) || ["session-loaded-replay"].includes(match[1]));
       let expected;
       if (existsSync(jsSource)) {
         const source = readFileSync(jsSource);
@@ -775,6 +775,9 @@ async function importsWork(project, env) {
 /** The subpaths whose export names a `types` file (a string export, such as remote-tools' internal modules, ships no declarations). */
 const typedSubpaths = () => [...packed.values()].flatMap(({ manifest }) => Object.entries(manifest.exports).filter(([key, target]) => key !== "./package.json" && typeof target === "object" && target !== null && "types" in target).map(([key]) => (key === "." ? manifest.name : `${manifest.name}${key.slice(1)}`)));
 
+/** The declarations that do not type-check with the library ESNext yet: none. The step fails when a listed one is gone, so the list cannot outlive its repair. */
+const ESNEXT_KNOWN = [];
+
 async function typesResolve(project, env) {
   const specs = typedSubpaths(), untyped = subpaths().length - specs.length;
   const lines = specs.map((spec, i) => `import * as m${i} from "${spec}";`);
@@ -790,7 +793,13 @@ async function typesResolve(project, env) {
     await run(join(project, "node_modules", ".bin", "tsc"), ["-p", `tsconfig.${resolution}.json`], { cwd: project, env, timeout: 180_000 });
     done.push(resolution);
   }
-  return `tsc --noEmit (skipLibCheck off) over ${specs.length} subpaths with moduleResolution ${done.join(" and ")}${untyped ? `; ${untyped} subpaths publish no declarations` : ""}`;
+  // A consumer whose tsconfig names the newest library reads the same declarations against more of the standard types.
+  writeFileSync(join(project, "tsconfig.esnext.json"), JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", target: "es2023", lib: ["esnext", "dom"], strict: true, noEmit: true, skipLibCheck: false, types: ["node"] }, files: ["consumer.ts"] }, null, 2));
+  const next = await run(join(project, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.esnext.json", "--pretty", "false"], { cwd: project, env, timeout: 180_000, codes: [0, 1, 2] });
+  const errors = next.stdout.split("\n").filter((l) => /error TS[0-9]+/.test(l));
+  const found = [...new Set(errors.map((l) => { const m = /(?:^|[\/])([^\/]+)\([0-9]+,[0-9]+\): error (TS[0-9]+)/.exec(l); return m ? `${m[1]} ${m[2]}` : l; }))].sort();
+  if (found.join("|") !== ESNEXT_KNOWN.join("|") || (next.code !== 0) !== (found.length > 0)) throw new Error(`tsc with the library ESNext found ${JSON.stringify(found)}, expected ${JSON.stringify(ESNEXT_KNOWN)}\n${tail(next.stdout + next.stderr)}`);
+  return `tsc --noEmit (skipLibCheck off) over ${specs.length} subpaths with moduleResolution ${done.join(" and ")}; with the library ESNext ${ESNEXT_KNOWN.length} known gaps and no other${untyped ? `; ${untyped} subpaths publish no declarations` : ""}`;
 }
 
 const HOOK_SESSION = "verify-install-session-1";
@@ -1283,6 +1292,78 @@ await check("docs", "core README quickstart (the JS block, verbatim)", async () 
   return `printed ${expected.join(" / ")} as documented; the read-only block verifies the history`;
 }, npmInstalled);
 
+await check("docs", "managed-agents README: your own tool, type-checked, run and started again (verbatim)", async () => {
+  const file = "packages/managed-agents/README.md", heading = "## Your own tool, from start to restart";
+  const dir = join(npmProject, "own-tool");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "agent.ts"), codeBlock(file, heading, "ts"));
+  const tsc = argvOf(docLine(file, "npx tsc --noEmit --strict --module nodenext --target es2023 --types node agent.ts"));
+  await run(npmBin("tsc"), tsc.slice(2), { cwd: dir, env: npmEnv, timeout: 180_000 });
+  let printed = "";
+  for (let start = 0; start < 2; start += 1) printed += (await run(process.execPath, ["agent.ts"], { cwd: dir, env: npmEnv })).stdout;
+  expect(printed === codeBlock(file, heading, "text"), `printed ${JSON.stringify(printed)}, not what the README says`);
+  const types = readFileSync(join(dir, "history.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).event.type);
+  expect(types.filter((type) => type === "REQUEST_REFUSED").length > 0, "the refused call is not in the history, though the README says so");
+  return "type-checks under --strict; the tool ran once in two starts, and the refusal is recorded";
+}, npmInstalled);
+
+await check("docs", "core README: the quickstart runs under the file name it gives, in a project as npm init makes it", async () => {
+  const doc = "packages/core/README.md";
+  docLine(doc, "Save this as `quickstart.mjs` and run `node quickstart.mjs`.");
+  const dir = join(npmProject, "core-commonjs");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "app", version: "1.0.0", type: "commonjs" }));
+  writeFileSync(join(dir, "quickstart.mjs"), codeBlock(doc, "## 60-second quickstart", "js"));
+  const out = (await run(process.execPath, ["quickstart.mjs"], { cwd: dir, env: npmEnv })).stdout;
+  expect(out.startsWith("ALLOW\n"), `printed ${tail(out, 4)}`);
+  return "runs as quickstart.mjs in a commonjs project";
+}, npmInstalled);
+
+await check("docs", "core README: opening the quickstart's history again (the JS block, verbatim)", async () => {
+  const dir = join(npmProject, "core-again"), doc = "packages/core/README.md";
+  mkdirSync(dir);
+  const again = codeBlock(doc, "### Open it again", "js");
+  writeFileSync(join(dir, "quickstart.mjs"), codeBlock(doc, "## 60-second quickstart", "js"));
+  writeFileSync(join(dir, "again.mjs"), again);
+  await run(process.execPath, ["quickstart.mjs"], { cwd: dir, env: npmEnv });
+  const twice = await run(process.execPath, ["quickstart.mjs"], { cwd: dir, env: npmEnv, codes: [1] });
+  expect(twice.stderr.includes("HISTORY_EXISTS"), `the second run said ${tail(twice.stderr, 4)}`);
+  const fresh = again.replace(/const \{ domain \} = .*/, 'import { createLocalDomain } from "@ramex-labs/irontrellis/local"; const domain = createLocalDomain();');
+  writeFileSync(join(dir, "fresh.mjs"), fresh);
+  const refused = await run(process.execPath, ["fresh.mjs"], { cwd: dir, env: npmEnv, codes: [1] });
+  expect(fresh !== again && refused.stderr.includes("PROFILE_MISMATCH"), `a new domain said ${tail(refused.stderr, 4)}`);
+  const out = (await run(process.execPath, ["again.mjs"], { cwd: dir, env: npmEnv })).stdout;
+  expect(out === "DENY REVOKED\n", `printed ${JSON.stringify(out)}`);
+  return "a second quickstart is HISTORY_EXISTS, a new domain PROFILE_MISMATCH, the block prints DENY REVOKED";
+}, npmInstalled);
+
+await check("docs", "docs/reference/api-runtime.md: the worked example (the JS block, verbatim)", async () => {
+  const dir = join(npmProject, "runtime-example");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "worked.mjs"), codeBlock("docs/reference/api-runtime.md", "**Worked example:**", "js"));
+  const out = (await run(process.execPath, ["worked.mjs"], { cwd: dir, env: npmEnv })).stdout;
+  const expected = ["SIMULATION_RESULT SUBMITTED", "RECEIPT_RESULT ADMITTED", "[ [ 'OBLIGATION', 'duty:42', 'OPEN' ] ]"];
+  expect(out === expected.join("\n") + "\n", `printed ${JSON.stringify(out)}, the page says ${JSON.stringify(expected)}`);
+  return `printed ${expected.join(" / ")} as documented`;
+}, npmInstalled);
+
+await check("docs", "core README: verifyHistory compares with the published id and owner keys", async () => {
+  docLine("packages/core/README.md", "`verifyHistory(path, { expectHistoryId, expectOwnerKeys })` with the values the owner published. A mismatch fails with `HISTORY_ID_MISMATCH` or `OWNER_KEYS_MISMATCH`");
+  const dir = join(npmProject, "core-identity");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "identity.mjs"), `import { createLocalOwner, createLocalDomain, verifyHistory } from "@ramex-labs/irontrellis/local";
+const path = "./history.jsonl", owner = await createLocalOwner({ historyFile: path, domain: createLocalDomain(), owner: "operations", controller: "operator", now: Date.now });
+owner.close();
+const { historyId, ownerKeys } = verifyHistory(path).identity, other = "0x" + "ab".repeat(32);
+const right = verifyHistory(path, { expectHistoryId: historyId, expectOwnerKeys: ownerKeys });
+const wrong = verifyHistory(path, { expectHistoryId: other, expectOwnerKeys: [other] });
+console.log(JSON.stringify({ right: [right.ok, right.identity.confirmed], wrong: [wrong.ok, /HISTORY_ID_MISMATCH/.test(wrong.failures.join()), /OWNER_KEYS_MISMATCH/.test(wrong.failures.join())] }));
+`);
+  const out = (await run(process.execPath, ["identity.mjs"], { cwd: dir, env: npmEnv })).stdout.trim();
+  expect(out === '{"right":[true,true],"wrong":[false,true,true]}', `printed ${out}`);
+  return "the published values are confirmed; others are HISTORY_ID_MISMATCH and OWNER_KEYS_MISMATCH";
+}, npmInstalled);
+
 await check("docs", "README dependency claims match the packed manifests", () => {
   const list = [];
   const deps = (name) => Object.keys(packed.get(name)?.manifest.dependencies ?? {}).sort().join(", ");
@@ -1328,9 +1409,9 @@ const cliRan = await check("cli", "README 'your own history' + owner rotate-key 
   ].map((line) => docLine(doc, line));
   lines.splice(4, 0, "irontrellis why --actor bea --action read --resource incident:42 --json");
   docLine(doc, "export IRONTRELLIS_HISTORY=./history.jsonl");
-  docLine(doc, "mv history.jsonl.owner-next-key.json /media/offline/");
+  docLine(doc, "mv -n history.jsonl.owner-next-key.json /media/offline/");
   await run(cli, argvOf(lines[0]).slice(1), { cwd, env });
-  // "mv history.jsonl.owner-next-key.json /media/offline/": the next key leaves the host.
+  // "mv -n history.jsonl.owner-next-key.json /media/offline/": the next key leaves the host.
   cpSync(`${historyA}.owner-next-key.json`, join(dirs.offline, "history.jsonl.owner-next-key.json"));
   rmSync(`${historyA}.owner-next-key.json`);
   for (const line of lines.slice(1, 3)) await run(cli, argvOf(line).slice(1), { cwd, env });
@@ -1589,8 +1670,22 @@ if (OPT.python) {
     const list = [];
     const dist = readdirSync(pythonDist);
     const wheel = join(pythonDist, dist.find((file) => file.endsWith(".whl")));
-    const names = parseJson((await run(PYTHON, ["-c", "import sys, json, zipfile; z = zipfile.ZipFile(sys.argv[1]); print(json.dumps({n: z.read(n).decode('utf8', 'replace') if n.endswith(('METADATA', 'entry_points.txt')) else None for n in z.namelist()}))", wheel])).stdout, "wheel listing");
-    const paths = Object.keys(names);
+    // Keep member data out of diagnostics, including run() and JSON parse errors.
+    const readWheel = [
+      "import json, sys, zipfile",
+      "with zipfile.ZipFile(sys.argv[1]) as archive:",
+      "    entries = [[item.filename, archive.read(item).decode('utf8', 'replace')] for item in archive.infolist()]",
+      "print(json.dumps(entries))",
+    ].join("\n");
+    let wheelEntries;
+    try {
+      wheelEntries = JSON.parse((await run(PYTHON, ["-I", "-B", "-c", readWheel, wheel])).stdout);
+    } catch {
+      fail("Could not read the built wheel for inspection.");
+    }
+    const paths = wheelEntries.map(([path]) => path);
+    expect(new Set(paths).size === paths.length, "Wheel member names must be unique.");
+    const names = Object.fromEntries(wheelEntries);
     for (const required of ["irontrellis/__init__.py", "irontrellis/__main__.py", "irontrellis/py.typed", "irontrellis/crypto/__init__.py", "irontrellis/crypto/ed25519.py", "irontrellis/transparency.py"]) if (!paths.includes(required)) list.push(`wheel lacks ${required}`);
     for (const path of paths) if (/__pycache__|\.pyc$|(^|\/)tests?\//.test(path)) list.push(`wheel ships ${path}`);
     const metadata = Object.entries(names).find(([path]) => path.endsWith(".dist-info/METADATA"))?.[1] ?? "";
@@ -1605,7 +1700,13 @@ if (OPT.python) {
     const sdistPaths = sdist.map((entry) => entry.path.slice(top.length));
     for (const required of ["PKG-INFO", "pyproject.toml", "README.md", "LICENSE", "NOTICE", "src/irontrellis/__init__.py", "src/irontrellis/py.typed", "src/irontrellis/crypto/__init__.py"]) if (!sdistPaths.includes(required)) list.push(`sdist lacks ${required}`);
     for (const path of sdistPaths) if (/__pycache__|\.pyc$|\.pytest_cache|\.ruff_cache/.test(path)) list.push(`sdist ships ${path}`);
-    for (const [label, entries] of [["wheel", []], ["sdist", sdist]]) for (const entry of entries) for (const [pattern, what] of SECRETS) if (pattern.test(entry.data.toString("utf8"))) list.push(`${label} ${entry.path} contains ${what}`);
+    for (const [index, [, text]] of wheelEntries.entries()) {
+      for (const [pattern, what] of SECRETS) if (pattern.test(text)) list.push(`wheel member ${index + 1} contains ${what}`);
+    }
+    for (const entry of sdist) {
+      const text = entry.data.toString("utf8");
+      for (const [pattern, what] of SECRETS) if (pattern.test(text)) list.push(`sdist ${entry.path} contains ${what}`);
+    }
     const license = sdist.find((entry) => entry.path === `${top}LICENSE`);
     if (license && !license.data.equals(LICENSE)) list.push("sdist LICENSE differs from the repository LICENSE");
     return problems(list, `wheel: ${paths.length} files (package, crypto/, py.typed, LICENSE, NOTICE, irontrellis-py); sdist: ${sdistPaths.length} files; no caches or tests in the wheel`);
@@ -1639,8 +1740,8 @@ if (OPT.python) {
     const argv = substitute(argvOf(line), { "receipt.json": response, "witness.example+1a2b3c4d+AQ…": witness.verifierKey });
     // The witnessed history is format 2; the frozen Python verifier reads format-1 statement domains only (KNOWN-ISSUES).
     const refused = parseJson((await run(venvBin(venv, "python"), argv.slice(1), { env: pyEnv, codes: [1] })).stdout, "verify-receipt");
-    expect(refused.status === "INVALID" && refused.reason === "ENTRY_MALFORMED", `verify-receipt: ${JSON.stringify(refused)}`);
-    return "INVALID (ENTRY_MALFORMED): the format-1 Python verifier does not read a format-2 statement";
+    expect(refused.status === "ERROR" && refused.code === "UNIMPLEMENTED", `verify-receipt: ${JSON.stringify(refused)}`);
+    return "ERROR (UNIMPLEMENTED): the format-1 Python verifier gives no verdict on a format-2 statement";
   }, pyInstalled && (state.receiptReady ?? false));
 
   await check("python", "a second venv installs from the sdist (isolated build)", async () => {

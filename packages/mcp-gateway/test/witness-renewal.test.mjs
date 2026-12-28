@@ -4,9 +4,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setup } from './fixtures.mjs';
-import { createGateway } from '../dist/gateway.js';
+import { createGateway, publicError } from '../dist/gateway.js';
 import { startFakeWitness } from '../../core/test/helpers/fake-witness.mjs';
-import { setH2AwaitHook, h2Trace, H2_TRACE } from '../../core/test/support/seams-live.mjs';
+import { setH2AwaitHook, setRotationFaultForTests, h2Trace, H2_TRACE } from '../../core/test/support/seams-live.mjs';
 import { tracked } from './support/tmp.mjs';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function fixture(t, mode, withReport = false) {
@@ -71,6 +71,24 @@ test('renewal restarts once after a real signed witness binding changes',{timeou
  });
  const result=await x.gateway.run('create_incident_ticket',{title:'binding change'});
  assert.equal(changed,true);assert.equal(renewals,2);assert.equal(result.status,'RESPONSE_RETAINED',JSON.stringify(result));assert.equal(x.tickets().length,1);
+});
+test('an owner key change that stops halfway during a call: refused as for a witness that gives no usable answer, one call, nothing recorded after it, and the next call is not sent',{timeout:30000},async t=>{
+ const x=await fixture(t,'exactly-once');let delayed=false,historyAtStop,stopped;
+ t.after(()=>setRotationFaultForTests(undefined));x.expectCloseError('WITNESS_UNAVAILABLE');
+ setH2AwaitHook(name=>{if(name==='upstream'&&!delayed){delayed=true;return sleep(1500).then(async()=>{
+  setRotationFaultForTests('after-delivery');
+  try{await x.f.owner.rotateOwnerKey();}catch(error){stopped=error;}finally{setRotationFaultForTests(undefined);}
+  historyAtStop=x.history();
+ });}});
+ const result=await x.gateway.run('create_incident_ticket',{title:'key change'});
+ assert.equal(delayed,true);assert.notEqual(stopped,undefined,'guard: the key change stopped halfway');
+ assert.equal(result.status,'OUTCOME_UNKNOWN',JSON.stringify(result));assert.equal(result.reason,'WITNESS_UNAVAILABLE',JSON.stringify(result));assert.equal(result.detail.reason,'UNREACHABLE',JSON.stringify(result));
+ assert.equal(result.externalOutcome,'NOT_PROVEN');assert.equal(x.history(),historyAtStop,'nothing recorded after it');assert.equal(x.tickets().length,1);
+ // The gateway completes no key change: that is for an owner command (cli/src/history.ts openWriter).
+ const next=await x.gateway.run('create_incident_ticket',{title:'after the key change'}).catch(error=>publicError(error,'NOT_DISPATCHED'));
+ assert.deepEqual([next.status,next.reason,next.detail,next.nextStep],['REFUSED','WITNESS_UNAVAILABLE',"an owner key change of this gateway's history is not finished",'Do not repeat this call. Ask the operator of this gateway to check what it did, and to have the owner finish that key change.'],JSON.stringify(next));
+ const unsent=publicError(Object.assign(new Error('x'),{code:'WITNESS_UNAVAILABLE',mayHaveCommitted:false,detail:{reason:'ROTATION_PENDING'}}),'NOT_DISPATCHED');
+ assert.deepEqual([unsent.detail,unsent.nextStep,unsent.outcome],["an owner key change of this gateway's history is not finished",'Ask the operator of this gateway to have the owner finish that key change, then make the call again.','Nothing was dispatched.']);assert.equal(x.history(),historyAtStop);assert.equal(x.tickets().length,1);
 });
 test('invalid witness answer after expiry never becomes a trusted settlement',{timeout:30000},async t=>{
  const x=await fixture(t,'exactly-once');let delayed=false;

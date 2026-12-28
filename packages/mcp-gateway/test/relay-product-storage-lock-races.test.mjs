@@ -165,7 +165,7 @@ for (const variant of ['retained-request-lost', 'folder-replaced']) {
       assert.equal(historyObservation.pendingEntries, 0); assert.equal(historyObservation.pendingSpans, 0);
       const lockedFaults = observation.fs.filter(event => event.phase === 'after-fault' && !event.ok && event.writerDepth > 0
         && /relayHostCheck/.test(event.stack) && /relayDispatchNotStarted/.test(event.stack)
-        && /\/dist\/operations\.js/.test(event.stack) && /\/dist\/outbox-relay\.js/.test(event.stack));
+        && /\/dist\/operations-relay\.js/.test(event.stack) && /\/dist\/outbox-relay\.js/.test(event.stack));
       assert.ok(lockedFaults.length > 0, 'passive native side-file observer saw the actual locked product host fault');
       assert.ok(lockedFaults.some(event => event.error.code === 'ENOENT'), 'native absence error is preserved; Core maps thrown host errors to STORAGE_UNAVAILABLE');
       if (heldRequest) {

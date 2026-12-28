@@ -17,6 +17,17 @@ test('LangChain tool invokes actual format-2 executor with fixed host-assigned i
   assert.throws(()=>createIronTrellisTools({registry:s.registry,executor:s.executor,operations:[{tool:'ticket.create',operationId:'1',businessKey:'1'},{tool:'ticket.create',operationId:'2',businessKey:'2'}]}),{name:'IronTrellisError',code:'DUPLICATE_TOOL_NAME'});
 });
 
+test('LangChain answer says whether a call that was not admitted may be recorded, and why a checkpoint was refused',async t=>{
+  const s=await setup(t,{headAuthenticationPolicy:'REQUIRE_OWNER'}),make=executor=>createIronTrellisTool({registry:s.registry,executor,tool:'ticket.create',operationId:s.request.operationId,businessKey:s.request.businessKey});
+  const refused=JSON.parse(await make(s.executor).invoke(s.request.arguments));
+  assert.match(refused.diagnostic,/refused the checkpoint before anything was dispatched/);assert.equal('admissionMayHavePersisted' in refused,false);
+  const answer=async admission=>JSON.parse(await make({async run(){return {execution:{status:'NOT_ADMITTED',operationId:'job:1',admission},serviceReport:null,externalOutcome:'NOT_PROVEN',revocationBoundary:'DESTINATION_ACKNOWLEDGED_CHECKPOINT'};}}).invoke(s.request.arguments));
+  const perhaps=await answer({status:'UNAVAILABLE',reason:'x',admissionMayHavePersisted:true}),nothing=await answer({status:'UNAVAILABLE',reason:'x',admissionMayHavePersisted:false});
+  assert.equal(perhaps.admissionMayHavePersisted,true);assert.match(perhaps.notice,/may be recorded.*same operation ID/);
+  assert.equal(nothing.admissionMayHavePersisted,false);assert.match(nothing.notice,/was not admitted, and nothing was sent/);
+  assert.equal('notice' in await answer({status:'NOT_ADMITTED',result:{status:'CONFLICT'}}),false);
+});
+
 test('LangChain amount schema converts exact decimal text, rejects ambiguous quantities',async()=>{
   const registry=createToolRegistry({serviceId:'amount:synthetic',account:'test',tools:[{id:'pay',action:'pay',resource:'vendor',fields:{amount:'amount',counterparty:'identifier'},projection:{amount:'amount',counterparty:'counterparty',unit:'cent'}}]});
   let input;const executor={async run(value){input=value;return {execution:{status:'TEST_CAPTURE'},serviceReport:null,externalOutcome:'NOT_PROVEN',revocationBoundary:'DESTINATION_ACKNOWLEDGED_CHECKPOINT'}}};

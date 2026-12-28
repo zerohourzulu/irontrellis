@@ -1,6 +1,6 @@
 # The experimental resident guard
 
-**Use the ordinary hook for host events.** The client route is unavailable in IronTrellis 1.0.0-rc.4. The package excludes the experimental C client. The C source in this release only prints a refusal and exits 2. It never sends the request to a daemon or starts another hook. Stop older daemons and reinstall the ordinary hook. Changing an installed launcher path by hand invalidates the approved entry.
+**Use the ordinary hook for host events.** The client route is unavailable in this release. The package excludes the experimental C client. Its C source only prints a refusal and exits 2. It never sends the request to a daemon or starts another hook. Stop older daemons and reinstall the ordinary hook. Changing an installed launcher path by hand invalidates the approved entry.
 
 The experimental daemon runs under your account on Linux or macOS. The [single-account limit](../../packages/hooks/README.md#limitations) applies. The daemon closes every incoming connection without reading a request, sending a reply or recording a decision. It keeps no history or owner key open between calls. Earlier performance figures for cached decisions do not apply.
 
@@ -14,7 +14,7 @@ The experimental daemon runs under your account on Linux or macOS. The [single-a
 
 ### How a direct entry handles startup
 
-On Linux and macOS the installed wrapper checks the runtime and launcher. If the initial check fails for a tool call, the wrapper writes a fixed `HOOK_NO_ANSWER` line to standard error and exits 2. For a session event, it exits 1 silently. A later failure to start the program can produce a shell diagnostic or a session exit of 126 or 127.
+On Linux and macOS the installed wrapper checks that the runtime and launcher are there. If the initial check fails for a tool call, the wrapper writes a fixed `HOOK_NO_ANSWER` line to standard error and exits 2. For a session event, it exits 1 silently. A later failure to start the program can produce a shell diagnostic or a session exit of 126 or 127.
 
 During a tool check, the wrapper forwards `SIGTERM`, `SIGINT` or `SIGHUP` to the child. It gives the child a short interval to finish, then stops any remaining child and waits for it to exit. It preserves a completed exit 0 or 2. Other child statuses become exit 2, with an extra refusal line for Codex. A full standard error stream can delay a refusal past the host's time limit.
 
@@ -113,3 +113,7 @@ Some problems require reading a record to recognize. A current, next or retired 
 For context on performance and the cost of checking the history, see the [historical measurements](../BENCHMARKS.md#the-resident-guard). They describe earlier builds.
 
 *Last reviewed on 18 December 2026. This page is revisited at each release.*
+
+## An older client that reports HOOK_NO_ANSWER
+
+The client route is unavailable in this release. If an older experimental client reports `HOOK_NO_ANSWER` after sending a request, it cannot establish whether a decision was recorded. “Some files may have been written; check the history with irontrellis status.” Check before retrying, even if no operator line appears. Stop the old daemon, reinstall the ordinary hook and run `irontrellis doctor` from the same installation. The sections above explain the version checks and shutdown counts.

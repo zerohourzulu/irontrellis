@@ -7,8 +7,8 @@ Regenerated from the architect generator per A-54 (founder-approved 2026-10-11) 
 ## Running
 
 ```
-node conformance/run.mjs --suite v2-g3 --adapter conformance/adapters/node.mjs     # profile g3 (passed to the adapter as IRONTRELLIS_CHALLENGE_PROFILE)
-node conformance/run.mjs --suite v2    --adapter conformance/adapters/node.mjs     # the frozen r2.3 record, profile frozen-r2.3
+node scripts/with-test-seams.mjs conformance/run.mjs --suite v2-g3 --adapter conformance/adapters/node.mjs     # profile g3 (passed to the adapter as IRONTRELLIS_CHALLENGE_PROFILE)
+node scripts/with-test-seams.mjs conformance/run.mjs --suite v2    --adapter conformance/adapters/node.mjs     # the frozen r2.3 record, profile frozen-r2.3
 ```
 
 Loader, request shapes and comparison: as `conformance/v2/README.md`.

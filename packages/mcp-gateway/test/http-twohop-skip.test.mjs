@@ -1,7 +1,7 @@
 // MR-212 (L11): the two-hop TLS tests skip for a missing openssl only on Windows. On Linux and macOS a machine without
 // openssl runs them and they go red (as before f21), so the gate cannot pass with the 8 tests silently skipped.
 // The two-hop file runs in a child process with an empty PATH (no openssl), and its TAP output is read.
-import {test} from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';

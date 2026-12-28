@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-agent-shims",
-  "version": "1.0.0-rc.4",
+  "version": "1.0.0-rc.5",
   "type": "module",
   "license": "Apache-2.0",
   "files": [
@@ -26,7 +26,7 @@
     "prepublishOnly": "node ../../scripts/require-release-archive.cjs",
     "prepack": "node ../../scripts/require-release-archive.cjs",
     "build": "tsc -p tsconfig.json",
-    "test": "node --test test/*.test.mjs"
+    "test": "node ../../scripts/with-tmp-guard.mjs --test test/*.test.mjs"
   },
   "devDependencies": {
     "@langchain/core": "1.3.2",

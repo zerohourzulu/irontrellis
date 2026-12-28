@@ -292,7 +292,7 @@ test("init --history <existing> writes the owner and controller the history reco
   assert.match(start.json.hookSpecificOutput.additionalContext, /runtime session:cc-session-1, epoch 1/);
   const write = hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Write", { file_path: `${dir}/a`, content: "" }), dir);
   assert.equal(write.json.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(write.json.hookSpecificOutput.permissionDecisionReason, /^IronTrellis · DENY: claude-code may not write files in \S+ \(NO_AUTHORITY; write-file on repo:.*; head \d+\)$/);
+  assert.match(write.json.hookSpecificOutput.permissionDecisionReason, /^IronTrellis · DENY: claude-code may not write files in \S+ \(NO_AUTHORITY; write-file on repo:.*; head \d+\) The hook refused this call\. Ask the owner; the steps are in docs\/reference\/REFUSALS\.md under NO_AUTHORITY\.$/);
   // A history whose owner key is not next to it is refused (the hook could not admit sessions).
   const keyless = join(tracked(mkdtempSync(join(tmpdir(), "irontrellis-keyless-"))), "k.jsonl");
   writeFileSync(keyless, readFileSync(history));
@@ -309,7 +309,7 @@ test("claude-code: SessionStart admits a runtime session and reports the open du
   const r = hook("claude-code", "SessionStart", claude.sessionStart(dir), dir);
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.json.hookSpecificOutput.hookEventName, "SessionStart");
-  assert.equal(r.json.systemMessage, undefined);
+  assert.equal(r.json.systemMessage, "IronTrellis is active. It checks tool calls sent to it before Claude Code decides.");
   const context = r.json.hookSpecificOutput.additionalContext;
   assert.match(context, /session cc-session-1 .* opens with 0 open duties\./);
   assert.match(context, new RegExp(`This session may run-shell on repo:${esc(dir)}\\.`));
@@ -345,7 +345,7 @@ test("claude-code: parallel sessions of one agent are serialized; a session that
   assert.match(second.json.hookSpecificOutput.additionalContext, /session s-2 was NOT admitted: agent claude-code already has a live session \(session:s-1/);
   // rc.4: the user is shown the same text the agent gets (the rc.3 sentence "Parallel sessions ... are serialized by design" is gone).
   assert.equal(second.json.systemMessage, second.json.hookSpecificOutput.additionalContext, "rc.4: the user's message is the refusal text itself");
-  assert.ok(second.json.systemMessage.endsWith(" in the history. Tool calls in this session will be refused (SESSION_NOT_FOUND). Ask the operator to run `irontrellis-hook session list` with the same configuration and match the history session ID above. After confirming that host session has ended, the operator can release any key it still holds with `irontrellis-hook session release <target>`. Replace <target> with the field after `live` on that row. Skip `?`. Then start a new session."), "rc.4: what the operator does next, word for word: " + second.json.systemMessage);
+  assert.ok(second.json.systemMessage.endsWith(" in the history. Tool calls in this session will be refused (SESSION_NOT_FOUND). Ask the operator to match the history session ID above using the same configuration.\nirontrellis-hook session list\nOnly after confirming that host session has ended, release any key it still holds. Replace <target> with the field after `live` on that row. Skip `?`.\nirontrellis-hook session release <target>\nThen start a new session."), "what the operator does next, word for word: " + second.json.systemMessage);
   assert.equal(events(dir).length, before);
   assert.ok(!existsSync(keyFileOf(dir, "s-2")));
   const refused = hook("claude-code", "PreToolUse", claude.preToolUse(dir, "Bash", { command: "npm test" }, "s-2"), dir);
@@ -1282,6 +1282,7 @@ test("install on Cursor and Codex files: our handlers replaced in place, foreign
     writeFileSync(hooks, kept);
     assertInstallUsage(run(["install", "cursor", "--write", "--json"], { cwd: at }), INSTALL_NEEDS_SCOPE, "install cursor --write --json");
     assertInstallUsage(run(["install", "codex", "--write", "--json"], { cwd: at }), INSTALL_NEEDS_SCOPE, "install codex --write --json");
+    for (const preview of [["--dry-run"], ["--dry-run", "--json"], []]) assertInstallUsage(run(["install", "codex", ...preview], { cwd: at }), INSTALL_NEEDS_SCOPE, ["install codex", ...preview].join(" "));
     assert.equal(readFileSync(hooks, "utf8"), kept, "Cursor's hooks file is untouched");
     assert.equal(existsSync(join(at, ".codex")), false, "no Codex file was written");
     return;
@@ -2160,7 +2161,7 @@ test("KI 60/61: the Codex and Cursor wrappers turn a crashing guard into exit 2 
 //  - MR-539 addendum 27 item 3 and addendum 28 item 4: for a tool event the wrapper writes nothing after an explicit child exit
 //    2; Node's writer owns every reason byte (a shell echo could stall on a full stderr).
 //  - MR-539 addendum 32 H1 and M2, addendum 34 item 1: the Codex wrapper writes its ONE fixed line ([HOOK_NO_ANSWER]) for every
-//    child status other than 0 and 2, a death by signal included; the Cursor wrapper writes none (src/protect.ts installedWrapper,
+//    child status other than 0 and 2, a death by signal included; the Cursor wrapper writes none (src/hook-wrappers.ts installedWrapper,
 //    finish(): "0|2) exit; *) startup" on Codex, "*) exit 2" elsewhere).
 //  - MR-539 addendum 26 H3 and addendum 32 M3: a tool event's reason is the launcher's to deliver (bin/irontrellis-hook.mjs
 //    finish()): when standard error takes no byte and no answer has begun, the Codex launcher writes a complete deny document

@@ -1,3 +1,5 @@
+import { completedReplayInputs } from "./command-replay-inputs.ts";
+export { captureVerifiedReplayInputs } from "./command-replay-inputs.ts";
 import {openCommonInspectHistoryFacts,type InspectFactsOptions} from './inspect-history-facts.ts';
 import type {OpenedFile} from './anchored-walk.ts';
 import {takeExperimentalOrdinaryStoreMemoryReport} from "@ramex-labs/irontrellis/internal-memory/gateway";
@@ -29,17 +31,6 @@ export function withVerificationCleanup<T>(operation: () => T, closes: readonly 
  */
 const ordinaryReports=new WeakMap<object,ExperimentalOrdinaryMemoryReport>();
 export function verifiedOrdinaryMemory(result:object){return ordinaryReports.get(result);}
-/** Private report from the real ordinary Store, sampled after successful cleanup. */
-export function captureVerifiedOrdinaryMemoryReport(result:unknown):ExperimentalOrdinaryMemoryReport{
- if(typeof result!=='object'||result===null)throw Error('VERIFY_ORDINARY_MEMORY_UNAVAILABLE');
- const report=ordinaryReports.get(result);if(report===undefined)throw Error('VERIFY_ORDINARY_MEMORY_UNAVAILABLE');return report;
-}
-const completedReplayInputs=new WeakMap<object,ReturnType<typeof captureInspectMemoryInputs>>();
-/** Detached counters registered only after successful verifier-owner cleanup. */
-export function captureVerifiedReplayInputs(result:unknown){
- if(typeof result!=='object'||result===null)throw Error('VERIFY_REPLAY_INPUT_UNAVAILABLE');
- const inputs=completedReplayInputs.get(result);if(inputs===undefined)throw Error('VERIFY_REPLAY_INPUT_UNAVAILABLE');return inputs;
-}
 export function withOwnedSnapshotHistory<T>(historyPath: string, operation: (read: <U>(body: (state: ReplayState) => U) => U, store: Pick<HistoryStore, 'verify'> | Readonly<{verify:()=>Extract<ReturnType<typeof openOfflineSnapshotHistoryFacts>,{kind:'DIRECT'}>['judgement']}>) => T, borrowedParent?:HeldDirectory): T {
   let scratch:ReturnType<typeof openInspectScratch>|undefined, facts:ReturnType<typeof openOfflineSnapshotHistoryFacts>|undefined;
   let store: HistoryStore | undefined, runtime: ReturnType<typeof entityRuntime>;

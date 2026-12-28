@@ -1,7 +1,7 @@
 // AT-037 native prototype: observe the actual overdueAll allocation, including
 // ordinary policy queries. The test loader adds only a counter after the
 // original allocation; no input, output, clock, validation or decision changes.
-import test, { after } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -209,7 +209,7 @@ test('AT-037 startup metadata is bounded at64 storage ids; handle keys and full 
   try {
     assert.equal(clockReads, 0, 'INIT raw policy capture reads no clock');
     assert.deepEqual(Object.keys(shared).sort(), ['facts', 'inspectRelayLog', 'recording', 'permission', 'operationFacts', 'withCurrentVersionGate', 'withPackState',
-      'inspectOperationLocked', 'inspectOperationStatus', 'historyHashAt', 'prepareWitness', 'witnessReadRequired', 'renewWitness',
+      'inspectOperationLocked', 'inspectOperationStatus', 'historyHashAt', 'prepareWitness', 'witnessReadRequired', 'witnessExpiring', 'renewWitness',
       'priorWitnessOutcome', 'inspectWitnessedOperation', 'run', 'close'].sort());
     const facts = shared.facts(), initial = facts.initialRelay;
     assert.equal(initial.scope, 'STARTUP_ONLY'); assert.equal(initial.storage.retiredInSlot.length, 62);

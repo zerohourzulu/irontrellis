@@ -15,16 +15,19 @@ import { readRegularFileSync, writeAllSync } from "@ramex-labs/irontrellis/platf
 import { resolve } from "node:path";
 import {
   OWNER_KEY_REF_VERSION, OWNER_NEXT_KEY_REF_VERSION, keyReference, listAgentIdentities, loadNextOwnerKeyFile, loadOwnerKeyFile, nextOwnerKeyPathFor, openHistoryStore, ownerKeyDigest,
-  ownerKeyInForce, ownerKeyPathFor, parseKeyReference, parsePublicKey, referenceSigner, sshPublicKeyOf, writeKeyReferenceFile, agentSocketPath,
-  OWNER_KEY_VERSION, OWNER_NEXT_KEY_VERSION, keyPairFromPrivateKey, openSshPrivateKey, readVaultKey, readKeyReferenceFile, EngineError,
+  ownerKeyInForce, ownerKeyPathFor, ownerKeysAt, parseKeyReference, parsePublicKey, referenceSigner, sshPublicKeyOf, writeKeyReferenceFile, agentSocketPath,
+  OWNER_KEY_VERSION, OWNER_NEXT_KEY_VERSION, keyPairFromPrivateKey, openSshPrivateKey, readVaultKey, readKeyReferenceFile, suiteFor, EngineError,
   type OwnerKeyReference, type Signer, type VaultKeyInfo, signerBackend,
 } from "@ramex-labs/irontrellis";
 import { UsageError, flag, need, num, positionals, str, type OptionSpec, type Parsed } from "./args.ts";
 import { causeToken, withFields } from "./refusal-text.ts";
 import { inputError, vaultInputError } from "./input-rows.ts";
+import { REFERENCE_PLACE_RULE, referencePlaceStep } from "./messages.ts";
 import { CliError, historyPath, offerRecoveryUpgrade, openNewFileAtName, strayNote, strayOf, type Global } from "./history.ts";
-import { dim, rows, type Lines, type Style } from "./output.ts";
+import { dim, quotedShellWord, rows, type Lines, type Style } from "./output.ts";
 
+/** What protects a file this command wrote: its mode, or on Windows, where no mode exists, the access list its folder gives it. */
+const FILE_ACCESS = process.platform === "win32" ? "its folder's access list decides who can read it" : "mode 0600";
 const o = (name: string, kind: OptionSpec["kind"], help: string, extra: Partial<OptionSpec> = {}): OptionSpec => ({ name, kind, help, ...extra });
 
 /** The flags that describe a signer inline (init, signer ref, signer test). */
@@ -48,7 +51,7 @@ const VAULT_FLAGS = ["vault-addr", "vault-key", "vault-mount", "vault-key-versio
 /** The `signer` record the flags describe, or `undefined` when `--signer` is absent. */
 function signerSpecOf(p: Parsed): Readonly<Record<string, unknown>> | undefined {
   const kind = str(p, "signer");
-  const only = ["agent-socket", "signer-command", "signer-timeout-ms", "pass-env", ...VAULT_FLAGS].filter((name) => p.options.has(name));
+  const only = ["agent-socket", "signer-command", "signer-timeout-ms", "pass-env", ...VAULT_FLAGS, "public-key"].filter((name) => p.options.has(name));
   if (kind === undefined) {
     if (only.length > 0) throw new UsageError(`--${only[0]} needs --signer <kind>`);
     return undefined;
@@ -153,6 +156,28 @@ export const custodyLine = (signer: Signer | undefined): string =>
 export const successCustodyLine = (reference: OwnerKeyReference | undefined, signer: Signer | undefined): string =>
   reference?.signer.kind === "vault-transit" ? signerBackend("vault-transit")?.ownerDescription?.(reference.signer) ?? custodyLine(signer) : custodyLine(signer);
 
+/** What stands before the commands of a step, by where the key is. */
+export const OWNER_KEY_HELD = Object.freeze({
+  file: "from its next-key file. An ssh-agent must be running here. Pass over the further steps that signer to-ssh prints: they are for a key that is still a next key",
+  reference: "held by the signer that its key reference names",
+  elsewhere: "held elsewhere. Let an ssh-agent here offer it first (signer to-ssh, ssh-add); for Vault or a command signer give its options in place of --signer ssh-agent",
+});
+
+/**
+ * RUN-1: the commands that make `out` a reference to `key`, an owner key a recovery brought in. `source` is the next-key file
+ * or reference it came from (none: it is held elsewhere). Each names the key's id: signer ref's default would be owner:1.
+ * MR-493: a reference is copied (--from) and never written out here, since a command signer's arguments can carry anything.
+ */
+export function ownerKeyStep(key: Readonly<{ keyId: string; credential: string }>, out: string, source?: Readonly<{ signer: Signer; file: string }>) {
+  const held: keyof typeof OWNER_KEY_HELD = source === undefined ? "elsewhere" : source.signer.custody?.holder === "file" ? "file" : "reference";
+  const to = `${quotedShellWord("--key-id=" + key.keyId)} --out ${quotedShellWord(out)}`;
+  const byAgent = `irontrellis signer ref --signer ssh-agent --public-key ${quotedShellWord(sshPublicKeyOf(key.credential))} ${to}`;
+  const file = quotedShellWord(source?.file ?? ""), exported = quotedShellWord(`${source?.file}.ssh`);
+  const commands = held === "elsewhere" ? [byAgent] : held === "reference" ? [`irontrellis signer ref --from ${file} ${to}`]
+    : [`irontrellis signer to-ssh --from ${file} --out ${exported}`, `ssh-add ${exported}`, byAgent];
+  return { keyId: key.keyId, held, commands };
+}
+
 // ---------------------------------------------------------------- signer test
 
 type Command = Readonly<{ name: string; usage: string; summary: string; positionals: readonly string[]; options: readonly OptionSpec[]; run(p: Parsed, g: Global): Promise<Outcome> }>;
@@ -169,6 +194,7 @@ export const signerTest = command("signer test", "signer test (--ref <file> | --
     positionals(p, []);
     const sources = ["ref", "key", "signer"].filter((name) => p.options.has(name));
     if (sources.length !== 1) throw new UsageError("give exactly one of --ref <file>, --key current|next or --signer <kind> --public-key <key>");
+    if (!p.options.has("signer")) for (const { name } of SIGNER_OPTIONS) if (p.options.has(name)) throw new UsageError(`--${name} goes with --signer: a test of a file uses the settings in that file.`);
     let signer: Signer, source: string, role: "current" | "next" | undefined;
     if (p.options.has("ref")) {
       const file = resolve(need(p, "ref"));
@@ -189,11 +215,16 @@ export const signerTest = command("signer test", "signer test (--ref <file> | --
     }
     const challenge = `0x${randomBytes(32).toString("hex")}` as const;
     const started = Date.now();
-    // A reference signer verifies the answer against the key before returning it; a key file signs locally.
+    // A reference signer verifies the answer against the key before returning it; a key file signs locally, so its answer is verified below.
     // MR-493: the owner-run diagnostic (the hook refuses every signer command to the agent): a failure carries the signer's own output
     // (redacted and bounded), shown as the field signerSaid; an ordinary refusal never shows it.
-    let signature: string;
-    try { signature = await signer.signHash(challenge, { purpose: "signer-test", ownerDiagnostic: true }); }
+    let signature: Awaited<ReturnType<Signer["signHash"]>>;
+    try {
+      signature = await signer.signHash(challenge, { purpose: "signer-test", ownerDiagnostic: true });
+      if (!suiteFor(signer.scheme).verify(challenge, signature, signer.credential)) {
+        throw new EngineError("SIGNER_FAILED", `the ${custodyLine(signer)} returned a signature that does not verify against its public key; it was not used and nothing was written with it`, { reason: "SIGNATURE_INVALID" });
+      }
+    }
     catch (error) { throw error instanceof Error && error.message !== "" ? withFields(error, { signerSaid: error.message }) : error; }
     const elapsedMs = Date.now() - started;
     // Against the history, when one is named: is this key in force, or the committed next key?
@@ -203,9 +234,12 @@ export const signerTest = command("signer test", "signer test (--ref <file> | --
       const store = openHistoryStore(resolve(history), { inspect: true, witness: false, allowUnpinned: true });
       try {
         const state = store.state(), next = state.head.position + 1;
-        if (role !== undefined || ownerKeyInForce(state, next, signer)) await offerRecoveryUpgrade(g, state);
+        // A test writes nothing: the warning is shown, the upgrade is never offered here.
+        if (role !== undefined || ownerKeyInForce(state, next, signer)) await offerRecoveryUpgrade({ ...g, upgradeOffer: false }, state);
         const epoch = state.ownerKeyEpochs.at(-1);
-        standing = ownerKeyInForce(state, next, signer) ? "an owner key in force"
+        const same = epoch?.keys.filter((k) => k.credential.toLowerCase() === signer.credential.toLowerCase()) ?? [];
+        standing = ownerKeyInForce(state, next, signer) || (same.length > 0 && source === "the command line") ? "an owner key in force"
+          : same.length > 0 ? `an owner key in force, but as ${same[0]!.keyId}: ${signer.custody?.holder === "reference" ? `move the reference aside and write a new one with --key-id ${same[0]!.keyId}` : "this file holds the key itself, so move it aside and don't delete it"}`
           : epoch?.nextKeyDigests?.includes(ownerKeyDigest(signer)) === true ? "the committed next key"
           : state.ownerKeyEpochs.some((e) => e.keys.some((k) => k.credential.toLowerCase() === signer.credential.toLowerCase())) ? "a retired owner key"
           : "not a key of this history";
@@ -218,7 +252,8 @@ export const signerTest = command("signer test", "signer test (--ref <file> | --
     return {
       json: result,
       render: (s, out) => {
-        out.add(`${s.strong("SIGNED")}  a random challenge with ${signer.keyId}, and the signature verifies against its public key`);
+        const refused = role === "current" && standing !== null && standing !== "an owner key in force";
+        out.add(`${s.strong("SIGNED")}  a random challenge with ${signer.keyId}, and the signature verifies against its public key${refused ? `; but ${signer.keyId} with this key is not an owner key in force here, so owner commands refuse it` : ""}`);
         out.add(...rows(s, [
           ["signer", custodyLine(signer)], ["public key", signer.credential], ...(result.sshPublicKey === undefined ? [] : [["ssh form", result.sshPublicKey] as const]),
           ["took", `${elapsedMs} ms`], ...(standing === null ? [] : [["in the history", standing] as const]),
@@ -230,27 +265,47 @@ export const signerTest = command("signer test", "signer test (--ref <file> | --
 
 // ---------------------------------------------------------------- signer ref
 
-export const signerRef = command("signer ref", "signer ref --out <file> --signer <kind> --public-key <key> [--key-id <id>] [--next] [signer options]",
+/** RUN-1, NS-1: the id under which `history` has this public key in force; undefined unless exactly one key matches. */
+function idInForce(history: string, publicKey: string): string | undefined {
+  try {
+    const store = openHistoryStore(history, { inspect: true, witness: false, allowUnpinned: true });
+    try {
+      const same = (store.state().ownerKeyEpochs.at(-1)?.keys ?? []).filter((k) => k.credential.toLowerCase() === publicKey.toLowerCase());
+      return same.length === 1 ? same[0]!.keyId : undefined;
+    } finally { store.close(); }
+  } catch { return undefined; } // a history that cannot be read names no id: the caller asks for it
+}
+
+export const signerRef = command("signer ref", "signer ref --out <file> (--signer <kind> --public-key <key> [signer options] | --from <key reference>) [--key-id <id>] [--next]",
   "write a key reference file (mode 0600): it names a key a signer holds and holds no secret; use it with init --owner-key-ref, owner commit-next-key --next-key-ref or owner rotate-key --next-key-ref", [], [
     o("out", "string", "where to write the reference (never overwritten)", { value: "<file>", required: true }),
-    o("key-id", "string", "the key id the reference proposes (default owner:1, or owner:next with --next)", { value: "<id>", identifier: true }),
+    o("from", "string", "take the key, its signer and its key id from this key reference (an owner or next-key reference) instead of --signer", { value: "<file>" }),
+    o("key-id", "string", "the key id the reference proposes (default: with --history, or for a file beside a history, the id under which that history has the key in force; else owner:1, or owner:next with --next)", { value: "<id>", identifier: true }),
     o("next", "boolean", "write a next-key reference (irontrellis-owner-next-key-ref/1) instead of an owner key reference"),
     o("comment", "string", "a note for people, kept in the file", { value: "<text>" }),
     ...SIGNER_OPTIONS,
-  ], async (p) => {
+  ], async (p, g) => {
     positionals(p, []);
-    if (!p.options.has("signer")) throw new UsageError("signer ref needs --signer <kind> and --public-key <key> (for vault-transit: --vault-addr and --vault-key)");
-    const next = flag(p, "next");
-    const base = (await inlineReference(p, str(p, "key-id") ?? (next ? "owner:next" : "owner:1"), next))!;
-    const reference = str(p, "comment") === undefined ? base : keyReference({ keyId: base.keyId, publicKey: base.publicKey, signer: base.signer, next, comment: str(p, "comment")! });
-    const out = resolve(need(p, "out"));
+    const from = str(p, "from"), next = flag(p, "next");
+    if (from !== undefined && SIGNER_OPTIONS.some(({ name }) => p.options.has(name))) throw new UsageError("signer ref takes the key once: --from <key reference>, or --signer with its options");
+    if (from === undefined && !p.options.has("signer")) throw new UsageError("signer ref needs --signer <kind> and --public-key <key> (for vault-transit: --vault-addr and --vault-key)");
+    const base = from !== undefined ? readReferenceFile(from, "from") : (await inlineReference(p, str(p, "key-id") ?? (next ? "owner:next" : "owner:1"), next))!;
+    const comment = str(p, "comment") ?? base.comment;
+    const out = resolve(need(p, "out")), beside = out.replace(/\.owner-key\.json$/, "");
+    const named = g.history ?? (beside !== out && existsSync(beside) ? beside : undefined), history = named ?? process.env.IRONTRELLIS_HISTORY;
+    const known = str(p, "key-id") ?? (next || history === undefined || history === "" ? undefined : idInForce(resolve(history), base.publicKey));
+    if (known === undefined && !next && named !== undefined) throw new UsageError("signer ref needs --key-id <id> here: the history does not have exactly one owner key in force with this public key (irontrellis owner status names them); nothing was written");
+    const reference = keyReference({ keyId: known ?? base.keyId, publicKey: base.publicKey, signer: base.signer, next, ...(comment === undefined ? {} : { comment }) });
     writeKeyReferenceFile(out, reference);
     return {
       json: { written: out, reference, sshPublicKey: sshPublicKeyOf(reference.publicKey) },
       render: (s, lines) => {
-        lines.add(`WRITTEN  ${next ? "next-key" : "owner key"} reference ${out} (mode 0600)`);
-        lines.add(...rows(s, [["key", `${reference.keyId} · ${sshPublicKeyOf(reference.publicKey)}`], ["signer", JSON.stringify(reference.signer)], ["version", next ? OWNER_NEXT_KEY_REF_VERSION : OWNER_KEY_REF_VERSION]]));
-        lines.add(dim(s, "The file holds no secret, but it decides which program signs as the owner: keep it 0600 and out of the agent's reach. Check it with irontrellis signer test --ref <file>."));
+        lines.add(`WRITTEN  ${next ? "next-key" : "owner key"} reference ${out} (${FILE_ACCESS})`);
+        lines.add(...rows(s, [["key", `${reference.keyId} · ${sshPublicKeyOf(reference.publicKey)}`], ["signer", from === undefined ? JSON.stringify(reference.signer) : `as in ${resolve(from)}`], ["version", next ? OWNER_NEXT_KEY_REF_VERSION : OWNER_KEY_REF_VERSION]]));
+        if (process.platform === "win32") lines.add(`${REFERENCE_PLACE_RULE} Anywhere else it is refused.`);
+        lines.add(dim(s, "This file selects the program that signs as the owner. Keep it " + (process.platform === "win32" ? "" : "at mode 0600 and ") + "out of the agent's reach. Check the reference before relying on it."));
+        if (!/[\p{Cc}\p{Zl}\p{Zp}]/u.test(out)) lines.add(`irontrellis signer test --ref ${quotedShellWord(out)}`);
+        else lines.add("The path cannot be printed on one line. Review the reference path manually.");
       },
     };
   });
@@ -287,6 +342,20 @@ export const signerList = command("signer list", "signer list [--agent-socket <p
 
 // ---------------------------------------------------------------- signer to-ssh
 
+/** W7-1: the history named (--history, IRONTRELLIS_HISTORY) and the id under which `credential` is an owner key in force there, if it is; undefined when no history can be read. */
+function inForceHere(g: Global, credential: string): Readonly<{ history: string; keyId: string | undefined }> | undefined {
+  const named = g.history ?? process.env.IRONTRELLIS_HISTORY;
+  if (named === undefined || named === "" || !existsSync(resolve(named))) return undefined;
+  const history = historyPath(g);
+  try {
+    const store = openHistoryStore(history, { inspect: true, witness: false, allowUnpinned: true });
+    try {
+      const state = store.state();
+      return { history, keyId: ownerKeysAt(state, state.head.position + 1).find((k) => k.credential.toLowerCase() === credential.toLowerCase())?.keyId };
+    } finally { store.close(); }
+  } catch { return undefined; }
+}
+
 export const signerToSsh = command("signer to-ssh", "signer to-ssh (--key current|next | --from <key file>) --out <file>",
   "write an IronTrellis Ed25519 key file as an OpenSSH private key (mode 0600, unencrypted: add a passphrase with ssh-keygen -p), to move an existing owner or next key into an ssh-agent", [], [
     o("key", "string", "the history's own key file: current (<history>.owner-key.json) or next (<history>.owner-next-key.json)", { value: "<which>" }),
@@ -321,12 +390,42 @@ export const signerToSsh = command("signer to-ssh", "signer to-ssh (--key curren
     }
     try { writeAllSync(fd, text); } finally { closeSync(fd); }
     const sshPublicKey = sshPublicKeyOf(pair.credential, `irontrellis ${signer.keyId}`);
+    const isNext = record.version === OWNER_NEXT_KEY_VERSION, asked = isNext ? inForceHere(g, pair.credential) : undefined, inForce = asked?.keyId;
+    const place = asked === undefined || inForce === undefined ? file : ownerKeyPathFor(asked.history);
     return {
-      json: { written: out, from: file, keyId: signer.keyId, publicKey: pair.credential, sshPublicKey },
+      json: { written: out, from: file, keyId: signer.keyId, publicKey: pair.credential, sshPublicKey, ...(isNext ? { inForceAs: inForce ?? null } : {}) },
       render: (s, lines) => {
-        lines.add(`WRITTEN  ${out} (OpenSSH private key of ${signer.keyId}, mode 0600, no passphrase)`);
+        lines.add(`WRITTEN  ${out} (OpenSSH private key of ${signer.keyId}, ${FILE_ACCESS}, no passphrase)`);
         lines.add(...rows(s, [["from", file], ["public key", sshPublicKey]]));
-        lines.add(dim(s, `Next: ssh-keygen -p -f ${out} (a passphrase), ssh-add ${out} (or import it into 1Password), then move ${file} offline and replace it with a reference: irontrellis signer ref --signer ssh-agent --public-key '${sshPublicKey}' --key-id ${signer.keyId}${file.endsWith(".owner-next-key.json") ? " --next" : ""} --out ${file}. Check with irontrellis signer test. Destroy ${out} once the agent (or 1Password) holds the key.`));
+        // Render the file's actual role even when --from uses a custom name.
+        if ([file, out, place, inForce ?? signer.keyId, sshPublicKey].some(value => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value))) {
+          lines.add("A path or identifier cannot be printed on one line. Keep the original safe. Review the signer setup manually before moving any files.");
+          return;
+        }
+        const target = quotedShellWord(place), exported = quotedShellWord(out);
+        const next = isNext && inForce === undefined ? " --next" : "";
+        lines.add(
+          process.platform === "win32" ? "Use PowerShell for these commands." : "Use your own terminal for these commands.",
+          ...(process.platform === "win32" ? [referencePlaceStep(target)] : []),
+          "Protect the exported key with a passphrase.",
+          `ssh-keygen -p -f ${exported}`,
+          "Load the key into your SSH agent or import it into your key manager.",
+          ...(process.platform === "win32" ? ["The Windows agent is a service that is off until an administrator turns it on, once, in PowerShell opened as administrator. Leave it off when another program is your agent, such as 1Password.",
+            "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent"] : []),
+          `ssh-add ${exported}`,
+          `Keep the original file ${quotedShellWord(file)} offline. Read it back and verify the backup before continuing.`,
+          inForce === undefined ? "Once the original path is free, write the reference there."
+            : `This key is ${inForce}, an owner key in force in this history, so its reference goes in the owner key's place. If a file lies there, move it aside, offline.`,
+          `irontrellis signer ref --signer ssh-agent --public-key ${quotedShellWord(sshPublicKey)} ${quotedShellWord("--key-id=" + (inForce ?? signer.keyId))}${next} --out ${target}`,
+          "Check that the signer works through this reference.",
+          `irontrellis signer test --ref ${target}`,
+          "On Linux and macOS, the OpenSSH agent forgets its keys at logout or restart. Keep the export, under its passphrase, to load the key again with ssh-add, unless your key manager keeps the key.",
+          "Without the export, make a new one from the offline original (irontrellis signer to-ssh --from <the original> --out <new file>), then ssh-add it.",
+          "Destroy the export only after the signer test passes and you have read back and verified the offline original. Keep that original for recovery.",
+          ...(next === "" ? [] : [asked === undefined
+            ? "If this key is the owner key in force by now, do not use the reference line above: run this command again with --history <the history> and another --out, and use the line it prints then."
+            : "In the history given this key is not an owner key in force now. If it was one before, it cannot be put back: bring a copy of the owner key file itself."]),
+        );
       },
     };
   });

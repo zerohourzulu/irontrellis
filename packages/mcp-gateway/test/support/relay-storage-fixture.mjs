@@ -49,7 +49,7 @@ export function retainRelayOperation(fixture, label) {
 }
 
 /** A real demo history/storage pair and offline report producer; no relay rows are fabricated here. */
-export async function relayStorageFixture(t, { label = 'case', versionSet = '2.4', setupOptions = {}, expectedStickySplitViewClose = false } = {}) {
+export async function relayStorageFixture(t, { label = 'case', versionSet = '2.4', setupOptions = {}, expectedStickySplitViewClose = false, expectedStickyRollbackClose = false } = {}) {
   const directory = realpathSync(tracked(mkdtempSync(join(tmpdir(), `relay-storage-${label}-`))));
   const base = await setup(join(directory, 'case'), { versionSet, recordCalls: true, ...setupOptions });
   const gateways = new Set();
@@ -103,10 +103,11 @@ export async function relayStorageFixture(t, { label = 'case', versionSet = '2.4
     writeFileSync(join(reportDirectory, `${encoded.reportDigest.slice(2)}.json`), encoded.canonicalText, { mode: 0o600, flag: 'wx' });
     return encoded;
   }
-  async function open(overrides = {}) {
+  /** `create`: a gateway made by another copy of the module stands for one of another process: it doesn't know what this one sent. */
+  async function open(overrides = {}, create = createGateway) {
     const options = { ...config(), local: base.local, connectorSigner: base.connectorSigner, anchoring, ...overrides };
     if (options.storage !== undefined) storageFolders.add(options.storage);
-    const gateway = await createGateway(options);
+    const gateway = await create(options);
     gateways.add(gateway);
     return gateway;
   }
@@ -182,9 +183,9 @@ export async function relayStorageFixture(t, { label = 'case', versionSet = '2.4
     const close = async (resource) => {
       try { await resource.close(); }
       catch (error) {
-        // Only W3 deliberately establishes this sticky Core witness finding.
+        // Only W3 (split view) and AW5 (rollback) deliberately establish these sticky Core witness findings.
         // A close failure with any other identity remains a test failure.
-        if (!(expectedStickySplitViewClose && error?.name === 'EngineError' && error.code === 'WITNESS_SPLIT_VIEW')) failures.push(error);
+        if (!(error?.name === 'EngineError' && (expectedStickySplitViewClose && error.code === 'WITNESS_SPLIT_VIEW' || expectedStickyRollbackClose && error.code === 'ROLLBACK_DETECTED'))) failures.push(error);
       }
     };
     try { for (const gateway of gateways) await close(gateway); }

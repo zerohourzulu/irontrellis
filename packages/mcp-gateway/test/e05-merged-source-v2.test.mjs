@@ -15,7 +15,7 @@ import { recordStorageRecovery } from './support/storage.mjs';
 import { childSource } from './support/relay-paired200-child.mjs';
 import { readGatewayConfig } from '../dist/config.js';
 import { checkStorageGeneration } from '../dist/storage-generation.js';
-import { assertCurrentReaderSource } from './support/logical-node-read-source-oracle-integ06.mjs';
+import { assertCurrentReaderSource } from './support/logical-node-read-source-oracle-integ08.mjs';
 
 const ROOT = new URL('../../../', import.meta.url);
 const OPS = fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url));
@@ -121,7 +121,8 @@ async function literalFixture(f, operator, save) {
   save('fixture-P4-history.jsonl', f.historyBytes(), true);
   save('fixture-P4-request.json', fs.readFileSync(request), true);
   const beforeG2 = f.historyBytes(), negative = gatewayChild('g2-no-retained-request', secondConfig, false);
-  assert.equal(negative.answer.status, 'NOT_DISPATCHED'); assert.equal(negative.answer.dispatchPerformed, false);
+  // G2's own folder has no kept request, though the history shows the job as admitted: since 1f2945c7 the outcome is unknown, not "not dispatched".
+  assert.equal(negative.answer.status, 'OUTCOME_UNKNOWN'); assert.equal(negative.answer.reason, 'ADMISSION_MISMATCH'); assert.match(negative.answer.notice, /kept request of this job is gone/);
   assert.deepEqual(f.historyBytes(), beforeG2, 'G2 adds no relay or history row'); noSend();
   assert.equal(fs.existsSync(requestZ), false);
   save('fixture-G2-negative-history.jsonl', f.historyBytes(), true);

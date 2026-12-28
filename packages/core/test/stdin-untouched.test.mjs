@@ -8,7 +8,7 @@
 // The child loads Core's public entry and the private Gateway bridge (which reach both modules), says it is ready, and
 // reads its stdin synchronously. The parent writes only after "ready" and a pause, so on a non-blocking stdin the read
 // finds the pipe empty and fails. Red on the parent commit: `touched true` and `ERR EAGAIN`.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 

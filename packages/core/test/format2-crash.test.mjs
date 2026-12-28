@@ -15,7 +15,7 @@
 //   manifest-directory-synced→ pin-directory-synced
 //   before-reply             → before-reply           (everything durable, the caller never heard)
 //   snapshot (E3)            → before-journal, journal-written, base-replaced (compaction: base written, journal not emptied)
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";

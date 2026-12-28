@@ -225,7 +225,7 @@ for (const route of process.platform === 'linux' ? ['native', 'A'] : ['A']) {
       const view = refused(run(['verify', '--directory', dir], {MEM52_FAULT: 'verify-rewrite', MEM52_ROUTE: route, MEM52_TARGET: dir,
         MEM52_HISTORY: join(dir, 'history.jsonl'), MEM52_MARK: dir + '.armed'}, rewriteHook));
       t.diagnostic(`M25_REWRITE_VIEW ${route} no private base; ${JSON.stringify(view)}`);
-      assert.deepEqual(view, {status: 'REFUSED', reason: 'PRIVATE_FILE_INVALID', detail: `${bad} is not a private ancestor (a link, or writable by group or others, or sticky, or owned by another user). Make it owner-only and not group- or other-writable, or use a location under a private directory`});
+      assert.deepEqual(view, {status: 'REFUSED', reason: 'PRIVATE_FILE_INVALID', detail: `${bad} is not a private ancestor (a link, or writable by group or others, or sticky, or owned by another user). Move the case to a private location. Leave permissions on shared system folders such as /tmp unchanged`});
       return;
     }
     const dir = join(base, 'verify-rewrite-' + route), mark = dir + '.armed';
@@ -481,7 +481,7 @@ const CAUSES = {
     nextStep: 'The temporary directory must be on an NTFS disk on this computer, not on a FAT or exFAT disk or a network share. Set TEMP (or TMP, if TEMP is not set) to a directory in your own user profile on an NTFS disk, and run the command again.'},
   ENOSYS: {detail: "This command keeps part of its working data in a private temporary file, and removes that file's name before it writes any data. This version of Windows cannot remove the name of a file that is open, so no data was written to the file.",
     nextStep: 'Run the command on Windows 10 version 1709 or later, or on Windows Server 2019 or later.'},
-  EBUSY: {detail: 'This command keeps part of its working data in a private temporary file. Another program kept that file or its folder open for more than 3 seconds, so the command stopped before it wrote any data.',
+  EBUSY: {detail: 'This command keeps part of its working data in a private temporary file. Windows reported that file or its folder busy. The command stopped after retrying, before it wrote any data.',
     nextStep: 'Run the command again. If it stops the same way, an antivirus or indexing program is probably scanning the temporary directory: exclude the directory that TEMP names from that program, or set TEMP (or TMP, if TEMP is not set) to a directory it does not scan.'},
   EPERM: {detail: 'This command keeps part of its working data in a private temporary file, in a folder that only you, the system and administrators can open. Windows refused a step on that folder or that file (restricting it, confirming that it is restricted, or removing it), so the command stopped.',
     nextStep: 'Set TEMP (or TMP, if TEMP is not set) to a directory in your own user profile on an NTFS disk, one your account fully controls, and run the command again. The command runs icacls.exe and whoami.exe from the Windows System32 folder to restrict its work folder: if Node is started with its permission model, allow child processes.'},

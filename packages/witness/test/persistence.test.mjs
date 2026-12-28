@@ -3,7 +3,8 @@
 // error; check-log audits a data directory offline; the server lock.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { buildHistory, buildScenario, collectingLogger, silentLogger, startWitness, t, tempDir, TestClient, witnessLib } from "./helpers.mjs";
@@ -242,6 +243,53 @@ test("check-log: VALID on a good log (re-verifying every signature); pinpoints a
   }
 });
 
+test("check-log beside a serving witness: an entry and its checkpoint written between the two reads are no gap; a checkpoint beyond the log still is", async (t) => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const handle = await startWitness({ dir });
+    const client = new TestClient(handle.url, handle.witness.verifierKey);
+    const h = await buildHistory({ name: "check-live", agents: 3 });
+    await client.register(h.genesis);
+    await client.post(`/v1/histories/${h.historyId}/heads`, await h.statement(0, null));
+    const files = ["log.jsonl", "checkpoints.jsonl"], read = () => files.map((name) => readFileSync(join(dir, name)));
+    const before = read();
+    await client.post(`/v1/histories/${h.historyId}/heads`, await h.statement(2, 0));
+    await handle.close();
+    const after = read();
+    assert.ok(files.every((_, i) => after[i].length > before[i].length && after[i].subarray(0, before[i].length).equals(before[i])), "the head added an entry and a checkpoint");
+    const trust = { verifierKey: handle.witness.verifierKey, origin: handle.witness.origin };
+    const put = (contents) => files.forEach((name, i) => writeFileSync(join(dir, name), contents[i]));
+    // What the serving witness writes for that head arrives when check-log has read one of the two files and opens the other.
+    put(before);
+    const { openSync } = fs;
+    let first, arrived = 0;
+    t.mock.method(fs, "openSync", (path, ...rest) => {
+      const name = files.find((file) => String(path) === join(dir, file));
+      if (name !== undefined) {
+        first ??= name;
+        if (name !== first && (arrived += 1) === 1) put(after);
+      }
+      return openSync(path, ...rest);
+    });
+    syncBuiltinESMExports();
+    let live;
+    try { live = checkLog(dir, trust); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    assert.ok(arrived >= 1, "the head arrived between the two reads");
+    assert.deepEqual([live.ok, live.problems], [true, []]);
+    // Nothing arrives: a checkpoint that lies beyond the log is found as before.
+    put([before[0], after[1]]);
+    const gap = checkLog(dir, trust);
+    assert.equal(gap.ok, false);
+    assert.deepEqual(gap.problems.map(({ file, message }) => [file, message]), [["checkpoints.jsonl", "the checkpoint covers 3 entries but log.jsonl has 2: acknowledged entries are missing"]]);
+    // A checkpoint line that can't be read is one problem; the log is still checked to its end.
+    put([after[0], Buffer.concat([before[1], Buffer.from("{}\n")])]);
+    const broken = checkLog(dir, trust);
+    assert.deepEqual([broken.ok, broken.entries, broken.problems.map(({ file }) => file)], [false, 3, ["checkpoints.jsonl"]]);
+  } finally {
+    cleanup();
+  }
+});
+
 test("server.lock: one writer; a dead holder's lock is reclaimed; another host's lock needs --force-unlock", async () => {
   const { dir, cleanup } = tempDir();
   try {
@@ -265,6 +313,7 @@ test("server.lock: one writer; a dead holder's lock is reclaimed; another host's
     // Another host: liveness unknowable.
     writeFileSync(lockPath, JSON.stringify({ pid: 1, hostname: "elsewhere.example", createdAt: Date.now() }));
     await assert.rejects(openWitness(dir), /--force-unlock/);
+    await assert.rejects(openWitness(dir), (e) => /Leave it intact\. Check every host, container and automatic restart/.test(e.message) && !/\bremove\b/.test(e.message));
     const forced = await openWitness(dir, silentLogger, { forceUnlock: true });
     await forced.close();
 

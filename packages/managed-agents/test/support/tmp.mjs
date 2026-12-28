@@ -1,9 +1,9 @@
 // Temp-dir cleanup for this package's tests (Builder, 10 Nov 2026; the Coordinator's leak fix after the irontrellistest /tmp
-// census: 37,800 directories left behind by test suites). `tracked(dir)` registers a directory a test made; one top-level
-// `after()` hook, registered when this module is imported (so at the top level of the test file), removes them all after
-// every test of the file, failed ones included. A directory a test made read-only is made writable again first, so the
+// census: 37,800 directories left behind by test suites). `tracked(dir)` registers a directory a test made; they are all removed
+// when the process of the test file ends, failed tests included. Not in a top-level `after()` hook: in a file with an `await` at its
+// top level that hook runs before the tests that come later, and took their folders away (scripts/tmp-cleanup.test.mjs). A directory a test made read-only is made writable again first, so the
 // removal cannot fail on permissions.
-import { after } from "node:test";
+import "../../../../scripts/test-runner-only.mjs";
 import { chmodSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -27,9 +27,9 @@ export function removeTree(dir) {
   rmSync(dir, { recursive: true, force: true });
 }
 
-after(() => { for (const d of dirs) removeTree(d); dirs.clear(); });
+process.on("exit", () => { for (const d of dirs) removeTree(d); dirs.clear(); });
 
-/** Registers `dir` for removal after this test file and returns it unchanged. */
+/** Registers `dir` for removal when this process ends and returns it unchanged. */
 export function tracked(dir) {
   dirs.add(dir);
   return dir;

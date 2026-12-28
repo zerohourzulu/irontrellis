@@ -55,6 +55,6 @@ Report outliers and failed runs instead of extrapolating from successful small c
 
 ## When a history nears its limits
 
-`irontrellis doctor` warns when a format-2 history reaches about 500,000 events or 500 MiB, and fails one within 10% of its hard file limit. Plan a successor history before a limit forces one: [OPERATOR §5](OPERATOR.md#5-monitoring) covers watching capacity, and [§6](OPERATOR.md#6-incident-playbook) what to do when it runs out. Don't relax validation or durability to get a better benchmark number.
+`irontrellis doctor` warns when a format-2 history reaches about 500,000 events or 500 MiB, and fails one within 10% of its hard file limit. A gateway that records calls can start too slowly for its client long before that: [measure the start](../packages/mcp-gateway/docs/OPERATIONS.md#measure-the-start-before-you-record-calls). Plan a successor history before a limit forces one: [OPERATOR §5](OPERATOR.md#5-monitoring) covers watching capacity, and [§6](OPERATOR.md#6-incident-playbook) what to do when it runs out. Don't relax validation or durability to get a better benchmark number.
 
 *Last reviewed: 24 October 2026. This page is revisited at each release.*

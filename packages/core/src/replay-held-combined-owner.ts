@@ -1,5 +1,6 @@
 import {LEDGER} from '#test-seams';
 import {ownSeam} from './seam-read.ts';
+import {tellOperator} from './operator-output.ts';
 import {writeSync} from 'node:fs';
 import {dedicatedArray} from './staging-buffer.ts';
 import {OwnerMemoryLedger,type BackingLine} from './owner-memory-ledger.ts';
@@ -45,7 +46,7 @@ export function replayHeldWithCombinedOwner(fd:number,options:CombinedReplayOpti
   const elapsedMs=Number(process.hrtime.bigint()-progressStart)/1e6;
   if(!force&&elapsedMs<nextProgressMs)return;
   nextProgressMs=elapsedMs+60000;
-  try{writeSync(2,JSON.stringify({schema:'irontrellis-replay-progress/1',phase,events:progressEvents,elapsedSeconds:Math.floor(elapsedMs/1000)})+'\n');}catch{}
+  try{tellOperator(JSON.stringify({schema:'irontrellis-replay-progress/1',phase,events:progressEvents,elapsedSeconds:Math.floor(elapsedMs/1000)})+'\n',line=>writeSync(2,line));}catch{}
  };
  progress('replay-start',true);
  const observeCommit=ownSeam(LEDGER,'commit');

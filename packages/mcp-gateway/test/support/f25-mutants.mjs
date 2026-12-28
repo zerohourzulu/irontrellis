@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 
-const OPS = '/packages/mcp-gateway/dist/ops-refusal-output.js', GATEWAY = '/packages/mcp-gateway/dist/gateway.js', REFUSALS = '/packages/mcp-gateway/dist/operator-refusals.js';
+const OPS = '/packages/mcp-gateway/dist/ops-refusal-output.js', PUBLIC_ERROR = '/packages/mcp-gateway/dist/gateway-public-error.js', REFUSALS = '/packages/mcp-gateway/dist/operator-refusals.js';
 const SERVER = '/packages/mcp-gateway/dist/server.js', OPS_MAIN = '/packages/mcp-gateway/dist/ops-main.js', CORE_RECORDS = '/packages/core/dist/operator-records.js';
 const WITNESS_SERVER = '/packages/witness/dist/server.js', HARNESS = '/scripts/refusal-render.test.mjs', SCAN = '/scripts/refusal-scan.mjs';
 const SEND = '        recordClientResult(value, scope);\n';
@@ -17,8 +17,8 @@ export const MUTANTS = {
   'skip-ops-writer': [[OPS, 'import { recordOpsRefusal, statedEffect } from "./operator-refusals.js";', 'import { statedEffect } from "./operator-refusals.js";\nconst recordOpsRefusal = () => {};']],
   // Test 14: the client writer moved into the builder (publicError), which can run more than once for one failure (review L2).
   'writer-in-public-error': [
-    [GATEWAY, 'import { buildRelayQueue } from "./relay-queue.js";', 'import { buildRelayQueue } from "./relay-queue.js";\nimport { recordClientResult as f25RecordClientResult } from "./operator-refusals.js";'],
-    [GATEWAY, 'export function publicError(error, dispatch = "UNKNOWN") {', 'export function publicError(error, dispatch = "UNKNOWN") { const built = publicErrorBuilt(error, dispatch); f25RecordClientResult(built); return built; }\nfunction publicErrorBuilt(error, dispatch = "UNKNOWN") {'],
+    [PUBLIC_ERROR, 'import { UpstreamRateLimited } from "./stdio.js";', 'import { UpstreamRateLimited } from "./stdio.js";\nimport { recordClientResult as f25RecordClientResult } from "./operator-refusals.js";'],
+    [PUBLIC_ERROR, 'export function publicError(error, dispatch = "UNKNOWN") {', 'export function publicError(error, dispatch = "UNKNOWN") { const built = publicErrorBuilt(error, dispatch); f25RecordClientResult(built); return built; }\nfunction publicErrorBuilt(error, dispatch = "UNKNOWN") {'],
     [SERVER, SEND, '\n'],
   ],
   // Test 14 (the base's behaviour): no line is ever written.
@@ -37,11 +37,11 @@ export const MUTANTS = {
   'store-detail-mcp': [[SERVER, SEND, '        recordClientResult(value, scope, "tools/call " + JSON.stringify(params));\n']],
   // Test 45 (the base's ops command): no f25 module is loaded by the ops command at all.
   'ops-no-f25': [
-    [OPS_MAIN, 'import { recordRelayResult } from "./operator-refusals.js";', 'const recordRelayResult = () => {};'],
+    [OPS_MAIN, 'import { recordBeforeOwnerAct, recordOwnerWord, recordRelayResult } from "./operator-refusals.js";', 'const recordBeforeOwnerAct = () => {}, recordOwnerWord = () => {}, recordRelayResult = () => {};'],
     [OPS, 'import { recordOpsRefusal, statedEffect } from "./operator-refusals.js";', 'const recordOpsRefusal = () => {}, statedEffect = (_text, fallback) => fallback;'],
   ],
   // Test 45: the ops command reads the operator cache on every run.
-  'ops-auto-step': [[OPS_MAIN, 'import { recordRelayResult } from "./operator-refusals.js";', 'import { recordRelayResult } from "./operator-refusals.js";\nimport { readCache as f25ReadCache, operatorHome as f25Home } from "@ramex-labs/irontrellis/internal-operator";\nf25ReadCache(f25Home(false));']],
+  'ops-auto-step': [[OPS_MAIN, 'import { recordBeforeOwnerAct, recordOwnerWord, recordRelayResult } from "./operator-refusals.js";', 'import { recordBeforeOwnerAct, recordOwnerWord, recordRelayResult } from "./operator-refusals.js";\nimport { readCache as f25ReadCache, operatorHome as f25Home } from "@ramex-labs/irontrellis/internal-operator";\nf25ReadCache(f25Home(false));']],
   // Test 28: one line per refused HTTP request instead of the hourly count.
   'per-request-lines': [
     [WITNESS_SERVER, 'import { HourlyRefusalCounter } from "@ramex-labs/irontrellis/internal-operator";', 'import { HourlyRefusalCounter, recordRefusal } from "@ramex-labs/irontrellis/internal-operator";'],

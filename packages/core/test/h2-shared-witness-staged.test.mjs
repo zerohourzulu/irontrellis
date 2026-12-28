@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { tracked } from './support/tmp.mjs';
 import { startFakeWitness } from './helpers/fake-witness.mjs';
+import { inWords, measured, stallOf } from './helpers/machine-time.mjs';
 import { h2Trace, setH2AwaitHook, HISTORY_READS } from '#test-seams';
 import * as SEAMS from '#test-seams';
 import { writerLockHolder } from './support/writer-lock-holder.mjs';
@@ -150,9 +151,21 @@ test('staged shared witness recovery: reconcile a remotely accepted rotation aft
   catch (caught) { error = caught; }
   assert.ok(error !== undefined || result?.status === 'NOT_ADMITTED'); assert.equal(a.calls, 0);
   assert.deepEqual(readFileSync(f.config.historyFile), before);
-  f.restoreNetwork(); h2Trace.length = 0; await shared.prepareWitness();
-  assert.ok(h2Trace.some(entry => entry.kind === 'VALIDATE' && entry.name === 'AUXILIARY'),
-    'recovery has a fresh auxiliary validation before its separate prepared-event append');
+  const pending = core.pendingRotationPathFor(f.config.historyFile), kept = readFileSync(pending);
+  const stillPending = async what => {
+    await f.owner.flush().catch(() => undefined);
+    assert.deepEqual([readFileSync(f.config.historyFile), readFileSync(pending)], [before, kept], what);
+  };
+  await stillPending('a silent witness: the owner completes nothing');
+  f.restoreNetwork();
+  await assert.rejects(shared.prepareWitness(), error => error.code === 'WITNESS_UNAVAILABLE' && error.detail?.reason === 'ROTATION_PENDING');
+  assert.deepEqual(readFileSync(f.config.historyFile), before, 'the gateway settles no owner key change');
+  const asked = f.proxies[0].requests.length; let lengthAtQuestion;
+  f.armTransport('headers-resolved', () => { lengthAtQuestion = statSync(f.config.historyFile).size; }, `/v1/histories/${core.historyIdOfGenesis(f.owner.exportHistory()[0])}`);
+  await f.owner.flush(); // what "irontrellis witness sync" does
+  assert.ok(f.proxies[0].requests.slice(asked).some(request => request.method === 'GET'), 'the owner asks the witness again');
+  assert.equal(lengthAtQuestion, before.length, 'and asks before it completes the change');
+  await shared.prepareWitness();
   const events = readFileSync(f.config.historyFile, 'utf8').trim().split('\n').map(line => JSON.parse(line).event);
   assert.equal(events.filter(event => event.id === record.event.id).length, 1, 'reconciliation appends exactly the accepted prepared event once');
   h2Trace.length = 0;
@@ -160,6 +173,16 @@ test('staged shared witness recovery: reconcile a remotely accepted rotation aft
   assert.equal(result.invocation.status, 'SUBMITTED', JSON.stringify(result)); assert.equal(a.calls, 1);
   assert.deepEqual(h2Trace.filter(entry => entry.kind === 'VALIDATE').map(entry => entry.name), ['V1', 'V2']);
   assert.deepEqual(f.proxies[0].failures, []);
+});
+
+test('staged shared witness recovery: an answer that does not verify completes no owner key change', { timeout: 60000 }, async t => {
+  const f = await setup(t, { rotationReplyLoss: true }), { before } = await leaveAcceptedRotationPending(f);
+  const pending = core.pendingRotationPathFor(f.config.historyFile), kept = readFileSync(pending);
+  f.restoreNetwork(); f.proxies[0].witness.tamper = 'proof';
+  const asked = f.proxies[0].requests.length;
+  await assert.rejects(f.owner.flush(), error => error.code === 'WITNESS_UNAVAILABLE' || error.code === 'WITNESS_INVALID_RESPONSE');
+  assert.ok(f.proxies[0].requests.length > asked, 'the witness was asked');
+  assert.deepEqual([readFileSync(f.config.historyFile), readFileSync(pending)], [before, kept]);
 });
 
 test('staged shared witness queue: close delivers a missed emergency rotation before later heads', { timeout: 60000 }, async t => {
@@ -921,7 +944,27 @@ test('MR-464 reconcile cause (QUERY, renewal past the deadline): the QUERY read\
 });
 
 // r14b (Coordinator 20261127T024134Z), on the gateway's shared core, from r14b's probes.
-test('reconcile (A, r14b-5): an outcome another handle records while the projection read waits is answered as recorded; the adapter is not asked', { timeout: 45000 }, async t => {
+// Invalid when a step was refused because the witness answer was too old (an answer counts for 1,000 ms) and the disk took those
+// 1,000 ms since the last witness check began. The refusal itself is right; it only ends this row before its subject.
+// Only the two messages of an answer that is too old count. The same code and reason also stand for a witness binding that changed or
+// cannot be loaded, and that stays a finding.
+// The normal figures are fixed: 72 calls in the check and 20 more up to the step that is refused; the most the 72 took, 44 ms (the
+// 20 were not timed in quiet). Source: 20 quiet runs, 10 on each of Node 22.23.5 and 24.19.0, local disk, 24 December 2026, in ms:
+// 16 20 18 21 15 19 18 16 16 44, then 22 16 17 14 17 17 17 19 18 18. The 44 stands alone; it was one slower round of the whole disk.
+const CHECK_DISK = { calls: 92, ms: 44 };
+const TOO_OLD = /^A current witness view was not established by renewal\.$|requires a remote witness check before it is read \(requireOnOpen\)/;
+test('reconcile (A, r14b-5): an outcome another handle records while the projection read waits is answered as recorded; the adapter is not asked', { timeout: 45000 }, t => measured(t, async (t, m) => {
+  const checks = [], check = WitnessSession.prototype.check;
+  WitnessSession.prototype.check = async function (...args) {
+    const window = { from: performance.now() }; checks.push(window);
+    try { return await check.apply(this, args); } finally { window.to = performance.now(); }
+  };
+  t.after(() => { WitnessSession.prototype.check = check; });
+  m.invalidIf(error => {
+    if (error?.code !== 'WITNESS_UNAVAILABLE' || error.detail?.reason !== 'NOT_CHECKED' || !TOO_OLD.test(error.message) || checks.length === 0) return undefined;
+    const from = checks.at(-1).from, to = performance.now(), disk = m.disk.between(from, to);
+    return to - from >= 1000 && to - from - stallOf(disk, CHECK_DISK) < 1000 ? `a witness answer counts for 1,000 ms, and since the last witness check began ${inWords(disk)}` : undefined;
+  });
   const first = await sharedContended(t, { trigger: 'settlement-sign', wait: 'record-append-lock-wait', releaseMs: null, setupOptions: { count: 1 }, queued: false });
   assert.equal(first.result.invocation?.status, 'OUTCOME_UNKNOWN');
   const peer = await openGatewaySharedCore(first.f.local);
@@ -939,7 +982,8 @@ test('reconcile (A, r14b-5): an outcome another handle records while the project
   assert.ok(didWait); assert.equal(added?.recorded, true);
   assert.equal(result.status, 'RECONCILIATION_ONLY'); assert.equal(result.result?.status, 'RETRY', JSON.stringify(result.result));
   assert.equal(recoveryCalls, 0, 'answered from the fresh query, without the adapter'); assert.equal(first.a.calls, 1);
-});
+  t.diagnostic(`${checks.length} witness checks; the most disk calls in one: ${inWords(checks.map(c => m.disk.between(c.from, c.to)).reduce((a, b) => (b.count > a.count ? b : a)))}`);
+}));
 test('dispatch (A, r14b-2): after a dispatch-lock-wait, a witness renewal that ends past the 5 s deadline is refused before the adapter call', { timeout: 30000 }, async t => {
   const f = await setup(t), shared = await openGatewaySharedCore(f.local), holder = await writerLockHolder(t), a = adapter();
   t.after(() => shared.close().catch(() => {})); t.after(() => setH2AwaitHook(undefined));
@@ -1164,7 +1208,9 @@ for (const [site, plan, options] of [
   // MR-415 (3): the round-3 Windows failure kept as a test. A real 1.2 s stall at the reconcile's withinPhase expires the view on
   // its own before the planned stall. Held, the clocks ignore it: the planned stall is still the only expiry, renewed once by the
   // helper. Not held (the contrast), the natural expiry spends the operation's renewal (MR-298) and the planned stall keeps today's
-  // OUTCOME_UNKNOWN: so the injection is real, and the hold cannot make a record test vacuous.
+  // OUTCOME_UNKNOWN: so the injection is real, and the hold cannot make a record test vacuous. "Not held" means that the clocks
+  // count this one stall, for as long as it really lasted, and nothing else. When they ran freely, the view could also end between
+  // the lock wait and the next read; that spent the renewal before the stall, and the planned stall was never reached.
   ['record append, a natural expiry before it, clocks held', [{ after: 'execution/gatewaySharedCoreForStore/run/checkedSign/signHash:1', at: 'store/hashHistoryPrefix/entry' }], { natural: true }],
   ['record append, a natural expiry before it, clocks not held', [{ after: 'execution/gatewaySharedCoreForStore/run/checkedSign/signHash:1', at: 'store/hashHistoryPrefix/entry' }], { natural: true, hold: false }],
 ]) {
@@ -1176,7 +1222,7 @@ for (const [site, plan, options] of [
     assert.equal(first.result.invocation?.status, 'OUTCOME_UNKNOWN', JSON.stringify(first.result)); assert.equal(first.a.calls, 1);
     const trigger = 'coordinators/reconcile/withinPhase:1', wait = 'reconcile-projection-lock-wait', hf = first.f.config.historyFile;
     let armed = true, waiting = false, spun = false, s;
-    if (hold) clock.hold(); // before the run's own renewals: from then on only the planned stall expires the view
+    clock.hold(); // before the run's own renewals: from then on only the stalls of this test expire the view
     // MR413_TRACE=1 (Astra 20261213T053524Z): every await from the start of the run, in order (renewals, phase and sign hits), with
     // the spin, the stalls, the cause and the adapter calls, one JSON line per run. Diagnostic only: no assertion reads it.
     const full = [], traceAll = process.env.MR413_TRACE === '1';
@@ -1184,7 +1230,7 @@ for (const [site, plan, options] of [
       if (traceAll && full.length < 600) full.push((spun ? 'S:' : '') + name);
       if (armed && name === trigger) { armed = false; first.holder.hold(hf); }
       // At the reconcile's retry after the lock wait (where round 3's expiry came): the projection read that follows then meets it.
-      if (natural && !spun && waiting && name === trigger) { spun = true; spinFor(1200); }
+      if (natural && !spun && waiting && name === trigger) { spun = true; const from = performance.now(); spinFor(1200); if (!hold) clock.pass(Math.ceil(performance.now() - from)); }
       if (!waiting && name === wait && first.holder.isHolding(hf)) { waiting = true; first.holder.releaseAfter(hf, 200); s = entryStalls(t, clock, plan, { hold }); }
       s?.hook(name);
       return undefined; });

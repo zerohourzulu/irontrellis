@@ -1,8 +1,12 @@
 # How IronTrellis was tested
 
-*IronTrellis keeps a signed, replayable history of the authority given to AI agents. This page says how it was tested, what each test found, and where the result files are. RAmEx Labs, updated 22 December 2026. For developers. Test counts come from recorded results. The files for the test, conformance, checker, fuzzing, crash and Shadownet rows are in `verification/testing/`, each listed with its SHA-256 under [Evidence](#evidence).*
+*For developers and operators. Updated 26 December 2026. This page explains how to check the test coverage of a release and how to read the results of earlier runs.*
 
-**Which versions these results cover.** The final checks below cover 1.0.0-rc.3. In the summary table, rows cover 1.0.0-rc.2 unless they specify another version. For the later test results, check the version or development build listed with each run. For 1.0.0-rc.4, open the [CI run](https://github.com/zerohourzulu/irontrellis/actions/workflows/ci.yml) for the exact commit, platform and Node.js version. Check whether `Test` reached Hooks on Linux and macOS. On Windows, check whether `Test hooks` ran. A successful job can include skips. Read the fresh-install results separately.
+**Start with the [release page](https://github.com/zerohourzulu/irontrellis/releases).** Select the version you installed. Use its results and the workflow runs for that commit to check the platform, Node.js version, tests passed, failures and skips. A successful job can include skipped tests. A step that never ran provides no result.
+
+**Where to look.** On Linux and macOS, open the `Test` log and check which packages ran, including Hooks. On Windows, check each package step separately. If an earlier step failed, later suites may have been skipped. Check the fresh installation jobs separately to see whether the packed packages installed and ran. The workflows are [Linux and Windows](../.github/workflows/ci.yml), [macOS on Node.js 22](../.github/workflows/ci-macos-22.yml), [macOS on Node.js 24](../.github/workflows/ci-macos-24.yml) and [macOS installation](../.github/workflows/ci-macos-install.yml).
+
+**Earlier results.** The final release checks below cover 1.0.0-rc.3. The summary table covers 1.0.0-rc.2 unless a row identifies another version. Development runs apply only to the builds and environments named. See [Evidence](#evidence) for the files under `verification/testing/` and their SHA-256 digests.
 
 **What testing can show.** Testing finds bugs but cannot establish that none remain. There has been no external security audit. See [known issues](records/KNOWN-ISSUES-r4.md) and the development results below for limitations and open questions.
 
@@ -108,9 +112,9 @@ On each version, 44 checks that passed as administrator were skipped under the s
 
 In all four runs, the machine-state check failed before and after the first six package suites. Eight more suites ran after the second check. The final check of the working tree passed each time.
 
-On Windows, Anchor Outbox cannot open and Remote Tools cannot set up the protected-evidence profile. Managed Agents skips its POSIX ownership and permission check for the journal. Reading the journal can follow a symbolic link at the file itself, an exception to the package README. The Windows update test left the target unchanged and replaced the link. Check access to the journal and its folder. See [Windows package limits](PLATFORMS.md#windows-package-limits-in-100-rc4).
+On Windows, Anchor Outbox cannot open and Remote Tools cannot set up the protected-evidence profile. Managed Agents skips its POSIX ownership and permission check for the journal. Reading the journal can follow a symbolic link at the file itself, an exception to the package README. The Windows update test left the target unchanged and replaced the link. Check access to the journal and its folder. See [Windows package limits](PLATFORMS.md#windows-package-limits).
 
-**What GitHub runs on Windows.** For 1.0.0-rc.4, we expect the Windows job to fail at or before the Hooks tests. For Node.js 22 and 24, the job schedules six package suites in order. Core runs first, followed by CLI, Hooks, MCP Gateway, MCP Evidence and Witness. When a suite fails, the remaining suites for that Node.js version are skipped. Cleanup can still run. The job lists a separate Python test step. It runs no other Node.js package suites on Windows.
+**What GitHub runs on Windows.** For Node.js 22 and 24, the job schedules six package suites in order. Core runs first, followed by CLI, Hooks, MCP Gateway, MCP Evidence and Witness. When a suite fails, the remaining suites for that Node.js version are skipped. Cleanup can still run. The job lists a separate Python test step. It runs no other Node.js package suites on Windows.
 
 Before tagging, the release process waits for CI to finish. Only the Windows jobs for Node.js 22 and 24 may fail. A canceled job stops the release. After tagging, the [release workflow](../.github/workflows/release.yml) verifies the tag and runs its own tests on Ubuntu. Publishing to npm depends on those checks.
 
@@ -165,15 +169,15 @@ The full Linux run below tested commit `5360ce77`. The release keeps its impleme
 
 - **Linux.** One run of the full test set on 09 December 2026, on a Linux test machine (Ubuntu 24.04, 8 virtual CPUs, 45 GiB of memory, Node 24.19.0): the tests of 11 packages (7,986 tests), the repository's own tests (99), the Python verifier's tests and the repository's checks (the refusal table, document coherence, the frozen vectors, the suite indexes and the test assertions).
 - **Windows.** On a Windows virtual machine, as an administrator account and as a standard account: the CLI and hooks tests (879 and 525 tests) on 09 December 2026 at commit `dbb95333`, which differs from `5360ce77` only in tests, then the hooks tests (526) again at `5360ce77`.
-- **Results.** Linux: every check clean; 7,812 package tests pass, 0 fail, 174 skipped; the repository's tests 98 pass, 0 fail, 1 skipped. Windows: 0 failures in every run on either account.
+- **Results.** Linux at `5360ce77` had 7,812 package tests pass and 174 skipped. Of the repository tests, 98 passed and one was skipped. None failed. The follow-up at `5cc6f6bc` had one package test failure. Windows had no failures on either account.
 - **Skips.** Most skips are tests for another platform (123 are Windows-only). 12 are the Vault and Rekor tests (8 and 4): this run had no Vault server and no local Rekor log, so the tests that need them were skipped. The run was not made as root, so the tests that need root did not run (known issue 46).
-- **Evidence.** The result files of these runs are not yet listed under [Evidence](#evidence).
+- **Evidence.** The [published evidence](#evidence) does not include the result files for these runs.
 
 ## Summary
 
 | Kind | Scale | Why it matters | Result | What it found |
 |---|---|---|---|---|
-| Final release checks of 1.0.0-rc.3 | One full run on Linux, and runs on Windows as an administrator and as a standard account, on 09 December 2026 ([details](#final-release-checks-of-100-rc3)) | The initial Linux run and the follow-up used different commits. One check failed on the follow-up. | Linux: every check clean; 7,812 package tests pass, 0 fail, 174 skipped; the repository's tests 98 pass, 0 fail, 1 skipped. Windows: 0 failures in every run on either account | See [details](#final-release-checks-of-100-rc3) |
+| Final release checks of 1.0.0-rc.3 | Two Linux runs and Windows checks on administrator and standard accounts on 9 December 2026 | The second Linux run included updated guides and CLI data covered by a package hash check. | Linux at `5360ce77` had 7,812 package tests pass and 174 skipped. Of the repository tests, 98 passed and one was skipped. None failed. The follow-up at `5cc6f6bc` had one package test failure. Windows had no failures on either account | See [details](#final-release-checks-of-100-rc3) |
 | Unit and integration tests | 1,800 tests in 14 packages, plus a 70-step fresh-install check | Rules, refusals and error codes, and that the packages work as the READMEs say once installed | Linux: 1,787 pass, 0 fail, 13 skipped; install check 70/70 | Nothing new |
 | Private-function inventory | 909 files and 158 call sites, scanned on an earlier commit of 1.0.0-rc.3 whose source is the same as the tested commit's | Only the code meant to call the engine's private replay and memory-budget functions may call them; a new caller fails the check until it is reviewed | Passed: every call site matches the pinned list; 6 of 6 deliberately added callers were refused; the two tests that check who may call the receipt scans passed, with no skips | Nothing new |
 | Large history | A history of 40,000 admitted calls (120,016 events in 80,004 files), run twice, on two machines, with the same result, on an earlier commit of 1.0.0-rc.3 | Verification must finish within bounded memory on a large history, and the other operator commands must leave the history unchanged | Passed on both machines: verify used at most 461,029,376 bytes (about 440 MiB) of memory; snapshot and inspect finished without error; the history was unchanged afterwards | Nothing new |
@@ -181,7 +185,7 @@ The full Linux run below tested commit `5360ce77`. The release keeps its impleme
 | Packing finished calls | 4,096 calls packed, on an earlier commit of 1.0.0-rc.3 | Packing moves the record files of finished calls into one pack; it must take exactly the calls in its scope and refuse damaged input | Passed: 6 of 6 scope checks; 9 of 9 control cases, built to fail, failed as they must | Nothing new |
 | Mutation testing | Linux: 159 mutants (149, plus 10 for fixes made in December), then reruns on changed files (43, 50, 58 and 4 mutants). Windows: 58 mutants, including runs on real FAT32 and exFAT disks and as a standard account. All on 1.0.0-rc.3 commits from December | A mutant is a deliberately broken copy of the code. A mutant that no test catches shows a gap in the tests | Linux: every mutant made a test fail on the behavior it breaks; the reruns caught 43 of 43, 50 of 50, 58 of 58 and 4 of 4. Windows: every mutant ran and none was skipped; each made a test fail on the behavior it breaks, except one shown to change nothing on any platform, which was replaced by one that does | Nothing new |
 | Conformance vectors | 706 vectors in 7 suites | Each vector fixes the exact expected result for one input; any implementation must match it field by field | 706 of 706 match | Nothing new |
-| A separately written checker | 4 suites, re-checked on 24 October 2026 | A second implementation, written from the specification text alone without seeing the engine, catches ambiguities in the spec as well as bugs | v2-regenerated 446 of 460 checks agree; the other 3 suites agree in full | The 14 differences are the newest vectors (session time horizon), which the checker predates. Its own gaps are listed in KI 91 |
+| A separately written checker | 4 suites, re-checked on 24 October 2026 | A second implementation, written by Claude using the specification and its cited sources, including engine code, catches ambiguities in the spec as well as bugs | v2-regenerated 446 of 460 checks agree; the other 3 suites agree in full | The 14 differences are the newest vectors (session time horizon), which the checker predates. Its own gaps are listed in KI 91 |
 | Comparison with the earlier engine | 53,984 authorization decisions, 8,932 incremental ones and 773 queries | On Continuity 0.2 histories, the engine must decide exactly as the frozen Continuity 0.2 engine did | All agree | The old engine crashed 7 times on unsorted grants; the tests cover those inputs |
 | Fuzzing, first campaign | 336,201,610 iterations over 7 targets, 23 hours | Random, structure-aware damage to histories, files, commands and network requests: nothing may crash untyped or accept an altered signature | 27 failure records; on re-check 22 pass and 5 still differ | 3 bugs, fixed (a command-line option order, a line-splitting rule, a `-0` position); 3 code differences kept as KI 72, 74 and 75 |
 | Fuzzing, format 2 against the separately written checker | 880,839,324 iterations, 23 hours | Two readers must never disagree on whether a history is valid | 327 failure groups | **1 engine bug:** a migrated history could carry a version list that contradicts its own source. Fixed in this release, with 4 test vectors. The rest are gaps in the separately written checker, or refusal-code differences from the Python verifier (KI 88–90) |
@@ -199,7 +203,7 @@ The full Linux run below tested commit `5360ce77`. The release keeps its impleme
 
 ## Owner key recovery
 
-These checks tested the code of this release, 1.0.0-rc.3, not 1.0.0-rc.2. They ran in the full test runs of the code that adds the recovery writer (`irontrellis owner recover`) and the witness recovery signer. Both runs were all green. Their result files are not yet listed under [Evidence](#evidence).
+These checks covered 1.0.0-rc.3. They ran in the full test runs of the code that adds the recovery writer (`irontrellis owner recover`) and the witness recovery signer. Both runs were all green. Their result files are not yet listed under [Evidence](#evidence).
 
 **The recovery writer.**
 - **Programming-interface cases checked:** the read-only preview and a writing handle give the same verdict in every combination of the witness setup (no witness policy, a valid minimum policy, a malformed minimum policy, a malformed side file, a bound witness with its side file removed, a policy passed to open) and the current key (a surviving current key, or none). In each case: the identical refusal (code, reason, details) or the identical plan, and the preview writes and sends nothing.
@@ -222,11 +226,11 @@ These checks tested the code of this release, 1.0.0-rc.3, not 1.0.0-rc.2. They r
 
 **Skipped tests.** Some tests skip when their environment is missing. The report sometimes omits the reason. Twelve tests skip when run as root. The Vault tests need a Vault server (Docker, or `IRONTRELLIS_VAULT_ADDR` and `IRONTRELLIS_VAULT_TOKEN`). The ssh-agent tests need OpenSSH. POSIX-only tests skip on Windows. So the skip count in the summary is that run's, and depends on the host (KI 46).
 
-**Node versions.** CI runs the tests on Node 22 and 24, and the fresh-install check on Node 24 and on 22.18.0, the oldest version the packages accept (`.github/workflows/ci.yml`; `engines` is `>=22.18.0`).
+**Node versions.** CI runs the tests on Node 22 and 24, and the fresh-install check on Node 24 and on 22.18.0, the oldest version the packages accept (`.github/workflows/ci.yml` and `ci-macos-*.yml`; `engines` is `>=22.18.0`).
 
 **The conformance suites** were generated by the engine, except the legacy suite (Continuity's own vectors) and v2 (made by the specification's generator). Every run without `--json` prints "Finite selected-vector evidence, not full protocol certification", and we mean it.
 
-**The separately written checker** is advisory, not a proof. It was written by a separate AI agent (OpenAI Codex) from the specification alone. Where it and the engine disagree, we decide from the specification which one is wrong, and record the answer.
+**The separately written checker** provides a second opinion. Claude wrote it in October 2026 using the specification and the sources it cites. The duty rules cite two files from an earlier engine. Claude had also worked on the engine, so both implementations can share a misunderstanding. Claude corrected the checker after comparing its results with the engine’s. OpenAI Codex tested the corrected checker on 14 October 2026. All 446 checks agreed on that revision of the 234-vector suite. The summary table records a later comparison with a different set of checks. When the implementations disagree, we review the specification and record the decision.
 
 **Fuzzing.** The fuzzer is in the repository (`fuzz/`). A format-2 extension of the fuzzer is in the repository from this release: format-2 seeds and re-signing, and a comparison with the Python package's format-2 subset (`fuzz/README.md`). The second campaign ran an earlier, separate version of it, not this code. A third campaign is still running and isn't counted here.
 
@@ -329,16 +333,18 @@ Use a clean checkout of the commit you want to test. The [release checklist](../
 
 ```sh
 pnpm install --frozen-lockfile && pnpm build
-pnpm test                                   # the package tests (1,800 at 1.0.0-rc.2)
-pnpm verify:install                         # the fresh-install check
-node conformance/run.mjs --suite v2-regenerated --adapter …   # one conformance suite
-node fuzz/run.mjs …                         # the fuzzer (formats 1 and 2)
+pnpm test
+pnpm verify:install
+node scripts/with-test-seams.mjs conformance/run.mjs --suite v2-regenerated --adapter conformance/adapters/node.mjs
+node scripts/with-test-seams.mjs fuzz/run.mjs …
 ```
+
+These build, then run the package tests (1,800 at 1.0.0-rc.2), the fresh-install check, one conformance suite and the fuzzer (formats 1 and 2).
 
 The chapter 1 check is on [its own page](examples/chapter-1-record.md).
 
 ## Evidence
 
-Every result file is listed with its SHA-256, what it shows and any redaction in [verification/testing/MANIFEST.md](../verification/testing/MANIFEST.md): the test and install results (Linux and Mac), the conformance results, the separately written checker's results, both fuzz campaign reports, the crash and kill audit, and the network runs. The published Lean selection, with the commands to rebuild it and print each theorem's axioms, is in [verification/SelectLeanProofs/](../verification/SelectLeanProofs/).
+The [testing manifest](../verification/testing/MANIFEST.md) lists SHA-256 hashes and redactions for 43 published files. These cover Linux and Mac tests and installation checks, conformance, the separate checker, two fuzzing campaigns, the crash and kill audit, and network runs. The manifest covers only those files.
 
-*Last reviewed: 22 December 2026. This page is revisited at each release.*
+The [selected Lean proofs](../verification/SelectLeanProofs/) include commands to rebuild them and print each theorem’s axioms.

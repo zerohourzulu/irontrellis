@@ -40,6 +40,8 @@ const outcome = (storage) => { try { ops.acquireHostLease(storage).release(); re
 // MR-224 N6: a refusal is asserted by its reason, the next step its projection names, so a case cannot pass for another reason
 // (at the parent a record with a `place` was simply unreadable). The text is the product's fixed literal.
 const OTHER_PLACE = "Wait for the recorded holder to finish. Its lease was written in another container, boot or namespace, or by an older gateway, or this machine has no readable machine id, so neither this start nor irontrellis-mcp-ops recover-dead-host can judge it. Once you have confirmed that the recorded holder has stopped, stop every gateway and operator command for this storage directory, delete gateway-host.lock.json from it, then start again.";
+/** The same machine after a restart (or a copy of it): refused as any other place, in words that say what is known. */
+const OTHER_BOOT = "This machine has been started again since that lease was written (the same machine id, another boot), so the recorded holder ended with the earlier boot, unless this machine is a copy of another one or was made from the same image. This start cannot tell the two apart, nor whether another machine uses this storage directory. If this machine is a copy of another, or was made from the same image as one that uses this storage directory, stop. Otherwise run `irontrellis-mcp-ops recover-dead-host --storage <configured-storage-directory>`: it shows what the lease records and what you have to confirm.";
 const refusalStep = (storage) => { try { ops.acquireHostLease(storage).release(); return "TAKEN_OVER"; } catch (error) { return error?.hostOwned?.nextStep ?? error?.code ?? String(error); } };
 
 test("H1: a lease of an ended pid is taken over only when platform, machine, boot, PID namespace and time namespace are the starter's own", async (t) => {
@@ -67,11 +69,14 @@ test("H1: a lease of an ended pid is taken over only when platform, machine, boo
     "another boot": { boot: "00000000-0000-4000-8000-000000000000" },
     "another PID namespace": { pidNamespace: "pid:[1]" },
     "another time namespace": { timeNamespace: "time:[1]" },
+    "another boot and another machine": { boot: "00000000-0000-4000-8000-000000000000", machine: process.platform === "linux" ? "0".repeat(32) : "volume:1" },
+    "another boot and another PID namespace": { boot: "00000000-0000-4000-8000-000000000000", pidNamespace: "pid:[1]" },
+    "a boot that could not be read": { boot: "unreadable" },
     "another platform": { platform: process.platform === "win32" ? "linux" : "win32" },
   };
   for (const [label, change] of Object.entries(foreign)) {
     const bytes = plant(lock, { ...ended, place: { ...own.place, ...change } });
-    assert.equal(refusalStep(storage), OTHER_PLACE, label + ": refused, for its place");
+    assert.equal(refusalStep(storage), label === "another boot" && process.platform === "linux" ? OTHER_BOOT : OTHER_PLACE, label + ": refused, for its place");
     assert.deepEqual(readFileSync(lock), bytes, label + ": the lease is untouched");
   }
 });

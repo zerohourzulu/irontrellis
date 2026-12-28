@@ -5,7 +5,7 @@
 // (stop: "tree-kill-failed" or "tree-kill-timeout"), with a next step. A taskkill that succeeds, and POSIX, keep today's refusals
 // byte for byte. The Windows arms run on every host with process.platform forced to "win32" and taskkill stood in for through the
 // setTaskkillForTests seam (as in mr426-b-row44.test.mjs); this code runs only on a signer's timeout or overflow.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

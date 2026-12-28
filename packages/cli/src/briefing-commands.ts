@@ -60,6 +60,11 @@ function signIn(): SignIn {
   const loginAccount = sudo && login !== undefined ? Object.freeze({ ...(login.id === undefined ? {} : { id: login.id }), ...(login.name === undefined ? {} : { name: login.name }) }) : undefined;
   return { me, session, sudo, home, cache, ...(loginAccount === undefined ? {} : { loginAccount }) };
 }
+// Use only the file name, including in briefings requested with --no-names.
+const stateWarning = "IronTrellis cannot load operator-state.json. Operator records cannot save refusals or count missed entries. The hook can still record refusals in the signed history.";
+function stateNotice(cache: OperatorCache): string | undefined {
+  return cacheWriteRefusal(cache) === undefined ? undefined : stateWarning;
+}
 let knownIssuesCache: KnownIssues | undefined | null = null;
 const knownIssues = (): KnownIssues | undefined => { if (knownIssuesCache === null) knownIssuesCache = B().readKnownIssues(KNOWN_ISSUES_FILE); return knownIssuesCache; };
 const viewOf = (state: Readonly<{ events: unknown; eventHistoryHashes: unknown; head: unknown }>): HistoryView => state as unknown as HistoryView;
@@ -115,7 +120,7 @@ function firstTimeSetup(ctx: SignIn, path: string): Readonly<{ ok: boolean; reas
 }
 const folderMissing = (facts: WindowsRecordFacts): boolean => { try { return facts.folder !== "" && fs.lstatSync(facts.folder, { throwIfNoEntry: false }) === undefined; } catch { return false; } };
 /** MR-274: the digest's own last line when its briefing-shown line could not be written. */
-const notRecordedLine = (reason: string): string => "This briefing was not recorded: " + reason + ". Run irontrellis brief to set up the record.\n";
+const notRecordedLine = (reason: string): string => reason === NOT_RECORDED_WORDS.NOT_CONFIRMED ? "This briefing may be missing from the records: " + reason + ".\n" : "This briefing was not recorded: " + reason + ". Run irontrellis brief to set up the record.\n";
 /** C6: one cursor-check-failed line per distinct finding (the same cursor and the same found head write no second line). */
 function noteCursorFailure(ctx: SignIn, built: Built, path: string): void {
   const status = built.briefing.cursorCheck.status;
@@ -200,6 +205,8 @@ export async function fullBriefingStep(commandName: string | undefined, io: Read
     flushEarlierCounts(ctx.cache, new Date(now).toISOString().slice(0, 10), "irontrellis");
     const b = built.briefing;
     if (interactive) {
+      const notice = stateNotice(ctx.cache);
+      if (notice !== undefined) io.stderr(notice + "\n");
       if (key === "time-rule") hc.lastTimeRule = now; else hc.sessions = { ...(hc.sessions ?? {}), [key]: now };
       if (itemCount(b) > 0) {
         const repeat = hc.lastDigest !== undefined && hc.lastDigest.hash === built.hash && now - hc.lastDigest.at < REPEAT_MS && hc.lastDigest.at <= now + 60_000;
@@ -285,7 +292,8 @@ async function rowLookup(): Promise<RowLookup> {
 const ackNotWritten = (cause: NotRecordedCause | undefined, windowsNotSetUp = false): CliError => windowsNotSetUp && (cause === undefined || cause === "STORE_NOT_WRITABLE")
   ? new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "WINDOWS_RECORDS_NOT_SET_UP" })
   : cause === "STORE_NOT_YOURS" ? new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "STORE_NOT_YOURS" })
-  : cause === "STORE_NOT_PRIVATE" ? new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "STORE_NOT_PRIVATE" }) : new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "STORE_NOT_WRITABLE" });
+  : cause === "STORE_NOT_PRIVATE" ? new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "STORE_NOT_PRIVATE" })
+  : cause === "NOT_CONFIRMED" ? Object.defineProperty(new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "STORE_NOT_WRITABLE", unconfirmed: true }), "mayHaveCommitted", { value: true, enumerable: false }) : new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "STORE_NOT_WRITABLE" });
 /** MR-436 U1: the briefing as --no-names prints it: each file by its name, never its folder. */
 const fileNamesOnly = (b: Briefing): Briefing => ({ ...b, history: { ...b.history, path: basename(b.history.path) }, ...(b.report === undefined ? {} : { report: { ...b.report, path: basename(b.report.path) } }) });
 /** K3. */
@@ -302,14 +310,20 @@ export async function runBrief(p: Parsed, g: Global): Promise<Outcome> {
   if (from !== undefined && (!Number.isSafeInteger(from) || from < 0)) throw new UsageError("--from takes a position (a whole number, 0 or more)");
   // Low 6: --ack with --known-issues marks nothing: only the list is shown, not a briefing.
   if (flag(p, "known-issues") && flag(p, "ack")) throw new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "NOTHING_SHOWN" });
+  if (flag(p, "known-issues") && (exitStatus || from !== undefined)) throw new UsageError("--known-issues lists the installed release's issues only and reads no history: run brief separately, without it, for --exit-status or --from.");
   if (flag(p, "known-issues")) {
     const ki = knownIssues();
-    const open = (ki?.entries ?? []).filter((e) => e.status === "open" || e.status === "partly-resolved");
+    const open = (ki?.entries ?? []).filter((e) => e.status === "open" || e.status === "partly-resolved"), first = open.filter((e) => e.readFirst === true);
     return { json: { release: ki?.release ?? null, open: open.map((e) => ({ id: e.id, title: e.title, status: e.status })) },
-      render: (_s: Style, out: Lines) => { out.add("Open known issues of IronTrellis " + (ki?.release ?? "(the list is missing from this install)") + ", as shipped:"); for (const e of open) out.add("  " + e.id + "  " + e.title + (e.status === "partly-resolved" ? " (partly resolved)" : "")); } };
+      render: (_s: Style, out: Lines) => { out.add("Open known issues of IronTrellis " + (ki?.release ?? "(the list is missing from this install)") + ", as shipped:");
+        const list = (entries: typeof open): void => { for (const e of entries) out.add("  " + e.id + "  " + e.title + (e.status === "partly-resolved" ? " (partly resolved)" : "")); };
+        // The first briefing no longer lists these (a new operator has asked for a briefing, not for the release's defects).
+        if (first.length > 0) { out.add("", "Read first (" + first.length + ")"); list(first); out.add("", "The others (" + (open.length - first.length) + ")"); }
+        list(open.filter((e) => !first.includes(e))); } };
   }
   const interactive = interactiveTerminal();
   const ctx = signIn();
+  const notice = stateNotice(ctx.cache);
   const rows = await rowLookup();
   let reader;
   try { reader = await openReader(g, readRelaxationOf(p)); }
@@ -324,9 +338,12 @@ export async function runBrief(p: Parsed, g: Global): Promise<Outcome> {
     const lines = readOperatorStore(ctx.home).lines.filter((l) => l.line.kind === "refusal" && wanted !== undefined && l.line.scope.history !== undefined && canonicalPath(l.line.scope.history) === wanted);
     const ki = knownIssues();
     return {
+      // The Coordinator's ruling (25 Dec 2026): what is printed below is "Needs attention", so --exit-status says 20 here too.
+      ...(exitStatus ? { exit: 20 } : {}),
       // MR-436 U1: --no-names here too: the history by its file name only, and no account.
-      json: { version: "irontrellis-briefing/1", history: { path: openedHistory.requestedPath === undefined ? null : noNames ? basename(openedHistory.requestedPath) : openedHistory.requestedPath }, attention: [{ kind: "history-unreadable", source: "history", code, nextStep: "irontrellis verify" }], refusals: lines.map((l) => ({ kind: "refusal", source: "store", at: l.line.at, code: safeText((l.line.body as { code?: unknown }).code, 64), ...(noNames ? {} : { account: { id: l.ownerId, ...(l.ownerName === undefined ? {} : { name: safeText(l.ownerName, 64) }) } }) })), knownIssues: { release: ki?.release ?? "unknown" }, advisory: true, signed: false },
+      json: { version: "irontrellis-briefing/1", ...(notice === undefined ? {} : { operatorStateWarning: notice }), history: { path: openedHistory.requestedPath === undefined ? null : noNames ? basename(openedHistory.requestedPath) : openedHistory.requestedPath }, attention: [{ kind: "history-unreadable", source: "history", code, nextStep: "irontrellis verify" }], refusals: lines.map((l) => ({ kind: "refusal", source: "store", at: l.line.at, code: safeText((l.line.body as { code?: unknown }).code, 64), ...(noNames ? {} : { account: { id: l.ownerId, ...(l.ownerName === undefined ? {} : { name: safeText(l.ownerName, 64) }) } }) })), knownIssues: { release: ki?.release ?? "unknown" }, advisory: true, signed: false },
       render: (_s: Style, out: Lines) => {
+        if (notice !== undefined) out.add(notice);
         out.add("The history could not be read, so this briefing has no events from it.");
         out.add("", "Needs attention (1)", "  ! The history could not be opened: " + code + ".", "      Next: irontrellis verify");
         if (lines.length > 0) { out.add("", "Refusals (" + lines.length + ")"); for (const l of lines.slice(-20)) out.add("  - " + localTime(Date.parse(l.line.at)) + "  " + (safeText((l.line.body as { code?: unknown }).code, 64) || "an unknown code") + ", refused for " + (noNames ? "an operator" : accountWords({ id: l.ownerId, ...(l.ownerName === undefined ? {} : { name: l.ownerName }) }) + (l.claims === undefined ? "" : " (claiming " + accountWords(l.claims) + ")"))); }
@@ -421,8 +438,9 @@ export async function runBrief(p: Parsed, g: Global): Promise<Outcome> {
   const shown = noNames ? fileNamesOnly(b) : b;
   const text = B().briefingText(shown, { noNames, ...(reportSentence === undefined ? {} : { reportSentence }), ...(storeUnreadable === undefined ? {} : { storeUnreadable }), ...(ackSentence === undefined ? {} : { ackSentence }), rows });
   const json = B().briefingJson(shown, noNames);
+  if (notice !== undefined) json.operatorStateWarning = notice;
   if (ackSentence !== undefined) json.acknowledged = ackSentence.startsWith("Already") ? { already: true } : { at: new Date(now).toISOString(), position: b.through.position };
-  return { json, exit, render: (_s: Style, out: Lines) => { for (const line of text.replace(/\n$/, "").split("\n")) out.add(line); } };
+  return { json, exit, render: (_s: Style, out: Lines) => { if (notice !== undefined) out.add(notice); for (const line of text.replace(/\n$/, "").split("\n")) out.add(line); } };
 }
 
 // ---------------------------------------------------------------- irontrellis operator-store
@@ -439,7 +457,7 @@ export const storeInit = async (p: Parsed): Promise<Outcome> => {
       out.add("Made the shared operator-record store " + result.folder + " (owner root, group " + result.group + ", mode 3770).");
       for (const m of result.made) out.add("  made " + m);
       out.add("Members of the group can now read each other's records: names, histories by path, how they signed in, and the codes they were refused with.");
-      out.add("To undo it, remove the folder: rm -r '" + result.folder + "'");
+      out.add("The folder will hold every member's records. Before anyone removes it, look with irontrellis operator-store status and keep a copy: " + result.folder);
     } };
 };
 export const storeStatusCommand = async (g: Global): Promise<Outcome> => {
@@ -464,13 +482,16 @@ export type F25Finding = Readonly<{ level: "OK" | "WARN" | "FAIL"; code: string;
 export function operatorRecordFindings(historyPath: string | undefined): readonly F25Finding[] {
   const out: F25Finding[] = [];
   try {
-    const me = effectiveAccount();
-    const plainHome = operatorHome(false);
-    const cache = readCache(plainHome);
-    const session = sessionFacts(cache.parents);
-    const sudo = underSudo(session, me);
-    const home = sudo ? operatorHome(true) : plainHome;
-    const s = storeStatus(home);
+    const { me, session, sudo, home, cache } = signIn();
+    let s: ReturnType<typeof storeStatus> | undefined;
+    try { s = storeStatus(home); } catch { /* Preserve a warning from the independent state read. */ }
+    const fix = "Check ownership, permissions and file format. For a symbolic link, move only the link aside and leave its target alone.";
+    if (s?.cache.exists && !s.cache.private) {
+      out.push({ level: "WARN", code: "OPERATOR_CACHE_NOT_PRIVATE", message: s.cache.path + " is not a private regular file for this account. " + (stateNotice(cache) ?? "Check the file before relying on refusal counts."), fix });
+    } else if (stateNotice(cache) !== undefined) {
+      out.push({ level: "WARN", code: "OPERATOR_CACHE_UNREADABLE", message: stateWarning, fix });
+    }
+    if (s === undefined) return out;
     const who = accountWords(accountRef(me));
     for (const folder of [home, s.perAccount.folder, join(home, "briefings")]) {
       const problem = folderProblem(folder, folder !== home);
@@ -485,12 +506,11 @@ export function operatorRecordFindings(historyPath: string | undefined): readonl
     if (s.perAccount.bytes + s.shared.bytes > 64 * 1024 * 1024) out.push({ level: "WARN", code: "OPERATOR_RECORDS_LARGE", message: "The operator records take more than 64 MiB; they are not pruned in this release.", fix: null });
     // M1: a home the cache cannot be kept in (not private, a link): briefings fall back to the store's tail, and doctor says so.
     if (fs.existsSync(home) && folderProblem(home) !== undefined && folderProblem(home) !== "STORE_NOT_YOURS") out.push({ level: "WARN", code: "OPERATOR_CACHE_NOT_WRITABLE", message: home + " can be read or changed by other accounts, so the briefing cache is not kept there; briefings are decided from the record file instead.", fix: "chmod 700 " + home });
-    if (s.cache.exists && !s.cache.private) out.push({ level: "WARN", code: "OPERATOR_CACHE_NOT_PRIVATE", message: s.cache.path + " is not private to this account; it is treated as empty.", fix: "chmod 600 " + s.cache.path });
     if (s.shared.folder !== undefined) {
       if (!s.shared.exists) out.push({ level: "OK", code: "OPERATOR_SHARED_STORE", message: "No shared operator-record store on this computer: other accounts' records are not shown in your briefings.", fix: operatorPlatform() === "win32" ? null : "sudo irontrellis operator-store init --shared --group <group>" });
       else out.push({ level: s.shared.problem === undefined ? "OK" : "WARN", code: "OPERATOR_SHARED_STORE", message: "Shared operator-record store " + s.shared.folder + (s.shared.problem === undefined ? " passes its checks" : " fails its checks: " + s.shared.problem) + (s.shared.member === true ? "; this account is a member of its group." : "; this account is not a member of its group."), fix: null });
     }
-    if (cache.notRecorded !== undefined && cache.notRecorded.count > 0) out.push({ level: "WARN", code: "REFUSALS_NOT_RECORDED", message: cache.notRecorded.count + " refusals or briefing lines could not be recorded since " + localTime(cache.notRecorded.first) + " (" + (windowsRecordsNotSetUp(cache, cache.notRecorded.cause) ? WINDOWS_NOT_SET_UP_WORDS : NOT_RECORDED_WORDS[cache.notRecorded.cause]) + ").", fix: operatorPlatform() === "win32" ? windowsRecordsFix(historyPath) : "irontrellis operator-store status" });
+    if (cache.notRecorded !== undefined && cache.notRecorded.count > 0) out.push({ level: "WARN", code: "REFUSALS_NOT_RECORDED", message: cache.notRecorded.count + " refusals or briefing lines " + (cache.notRecorded.cause === "NOT_CONFIRMED" ? "may be missing from the records since " : "could not be recorded since ") + localTime(cache.notRecorded.first) + " (" + (windowsRecordsNotSetUp(cache, cache.notRecorded.cause) ? WINDOWS_NOT_SET_UP_WORDS : NOT_RECORDED_WORDS[cache.notRecorded.cause]) + ").", fix: operatorPlatform() === "win32" ? windowsRecordsFix(historyPath) : "irontrellis operator-store status" });
     out.push({ level: "OK", code: "SIGN_IN_SESSION", message: "Sign-in sessions are told apart by " + (operatorPlatform() === "win32" ? windowsSessionWords(session) : session.source === "time-rule" ? "the time rule (8 hours since the last briefing)" : session.source === "linux-logind" ? "the logind session record" : session.source === "macos-ps" || session.source === "parent-entry" ? "the session leader /bin/ps reports" : "the Windows logon id") + "; the sign-in method is " + (session.logon.kind === "unknown" ? "not known" : session.logon.kind) + ".", fix: null });
     if (sudo) out.push({ level: "WARN", code: "BRIEFING_UNDER_SUDO", message: "This runs as " + who + " for " + accountWords(session.loginAccount) + ": no automatic briefing is given under sudo.", fix: null });
     if (historyPath !== undefined) {

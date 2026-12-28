@@ -44,16 +44,9 @@ From a checkout with the suites installed, run each by name.
 
 ```sh
 pnpm build
-node conformance/run.mjs --suite all --adapter conformance/adapters/node.mjs
-node conformance/run.mjs --suite v2 --adapter conformance/adapters/node.mjs
-node conformance/run.mjs --suite v2-g3 --adapter conformance/adapters/node.mjs
-node conformance/run.mjs --suite v2-regenerated --adapter conformance/adapters/node.mjs
-node conformance/run.mjs --suite v2-owner-policy --adapter conformance/adapters/node.mjs
-node conformance/run.mjs --suite v2-human-attestation --adapter conformance/adapters/node.mjs
-# Format-2 supplements
-node conformance/run.mjs --suite v2-renamed-literals --adapter conformance/adapters/node.mjs
-node conformance/run.mjs --suite v2-version-set-2-4 --adapter conformance/adapters/node.mjs
-node conformance/run.mjs --suite v2-admin-horizon --adapter conformance/adapters/node.mjs
+for suite in all v2 v2-g3 v2-regenerated v2-owner-policy v2-human-attestation v2-renamed-literals v2-version-set-2-4 v2-admin-horizon; do
+  node scripts/with-test-seams.mjs conformance/run.mjs --suite "$suite" --adapter conformance/adapters/node.mjs
+done
 ```
 
 `all` selects **legacy and v1 only**. CI runs five standard format-2 suites. The local command `pnpm test:conformance:format2` adds `v2-renamed-literals` and `v2-version-set-2-4`. Run `v2-admin-horizon` separately.
@@ -81,7 +74,7 @@ Start with exact canonical encoding, hashes and signatures; then closed schemas 
 Other implementations, for comparison:
 
 - The **Python package** is not a format-2 implementation (see `conformance/python-format2-support`).
-- The **separate checker written from the specification alone** is advisory; select it and report its results on their own.
+- Claude’s **separate checker** used cited engine code. Report its advisory results separately.
 - The **frozen reference engine** is a legacy oracle: agreeing with it says nothing about format-2 features it doesn't implement.
 
 ## What conformance shows

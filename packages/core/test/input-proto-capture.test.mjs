@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+import "../../../scripts/test-runner-only.mjs"; import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { captureData, record } from '../src/input.ts';
 

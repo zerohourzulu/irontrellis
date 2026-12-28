@@ -1,7 +1,7 @@
 // Format-2 query answers (SPEC §3.4, §8.2, §9.6): Amounts are decimal strings, the WHY answer carries `budgetId` and the
 // request's `metric` under the format-2 disclosure (`publicQueryDisclosure(kind, format)`), the reference's disclosure
 // is unchanged for legacy and format-1 histories (byte-identical answers), and the format-2 core fields cannot be withheld.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";

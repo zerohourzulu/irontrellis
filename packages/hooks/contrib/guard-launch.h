@@ -13,7 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define ITL_CLIENT_VERSION "1.0.0-rc.4"
+#define ITL_CLIENT_VERSION "1.0.0-rc.5"
 #define ITL_HEADER "#!/usr/bin/env node\n// framed stdin input2\nconst clientBuild = \"" ITL_CLIENT_VERSION "\";\n"
 
 typedef struct { char paired[PATH_MAX]; } itl_launcher;

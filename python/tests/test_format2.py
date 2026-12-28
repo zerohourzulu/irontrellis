@@ -5,15 +5,16 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 
 import pytest
-from conftest import CONFORMANCE, PYTHON_ROOT, load_json
+from conftest import CONFORMANCE, PYTHON_ROOT, REPO_ROOT, load_json
 
 from irontrellis import StoreError, read_history_text, replay
 from irontrellis.canonical import json_loads_with_bigints
-from irontrellis.events import Format2Unsupported
+from irontrellis.events import FORMAT2_EVENT_TYPES, Format2Unsupported
 from irontrellis.hashing import hash_canonical
 from irontrellis.store import HistoryRejected, format1_line_v1, replay_history_bytes
 
@@ -44,6 +45,29 @@ def test_a_format2_history_outside_the_subset_is_unimplemented_not_rejected():
     with pytest.raises(Format2Unsupported) as caught:
         replay(load_json(FORMAT2_HISTORY))
     assert caught.value.position is not None and caught.value.position > 0
+
+
+TYPES_TS = REPO_ROOT / "packages" / "core" / "src" / "types.ts"
+
+
+@pytest.mark.skipif(not TYPES_TS.exists(), reason="packages/core/src/types.ts is not present")
+def test_the_event_type_names_are_the_typescript_list():
+    source = TYPES_TS.read_text(encoding="utf-8").split("export const EVENT_TYPES = Object.freeze([", 1)[1].split("] as const);", 1)[0]
+    names = re.findall(r'"([A-Z0-9_]+)"', re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL))
+    assert FORMAT2_EVENT_TYPES == tuple(names)
+
+
+@needs_v2
+@pytest.mark.parametrize("event_type", [
+    "OVERRIDE_DISPOSITION_RECORDED", "ADMISSION_LAPSE_RECORDED", "STORAGE_GENERATION_ADVANCED", "RECORD_RETENTION_POLICY_SET",
+    "RELAY_POLICY_SET", "RELAY_INTENT_RECORDED", "RELAY_RESULT_RECORDED", "RELAY_COMPENSATION_RECORDED",
+])
+def test_a_later_event_type_after_a_2_0_genesis_is_unimplemented_not_rejected(event_type):
+    genesis = _format2_genesis()
+    with pytest.raises(Format2Unsupported) as caught:
+        replay([genesis, {"id": "event:later", "type": event_type, "timestamp": genesis["timestamp"] + 1, "data": {}}])
+    assert caught.value.position == 1
+    assert event_type in str(caught.value)
 
 
 VS24 = CONFORMANCE / "v2-version-set-2-4" / "histories"

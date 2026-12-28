@@ -1,12 +1,14 @@
 import { h2Await } from "./h2-trace.ts";
 /** Installer-selected report custody and dispatch checks. Structural codecs do not qualify node evidence. */
-import { readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
-import { anchoringProfileClass, PRODUCTION_ANCHORING_PROFILE, TEST_PROFILE_LABEL, TEST_TRUSTED_NODE_BARRIER_LABEL, type AnchoringProfileClass, type ContentHash, type ExecutionDispatchContext, type AuthorizationDomain, type HistoryHead, type HistoryFormat, type ReplayState, eventHash, historyIdOfGenesis } from "@ramex-labs/irontrellis";
+import { anchoringProfileClass, PRODUCTION_ANCHORING_PROFILE, TEST_PROFILE_LABEL, TEST_TRUSTED_NODE_BARRIER_LABEL, type AnchoringProfileClass, type ContentHash, type ExecutionDispatchContext, type AuthorizationDomain, type HistoryHead, type HistoryFormat, type ReplayState, canonicalEncode, eventHash, hasRecordedIntentEffect, historyIdOfGenesis } from "@ramex-labs/irontrellis";
 import { encodeTrustRoot, decodeCanonicalAnchorVerifyReport, type ProfileTrustRoot, type AnchorVerifyReport, type AnchorVerificationMode } from "./anchor-profile/index.ts";
-import { GatewayError, check, codeOf, data, durableCreate, exact, hash, privateDirectory, privateFileBytes, readPrivate, same } from "./data.ts";
+import { GatewayError, check, codeOf, data, durableCreate, exact, hash, privateDirectory, privateFileBytes, readPrivate, same, syncDirectory } from "./data.ts";
 import { assertNotStopped, type BarrierEvidence } from "./dispatch-files.ts";
+import { operatorLine } from "./operator-output.ts";
+import { answerRanOut } from "./before-invoke-failure.ts";
 
 export type ResumeHorizon = Readonly<{ kind: "HEAD_POSITIONS"; limit: number }>;
 export type AnchorInstanceObservation = Readonly<{ destination: string; namespaceId: ContentHash; publisher: string; chainId: string; mode: AnchorVerificationMode }>;
@@ -38,6 +40,14 @@ export type AnchorHistoryProgress = Readonly<{
   historyId: ContentHash; head: HistoryHead;
   anchorHashes: readonly Readonly<{ position: number; hash: ContentHash | null }>[];
 }>;
+/**
+ * A required witness during the wait. `expiring`: undefined while its answer has enough time left (or none is required), else the
+ * hash of the history's head now; it permits nothing. `ask`: asks the witness when its answer has run out; it rejects when no current
+ * answer comes, and gives undefined while the answer still counts.
+ */
+export type AnchorWaitWitness = Readonly<{ expiring(): string | undefined; ask(): Promise<void> | undefined }>;
+/** Without a new report or a change in the history no decision is due: the witness is then asked at most this often. */
+export const WITNESS_QUESTION_MS = 10_000;
 export type SelectedAnchorReport = Readonly<{ report: AnchorVerifyReport; evidence: BarrierEvidence }>;
 const bound = (value: unknown, minimum: number, maximum: number): value is number => Number.isSafeInteger(value) && (value as number) >= minimum && (value as number) <= maximum;
 const TRUST_MODES = new Set(["CONSENSUS_VERIFIED", "TRUSTED_NODE", "UNVERIFIED"]);
@@ -46,6 +56,90 @@ const TRUST_MODES = new Set(["CONSENSUS_VERIFIED", "TRUSTED_NODE", "UNVERIFIED"]
  * profile is opened only by `allowTestProfile` and is never classed PRODUCTION; no caller flag changes a class.
  */
 export const LIVE_ANCHOR_CHAIN = PRODUCTION_ANCHORING_PROFILE.chainId;
+
+/**
+ * At most this many reports lie beside trust-root.json; above it no dispatch begins. The last REPORT_RESERVE places are for the reports
+ * of calls that already wait, so a new call is refused before that. From REPORT_WARNING on the operator is told.
+ */
+const REPORT_LIMIT = 4096, REPORT_RESERVE = 256, REPORT_WARNING = 3500, REPORT_ARCHIVE = "archive";
+/** Written before the first report moves. Named like a report but not one: an earlier release, which doesn't read the archive, can't decode it and sends nothing. */
+const ARCHIVE_MARK = "0".repeat(64) + ".json";
+const reportNames = (folder: string): string[] => readdirSync(folder).filter((name) => /^[0-9a-f]{64}\.json$/.test(name) && name !== ARCHIVE_MARK).sort();
+function readReport(folder: string, name: string): Readonly<{ digest: ContentHash; report: AnchorVerifyReport; consistent: boolean }> {
+  let result;
+  try { result = decodeCanonicalAnchorVerifyReport(privateFileBytes(join(folder, name), 131072)); } catch { throw new GatewayError("STORAGE_UNAVAILABLE"); }
+  check(name === result.reportDigest.slice(2) + ".json", "STORAGE_UNAVAILABLE");
+  return Object.freeze({ digest: result.reportDigest, report: result.claimedReport, consistent: result.claimConsistency.status === "NO_LISTED_CLAIM_CONTRADICTION" });
+}
+/** What the reports say against a release, for the gateway's decision and for the archive step alike. */
+function findings(reports: Iterable<AnchorVerifyReport>, manifest: ProfileTrustRoot["manifest"]) {
+  const changed = new Set<AnchorVerifyReport>(), contradicted = new Set<ContentHash>(), first = new Map<ContentHash, AnchorVerifyReport>(), times = new Map<ContentHash, number>();
+  let latestL1 = 0;
+  for (const report of reports) {
+    if (report.profileId !== manifest.id || report.chainId !== manifest.chain.id) continue;
+    if (report.nodes.l1.operator === manifest.nodes.l1.operator) latestL1 = Math.max(latestL1, report.nodes.l1.headLevel);
+    if (report.statement.historyId !== manifest.historyId) continue;
+    const pins = manifest.nodes, nodes = report.nodes;
+    if (nodes.evm.operator !== pins.evm.operator || nodes.l1.operator !== pins.l1.operator ||
+      (pins.ownRollup === null ? nodes.ownRollup !== null : nodes.ownRollup === null || nodes.ownRollup.operator !== pins.ownRollup.operator)) changed.add(report);
+    const prior = first.get(report.statement.digest);
+    // A-161.2 with A-181.3 (J77-08): a different block or operation hash for one statement contradicts, and so does a different
+    // block time for the same block hash (same l1BlockHash ⇒ same time; a null time, outside CONSENSUS_VERIFIED, states none).
+    // The time is compared with the first one that any report of the statement states, so the order of the reports doesn't matter.
+    const time = report.finality.l1BlockTime, priorTime = times.get(report.statement.digest);
+    const blockTimeDiffers = time !== null && priorTime !== undefined && priorTime !== time;
+    if (time !== null && priorTime === undefined) times.set(report.statement.digest, time);
+    if (report.continuity.contradiction || blockTimeDiffers || (prior !== undefined && (prior.finality.l1BlockHash !== report.finality.l1BlockHash || prior.finality.operationHash !== report.finality.operationHash))) contradicted.add(report.statement.digest);
+    if (prior === undefined) first.set(report.statement.digest, report);
+  }
+  return { changed, contradicted, latestL1 };
+}
+/** The lowest position that a call may still need a report for: the first admission that is neither sent, closed nor recorded (what the gateway asks before it sends), else the next one. */
+function firstOpenPosition(state: ReplayState): number {
+  let position = state.head.position + 1;
+  for (const [id, admission] of state.intentAdmissions) {
+    const obligation = state.obligationIdsBySourceIntent.get(id);
+    if (state.admissionLapses.has(id) || state.intentConsumptions.has(id) || state.intentOutcomeStates.has(id) || hasRecordedIntentEffect(state, id) ||
+      (obligation !== undefined && state.obligations.get(obligation)?.status === "CANCELLED")) continue;
+    position = Math.min(position, admission.admissionHead.position);
+  }
+  return position;
+}
+/**
+ * The operator's step for a report directory that fills up: moves old reports into `archive/` in it. `state` is the replayed history of
+ * the trust root; without it the open calls are unknown, and nothing moves. The `keep` newest final reports stay and all at or beyond the
+ * oldest of them, and so does every report that an admitted, unsent call may still use. Active reports that speak against a release stay
+ * too (a detected contradiction, a changed node administration, the highest L1 head), so an earlier release sees them.
+ * Nothing is deleted. A report is always in one of the two folders: a stop at any point is harmless and a repeat moves the rest. Run one at a time.
+ */
+export function archiveAnchorReports(options: Readonly<{ reportDirectory: string; state: ReplayState; keep?: number }>): Readonly<{ archived: number; remaining: number }> {
+  const directory = privateDirectory(options.reportDirectory), keep = options.keep ?? 256, archive = join(directory, REPORT_ARCHIVE);
+  check(bound(keep, 1, REPORT_LIMIT), "INVALID_INPUT", `keep must be an integer from 1 through ${REPORT_LIMIT}`);
+  let manifest: ProfileTrustRoot["manifest"];
+  try { manifest = encodeTrustRoot(canonicalEncode(readPrivate(join(directory, "trust-root.json")))).value.manifest; } catch { throw new GatewayError("TRUST_ROOT_INVALID", false, "The directory is not bound to a trust root"); }
+  let needed = -1;
+  try { if (historyIdOfGenesis(options.state.events[0]!) === manifest.historyId) needed = firstOpenPosition(options.state); } catch { /* refused below */ }
+  check(bound(needed, 0, Number.MAX_SAFE_INTEGER), "INVALID_INPUT", "state must be the replayed history of this directory's trust root: without it the calls that wait are unknown, and nothing was moved");
+  const names = reportNames(directory), reports = names.map((name) => ({ name, ...readReport(directory, name) }));
+  // The archived reports count here as in the gateway's own decision: a report that disagrees with an archived one stays. Only active files move.
+  const earlier = existsSync(archive) ? reportNames(privateDirectory(archive)).map((name) => readReport(archive, name)) : [];
+  const { changed, contradicted, latestL1 } = findings([...reports, ...earlier].map((r) => r.report), manifest);
+  const releasing = reports.filter((r) => r.consistent && ["L1_FINAL", "CEMENTED"].includes(r.report.finality.label)).map((r) => r.report.statement.head.position).sort((a, b) => b - a);
+  const limit = Math.min(releasing[keep - 1] ?? 0, needed);
+  const old = reports.filter(({ report }) => report.statement.head.position < limit && !changed.has(report) && !contradicted.has(report.statement.digest) && report.nodes.l1.headLevel < latestL1);
+  if (old.length > 0) {
+    operatorLine("irontrellis-mcp: don't go back to an earlier release after archiving: it doesn't read the archive. A mark in the directory makes it refuse.\n");
+    if (!existsSync(join(directory, ARCHIVE_MARK))) durableCreate(join(directory, ARCHIVE_MARK), { version: "irontrellis-anchor-report-archive/1", notice: "This directory uses the archive format. Keep archive/ with it. Do not use an earlier release." });
+    try { mkdirSync(archive, { mode: 0o700 }); } catch (error) { if (codeOf(error) !== "EEXIST") throw error; }
+    privateDirectory(archive); syncDirectory(directory);
+    // A report's name is its digest: the same name in the archive is the same report.
+    for (const { name } of old) renameSync(join(directory, name), join(archive, name));
+    syncDirectory(archive); syncDirectory(directory);
+  }
+  const remaining = names.length - old.length;
+  operatorLine(`irontrellis-mcp: ${old.length} anchoring reports moved to the archive, ${remaining} remain; new calls are admitted up to ${REPORT_LIMIT - REPORT_RESERVE}.\n`);
+  return Object.freeze({ archived: old.length, remaining });
+}
 
 export async function openAnchorBarrierFromIdentity(options: LiveAnchoringOptions, input: AnchorHistoryIdentity, storage: string) {
   const identity = data<AnchorHistoryIdentity>(input);
@@ -63,7 +157,7 @@ export async function openAnchorBarrierFromIdentity(options: LiveAnchoringOption
   const barrierMode = options.testBarrierMode ?? "CONSENSUS_VERIFIED";
   check(barrierMode === "CONSENSUS_VERIFIED" || profileClass === "TEST", "TRUST_ROOT_INVALID", "TRUSTED_NODE_BARRIER_NOT_ALLOWED: a trusted-node barrier is for a TEST-class profile only (A-195.1)", "TRUSTED_NODE_BARRIER_NOT_ALLOWED");
   const classLabel = profileClass === "PRODUCTION" ? null : barrierMode === "TRUSTED_NODE" ? TEST_TRUSTED_NODE_BARRIER_LABEL : TEST_PROFILE_LABEL;
-  if (profileClass === "TEST") process.stderr.write(`irontrellis-mcp: anchoring.allowTestProfile is set: profile ${manifest.id} on ${manifest.chain.id}, barrier mode ${barrierMode}; ${classLabel} (A-183.2, A-195.1)\n`);
+  if (profileClass === "TEST") operatorLine(`irontrellis-mcp: anchoring.allowTestProfile is set: profile ${manifest.id} on ${manifest.chain.id}, barrier mode ${barrierMode}; ${classLabel} (A-183.2, A-195.1)\n`);
   /**
    * The report and instance-observation modes that satisfy the barrier: CONSENSUS_VERIFIED under the default barrier; under a
    * TEST profile's trusted-node barrier TRUSTED_NODE alone (A-195.1; A-207.1 "(i) alone"). The independence pin is not asked
@@ -104,7 +198,14 @@ export async function openAnchorBarrierFromIdentity(options: LiveAnchoringOption
     try { durableCreate(rootPath, trustRoot); } catch (createError) { if (codeOf(createError) !== "EEXIST") throw createError; }
   }
   check(same(readPrivate(rootPath), trustRoot), "TRUST_ROOT_INVALID", "Report directory belongs to a different trust root");
-  const seen = new Map<string, ContentHash>();
+  const seen = new Map<string, ContentHash>(), archivedReports = new Map<string, ReturnType<typeof readReport>>();
+  let warned = false;
+  /** Asked before an admission and in the wait, never by status or by a call that has its report: they go on above the limit. */
+  const assertReportRoom = (admitted: boolean) => {
+    const count = reportNames(directory).length, most = admitted ? REPORT_LIMIT : REPORT_LIMIT - REPORT_RESERVE;
+    if (count >= REPORT_WARNING && !warned) { warned = true; operatorLine(`irontrellis-mcp: the anchoring report directory holds ${count} reports; above ${REPORT_LIMIT - REPORT_RESERVE} no new call is admitted. Move old ones with archiveAnchorReports (LIVE-ANCHORING.md, "Report custody").\n`); }
+    check(count <= most, "STORAGE_UNAVAILABLE", `the anchoring report directory holds ${count} reports, more than ${most}; the operator moves old ones with archiveAnchorReports`, "ANCHOR_REPORTS_FULL");
+  };
   const openWaits = new Set<string>(), lastReasons = new Map<string, string>();
   const assertRunning = () => assertNotStopped(stopFile);
   const checkProgress = (current: AnchorHistoryProgress) => {
@@ -129,47 +230,43 @@ export async function openAnchorBarrierFromIdentity(options: LiveAnchoringOption
   function readReports() {
     privateDirectory(directory);
     check(same(readPrivate(rootPath), trustRoot), "TRUST_ROOT_INVALID");
-    const names = readdirSync(directory).filter((name) => /^[0-9a-f]{64}\.json$/.test(name)).sort();
-    check(names.length <= 4096, "STORAGE_UNAVAILABLE");
-    const reports = new Map<ContentHash, AnchorVerifyReport>(), consistent = new Set<ContentHash>();
-    for (const name of names) {
-      let result;
-      try { result = decodeCanonicalAnchorVerifyReport(privateFileBytes(join(directory, name), 131072)); } catch { throw new GatewayError("STORAGE_UNAVAILABLE"); }
-      check(name === result.reportDigest.slice(2) + ".json", "STORAGE_UNAVAILABLE");
-      check(!seen.has(name) || seen.get(name) === result.reportDigest, "STORAGE_UNAVAILABLE");
-      seen.set(name, result.reportDigest);
-      reports.set(result.reportDigest, result.claimedReport);
-      if (result.claimConsistency.status === "NO_LISTED_CLAIM_CONTRADICTION") consistent.add(result.reportDigest);
+    // The directory is listed before its archive: a report that is being moved is in one of the two lists, or in both.
+    const names = reportNames(directory), archive = join(directory, REPORT_ARCHIVE), archived = new Set(existsSync(archive) ? reportNames(privateDirectory(archive)) : []);
+    const reports = new Map<ContentHash, AnchorVerifyReport>(), consistent = new Set<ContentHash>(), live = new Set<ContentHash>();
+    for (const name of new Set([...names, ...archived])) {
+      // An archived report was checked against its name when it was first read; its bytes are not read again at every poll.
+      let result = archived.has(name) ? archivedReports.get(name) : undefined;
+      if (result === undefined) {
+        const moved = archived.has(name) || (!existsSync(join(directory, name)) && existsSync(join(archive, name)));
+        result = readReport(moved ? archive : directory, name);
+        if (moved) archivedReports.set(name, result); else live.add(result.digest);
+      }
+      check(!seen.has(name) || seen.get(name) === result.digest, "STORAGE_UNAVAILABLE");
+      seen.set(name, result.digest);
+      reports.set(result.digest, result.report);
+      if (result.consistent) consistent.add(result.digest);
     }
     // Once observed, a report's disappearance is an incident, never a way to clear a contradiction.
     check([...seen.keys()].every((name) => reports.has(("0x" + name.slice(0, -5)) as ContentHash)), "STORAGE_UNAVAILABLE");
-    return { reports, consistent };
+    return { reports, consistent, live };
   }
-  const requestedPositions = (): readonly number[] => Object.freeze([...new Set([...readReports().reports.values()].map((report) => report.statement.head.position))].sort((a, b) => a - b));
+  /** The positions of the reports that may release a dispatch, at most the newest 4,096 (Core's bound for one question). */
+  const requestedPositions = (): readonly number[] => {
+    const { reports, live } = readReports();
+    return Object.freeze([...new Set([...live].map((digest) => reports.get(digest)!.statement.head.position))].sort((a, b) => a - b).slice(-REPORT_LIMIT));
+  };
   /** Reads protected report bytes only. It never calls a node or infers chain finality from a clock. */
   function eligible(context: ExecutionDispatchContext, current: AnchorHistoryProgress, wanted?: ContentHash): SelectedAnchorReport | undefined {
-    const hashes = checkProgress(current), { reports, consistent } = readReports();
-    let administrationChanged = false;
-    const contradicted = new Set<ContentHash>(), first = new Map<ContentHash, AnchorVerifyReport>();
+    const hashes = checkProgress(current), { reports, consistent, live } = readReports();
     for (const report of reports.values()) {
       if (report.profileId !== manifest.id || report.chainId !== manifest.chain.id || report.statement.historyId !== manifest.historyId) continue;
-      const pins = manifest.nodes, nodes = report.nodes;
-      if (nodes.evm.operator !== pins.evm.operator || nodes.l1.operator !== pins.l1.operator ||
-        (pins.ownRollup === null ? nodes.ownRollup !== null : nodes.ownRollup === null || nodes.ownRollup.operator !== pins.ownRollup.operator)) administrationChanged = true;
       const previous = report.continuity.previousReportDigest;
       check(previous === null || reports.has(previous), "STORAGE_UNAVAILABLE");
-      const prior = first.get(report.statement.digest);
-      // A-161.2 with A-181.3 (J77-08): a different block or operation hash for one statement contradicts, and so does a different
-      // block time for the same block hash (same l1BlockHash ⇒ same time; a null time, outside CONSENSUS_VERIFIED, states none).
-      const blockTimeDiffers = prior !== undefined && prior.finality.l1BlockHash === report.finality.l1BlockHash &&
-        prior.finality.l1BlockTime !== null && report.finality.l1BlockTime !== null && prior.finality.l1BlockTime !== report.finality.l1BlockTime;
-      if (report.continuity.contradiction || blockTimeDiffers || (prior !== undefined && (prior.finality.l1BlockHash !== report.finality.l1BlockHash || prior.finality.operationHash !== report.finality.operationHash))) contradicted.add(report.statement.digest);
-      if (prior === undefined) first.set(report.statement.digest, report);
     }
-    const latestL1 = Math.max(0, ...[...reports.values()].filter((r) => r.profileId === manifest.id && r.chainId === manifest.chain.id && r.nodes.l1.operator === manifest.nodes.l1.operator).map((r) => r.nodes.l1.headLevel));
+    const { changed, contradicted, latestL1 } = findings(reports.values(), manifest);
     const candidates = [...reports].filter(([digest, report]) => {
       const nodes = report.nodes, pins = manifest.nodes;
-      return !administrationChanged && (wanted === undefined || digest === wanted) && consistent.has(digest) && barrierModes.has(observation.mode) && report.profileId === manifest.id && report.chainId === manifest.chain.id &&
+      return changed.size === 0 && (wanted === undefined || digest === wanted) && live.has(digest) && consistent.has(digest) && barrierModes.has(observation.mode) && report.profileId === manifest.id && report.chainId === manifest.chain.id &&
         report.statement.historyId === manifest.historyId && report.statement.head.position >= context.admissionHead.position &&
         hashes.get(report.statement.head.position) === report.statement.head.hash &&
         ["L1_FINAL", "CEMENTED"].includes(report.finality.label) && barrierModes.has(report.finality.mode) &&
@@ -188,16 +285,49 @@ export async function openAnchorBarrierFromIdentity(options: LiveAnchoringOption
   // J77-10: every barrier record this gateway writes or reads must name the open trust root's pair, and (step 5b review,
   // defence in depth) the open barrier's mode, the only mode eligible() admits (A-195.1, A-207.1).
   const profile = Object.freeze({ profileId: manifest.id, chainId: manifest.chain.id, mode: barrierMode });
-  return Object.freeze({ trustRoot, profile, profileClass, barrierMode, classLabel, resumeUndispatched, resumeHorizon, waitMs, assertRunning, horizon, requestedPositions, eligible,
+  return Object.freeze({ trustRoot, profile, profileClass, barrierMode, classLabel, resumeUndispatched, resumeHorizon, waitMs, assertRunning, assertReportRoom, horizon, requestedPositions, eligible,
     deadline: () => performance.now() + waitMs,
     remember(operationId: string, reason: string) { lastReasons.set(operationId, reason); },
     status(operationId: string) { return { status: openWaits.has(operationId) ? "DELAYED" : "NOT_DISPATCHED", reason: lastReasons.get(operationId) ?? "NOT_STARTED", dispatchPerformed: false,
       resumeHorizon: resumeHorizon ?? null, resumeUndispatched, profileClass, barrierMode, classLabel }; },
-    async wait(context: ExecutionDispatchContext, read: (positions: readonly number[]) => AnchorHistoryProgress, assertCurrent: () => void, deadline: number, now: () => number, onProgress?: (reason: string) => void): Promise<SelectedAnchorReport | undefined> {
+    async wait(context: ExecutionDispatchContext, read: (positions: readonly number[]) => AnchorHistoryProgress, assertCurrent: () => void, deadline: number, now: () => number, onProgress?: (reason: string) => void, witness?: AnchorWaitWitness): Promise<SelectedAnchorReport | undefined> {
       openWaits.add(context.operationId);
+      let decided: Readonly<{ at: number; head: string; reports: number }> | undefined;
       try {
         for (;;) {
-          assertRunning(); assertCurrent(); const current = read(requestedPositions()); horizon(context, current, now());
+          assertRunning(); assertReportRoom(true);
+          // While the witness's answer has enough time left, every poll is a full check, as without a witness. When it has not, a full
+          // check needs a new answer, so it is made only when a decision is due: at the first look, for a new report, for a change in
+          // this machine's own history (a withdrawal, a fence), and once in WITNESS_QUESTION_MS. A question that is under way when
+          // the wait ends may still end; one full check follows, and what it finds counts. Then the wait is over.
+          const head = witness?.expiring();
+          if (head !== undefined) {
+            const at = performance.now(), left = deadline - at;
+            requestedPositions(); // reads and checks the report directory; `seen` then holds every report
+            if (decided !== undefined && left > 0 && decided.head === head && decided.reports === seen.size && at - decided.at < WITNESS_QUESTION_MS) {
+              await h2Await("anchor-barrier/await-002", () => (new Promise<void>((resolve) => setTimeout(resolve, Math.min(pollMs, left)))));
+              continue;
+            }
+            // After the deadline no question begins. The first look belongs to the call itself: it is always made, also with a wait of 0 ms.
+            const asked = decided === undefined || left > 0 ? witness!.ask() : undefined;
+            if (asked !== undefined) await asked;
+          }
+          const fullCheck = (): AnchorHistoryProgress => { assertCurrent(); const seenNow = read(requestedPositions()); horizon(context, seenNow, now()); return seenNow; };
+          let current: AnchorHistoryProgress;
+          try { current = fullCheck(); }
+          catch (error) {
+            // The witness's answer ran out between the look above and this check. That says nothing about the access: the witness is
+            // asked once more and the whole check made again. Without a new answer the wait ends with that error, and nothing is sent.
+            const e = error as { code?: unknown; detail?: { reason?: unknown } } | null;
+            if (witness === undefined || !(e?.code === "WITNESS_UNAVAILABLE" ? e.detail?.reason === "NOT_CHECKED" : answerRanOut(error))) throw error;
+            // The deadline has passed: the wait is over without a decision. Nothing is sent.
+            if (performance.now() >= deadline) { lastReasons.set(context.operationId, "DELAYED"); onProgress?.("DELAYED"); return undefined; }
+            const again = witness.ask();
+            if (again === undefined) throw error;
+            await again;
+            current = fullCheck();
+          }
+          decided = { at: performance.now(), head: current.head.hash, reports: seen.size };
           const selected = eligible(context, current);
           if (selected !== undefined) return selected;
           lastReasons.set(context.operationId, "DELAYED");

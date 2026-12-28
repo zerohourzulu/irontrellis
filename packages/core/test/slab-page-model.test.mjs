@@ -11,7 +11,7 @@
 //    fallback remains, and full chunks are at most floor(live pages / 16) + 2;
 //  - the census equals the oracle, and the ledger audit of the registered pool passes.
 // The seed is in each test name; a failure prints the seed, step and operation.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OwnerMemoryLedger } from '../src/owner-memory-ledger.ts';
 import { PageChunkPool, pinPageChunks, unpinPageChunks, pageChunksPinned } from '../src/slab-pool.ts';

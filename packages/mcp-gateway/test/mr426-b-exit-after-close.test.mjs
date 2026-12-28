@@ -2,7 +2,7 @@
 // close() rejects while a tree kill is pending (Windows), the rejection is caught: the process still waits for the pending kill and
 // exits with the code it would have used (0). Uncaught, the rejected promise ended the process first, with code 1 and a stack,
 // cutting taskkill short. Runs on every host: the child forces process.platform to "win32" and stands in for taskkill.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

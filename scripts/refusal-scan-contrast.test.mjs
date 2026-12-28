@@ -6,6 +6,7 @@
  *   a new code, a new reason on a known code, one plain "throw new Error" over the ratchet (scan + checkRegistry since step 6);
  *   a caught error's message reaching refusal text directly (MR-193), through one local variable (const m = e.message),
  *   through its stack, its cause or its cause's message, and through an own-data helper read (own(e, "message")) (M5).
+ * And the other way round: a registry row that its package no longer raises, by package, code and exact reason.
  * A message that is only compared is no finding (the control).
  *   node --test scripts/refusal-scan-contrast.test.mjs        (after pnpm install)
  */
@@ -31,12 +32,10 @@ export const ownData = (value: unknown, key: string): unknown => (value as Recor
 export function known(): never { throw new GatewayError("KNOWN_CODE", "a fixed detail", "KNOWN_REASON"); }
 `;
 
-/** The scan of a fixture tree: base.ts, plus extra.ts when given. */
-function scanOf(t, extra) {
+/** The scan of a fixture tree: a base.ts for each package named in `bases`, plus the gateway's extra.ts when given. */
+function scanOf(t, extra, bases = { "mcp-gateway": BASE }) {
   const root = mkdtempSync(join(tmpdir(), "refusal-scan-contrast-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const pkg = join(root, "packages", "mcp-gateway");
-  mkdirSync(join(pkg, "src"), { recursive: true });
   // MR-462 (itrunner): no link. A standard Windows account may not make a symbolic link (EPERM), and on the Windows test machine
   // it cannot follow a junction it made itself; so the fixture's node_modules holds a one-line package that requires the repo's
   // typescript by its real path. The premise: the scan's own lookup (createRequire from the fixture package) gets the very same
@@ -45,12 +44,16 @@ function scanOf(t, extra) {
   mkdirSync(shim, { recursive: true });
   writeFileSync(join(shim, "package.json"), JSON.stringify({ name: "typescript", private: true, main: "index.js" }));
   writeFileSync(join(shim, "index.js"), "module.exports = require(" + JSON.stringify(TS_MAIN) + ");\n");
-  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "refusal-scan-fixture", private: true, type: "module" }));
-  writeFileSync(join(pkg, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", noEmit: true, skipLibCheck: true, types: [] }, include: ["src"] }));
-  assert.equal(createRequire(join(pkg, "package.json"))("typescript"), fromGateway("typescript"), "the premise: the fixture resolves the repo's typescript (" + TS_DIR + ")");
-  writeFileSync(join(pkg, "src", "base.ts"), BASE);
-  if (extra !== undefined) writeFileSync(join(pkg, "src", "extra.ts"), 'import { GatewayError, ownData, known } from "./base.js";\nvoid ownData; void known;\n' + extra);
-  return scanRefusals({ root, packages: ["mcp-gateway"] }).sites;
+  for (const [name, base] of Object.entries(bases)) {
+    const pkg = join(root, "packages", name);
+    mkdirSync(join(pkg, "src"), { recursive: true });
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "refusal-scan-fixture", private: true, type: "module" }));
+    writeFileSync(join(pkg, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", noEmit: true, skipLibCheck: true, types: [] }, include: ["src"] }));
+    assert.equal(createRequire(join(pkg, "package.json"))("typescript"), fromGateway("typescript"), "the premise: the fixture resolves the repo's typescript (" + TS_DIR + ")");
+    writeFileSync(join(pkg, "src", "base.ts"), base);
+  }
+  if (extra !== undefined) writeFileSync(join(root, "packages", "mcp-gateway", "src", "extra.ts"), 'import { GatewayError, ownData, known } from "./base.js";\nvoid ownData; void known;\n' + extra);
+  return scanRefusals({ root, packages: Object.keys(bases) }).sites;
 }
 let registry;
 const registryOf = (t) => (registry ??= buildRegistry(scanOf(t)));
@@ -79,6 +82,26 @@ test("a new code fails the scan with its file and line", { timeout: 120_000 }, (
 
 test("a new reason on a known code fails the scan", { timeout: 120_000 }, (t) => {
   onlyFinding(t, `export function a(): never { throw new GatewayError("KNOWN_CODE", "a detail", "NEW_REASON_X"); }\n`, /extra\.ts:\d+: new reason "NEW_REASON_X" on KNOWN_CODE \(mcp-gateway\)/);
+});
+
+test("a registry row that its own package no longer raises fails the scan, also when another package raises the same refusal", { timeout: 120_000 }, (t) => {
+  const both = buildRegistry(scanOf(t, undefined, { core: BASE, "mcp-gateway": BASE }));
+  assert.deepEqual([both.pairs.core, both.pairs["mcp-gateway"]], [{ KNOWN_CODE: ["KNOWN_REASON"] }, { KNOWN_CODE: ["KNOWN_REASON"] }], "the premise: both packages raise the refusal");
+  const silent = BASE.replace('throw new GatewayError("KNOWN_CODE", "a fixed detail", "KNOWN_REASON");', "for (;;);");
+  assert.notEqual(silent, BASE);
+  const findings = checkRegistry(scanOf(t, undefined, { core: BASE, "mcp-gateway": silent }), both);
+  assert.equal(findings.length, 1, JSON.stringify(findings));
+  assert.match(findings[0], /^scripts\/refusal-registry\.json: no source raises KNOWN_CODE\{KNOWN_REASON\} \(mcp-gateway\) any more/);
+});
+
+test("a registry row whose exact reason is no longer raised fails the scan, also when its code still is", { timeout: 120_000 }, (t) => {
+  for (const [reason, shown] of [["OLD_REASON_X", "KNOWN_CODE\\{OLD_REASON_X\\}"], ["", "KNOWN_CODE"]]) {
+    const older = structuredClone(registryOf(t));
+    older.pairs["mcp-gateway"].KNOWN_CODE.push(reason);
+    const findings = checkRegistry(scanOf(t), older);
+    assert.equal(findings.length, 1, JSON.stringify(findings));
+    assert.match(findings[0], new RegExp("no source raises " + shown + " \\(mcp-gateway\\) any more"));
+  }
 });
 
 test("one plain throw new Error over the ratchet fails the scan", { timeout: 120_000 }, (t) => {

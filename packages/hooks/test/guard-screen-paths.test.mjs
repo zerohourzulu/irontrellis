@@ -315,6 +315,23 @@ accountRow("H9: a setup file that also names a record stays precautionary", unix
   }
 });
 
+accountRow("H9: a history named through a link: the records beside the real file count too", unix, () => {
+  for (const [suffix, tool] of [[".rotation.pending.json", "TodoRead"], [".sessions", "TodoRead"], [".owner-key.json", "Read"]]) {
+    const { root, project, history, guard, check } = fixture(), real = join(root, "real");
+    mkdirSync(real); mkdirSync(join(project, ".claude"));
+    writeFileSync(join(real, "ledger"), "", { mode: 0o600, flag: "wx" });
+    symlinkSync(join(real, "ledger"), history);
+    const beside = join(real, "ledger" + suffix), settings = join(project, ".claude", "settings.json");
+    if (suffix === ".sessions") { mkdirSync(beside); writeFileSync(join(beside, "one.json"), "{}", { mode: 0o600 }); symlinkSync(join(beside, "one.json"), settings); }
+    else if (suffix === ".owner-key.json") writeFileSync(beside, JSON.stringify({
+      version: "irontrellis-owner-key-ref/1", keyId: "owner:1", scheme: "ed25519", publicKey: "0x" + "22".repeat(32), signer: { kind: "ssh-agent" },
+    }), { mode: 0o600, flag: "wx" });
+    else { writeFileSync(beside, "{}", { mode: 0o600, flag: "wx" }); symlinkSync(beside, settings); }
+    check(tool, tool === "Read" ? { file_path: "notes" } : {}, undefined, "PROTECTIVE");
+    assert.match(guard.summary(), /PRECAUTION=1$/, suffix);
+  }
+});
+
 accountRow("H9: history pin and witness records are never used as settings or a runtime pin", unix, () => {
   for (const suffix of [".pin", ".witness.json"]) {
     for (const runtime of [true, false]) {

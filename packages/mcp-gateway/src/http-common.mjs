@@ -10,6 +10,12 @@ export function resource(value,{test=false}={}){
  const url=new URL(value);check(url.href===value&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/mcp');
  check(url.protocol==='https:'||(test&&url.protocol==='http:'&&url.hostname==='127.0.0.1'));return url;
 }
+/** The request went out, but its answer was lost or must be withheld. It may have been carried out, so the answer never reads as a plain refusal. */
+export class AnswerLost extends Error{constructor(late=false){super('ANSWER_LOST');this.late=late;}}
+const ANSWER_LOST_TEXT='The request was sent on, but its answer was lost or cannot be shown. It is unknown whether it was carried out. Look it up before you send it again: with irontrellis_status for an exactly-once job, otherwise at the provider.';
+/** On the private hop only: the backend says that nothing was sent on, or that the gateway recognises the same job when it comes again
+ * (exactly-once). The router believes exactly this value, from its backend alone, and never passes it on. */
+export const RESEND_HEADER='irontrellis-resend',RESEND_RECOGNISED='recognised';
 export const metadataUrl=value=>new URL('/.well-known/oauth-protected-resource/mcp',value).href;
 export function boundary(req,canonical,{privateHop=false}={}){
  const seen=new Set();
@@ -38,12 +44,13 @@ export async function body(req,guard=()=>{}){
 }
 export async function send(res,response,guard=()=>{}){
  const reader=response.body?.getReader(),chunks=[];let size=0;
- assertSynchronous(guard);if(reader)try{while(true){const {value,done}=await reader.read();assertSynchronous(guard);if(done)break;size+=value.length;check(size<=MAX_RESPONSE,'RESPONSE_LIMIT');chunks.push(value);}}
+ assertSynchronous(guard);if(reader)try{while(true){const {value,done}=await reader.read().catch(()=>{throw new AnswerLost();});assertSynchronous(guard);if(done)break;size+=value.length;if(size>MAX_RESPONSE)throw new AnswerLost();chunks.push(value);}}
  catch(error){await reader.cancel().catch(()=>{});throw error;}
  assertSynchronous(guard);if(res.destroyed)return;
  res.writeHead(response.status,{...Object.fromEntries(response.headers),'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(Buffer.concat(chunks));
 }
 export const failure=(error,metadata)=>{
+ if(error instanceof AnswerLost)return json(error.late?504:502,{error:'outcome_unknown',message:ANSWER_LOST_TEXT});
  const code=error?.code;
  if(code==='ACCESS_NOT_CURRENT'||code==='INSUFFICIENT_SCOPE')return challenge(metadata,code==='INSUFFICIENT_SCOPE'?'insufficient_scope':'invalid_token');
  if(code==='INVALID_HOST'||code==='INVALID_ORIGIN')return json(403,{error:'invalid_request'});
@@ -55,15 +62,17 @@ export const failure=(error,metadata)=>{
 };
 /** f25 P7: the closed code a transport refusal is counted under (its status, and the challenge's own error). */
 export const transportCode=(status,authenticate='')=>status===401?'ACCESS_NOT_CURRENT':status===403?(/insufficient_scope/.test(authenticate)?'INSUFFICIENT_SCOPE':'INVALID_REQUEST'):status===404?'NOT_FOUND':
- status===405?'METHOD_NOT_ALLOWED':status===413?'REQUEST_LIMIT':status===415?'CONTENT_TYPE':status===429?'RATE_LIMIT':status===503?'BUSY':'INVALID_REQUEST';
-/** `counter` (f25 P7): the transport's refusals are counted only, never written one by one, after each reply is sent. */
-export function listener(handle,metadata,counter){
+ status===405?'METHOD_NOT_ALLOWED':status===413?'REQUEST_LIMIT':status===415?'CONTENT_TYPE':status===429?'RATE_LIMIT':status===503?'BUSY':status===502||status===504?'OUTCOME_UNKNOWN':'INVALID_REQUEST';
+/** `counter` (f25 P7): the transport's refusals are counted only, never written one by one, after each reply is sent.
+ * With `mark` (the backend of the private hop) an answer carries the mark only where the handler, or a refusal before the call, says so. */
+export function listener(handle,metadata,counter,{mark=false}={}){
+ const marked=(response,resend)=>{if(mark&&resend===true)response.headers.set(RESEND_HEADER,RESEND_RECOGNISED);return response;};
  let active=0,closing=false;
  return {async request(req,res){
   if(closing||active>=8){res.writeHead(503,{'connection':'close'});res.end();countStrangerRefusal(counter,'BUSY');return;}
   active++;
-  try{const {response,guard}=await handle(req);await send(res,response,guard);if(response.status>=400)countStrangerRefusal(counter,transportCode(response.status,response.headers.get('www-authenticate')??''));}
-  catch(error){if(!res.headersSent&&!res.destroyed){const refused=failure(error,metadata());await send(res,refused).catch(()=>res.destroy());countStrangerRefusal(counter,transportCode(refused.status,refused.headers.get('www-authenticate')??''));}else res.destroy();}
+  try{const {response,guard,resend}=await handle(req);await send(res,marked(response,resend),guard);if(response.status>=400)countStrangerRefusal(counter,transportCode(response.status,response.headers.get('www-authenticate')??''));}
+  catch(error){if(!res.headersSent&&!res.destroyed){const refused=marked(failure(error,metadata()),!(error instanceof AnswerLost));await send(res,refused).catch(()=>res.destroy());countStrangerRefusal(counter,transportCode(refused.status,refused.headers.get('www-authenticate')??''));}else res.destroy();}
   finally{active--;}
  },close(){closing=true;}};
 }

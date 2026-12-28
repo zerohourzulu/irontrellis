@@ -188,7 +188,7 @@ test("S24 (Part A): one attempt, best effort (-04 L10): the front does not wait 
 // ---------------------------------------------------------------- S2 (control): today's bytes
 const FIXTURE = fileURLToPath(new URL("./fixtures/step1-s2-parity.json", import.meta.url));
 /** The versions the fixture's entries come from (its recordedFrom). */
-const S2_FROM = ["1.0.0-rc.3.1", "1.0.0-rc.4"];
+const S2_FROM = ["1.0.0-rc.3.1", "1.0.0-rc.4", "1.0.0-rc.5"];
 /** The release's agreement sequence (daemon.test.mjs "agreement") in short, for the three hosts, as [agent, event, payload]. */
 function sequence(p) {
   const cc = events["claude-code"], cx = events.codex, cu = events.cursor;
@@ -217,7 +217,7 @@ const normalized = (p, text) => text
   .replace(/\b[0-9a-f]{12,}\b/g, "<hex>").replace(/(toolu|call|tu)[-_]s1[-_]\d+/g, "<toolid>").replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>")
   .replace(/\b\d{10,}\b/g, "<n>").replace(/\b\d+(\.\d+)? ?ms\b/g, "<ms>");
 
-test("S2 (Part A, control): parity: the agreement sequence, through front and worker, gives today's bytes and exit codes and, once every process has ended, today's writes: the history's events, the spool, the counts, the side log and the operator lines (fixtures/step1-s2-parity.json: calls 2 to 9 and 12 recorded from 1.0.0-rc.3.1 at c62cbf32, the other calls and the writes from 1.0.0-rc.4)", withLinuxAccountSkip({ ...POSIX, timeout: 300_000 }), () => {
+test("S2 (Part A, control): parity: the agreement sequence, through front and worker, gives today's bytes and exit codes and, once every process has ended, today's writes: the history's events, the spool, the counts, the side log and the operator lines (fixtures/step1-s2-parity.json: calls 2 to 9 and 12 recorded from 1.0.0-rc.3.1 at c62cbf32, call 1 from 1.0.0-rc.5, with the notice of an admitted session, the other calls and the writes from 1.0.0-rc.4)", withLinuxAccountSkip({ ...POSIX, timeout: 300_000 }), () => {
   const p = newProject({ allow: "run-shell" });
   const from = eventsOf(p.history).length;
   const got = sequence(p).map(([agent, event, payload]) => {
@@ -236,11 +236,11 @@ test("S2 (Part A, control): parity: the agreement sequence, through front and wo
   // Recording (STEP1_S2_RECORD=1, on a clean head, after each difference has its ruling) replaces only the entries that differ and names the version they come from.
   if (process.env.STEP1_S2_RECORD === "1") {
     const old = read();
-    writeFileSync(FIXTURE, JSON.stringify(got.map((g, i) => ({ recordedFrom: isDeepStrictEqual(old[i]?.entry, g) ? old[i].recordedFrom ?? S2_FROM[0] : S2_FROM[1], ...g })), null, 1) + "\n");
+    writeFileSync(FIXTURE, JSON.stringify(got.map((g, i) => ({ recordedFrom: isDeepStrictEqual(old[i]?.entry, g) ? old[i].recordedFrom ?? S2_FROM[0] : S2_FROM[2], ...g })), null, 1) + "\n");
   }
   const recorded = read(), want = recorded.map((r) => r.entry);
   assert.equal(got.length, want.length);
-  assert.deepEqual(recorded.map((r) => r.recordedFrom), want.map((_, i) => S2_FROM[[2, 3, 4, 5, 6, 7, 8, 9, 12].includes(i + 1) ? 0 : 1]), "S2: the version each entry was recorded from");
+  assert.deepEqual(recorded.map((r) => r.recordedFrom), want.map((_, i) => S2_FROM[[2, 3, 4, 5, 6, 7, 8, 9, 12].includes(i + 1) ? 0 : i === 0 ? 2 : 1]), "S2: the version each entry was recorded from");
   for (let i = 0; i < want.length; i += 1) assert.deepEqual(got[i], want[i], want[i].writes !== undefined ? "S2: the writes of the sequence" : `S2: call ${i + 1} (${want[i].agent} ${want[i].event})`);
   assert.deepEqual(readdirSync(join(FIXTURE, "..")).filter((n) => n.startsWith("step1-")), ["step1-s2-parity.json"]);
 });

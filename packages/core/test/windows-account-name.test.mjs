@@ -1,6 +1,6 @@
 // MR-308 (audit M7): the SDK's approve-helper refuses an account name the elevated step's key=value parser could split (a
 // newline, any control character), with the same validator the CLI uses, before anything runs.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { checkWindowsAccountName, windowsApproveHelper } from "../src/windows-rotation.ts";
 

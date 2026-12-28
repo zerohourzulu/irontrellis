@@ -7,7 +7,7 @@
 //       A taskkill that exits non-zero, or runs past its 2,000 ms bound, ends in the direct kill too. MR-453: the refusal now waits
 //       for taskkill's outcome (at most its bound) and names it (stop: "tree-kill-failed", "tree-kill-timeout"); those two arms pin
 //       when the direct kill comes (mr453-tree-kill-failed.test.mjs pins the refusal's words).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

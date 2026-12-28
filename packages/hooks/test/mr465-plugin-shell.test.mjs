@@ -22,7 +22,7 @@ import { homeEnv } from "./support/home-env.mjs";
 import { ACCOUNT_HOST, CHOICE_2_REFUSED, assertChoiceRefused, chooseStatus } from "./support/rc4-account-commands.mjs";
 const assertAccountStatus = (s, plugin, what) => { assert.equal(s.code, 0, s.err); assert.equal(s.out, chooseStatus({ files: "unverified", plugin }), what); assert.equal(s.err, "", what); assert.doesNotMatch(s.out, NOT_SUPPORTED, what + ": no Windows warning on this host"); };
 
-const WARNING = "the IronTrellis plugin route is not supported on Windows; use the hook route (irontrellis-hook install claude-code --write)";
+const WARNING = "The IronTrellis plugin route is not supported on Windows. Preview the direct hook in the intended project and review it before writing";
 const NOT_SUPPORTED = /plugin route is not supported on Windows/;
 
 async function asPlatform(value, fn) {

@@ -878,3 +878,67 @@ test("editions: a 2.1 genesis naming E4–E6, and a 2.0 genesis naming E7–E9, 
     assert.deepEqual([r.status, r.code, r.position], ["REJECTED", "EVENT_DATA_INVALID", 0], `2.0 with ${e}`);
   }
 });
+for (const [name, value] of [
+  ["nothing", undefined],
+  ["a fraction", 21.5],
+  ["a long string", "x".repeat(5000)],
+  ["a Date", new Date(0)],
+  ["more than 64 KiB", Array(40).fill("x".repeat(2000))],
+])
+  test(`a handler that returns ${name} has finished its call`, async (t) => {
+    let runs = 0;
+    const s = await setup(t, {
+      mapping: { execute: async () => (runs++, value) },
+    });
+    const first = await s.backend.record(s.call);
+    assert.equal(first.status, "CORE_RESULT", JSON.stringify(first.error));
+    assert.equal(first.receipt.status, "RECEIPT_RESULT");
+    assert.equal((await s.backend.record(s.call)).status, "CORE_RESULT");
+    assert.equal(runs, 1);
+  });
+test("a status answer outside the capture bounds settles a lost call; undefined leaves it open", async (t) => {
+  let known;
+  const s = await setup(t, {
+    mapping: {
+      execute() {
+        throw Error("reply lost");
+      },
+      status: async () => known,
+    },
+  });
+  assert.equal((await s.backend.record(s.call)).status, "UNCERTAIN");
+  assert.equal((await s.backend.record(s.call)).status, "UNCERTAIN");
+  known = 21.5;
+  assert.equal((await s.backend.record(s.call)).status, "CORE_RESULT");
+});
+test("always ask gives the confirmation event in the provider's own fields", async (t) => {
+  const s = await setup(t),
+    config = { tools: { write: "always_ask" } },
+    options = {
+      backend: s.backend,
+      route: s.route,
+      assertCurrent: s.options.assertCurrent,
+      selectedTools: ["write"],
+      effectiveConfig: async () => config,
+      pinnedConfigHash: hashCanonical(config, "sha256"),
+      assertAlwaysAsk() {},
+    },
+    e = event("sevt_1", {
+      tool_use_id: "call1",
+      name: "write",
+      input: { text: "hi" },
+      evaluated_permission: "ask",
+    });
+  assert.deepEqual((await resolveAlwaysAsk(options, e)).event, {
+    type: "user.tool_confirmation",
+    tool_use_id: "sevt_1",
+    result: "allow",
+  });
+  await s.owner.revoke("grant");
+  assert.deepEqual((await resolveAlwaysAsk(options, e)).event, {
+    type: "user.tool_confirmation",
+    tool_use_id: "sevt_1",
+    result: "deny",
+    deny_message: "IronTrellis did not allow this call (DENY).",
+  });
+});

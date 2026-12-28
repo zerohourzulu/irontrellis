@@ -5,7 +5,7 @@
  * is made here by the operator; none of them is a tool argument.
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
-import { keyPairFromPrivateKey, openHistoryStore, openLocalEvidenceTool, signHashWith, type AdditionalPolicy, type EvidenceToolOptions, type LocalEvidenceTool } from "@ramex-labs/irontrellis";
+import { keyPairFromPrivateKey, openHistoryStore, openLocalEvidenceTool, signHashWith, type AdditionalPolicy, type EvidenceToolOptions, type LocalEvidenceTool, type ReplayState } from "@ramex-labs/irontrellis";
 import { ownerOnlyModeEnforced, windowsInoExact } from "@ramex-labs/irontrellis/platform";
 import { parseStrictJson } from "./strict-json.ts";
 
@@ -73,12 +73,35 @@ export function readEvidenceConfig(configFile: string): EvidenceConfigFile {
   return config as EvidenceConfigFile;
 }
 
-/** Open the configured evidence tool with the session's signing key; a key that is not the session's credential is refused. */
-export function loadEvidenceTool(configFile: string, options: Readonly<{ additionalPolicy?: AdditionalPolicy }> = {}): LocalEvidenceTool {
+const HISTORY_LABEL = "the history (historyFile):";
+function readConfigAndKey(configFile: string): Readonly<{ config: EvidenceConfigFile; key: string }> {
   const config = readEvidenceConfig(configFile);
   const key = explained("the key file (keyFile)", () => privateFile(config.keyFile, 128)).toString("utf8").trim();
   if (!/^0x[0-9a-fA-F]{64}$/.test(key)) fail("CONFIG_UNAVAILABLE", "the key file (keyFile) does not hold a 0x-prefixed 32-byte hex private key");
-  const session = explained("the history (historyFile):", () => openHistoryStore(config.historyFile).state()).runtimeSessions.get(config.session);
+  return { config, key };
+}
+/** Open the configured evidence tool with the session's signing key; a key that is not the session's credential is refused. */
+export function loadEvidenceTool(configFile: string, options: Readonly<{ additionalPolicy?: AdditionalPolicy }> = {}): LocalEvidenceTool {
+  const { config, key } = readConfigAndKey(configFile);
+  return bindEvidenceTool(config, key, explained(HISTORY_LABEL, () => openHistoryStore(config.historyFile).state()), options);
+}
+/**
+ * loadEvidenceTool for a start: a history that must be confirmed by its witnesses before it is read (`requireOnOpen`) is
+ * confirmed here, on the handle it is read from. Without this a start passes only on an answer sealed with the owner key, and
+ * the first call replaces that. Every other refusal comes first; each call asks for itself (Core's openLocalExecution).
+ */
+export async function loadWitnessedEvidenceTool(configFile: string): Promise<LocalEvidenceTool> {
+  const { config, key } = readConfigAndKey(configFile), store = explained(HISTORY_LABEL, () => openHistoryStore(config.historyFile));
+  try {
+    try { store.state(); } catch (error) {
+      if ((error as { detail?: { reason?: unknown } } | null)?.detail?.reason !== "NOT_CHECKED") explained(HISTORY_LABEL, () => { throw error; });
+      await store.checkWitnesses().catch((failed: unknown) => explained(HISTORY_LABEL, () => { throw failed; }));
+    }
+    return bindEvidenceTool(config, key, explained(HISTORY_LABEL, () => store.state()));
+  } finally { store.close(); }
+}
+function bindEvidenceTool(config: EvidenceConfigFile, key: string, state: ReplayState, options: Readonly<{ additionalPolicy?: AdditionalPolicy }> = {}): LocalEvidenceTool {
+  const session = state.runtimeSessions.get(config.session);
   if (session === undefined) return fail("RUNTIME_NOT_CURRENT", 'the history has no runtime session named by "session"');
   const pair = keyPairFromPrivateKey(session.credentialScheme, session.credentialKeyId, key);
   if (pair.credential.toLowerCase() !== session.credentialAddressKey.toLowerCase()) fail("KEY_MISMATCH", "the key file does not hold the admitted session's key");

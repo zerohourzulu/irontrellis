@@ -3,7 +3,7 @@ import {finishExperimentalInspectResult} from './experimental-inspect-memory.ts'
 import { throwWithCleanup } from '@ramex-labs/irontrellis/internal-memory/cleanup-error';
 import { lstatSync, realpathSync, rmdirSync, type BigIntStats } from 'node:fs';
 import { inspectCaseWithFacts } from './operations.facts.ts';
-import type { CaseDiagnostic, CaseLocation } from './operations.ts';
+import type { CaseDiagnostic, CaseLocation } from "./operations-case.ts";
 import { newWorkParent, releaseWorkParent, RecordStoreError } from '@ramex-labs/irontrellis/internal-memory/work-file';
 import { removeWithRetrySync, windowsFileRules, windowsFinalPathIs, windowsWorkToken, type WindowsScratch } from '@ramex-labs/irontrellis/platform';
 import { borrowCommandBuffers } from './command-buffer-accounting.ts';

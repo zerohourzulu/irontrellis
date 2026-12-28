@@ -2,7 +2,7 @@
 // name exactly the head the embedded recovery rotation produces after recovery.previousHead (computed, never taken from
 // the request); every other entry stays version 1. Structural checks only (signatures and authorization are the
 // witness's rules, packages/witness).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 
 const t = await import("../src/transparency/index.ts");

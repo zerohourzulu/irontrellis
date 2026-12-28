@@ -84,8 +84,8 @@ The peaks of the nine runs were 339,632 to 354,236 KiB (331.7 to 345.9 MiB); the
 
 From 1.0.0-rc.3 the three gateway commands read a format-2 history in bounded memory (the section above). On small histories that way of reading is slower than 1.0.0-rc.2.3's, which read the whole history into memory. Both releases were measured on 24 November 2026, in three rounds of the three commands, the two releases taking turns within each round.
 
-- **Source and build:** this release at commit `b68970f0`, in the build that its release checks made and tested; 1.0.0-rc.2.3 at commit `cd34ad7`, built from that commit. Both ran with Node v24.19.0.
-- **Workload:** two gateway cases written by 1.0.0-rc.2.3's own gateway, so that both releases can read them: 1 MiB (500 events) and 10 MiB (4,916 events). For this release only, a 100 MiB case (49,043 events) in this release's history format, which 1.0.0-rc.2.3 cannot read. Each run copied the case afresh, ran `snapshot` on it, `verify` on that snapshot, then `inspect` on the case. The progress line was off.
+- **Source and build:** the 1.0.0-rc.3 build at commit `b68970f0`, in the build that its release checks made and tested; 1.0.0-rc.2.3 at commit `cd34ad7`, built from that commit. Both ran with Node v24.19.0.
+- **Workload:** two gateway cases written by 1.0.0-rc.2.3's own gateway, so that both releases can read them: 1 MiB (500 events) and 10 MiB (4,916 events). For the 1.0.0-rc.3 build only, a 100 MiB case (49,043 events) in that build's history format, which 1.0.0-rc.2.3 cannot read. Each run copied the case afresh, ran `snapshot` on it, `verify` on that snapshot, then `inspect` on the case. The progress line was off.
 - **Machine:** the Linux virtual machine of the section above (x86-64, 8 virtual CPUs, 30 GiB of memory), otherwise idle.
 - **Sample distribution:** the median of three runs: the wall-clock time of the whole command, and its peak memory (`maxRss`).
 
@@ -101,7 +101,7 @@ From 1.0.0-rc.3 the three gateway commands read a format-2 history in bounded me
 | 100 MiB | `verify` | cannot read this history | 137.9 s; 239,660 KiB |
 | 100 MiB | `inspect` | cannot read this history | 135.6 s; 236,116 KiB |
 
-A straight line through the 1 MiB and 10 MiB medians puts `inspect` at about 1.2 s plus 2.8 ms for each event in this release, against about 0.34 s plus 0.45 ms in 1.0.0-rc.2.3 (known issue 116). 1.0.0-rc.2.3 refuses a snapshot whose manifest would pass 131,072 bytes: about 650 record files, about 2 MiB of history in these cases. Where both releases report a field, they report the same value, apart from the limit on record entries that `inspect` reports and this release no longer has. These runs say nothing about other histories or machines.
+A straight line through the 1 MiB and 10 MiB medians puts `inspect` at about 1.2 s plus 2.8 ms for each event in the 1.0.0-rc.3 build, against about 0.34 s plus 0.45 ms in 1.0.0-rc.2.3 (known issue 116). 1.0.0-rc.2.3 refuses a snapshot whose manifest would pass 131,072 bytes: about 650 record files, about 2 MiB of history in these cases. Where both releases report a field, they report the same value, apart from the limit on record entries that `inspect` reports and the 1.0.0-rc.3 build no longer has. These runs say nothing about other histories or machines.
 
 ## Opens after an owner key change
 
@@ -135,4 +135,4 @@ Use a disposable checkout, the runtime you mean to measure, and enough scratch s
 
 A measurement of a current release must name its source and build, format, workload, machine, flush and witness modes, and sample distribution. Keep failures and resource ceilings visible.
 
-*Last reviewed: 23 November 2026. This page is revisited at each release.*
+*This page is revisited at each release.*

@@ -65,6 +65,12 @@ async function createDestination({directory,domain,historyId,headAuthenticationP
   const store=openDestinationStore({directory,checkpointResolver:resolveCheckpoint,initial:{version:'irontrellis-cooperative-destination/1',domain,historyId,headAuthenticationPolicy,serviceId,
     coordinatorKey,serviceKey,sequence:0,lastTime:0,checkpoint:null,attempts:[],businessKeys:[],effects:[]}});
   try{checkpoints??=openCheckpointStorage(directory,checkpointHooks);}catch(error){store.close();throw error;}
+  // A transfer left unfinished by an earlier run of this program has no sender any more, and it would refuse every other one
+  // (TRANSFER_CONFLICT) for good. Its stored parts stay, so sending the same transfer again goes on with them.
+  const abandoned=()=>{
+    const {active}=checkpoints.inspect();
+    if(active!==null&&active!==store.read().checkpoint?.reference)checkpoints.abort(active);
+  };
   const clock=state=>{
     let at;try{at=integer(now());}catch{refuse('CLOCK_INVALID');}
     if(at<state.lastTime||(state.checkpoint&&at<state.checkpoint.head.canonicalTime))refuse('CLOCK_INVALID');
@@ -83,11 +89,17 @@ async function createDestination({directory,domain,historyId,headAuthenticationP
     return result;
   };
   const validateSaved=state=>{
-    const heads=new Map();
+    // One replay for all attempts: it accepts the events one after the other, so its state holds the head at every earlier
+    // position too. A replay for each attempt took longer than the client waits once some twenty attempts were stored.
+    let headAt;
     if(state.checkpoint!==null){
       exact(state.checkpoint,['head','reference']);const received=authenticate(history(state.checkpoint)),replayed=stateOf(received);
       if(!same(replayed.genesis.domain,domain)||!same(replayed.head,state.checkpoint.head))throw Error('STORAGE_UNAVAILABLE');
-      heads.set(replayed.head.position,replayed.head);
+      headAt=position=>{
+        // A history that ends inside its migrated part is not a complete one.
+        if(position<(replayed.genesis.migratedFrom?.position??0))throw Error('STORAGE_UNAVAILABLE');
+        return {hash:replayed.eventHistoryHashes[position],position,canonicalTime:replayed.events[position].timestamp};
+      };
     }
     const keys=new Set(),business=new Set(),effects=new Set();
     for(const item of state.attempts){
@@ -98,9 +110,7 @@ async function createDestination({directory,domain,historyId,headAuthenticationP
       integer(item.checkpointHead.position);integer(item.checkpointHead.canonicalTime);
       if(!state.checkpoint||item.checkpointHead.position>state.checkpoint.head.position||
         item.preparedAt<item.checkpointHead.canonicalTime)throw Error('STORAGE_UNAVAILABLE');
-      if(!heads.has(item.checkpointHead.position))heads.set(item.checkpointHead.position,
-        stateOf(historyEvents(state.checkpoint).slice(0,item.checkpointHead.position+1)).head);
-      if(!same(heads.get(item.checkpointHead.position),item.checkpointHead))throw Error('STORAGE_UNAVAILABLE');
+      if(!same(headAt(item.checkpointHead.position),item.checkpointHead))throw Error('STORAGE_UNAVAILABLE');
       if(keys.has(item.key)||item.normalized.idempotencyKey!==item.key||item.normalized.submissionFingerprint!==item.fingerprint||
           !same(item.normalized,{...item.operation,idempotencyKey:item.key,submissionFingerprint:item.fingerprint})||
           item.intentId!==item.operation.intentId||item.report.key!==item.key||item.report.fingerprint!==item.fingerprint||
@@ -123,7 +133,7 @@ async function createDestination({directory,domain,historyId,headAuthenticationP
     evidence?.validate(state);
     return state;
   };
-  try{validateSaved(store.read());}catch(error){store.close();throw error;}
+  try{validateSaved(store.read());abandoned();}catch(error){store.close();throw error;}
   const handle=body=>{
     try{
       const committed=store.transact(state=>{
@@ -148,7 +158,8 @@ async function createDestination({directory,domain,historyId,headAuthenticationP
             if(state.checkpoint){
               const prior=history(state.checkpoint);
               if(received.head.position<prior.head.position||received.view.events[prior.head.position]?.recordHash!==prior.head.hash)refuse('CHECKPOINT_CONFLICT');
-              if(received.head.position===prior.head.position)return{state:before,result:{state:'CHECKPOINTED',head:state.checkpoint.head}};
+              // The later time stays the floor, although the checkpoint itself brings nothing new.
+              if(received.head.position===prior.head.position)return{state:{...before,lastTime:at},result:{state:'CHECKPOINTED',head:state.checkpoint.head}};
             }
             checkpointHooks?.point?.('before-checkpoint-reference');
             state.checkpoint={reference:payload.transferId,head:replayed.head};state.lastTime=at;

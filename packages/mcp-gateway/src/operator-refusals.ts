@@ -14,7 +14,8 @@
  * the operation, and the history path only when a file exists there (P10). No output byte, exit code or MCP result changes
  * because of a line, written or not (M3, MR-214): every call here is wrapped so it can never throw into the caller.
  */
-import { HourlyRefusalCounter, recordRefusal, type Effect, type RefusalFields } from "@ramex-labs/irontrellis/internal-operator";
+import { HourlyRefusalCounter, appendOperatorLine, recordRefusal, scopeFor, type Effect, type RefusalFields } from "@ramex-labs/irontrellis/internal-operator";
+import { OWNER_WORDS } from "./maybe-sent.ts";
 import { refusalShape } from "@ramex-labs/irontrellis/internal-memory/gateway";
 
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/;
@@ -46,8 +47,8 @@ export function statedEffect(text: string, fallback: Effect): Effect {
 export function recordOpsRefusal(operation: string, shown: ShownRefusal, historyPath?: string): void {
   line({ surface: "irontrellis-mcp-ops", operation: operation === "" ? "unknown" : operation, ...shownFields(shown), ...(historyPath === undefined ? {} : { historyPath }) });
 }
-/** irontrellis-mcp-gateway start and setup. */
-export function recordGatewayStartRefusal(operation: "start" | "setup", shown: ShownRefusal): void {
+/** irontrellis-mcp-gateway start, setup, create and renew. */
+export function recordGatewayStartRefusal(operation: "start" | "setup" | "create" | "renew", shown: ShownRefusal): void {
   line({ surface: "irontrellis-mcp-gateway", operation, ...shownFields(shown) });
 }
 /** The relay commands' own refused results (status REFUSED or HALTED, and relay-queue's HALTED view), as ops-main.ts prints them. */
@@ -60,10 +61,33 @@ export function recordRelayResult(operation: string, result: unknown, historyPat
     recordOpsRefusal(operation, { code, effect: "none" }, historyPath);
   } catch { /* P9 */ }
 }
+const ownerLine = (option: string, operationId: string, result: string, historyPath: string): boolean =>
+  appendOperatorLine("owner-statement", scopeFor({ historyPath }).scope, { operation: "reconcile-fenced", option, operationId, result }, { surface: "irontrellis-mcp-ops" }).written;
+/** Right before a permit is written or a job is closed on the owner's word: either may follow this line, and neither exists without it. The line with the result comes after. */
+export const recordBeforeOwnerAct = (act: "permit" | "close", operationId: string, historyPath: string): boolean =>
+  ownerLine(OWNER_WORDS[act], operationId, act === "permit" ? "PERMIT_FOLLOWS" : "CLOSURE_FOLLOWS", historyPath);
+/**
+ * What the owner permitted or stated with an option of reconcile-fenced, once the command did it: which option, for which job, with which
+ * result, and when (the line's own time). The history has no field for it. Not written: the result says so, and what was done stays.
+ */
+export function recordOwnerWord(switches: ReadonlySet<string>, result: unknown, operationId: string, historyPath: () => string): Readonly<{ operatorRecord?: "WRITTEN" | "NOT_WRITTEN" }> {
+  const option = [OWNER_WORDS.permit, OWNER_WORDS.close].find((one) => switches.has(one));
+  if (option === undefined) return {};
+  let written = false;
+  try {
+    written = ownerLine(option, operationId, closedToken((result as { status?: unknown } | null)?.status) ?? "UNKNOWN", historyPath());
+  } catch { /* the result says NOT_WRITTEN */ }
+  return { operatorRecord: written ? "WRITTEN" : "NOT_WRITTEN" };
+}
 /** The outcome sentences of a client result (gateway.ts clientOutcome), read as the effect the client was told. */
 const clientEffect = (value: Readonly<{ outcome?: unknown; mayHaveCommitted?: unknown }>): Effect =>
   value.outcome === "Nothing was dispatched." ? "none" : value.outcome === "The change was recorded." || (typeof value.outcome === "string" && /^The change was recorded\b/.test(value.outcome)) ? "recorded"
     : typeof value.outcome === "string" || value.mayHaveCommitted === true ? "possible" : "none";
+/** Whether a tool's result itself says that this call sent nothing on: a refusal that states no possible effect, or a denial. */
+export const nothingDispatched = (value: unknown): boolean => {
+  const v = value as Readonly<{ status?: unknown; outcome?: unknown; mayHaveCommitted?: unknown }> | null;
+  return v?.status === "DENIED" || (v?.status === "REFUSED" && clientEffect(v) === "none");
+};
 /** The MCP route a client's tool call arrives on: the only operation a client line names (never the tool or its arguments). */
 export const TOOL_CALL_ROUTE = "tools/call";
 /**

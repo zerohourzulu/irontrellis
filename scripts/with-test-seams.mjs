@@ -23,7 +23,7 @@ import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // When changing the runner marker, update both live seam modules, the
-// account helpers and the nine tools that also launch Node directly:
+// account helpers, scripts/test-runner-only.mjs and the nine tools that also launch Node directly:
 //   packages/core/test/support/mem52/gate-job.py
 //   scripts/docs-windows-work-file.test.mjs
 //   verification/mem52-d/run-linux.py

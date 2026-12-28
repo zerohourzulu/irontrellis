@@ -1,6 +1,6 @@
 // Regression tests for engine defects the fuzzer found that its own regression vectors
 // (fuzz/regressions, replayed by fuzz-smoke.test.mjs) do not reach directly.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from .canonical import (
-    MAX_PROTOCOL_BIGINT, CanonicalError, canonical_encode, capture_value, is_content_hash, is_identifier, is_u53, utf8_length,
+    MAX_PROTOCOL_BIGINT, TOOL_FAILURES, CanonicalError, canonical_encode, capture_value, is_content_hash, is_identifier, is_u53, utf8_length,
 )
 from .hashing import hash_canonical
 
@@ -188,6 +188,8 @@ _HEAD_KEYS = ("hash", "position", "canonicalTime")
 def _guarded(check: Any) -> bool:
     try:
         return bool(check())
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return False
 
@@ -354,6 +356,8 @@ def evaluate_adapter_acknowledgment(value: Any, identity: Any) -> dict[str, Any]
             "evidence": {"kind": "EXTERNAL", "evidenceType": v["schemaVersion"], "reference": hash_canonical(v, hash_algorithm_for_domain(i["domain"])),
                          "attesterId": i["adapterProfile"]["profileId"]},
         }
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return None
 
@@ -370,6 +374,8 @@ def evaluate_adapter_no_effect(value: Any, identity: Any) -> dict[str, Any] | No
             return None
         return {"noEffect": v, "evidence": {"kind": "EXTERNAL", "evidenceType": ADAPTER_NO_EFFECT_VERSION,
                                             "reference": hash_canonical(v, hash_algorithm_for_domain(i["domain"])), "attesterId": SIMULATED_ADAPTER_ID}}
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return None
 

@@ -1,6 +1,6 @@
 // Format 2 (SPEC §7, §12): state records, leaves, roots at every pinned position, projection rows and heads, checkpoints,
 // head attestations (§7.4) and the fork safety of the leaf map and projection head.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";

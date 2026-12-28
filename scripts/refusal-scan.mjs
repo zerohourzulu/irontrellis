@@ -24,7 +24,8 @@
  *
  * f22 step 6 (LAYER-DESIGN-02 §8.1, MR-193): checkRegistry() compares a scan with scripts/refusal-registry.json, the closed
  * table of record. A finding, each with its file:line:
- *  - a (code, reason) pair that the registry does not list for that package;
+ *  - a (code, reason) pair that the registry does not list for that package, and a listed pair that the package no longer
+ *    raises (compared by package, code and exact reason);
  *  - a computed code (a code that is not one literal) outside the registry's named rethrow list, or a listed entry whose
  *    count changed; each entry has a reason string;
  *  - a package whose plain "throw new Error" count is above its ratchet (the count may only fall), or below it (lower the
@@ -525,6 +526,11 @@ export function checkRegistry(sites, registry) {
     if (registry.pairs?.[pkg]?.[code]?.includes(reason) === true) continue;
     const known = registry.pairs?.[pkg]?.[code] !== undefined;
     for (const w of view.at.pairs[pkg + " " + code + "{" + reason + "}"]) findings.push(w + ": " + (known ? "new reason " + JSON.stringify(reason) + " on " + code : "new refusal code " + code + (reason === "" ? "" : "{" + reason + "}")) + " (" + pkg + ") is not in " + REGISTRY_FILE + ": give it a row in its surface's table and add the pair");
+  }
+  // The other way round: every row still has a source in its own package, with exactly its reason.
+  for (const [pkg, codes] of Object.entries(registry.pairs ?? {})) for (const [code, reasons] of Object.entries(codes)) for (const reason of reasons) {
+    if (view.pairs[pkg]?.[code]?.includes(reason) === true) continue;
+    findings.push(REGISTRY_FILE + ": no source raises " + code + (reason === "" ? "" : "{" + reason + "}") + " (" + pkg + ") any more: remove it, and see whether its surface's table still needs its row (then regenerate docs/reference/REFUSALS.md)");
   }
   for (const [key, count] of Object.entries(view.computed)) {
     const entry = registry.computed?.[key];

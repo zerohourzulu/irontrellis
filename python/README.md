@@ -6,12 +6,14 @@ IronTrellis (formerly Continuity) is a signed, replayable record of authority, d
 
 ## 60-second quickstart
 
-It needs Python 3.11 or later, and has no dependencies.
+It needs Python 3.11 or later, and has no dependencies. The package is not on PyPI: install it from a checkout of the repository. Or, in a fresh environment, use the wheel built with `python -m build python`: `pip install --pre irontrellis==1.0.0rc1 --no-index --only-binary :all: --find-links python/dist`.
+
+The first two lines make a new environment. `python3 --version` must say 3.11 or later. On Windows, activate it with `..\irontrellis-py\Scripts\activate`.
 
 ```sh
-pip install ./python              # from a checkout of the repository: the package is not on PyPI
-# Or, in a fresh environment, use the wheel built with python -m build python.
-# pip install --pre irontrellis==1.0.0rc1 --no-index --only-binary :all: --find-links python/dist
+python3 -m venv ../irontrellis-py
+. ../irontrellis-py/bin/activate
+pip install ./python
 python -m irontrellis verify history.jsonl
 python -m irontrellis authorize history.jsonl --actor alex --action read --resource incident:42
 python -m irontrellis survives history.jsonl --agent bea
@@ -22,8 +24,10 @@ python -m irontrellis verify-receipt receipt.json --verifier-key 'witness.exampl
 |---|---|---|
 | `verify <history>` | Replays the history and reports its head, agents, authorities, anchors and witness bindings | 0 accepted; 1 rejected or unreadable |
 | `authorize <history> --actor --action --resource` | ALLOW, DENY or INDETERMINATE for one request, at the head (`--at` for another time; `--amount` and `--counterparty` where the request needs them; `--full` for the whole result) | 0 ALLOW; 2 DENY or INDETERMINATE; 1 rejected or unreadable |
-| `survives <history> --agent` | What the agent's departure leaves behind (`--at` for a later time) | 0; 2 for a time before the head (`CAUSAL_TIME_INVALID`); 1 rejected or unreadable |
-| `verify-receipt <receipt.json> --verifier-key <vkey>` | Whether a remote witness receipt is valid, against the witness verifier keys you trust (repeat `--verifier-key` for each) | 0 valid; 1 invalid or unreadable |
+| `survives <history> --agent` | What the agent's departure leaves behind (`--at` for a later time) | 0; 2 for an agent name that is no identifier, such as an empty one, or a time above 2^53 − 1 (`INVALID_INPUT`), or a time before the head (`CAUSAL_TIME_INVALID`); 1 rejected or unreadable |
+| `verify-receipt <receipt.json> --verifier-key <vkey>` | Whether a remote witness receipt is valid, against the witness verifier keys you trust (repeat `--verifier-key` for each) | 0 valid; 1 `INVALID` or `ERROR`, see below |
+
+For `verify-receipt`: Exit 1 covers `INVALID` and `ERROR`. Read `status` first. `INVALID` means a check failed. `ERROR` gives no verdict. Read `code` or `error` for the reason. `UNIMPLEMENTED` means the checkpoint signature and inclusion passed but this reader cannot judge the entry. Callers of the library's `verify_witness_receipt`: look for the key `unsupported` before you take `ok: False` with `ENTRY_MALFORMED` as a verdict.
 
 The package also installs the same commands as `irontrellis-py`.
 
@@ -46,17 +50,17 @@ print(decision["decision"], decision.get("code"))   # ALLOW / DENY / INDETERMINA
 print(derive_survives(state, "bea", state.head["canonicalTime"])["lifecycleStatus"])
 ```
 
-Every decision reads a captured history; it does not execute anything.
+Every decision reads a captured history; it does not execute anything. An ALLOW holds for the state and the time you gave (`python -m irontrellis authorize` takes the time of the last event unless you give `--at`), and it reserves nothing. Before acting, let the TypeScript engine decide the exact request again on the current history.
 
 ## What it verifies
 
 * **Legacy and format-1 histories.** `continuity-event/0.2` (legacy tagged-tuple store lines, keccak-256 record hashes) and `irontrellis-event/1` (plain JSON lines, sha256). The store reader checks every line's `previousHash` chain and `recordHash`.
-* **Replay, exactly as the reference.** The canonical encoding is byte-identical to the TypeScript `canonicalEncode`; the 29 event schemas, the genesis probe, the named-limit preflight (`INVALID_INPUT` vs `EVENT_DATA_INVALID`) and every transition precondition are ported from the engine, so the same history is accepted or rejected at the same position with the same code. The fuzzer found three exceptions; one was fixed in this release (the engine again reports `EVENT_DATA_INVALID` for an undeclared format-1 field over 256 bytes), and two remain (known issues 72 and 74 in docs/records/KNOWN-ISSUES-r4.md): a malformed legacy genesis that both engines reject at the same position, with different codes, and one text that the TypeScript parser accepts and this package rejects, which only a JavaScript string can carry, never a stored file.
+* **Replay, exactly as the reference.** The canonical encoding is byte-identical to the TypeScript `canonicalEncode`; the 29 event schemas, the genesis probe, the named-limit preflight (`INVALID_INPUT` vs `EVENT_DATA_INVALID`) and every transition precondition are ported from the engine, so the same history is accepted or rejected at the same position with the same code. Four differences remain (known issues 72, 74, 88 and 89 in docs/records/KNOWN-ISSUES-r4.md). The largest is 88: this package refuses a valid legacy history that contains a duty-policy event (`ATTEMPT_DUTY_POLICY_ACTIVATED`, `ATTEMPT_DUTY_DISPOSITION_RECORDED` or `ATTEMPT_DUTY_CONTEST_RECORDED`) with `UNSUPPORTED_EVENT_TYPE`. Verify such a history with the TypeScript core. The others: a malformed legacy genesis (72) and some long nested identifiers (89), which both engines reject but can name with different codes, and one text that the TypeScript parser accepts and this package rejects, which only a JavaScript string can carry, never a stored file (74).
 * **Signatures.** Runtime signatures on admissions, receipts and administrative events are verified with pure-Python secp256k1 recovery (EIP-191 personal-sign) or Ed25519; proofs inside admissions are re-derived and compared canonically. Format-1 **control events** must carry an owner signature over the pre-event head by an owner key in force at their position (`CONTROL_AUTHORIZATION_INVALID` otherwise): an unsigned, moved, edited or mis-keyed control event is refused.
 * **Owner key rotation** (`OWNER_KEYS_ROTATED`): owner key epochs (`state.owner_key_epochs`), the key-set rules (a retired key id never returns, an id is never re-bound, no second name for a key; `TRANSITION_INVALID`), `owner_keys_at(state, position)`, `verify_head_attestation_at(attestation, state)` (a head attestation judged by the keys in force at the attested position) and `verify_rotation_event(event, domain, previous_head, epochs)`.
 * **Pre-rotation**: epochs carry `nextKeyDigests` (a commitment to the digests of the next owner keys, `owner_key_digest(key)`), fixed by the event that opens the epoch: the genesis (`nextKeyDigests` in `DEPLOYMENT_INITIALIZED`) or a rotation. A rotation out of a committed epoch must reveal committed keys, prove possession of one (`nextKeyAuthorizations`, signatures over the rotation's own control-authorization challenge) and commit again; a rotation that keeps every key must add a commitment (the commitment-only rotation, `keeps_every_owner_key`); `TRANSITION_INVALID` otherwise. `verify_rotation_event` returns `preRotated`, `commitmentOnly` and the new epoch's `nextKeyDigests`; `owner_key_event_transition` is the rule set replay shares.
 * **Witness bindings.** `WITNESSES_BOUND` / `WITNESSES_UNBOUND` with their closed schemas and replay rules (a registration receipt must be the witness's signed `REGISTERED` leaf of this history; quorum, accepted-loss and migrated-prefix rules), `bound_witnesses_of(state)` and `bound_policy_of(state)`.
-* **Remote witness receipts** (`irontrellis.transparency`): RFC 6962 / RFC 9162 Merkle leaf and node hashing, roots, and the iterative inclusion and consistency proof verifiers (`verify_inclusion`, `verify_consistency`: False for any bad input, never an exception); C2SP signed notes as in `golang.org/x/mod/sumdb/note` (`open_note`: strict padded base64, `— ` U+2014 signature lines, at most 100 signatures, unknown signers ignored, a known key with a bad signature rejects the note, Go's key-name rules; `parse_verifier_key`), tlog checkpoints (`parse_checkpoint`), owner-signed head statements (`verify_signed_head_statement` against the owner keys in force at the head position), witness log entries (`validate_entry`, including the `historyId` of a `REGISTERED` genesis and a `ROTATED` entry's `previousHead` one position before its `rotationHead`; `entry_leaf_hash`) and `verify_witness_receipt(receipt, trusted_verifier_keys)`, with the TypeScript core's reason codes in its order: `RECEIPT_MALFORMED`, `NOTE_UNVERIFIED`, `CHECKPOINT_MALFORMED`, `ORIGIN_MISMATCH`, `ENTRY_MALFORMED`, `INDEX_OUT_OF_RANGE`, `INCLUSION_INVALID`. `python -m irontrellis verify-receipt <receipt.json> --verifier-key <vkey>` does the same from the command line (exit 0 valid, 1 invalid).
+* **Remote witness receipts** (`irontrellis.transparency`): RFC 6962 / RFC 9162 Merkle leaf and node hashing, roots, and the iterative inclusion and consistency proof verifiers (`verify_inclusion`, `verify_consistency`: False for any bad input, never an exception); C2SP signed notes as in `golang.org/x/mod/sumdb/note` (`open_note`: strict padded base64, `— ` U+2014 signature lines, at most 100 signatures, unknown signers ignored, a known key with a bad signature rejects the note, Go's key-name rules; `parse_verifier_key`), tlog checkpoints (`parse_checkpoint`), owner-signed head statements (`verify_signed_head_statement` against the owner keys in force at the head position), witness log entries (`validate_entry`, including the `historyId` of a `REGISTERED` genesis and a `ROTATED` entry's `previousHead` one position before its `rotationHead`; `entry_leaf_hash`) and `verify_witness_receipt(receipt, trusted_verifier_keys)`, with the TypeScript core's reason codes in its order: `RECEIPT_MALFORMED`, `NOTE_UNVERIFIED`, `CHECKPOINT_MALFORMED`, `ORIGIN_MISMATCH`, `ENTRY_MALFORMED`, `INDEX_OUT_OF_RANGE`, `INCLUSION_INVALID`. `python -m irontrellis verify-receipt <receipt.json> --verifier-key <vkey>` does the same from the command line.
 * **Migrated histories.** A format-1 history with `migratedFrom` rebuilds the legacy shadow heads for the re-recorded prefix so the original runtime signatures still verify, and checks the prefix reproduces the source head. A history that ends inside its declared prefix (head position below `migratedFrom.position`) is refused with `TRANSITION_INVALID` (`migrated prefix incomplete`), exactly as the Node engine does.
 * **Anchors.** `ANCHOR_RECORDED` must cite a prefix hash of this very history.
 * **The full decision procedure** of Continuity's authorization specification (docs/legacy-semantics/02-authorization.md in the repository): domain/policy checks, the validated authority corpus (delegation paths, attenuation, intersection cycles, recognized roots), candidate evaluation with the exact failure precedence, prohibitions (ROOT and GLOBAL), time windows, per-request amounts and usage-based cumulative/count caps, consequential bindings, and the ALLOW **proof** with `controllingAuthorityIds`, `usageSnapshot`, `authorityEvidence` and `checkedProhibitionIds`. DENY/INDETERMINATE results carry the sorted failure list with event evidence references, as the engine emits them.
@@ -69,9 +73,11 @@ Every decision reads a captured history; it does not execute anything.
 | You give it | It answers |
 |---|---|
 | A format-2 history file (`.jsonl`), to `python -m irontrellis verify` | `ERROR`, exit 1. The store reader checks the trailing newline and first-line byte limit, decodes and parses line 0 to identify the format, then checks the file size. A file over its format’s cap (64 MiB for legacy, 1 GiB for formats 1 and 2) gives `INVALID_HISTORY`. At or below the cap, a format-2 file gives `UNSUPPORTED_VERSION` |
-| Format-2 events (a `.json` array) inside the subset | `ACCEPTED` with `stateRoot` and `projectionHead`, or `REJECTED` with the TypeScript engine's code and position |
+| Format-2 events (a `.json` array) inside the subset | `ACCEPTED` with `stateRoot` and `projectionHead` (`chain` is `NOT_CHECKED` for every `.json` array: the events are replayed, but there are no store records to check), or `REJECTED` with the TypeScript engine's code and position |
 | Format-2 events that need anything else | `ERROR` with the code `UNIMPLEMENTED` and the feature, exit 1 (`authorize` and `survives` on any format-2 history too) |
-| A receipt for a format-2 history, to `verify-receipt` | `INVALID` (`ENTRY_MALFORMED`), exit 1: it reads receipts of format-1 histories only |
+| A receipt for a format-2 history, to `verify-receipt` | `ERROR` with the code `UNIMPLEMENTED` and the feature, exit 1: no verdict, because it reads receipts of format-1 histories only. The checkpoint signature and inclusion passed |
+| A history whose event format it does not know (a `.json` array) | `ERROR` with the code `UNSUPPORTED_VERSION`, exit 1: no verdict |
+| A malformed `--verifier-key` | `ERROR` with the code `INVALID_INPUT`, exit 1: the receipt was not judged |
 
 **It does not detect truncation.**
 
@@ -84,7 +90,7 @@ Every decision reads a captured history; it does not execute anything.
 
 When the history binds remote witnesses (owner-signed `WITNESSES_BOUND` events, which it replays and checks), its report lists them in `witnessBindings`, the owner-signed policy minimum of the newest binding in `witnessPolicyMinimum` (`{quorum, requireOnOpen, maxUnwitnessedEvents}`, or `null`), and carries the note `REMOTE_WITNESS_NOT_CONSULTED` (the same code as the Node verifier's check without the network). `verify-receipt` checks one receipt you hand it, not that the history matches the witness's latest head.
 
-So a history with a whole suffix removed is still a valid chain, and it passes: `ACCEPTED`, exit 0, and `authorize` answers from the shortened history (a revocation that was cut off no longer counts). Use `irontrellis verify` (the Node CLI) when you need rollback and truncation detection, and this verifier as a second, independent check next to it.
+So a history with a whole suffix removed is still a valid chain, and it passes: `ACCEPTED`, exit 0, and `authorize` answers from the shortened history (a revocation that was cut off no longer counts). Use `irontrellis verify` (the Node CLI), with a witness or a newer `.head` file, when you need rollback and truncation detection, and this verifier as a second, independent check next to it.
 
 The other limits:
 

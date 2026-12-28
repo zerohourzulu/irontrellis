@@ -3,7 +3,7 @@
 // check could not see the base replaced between the computation and the signature. Red at 4206473b (the cosign signs);
 // green with the strict look (only ENOENT and ENOTDIR are "absent"; anything else refuses, named, before the signer is
 // called). Contrast: ENOENT still reads as "absent" and the cosign goes on. Temp folders only (the fixture's).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

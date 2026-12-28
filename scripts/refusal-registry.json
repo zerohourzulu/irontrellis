@@ -33,6 +33,9 @@
     "STORE_NOT_YOURS",
     "WINDOWS_RECORDS_NOT_SET_UP"
    ],
+   "COMMITTED_WITH_FINDING": [
+    ""
+   ],
    "CONTINUITY_DIRECTORY_OPTION": [
     ""
    ],
@@ -270,6 +273,18 @@
    "RUNTIME_NOT_CURRENT": [
     ""
    ],
+   "SIGNER_FAILED": [
+    "SIGNATURE_INVALID"
+   ],
+   "TRANSITION_REJECTED": [
+    "AGENT_UNKNOWN",
+    "ALREADY_RECORDED",
+    "ALREADY_WITHDRAWN",
+    "DAMAGE_NOT_CONFIRMED",
+    "NAME_ALREADY_USED",
+    "NO_KEY_CHANGE_SUSPECTED",
+    "PERMISSION_UNKNOWN"
+   ],
    "UNKNOWN_COMMAND": [
     ""
    ],
@@ -286,6 +301,7 @@
     ""
    ],
    "WITNESS_UNAVAILABLE": [
+    "ROTATION_PENDING",
     "UNREACHABLE"
    ],
    "WRITE_UNCONFIRMED": [
@@ -900,6 +916,7 @@
     "ALREADY_IN_FORCE",
     "AUTHORIZE_RESULT_INVALID",
     "COSIGNED_DISPOSITION",
+    "COSIGN_DEADLINE_INVALID",
     "COSIGN_TIMEOUT",
     "CREDENTIAL_REUSE",
     "DISPOSITIONS_INCOMPLETE",
@@ -1125,6 +1142,9 @@
    "OUTCOME_REFERENCE_SOURCE_MISSING": [
     ""
    ],
+   "OUTPUT_LIMIT_EXCEEDED": [
+    ""
+   ],
    "OWNED_READ_REFUSAL_AND_COMMIT_FAILED": [
     ""
    ],
@@ -1233,6 +1253,7 @@
     "ROTATION_BATCH_UNKNOWN",
     "ROTATION_FILE_CHANGED",
     "ROTATION_PUBLICATION_BLOCKED",
+    "ROTATION_RECORD_UNKNOWN",
     "SESSION_ACTIVE_BORROW",
     "SESSION_PENDING_COMMAND",
     "SESSION_RAW_ESCAPE",
@@ -1628,6 +1649,9 @@
    "HOOK_ACCOUNT_UNSUPPORTED": [
     ""
    ],
+   "HOOK_AGENT_UNAPPOINTED": [
+    ""
+   ],
    "HOOK_INPUT_INVALID": [
     ""
    ],
@@ -1765,6 +1789,9 @@
     "ROLLBACK_DETECTED",
     "WITNESS_SPLIT_VIEW"
    ],
+   "CONTROL_AUTHORIZATION_INVALID": [
+    ""
+   ],
    "DEFECT_KEY_INVALID": [
     ""
    ],
@@ -1804,8 +1831,7 @@
    ],
    "HISTORY_CONFLICT": [
     "",
-    "CHANGED_DURING_RUN",
-    "COMPANION_CHANGED_DURING_RUN"
+    "CHANGED_DURING_RUN"
    ],
    "HISTORY_DIVERGED": [
     ""
@@ -1965,7 +1991,8 @@
     "PRUNE_UNAUTHORIZED",
     "RECEIPT_MISMATCH",
     "RECEIPT_WITHOUT_INDEX",
-    "RECORD_INVALID"
+    "RECORD_INVALID",
+    "SEGMENT_MISSING"
    ],
    "PACK_UNKNOWN_ENTRY": [
     ""
@@ -2128,6 +2155,7 @@
    "STORAGE_UNAVAILABLE": [
     "",
     "(computed)",
+    "ANCHOR_REPORTS_FULL",
     "GENERATION_ANCHOR_INVALID",
     "GENERATION_MISMATCH",
     "GENERATION_PUBLISHED_ELSEWHERE",
@@ -2236,11 +2264,11 @@
   }
  },
  "computed": {
-  "packages/cli/src/commands.ts#computedCliCode(error instanceof EngineError ? error.code : \"ANCHOR_LOG_UNAVAILABLE\")": {
+  "packages/cli/src/anchor-commands.ts#computedCliCode(error instanceof EngineError ? error.code : \"ANCHOR_LOG_UNAVAILABLE\")": {
    "count": 1,
    "reason": "anchor delivery uncertain after dispatch: passes on the engine refusal's own code (already in the registry under core), else this command's ANCHOR_LOG_UNAVAILABLE; text from describe() (MR-193) (marked with computedCliCode, MR-194)"
   },
-  "packages/cli/src/commands.ts#computedCliCode(error.code)": {
+  "packages/cli/src/anchor-commands.ts#computedCliCode(error.code)": {
    "count": 1,
    "reason": "anchor NOT_CONNECTED after dispatch: passes on the engine refusal's own code with its closed detail; text from describe() (MR-193) (marked with computedCliCode, MR-194)"
   },
@@ -2292,19 +2320,19 @@
    "count": 2,
    "reason": "privateFileCheck/privateFileRead: privateFileProblem's closed codes (PRIVATE_FILE_INVALID, PRIVATE_FILE_TOO_LARGE)"
   },
-  "packages/mcp-gateway/src/gateway.ts#code": {
+  "packages/mcp-gateway/src/gateway-public-error.ts#code": {
    "count": 1,
    "reason": "publicError for a Core refusal: code is a SAFE_CODES/CORE_REFUSALS key (checked before this literal)"
+  },
+  "packages/mcp-gateway/src/gateway-public-error.ts#reason": {
+   "count": 1,
+   "reason": "publicError: reason is a SAFE_CODES member or GATEWAY_UNAVAILABLE (Q1)"
   },
   "packages/mcp-gateway/src/gateway.ts#computedCode(refusal)": {
    "count": 1,
    "reason": "confirmRelay: the relay check's own closed refusal code (RELAY_CODES)"
   },
-  "packages/mcp-gateway/src/gateway.ts#reason": {
-   "count": 1,
-   "reason": "publicError: reason is a SAFE_CODES member or GATEWAY_UNAVAILABLE (Q1)"
-  },
-  "packages/mcp-gateway/src/operations.ts#code": {
+  "packages/mcp-gateway/src/operations-relay.ts#code": {
    "count": 2,
    "reason": "relayIdentifier(value, code): each caller passes a literal relay code (typed GatewayCodeArg)"
   },

@@ -101,6 +101,39 @@ test("a history rolled back behind the witness makes the hook fail closed", with
   assert.equal(openHistoryStore(history, { inspect: true }).state().events.length, events);
 });
 
+test("two witnesses with quorum 2, one of them as old as the rolled-back copy: every tool call is refused", withLinuxAccountSkip({ timeout: 90_000 }), async (t) => {
+  const ahead = await startFakeWitness({ name: "hook-ahead", seed: 71 }), behind = await startFakeWitness({ name: "hook-behind", seed: 72 });
+  t.after(() => Promise.all([ahead.close(), behind.close()]));
+  const dir = (MAC?.create("irontrellis-hook-witness-") ?? realpathSync(tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-witness-")))));
+  assert.equal((await run(["init"], { cwd: dir })).code, 0);
+  const owner = ownerOf(dir);
+  await owner.addWitness({ url: ahead.url, verifierKey: ahead.verifierKey }, { mode: "sync" });
+  await owner.addWitness({ url: behind.url, verifierKey: behind.verifierKey }, { quorum: 2, requireOnOpen: true });
+  const history = historyOf(dir);
+  assert.equal((await hook("SessionStart", sessionStart(dir, "s-1"), dir)).code, 0);
+  const old = snapshot(history);
+  behind.down = true;
+  await owner.grant({ id: "grant:read", to: configOf(dir).agentId, actions: ["read-file"], resources: ["*"], expiresAt: Date.now() + 86_400_000 }).catch(() => undefined);
+  await owner.revoke("grant:read").catch(() => undefined);
+  const right = snapshot(history);
+  assert.notDeepEqual(right[""], old[""], "guard: the copy lacks records");
+  behind.down = false;
+  // The older copy is back; the answers saved with it no longer count, as after cacheMs.
+  restore(history, old);
+  const side = JSON.parse(readFileSync(`${history}.witness.json`, "utf8"));
+  for (const entry of Object.values(side.witnesses)) { delete entry.latest; delete entry.sealedLatest; }
+  writeFileSync(`${history}.witness.json`, JSON.stringify(side), { mode: 0o600 });
+  const call = () => hook("PreToolUse", preToolUse(dir, "Bash", { command: "ls" }, "s-1"), dir);
+  for (const name of ["first", "second", "third"]) {
+    const refused = await call();
+    assert.equal(refused.code, 2, `${name}: ${refused.stdout}${refused.stderr}`);
+    assert.match(refused.stderr, /ROLLBACK_DETECTED \(WITNESS_AHEAD\)/, name);
+  }
+  restore(history, right);
+  const back = await call();
+  assert.match(back.stderr, /REVOKED at grant:read/, "the right copy is read at once, and decides");
+});
+
 // runtime events (here, recorded refusals signed by the agent's session) count
 // toward maxUnwitnessedEvents but queue no head statement. At the limit, the next owner write (the next session's fence
 // and admission) flushes first, as `irontrellis witness sync` does; with the witness down it is refused, without a

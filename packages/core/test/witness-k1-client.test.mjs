@@ -3,7 +3,7 @@
 // tied to the reply's checkpoint (#5); a key event's own receipt is for the latest note's tree size (#4); a SUPERSEDED
 // receipt's range ends at its own leaf. A stub witness built from the real transparency primitives (signed checkpoints,
 // receipts, latest notes) answers exactly what each case needs; every case has a positive control.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 
 const t = await import("../src/transparency/index.ts");

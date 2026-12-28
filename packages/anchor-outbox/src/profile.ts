@@ -1,7 +1,6 @@
 import { anchoringProfileClass, canonicalEncode, eventHash, historyIdOfGenesis, type ReplayState } from "@ramex-labs/irontrellis";
 import { encodeTrustRoot } from "@ramex-labs/irontrellis-mcp-gateway";
 import { bytes, canonicalInput, digest, fields, need, OutboxError, profile, validateRoleSeparation, unchunk, type SelectedProfile } from "./validation.ts";
-export type ImmutableRead = Readonly<{destination:string;namespaceId:string;publisher:string;chainId:string}>;
 export type ProfileLoad = Readonly<{selected:SelectedProfile;rootBytes:Buffer;observationBytes:Buffer;observationDigest:string}>;
 /**
  * A-195.2: the one pair outside the A-183.1 table that the outbox's own test fixtures may load, and only through

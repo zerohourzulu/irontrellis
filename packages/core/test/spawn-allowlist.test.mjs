@@ -13,7 +13,7 @@
 // execFileSync or fork call in an execPathOnly module, must launch process.execPath; execve.call is allowed only as the helper's
 // own call of its `file` parameter in start-reexec.ts. So a later edit that launches anything else fails even inside an
 // allowlisted file, and even after a re-pin.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,6 +35,10 @@ const ALLOWLIST = {
   'packages/core/src/crypto/parallel-verify.ts': {
     reason: "the signature verification pool: worker_threads are threads in this Node process, not a program launch (r9e N1)",
     lines: ["import { Worker } from \"node:worker_threads\";","const { parentPort } = require(\"node:worker_threads\");","const worker = new Worker(`require(\"node:worker_threads\").parentPort.on(\"message\", (b) => { const s = new Int32Array(b.status); for (let i = 0; i < b.count; i += 1) Atomics.compareExchange(s, i, 0, 1); });`, { eval: true });"],
+  },
+  'packages/core/src/kept-history.ts': {
+    reason: "item 13's kept bytes: isMainThread only, to keep nothing in a worker thread; it starts no thread and no program",
+    lines: ["import { isMainThread } from \"node:worker_threads\";"],
   },
   'packages/core/src/platform.ts': {
     reason: "f21 (SPEC-F21-02 section 3A, MR-174(2)): on Windows only, icacls.exe and whoami.exe from %SystemRoot%\\System32 by absolute path (spawnSync, no shell, no window, 15 s, an environment of SystemRoot only) make each new work folder private and read its access list back; never on Linux or macOS, never in the recovery pass. f24 (SPEC-F24-06 R4, R19, A2, A3): on Windows only, %SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe by absolute path runs the one constant rotation publication helper (check, publish, approval and request modes; no shell, no window, working folder System32, 15 s or 130 s for the request, an environment of SystemRoot, PSModulePath, a private TEMP and TMP and the IRX_ values only), and, from a terminal opened as administrator, the constant elevated approval step; never on Linux or macOS",
@@ -58,7 +62,7 @@ const ALLOWLIST = {
     reason: "the operator-configured MCP upstream command (MR-21)",
     lines: ["import { spawn, type ChildProcess } from \"node:child_process\";"],
   },
-  'packages/mcp-gateway/src/operations.ts': {
+  'packages/mcp-gateway/src/operations-lease.ts': {
     reason: "batch 15, Windows only, recover-dead-host --confirm-all-stopped's volume qualification (EMPTY-LEASE-DESIGN-03.md section 3b; Astra's implementation reviews of 11 and 12 Dec 2026), two call sites and no other: (1) windowsDrive runs %SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe by absolute path (spawnSync; no shell, no window, working folder System32, 15 s, an environment of SystemRoot and IRX_ROOT only) to read the storage drive's type and file system; (2) startClaimHolder spawns process.execPath -e HOLDER_SCRIPT once per process and storage directory (no shell, no window, no execArgv, an environment of SystemRoot only, no Node option variable in any spelling) to hold an ordinary handle on the control's scratch file: it ends when its stdin pipe closes (the control's end, or its parent's end in any way) and after 20 s in any case, its error event is always handled, and a failed launch fails the control (the lease kept). Never on Linux or macOS",
     lines: ["import { spawn, spawnSync, type ChildProcess } from \"node:child_process\";"],
   },

@@ -1,5 +1,5 @@
 // Actual operator signatures/rows. Observation forwards real Core and fs calls.
-import test, { after } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
@@ -26,7 +26,7 @@ let instrumented = 0;
 const token = 'handle = await openRelayOperator(';
 const loader = registerHooks({ load(url, context, next) {
   const result = next(url, context);
-  if (!/\/packages\/mcp-gateway\/dist\/operations\.js$/.test(url)) return result;
+  if (!/\/packages\/mcp-gateway\/dist\/operations-relay\.js$/.test(url)) return result;
   const source = typeof result.source === 'string' ? result.source : Buffer.from(result.source).toString();
   assert.equal(source.split(token).length, 2, 'one real operator constructor call'); instrumented++;
   return { ...result, source: source.replace(token, 'handle = await globalThis[Symbol.for("irontrellis.test.central-recorded-command")](openRelayOperator,') };

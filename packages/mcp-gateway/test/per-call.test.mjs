@@ -196,7 +196,7 @@ test("A-38.4 with A-42, per-call: a tool whose resource template renders an argu
   };
   const answer = { status: "REFUSED", reason: "RUNTIME_NOT_CURRENT", mayHaveCommitted: false, detail: "the runtime admission is not current",
   // MR-173 (f22 step 3, G7): publicError adds the client's next step and the effect sentence (keys added, none renamed).
-  nextStep: "Start a new session, then make the call again.", outcome: "Nothing was dispatched." };
+  nextStep: "Ask the operator of this gateway; the steps are in docs/reference/REFUSALS.md under RUNTIME_NOT_CURRENT.", outcome: "Nothing was dispatched." };
   // As in gateway.test.mjs NOT_CURRENT_CODE: the demo's grants expire with the session, so the expired case is the grants' EXPIRED.
   const codes = { fenced: "SESSION_FENCED", terminated: "AGENT_INACTIVE", expired: "EXPIRED" };
   const added = (f, from) => { const s = openHistoryStore(f.config.historyFile, { inspect: true, witness: false }); try { return s.state().events.slice(from); } finally { s.close(); } };
@@ -222,6 +222,8 @@ test("A-38.4 with A-42, per-call: a tool whose resource template renders an argu
       ["CONNECTOR", "gateway", codes[reason], "worker", "read_document", "document:{document}", "gateway"], label);
     assert.equal(d.connector.detailDigest, hashCanonical(rendered, "sha256"), `${label}: the digest of the rendered request`);
     assert.equal(readFileSync(f.config.historyFile).subarray(bytes.length).includes("document:incident"), false, `${label}: the rendered resource is not in the history`);
+    // The answer waits for the side line only within recordBudgetMs. On a busy machine the line can land after the answer.
+    for (const end = performance.now() + 10_000; !(existsSync(log) && readFileSync(log, "utf8").endsWith("\n")) && performance.now() < end;) await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)), [{ refusalId: d.refusalId, detailDigest: d.connector.detailDigest, rendered }], `${label}: the side log`);
     if (process.platform !== "win32") assert.equal(statSync(log).mode & 0o777, 0o600, `${label}: side log mode`);
   }
@@ -244,7 +246,7 @@ const fencedPerCall = async (t, extra = {}) => {
 };
 const REFUSED_NOT_CURRENT = { status: "REFUSED", reason: "RUNTIME_NOT_CURRENT", mayHaveCommitted: false, detail: "the runtime admission is not current",
   // MR-173 (f22 step 3, G7): publicError adds the client's next step and the effect sentence (keys added, none renamed).
-  nextStep: "Start a new session, then make the call again.", outcome: "Nothing was dispatched." };
+  nextStep: "Ask the operator of this gateway; the steps are in docs/reference/REFUSALS.md under RUNTIME_NOT_CURRENT.", outcome: "Nothing was dispatched." };
 
 test("A-38.4 write bound, per-call (ruling 20261122T092627Z items 4 and 5): 40 distinct, non-coalescing refused calls of a fenced worker make NO pending-file operation (no open or rename of <history>.refusals.ratelimited or its claim files: their RATE_LIMITED counts stay in the process's one running batch, not one durable batch per answer); the rendered-request side log gets one line per RECORDED template refusal only, none for a COALESCED or RATE_LIMITED answer, so its lines and bytes are bounded by A-23 with the records; at close the counts are saved to the pending file once, none lost", async (t) => {
   const fs = (await import("node:fs")).default, { syncBuiltinESMExports } = await import("node:module");
@@ -300,8 +302,11 @@ test("A-38.4 one recordBudgetMs, per-call (ruling 20261122T092627Z item 3): a re
   const started = performance.now(), r = await g.run("read_incident", { document: "incident" }), elapsed = performance.now() - started;
   assert.deepEqual(r, REFUSED_NOT_CURRENT, JSON.stringify(r));
   t.diagnostic(`answered in ${Math.round(elapsed)} ms (budget ${budget} ms)`);
-  // Sweep row (SWEEP-WALL-CLOCK.md, high), left as it is on purpose: the bound is the product's promise (a per-call refusal is answered within one recordBudgetMs, 500 ms here, while its side line is held) plus 250 ms for the machine. A product promise is not loosened to make a
-  // slow runner pass (the Coordinator's rule); a red here goes to the Builder as a product question, not a test-timing fix.
+  // Sweep row (SWEEP-WALL-CLOCK.md, high), left as it is on purpose. The product promises that a per-call refusal's asynchronous
+  // waits share one recordBudgetMs (500 ms here) while its side line is held; it is no hard wall-clock bound, because file work,
+  // CPU work and the scheduler cannot be interrupted (records.ts, CHANGELOG.md). The 250 ms are for the machine. The limit is not
+  // loosened to make a slow runner pass (the Coordinator's rule): repeat a red here alone before anything else, and a red that
+  // stays alone goes to the Builder as a product question.
   assert.ok(elapsed < budget + 250, `answered within one budget: ${Math.round(elapsed)} ms (budget ${budget} ms)`);
   const added = events().slice(from).filter((e) => e.type === "REQUEST_REFUSED");
   assert.deepEqual(added.map((e) => e.data.request.resource), ["document:{document}"], "the record landed within the budget");

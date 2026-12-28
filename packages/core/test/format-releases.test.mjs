@@ -66,9 +66,12 @@ test("the table names this release and the first public one; every entry is well
   const NEW_IN_RC32 = new Set(["irontrellis-witness-lock/2", "irontrellis-witness-recovery-claim/1"]);
   // In 1.0.0-rc.4, Hooks and the CLI first read the account record created by hook installation.
   const guardAccount = "irontrellis-guard-account/1";
+  const multiHostAccount = "irontrellis-guard-account/2";
   assert.ok(tableLabels.has(guardAccount), guardAccount);
+  assert.ok(tableLabels.has(multiHostAccount), multiHostAccount);
   for (const e of fr.FORMAT_RELEASES) {
     const expected = e.label === guardAccount ? "1.0.0-rc.4"
+      : e.label === multiHostAccount ? "1.0.0-rc.5"
       : NEW_IN_RC32.has(e.label) ? "1.0.0-rc.3.2"
       : NEW.has(e.label) ? "1.0.0-rc.3" : FIRST;
     assert.equal(fr.releaseText(e), expected, e.label);

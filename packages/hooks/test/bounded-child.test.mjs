@@ -2,7 +2,7 @@
 // (and the child it starts, a member of its process group) is killed at its bound; the wait rejects naming the command; no
 // child or group member is left (checked by process id). Before MR-475 the hooks tests' helpers only awaited 'close' or 'exit'
 // with no bound, so such a child held its test, and the run, open.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 // MR-477 (r9 itagent at fc9d587a, a test defect): the named command is the program's base name, "node.exe" on Windows.
 

@@ -2,7 +2,7 @@
 // key-record-table.mjs) as the hook does (hooks/test/mr489-custody-validate.test.mjs), and never shows a private file's value whole.
 // Item 2: custodyPathCheck on a missing leaf checks CREATE permission in the deepest existing folder (a sticky 1777 folder still lets
 // others create an unused name: WARN), and a symbolic link on the way is UNCERTAIN, never fine. POSIX. Red at 48a05d7a.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { tmpdir } from "node:os";

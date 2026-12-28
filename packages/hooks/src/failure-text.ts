@@ -8,6 +8,7 @@
  * the map below. The effect is internal (MR-175): the line carries its sentence, never the token.
  */
 import { EngineError, IronTrellisError } from "@ramex-labs/irontrellis";
+import { HISTORY_REJECTED_STEP } from "@ramex-labs/irontrellis/internal-operator";
 import { refusalShape } from "./refusal-shape.ts";
 import { HookConfigError } from "./config.ts";
 import { HookError } from "./hook-error.ts";
@@ -33,7 +34,7 @@ const HOOK_ROWS: Readonly<Record<string, Row>> = Object.freeze({
   INTERNAL_ERROR: row("possible", "Run irontrellis verify on the history, then report this to the maintainers with the command or event that failed."),
   // f25 (MR-235 (a)): an agent's irontrellis brief --ack. An acknowledgement of a briefing is the operator's own act.
   BRIEFING_ACK_BY_AGENT: row("none", "Ask the operator to run irontrellis brief --ack themselves: an acknowledgement of a briefing is the operator's own act, not an agent's."),
-  PRIVATE_FILE_REFUSED: row("none", "Move the file or directory named in the path field aside (a private file must be a regular file in a plain directory), then retry the tool call."),
+  PRIVATE_FILE_REFUSED: row("none", "Leave the file or directory named in the path field in place. Ask the operator to check its path, owner and access rights (a private file must be a regular file in a plain directory) and run irontrellis doctor <history> --offline in their own terminal."),
   // MR-439 item 4 (F-C), MR-440 item 2: install claude-code on Windows names a node and a launcher only on a local drive, reached
   // without a junction or symbolic link, and the launcher only inside the account's own profile.
   HOOK_PATH_UNC: row("none", "Use a Node.js and an IronTrellis installed on a local drive, not on a network share, then run irontrellis-hook install claude-code --write again (or pass --command)."),
@@ -46,6 +47,8 @@ const HOOK_ROWS: Readonly<Record<string, Row>> = Object.freeze({
   HOOK_NODE_OTHER_PATH: row("none", "Run irontrellis-hook install claude-code --write with the Node.js you use, so the entry names that node.exe itself, not another copy (or pass --command)."),
   // MR-487 (3): the hook started through sudo as another account (the separate-account layout this build does not support).
   HOOK_ACCOUNT_UNSUPPORTED: row("none", "Run the host and hook under the same operating system account. Remove sudo from the hook entry. Review the installation in your own terminal before retrying."),
+  // A session start never undoes the owner's unappointment (hook.ts ensureAgent).
+  HOOK_AGENT_UNAPPOINTED: row("none", "Ask the owner, who alone decides whether this agent is appointed again. A new session starts only after that."),
   // Item 17, step 1 (STEP-1-DESIGN-04.md L2): the front's three refusals, given whatever failOpen says; nothing was changed.
   HOOK_TIME_LIMIT: row("none", FRONT_NEXT_STEPS.HOOK_TIME_LIMIT),
   HOOK_STILL_WORKING: row("none", FRONT_NEXT_STEPS.HOOK_STILL_WORKING),
@@ -66,33 +69,49 @@ function readOnlyRow(kind: string): Readonly<{ sentence: (d: Detail) => string }
 }
 const REASON_ROWS: Readonly<Record<string, Readonly<{ sentence: (d: Detail) => string } & Row>>> = Object.freeze({
   "READ_UNAVAILABLE{ENOTREGULAR}": { sentence: () => "The history file is not a regular file (a FIFO, a device or a directory), so it is not read.", ...row("none", "Point the hook's configuration at the history file itself (a regular file), then retry the tool call.") },
+  "SIGNER_FAILED{NO_AGENT}": { sentence: () => "The owner key is held by an ssh-agent, and no socket was recorded for it.", ...row("none", "Run irontrellis-hook install again in your own terminal where SSH_AUTH_SOCK is set, then start a new session.") },
+  "INVALID_HISTORY{HISTORY_REJECTED}": { sentence: () => CORE_ROWS.INVALID_HISTORY!.sentence, ...row("none", HISTORY_REJECTED_STEP) },
   "FORMAT_READ_ONLY{FORMAT_1}": readOnlyRow("format-1"),
   "FORMAT_READ_ONLY{LEGACY}": readOnlyRow("legacy"),
   "FORMAT_READ_ONLY{MIGRATED}": { sentence: () => "The history was migrated: an enforcement caller never acts on a fenced history (A-41); point the hook at the migrated file (the target field).", ...row("none", "Point the hook's configuration at the migrated history (the target field), then retry the tool call.") },
+  "WITNESS_UNAVAILABLE{ROTATION_PENDING}": { sentence: () => "An owner key change of this history is not finished. The history takes no other write until an owner command has settled it, and the hook leaves it alone.", ...row("none", "The owner runs irontrellis witness sync while the witnesses answer. Then retry the tool call.") },
+  "READ_UNAVAILABLE{ROTATION_RECORD_UNKNOWN}": { sentence: () => "The record of an owner key change beside the history cannot be read by this release: it is damaged, or a later release wrote it. Nothing was written, and nothing was removed.", ...row("none", "Keep the record and the pending key files. Update every IronTrellis package that uses this history to the release that wrote the record, then the owner runs irontrellis witness sync.") },
+  // Core's reason for a signer that did not answer at its address (an ssh-agent, or Vault). An ssh-agent's address usually changes at a login.
+  // The agent can read this at a session start, so it names no command: docs/reference/custody-signers.md gives the owner's.
+  "SIGNER_FAILED{UNREACHABLE}": { sentence: (d) => d.signer === "ssh-agent"
+    ? "The ssh-agent that holds the owner key was not reached. On macOS and Linux the hook asks it at the address in the key reference, or without one there at the address kept at the installation; a new login can give the agent another one."
+    : "The signer that holds the owner key was not reached.",
+  ...row("none", "Ask the owner to check the hook's signing service on this account (custody-signers.md, 4.1). Then start a new session.") },
   "WITNESS_UNAVAILABLE{MAX_UNWITNESSED}": { sentence: (d) => `${num(d, "unwitnessed")} events are not yet witnessed by the remote witnesses (maxUnwitnessedEvents ${num(d, "maxUnwitnessedEvents")}); writes are refused until the witnesses accept the queued head statements (reads continue).`, ...row("none", "Run irontrellis witness sync when a witness is reachable, then retry the tool call.") },
+  "KEY_UNAVAILABLE{KEY_NOT_IN_AGENT}": { sentence: () => "The ssh-agent does not hold the owner key that the key reference names.", ...row("none", "Have the operator add that key to the agent (ssh-add with its private key file, or unlock the program that holds it), then start a new session.") },
 });
 /** Engine codes the hook meets: a plain sentence and a next step each (the engine's own message is never shown). */
 const CORE_ROWS: Readonly<Record<string, Readonly<{ sentence: string } & Row>>> = Object.freeze({
   HISTORY_EMPTY: { sentence: "The history file has no events.", ...row("none", "Check that the hook's configuration names the history you meant (irontrellis-hook init creates one), then retry the tool call.") },
   READ_UNAVAILABLE: { sentence: "The history, its key file or its pinned head cannot be read.", ...row("none", "Check that the history and its key files are present and readable by this user, then retry the tool call.") },
   INVALID_INPUT: { sentence: "A hook argument is invalid.", ...row("none", "Check the identifiers and times you supplied, then try again.") },
-  INVALID_HISTORY: { sentence: "The history file is damaged, out of order or fails a signature or hash check.", ...row("none", "Stop the agent and run irontrellis verify on the history; restore it from your last verified copy.") },
-  HISTORY_CONFLICT: { sentence: "Another writer changed the history while the hook was running.", ...row("none", "Retry the tool call.") },
+  INVALID_HISTORY: { sentence: "The history file is damaged, out of order or fails a signature or hash check.", ...row("none", "Stop the agent and keep the history and its side files unchanged. Run irontrellis verify on it and read the failure code. Put nothing in its place before you know what failed: docs/OPERATOR.md, \"Incident playbook\", has the steps for each case.") },
+  HISTORY_CONFLICT: { sentence: "Another writer changed the history, or held its writer lock, while the hook was running.", ...row("none", "Retry the tool call.") },
   STORE_BUSY: { sentence: "Another process holds the writer lock on the history.", ...row("none", "Retry the tool call once the other writer has finished.") },
   KEY_UNAVAILABLE: { sentence: "A key file the hook signs with is missing or unreadable.", ...row("none", "Check the hook's key files (irontrellis-hook init writes them), then retry the tool call.") },
   RUNTIME_NOT_CURRENT: { sentence: "The agent's session is not current (fenced, expired or superseded).", ...row("none", "Start a new agent session, then retry the tool call.") },
   SESSION_FENCED: { sentence: "The agent's session belongs to an earlier control epoch; it can no longer sign.", ...row("none", "Start a new agent session, then retry the tool call.") },
-  ROLLBACK_DETECTED: { sentence: "The history shows that events were removed or replaced after they were recorded.", ...row("none", "Stop the agent; an operator checks the history with irontrellis verify, then restores the latest copy or re-pins it deliberately.") },
+  ROLLBACK_DETECTED: { sentence: "The history shows that events were removed or replaced after they were recorded.", ...row("none", "Stop the agent and keep the history and its side files unchanged. An operator settles which copy is the right one: docs/OPERATOR.md, \"When a local copy may have been rolled back\", has the steps.") },
   WITNESS_UNAVAILABLE: { sentence: "A remote witness could not be reached, or does not hold the latest head yet.", ...row("none", "Bring the witness back, run irontrellis witness sync, then retry the tool call.") },
   // Astra 20261213T041451Z section C: a witness side-file conflict may have replaced the side file, whatever its reason.
   // Astra 20261214T064310Z: the generic sentence covers an unconfirmed release of its lock too.
   WITNESS_STATE_CONFLICT: { sentence: "The witness state update or release of its lock could not be confirmed. Check whether the change was recorded before acting again.", ...row("possible", "Stop the other writers of this history, check the witness state file with irontrellis witness status --no-remote --json, then retry the tool call.") },
   FORMAT_READ_ONLY: { sentence: "The history is in an older format and opens read only.", ...row("none", "Migrate the history to format 2 (irontrellis migrate) and point the hook at the migrated file.") },
-  CAPACITY_CONTROL_ONLY: { sentence: "The history is full: only control events are admitted.", ...row("none", "Start a new history for new work and point the hook at it.") },
+  CAPACITY_CONTROL_ONLY: { sentence: "The history is full: only control events are admitted.", ...row("none", "Keep this history. Start a new history at a fresh path for new work and point the hook at it. Follow \"Moving to a new history\" in docs/reference/operator-monitoring-incidents.md before anything acts on the new one.") },
   WRITE_UNCONFIRMED: { sentence: "A write the hook made was not confirmed.", ...row("possible", "Run irontrellis status on the history before retrying.") },
   WRITTEN_UNATTESTED: { sentence: "The event is recorded, but the owner's signer did not attest the new head.", ...row("recorded", "Do not retry: run irontrellis repin once the owner's signer answers.") },
   DISPOSITION_NOT_RECORDED: { sentence: "The override's event was written, but its disposition was not recorded with it.", ...row("recorded", "Record the disposition from the local log with irontrellis dispositions record, and report this to the maintainers.") },
   COMMITTED_WITH_FINDING: { sentence: "The event is recorded, and a step after it found a problem that must not be ignored.", ...row("recorded", "Do not retry: run irontrellis verify and irontrellis witness status, and treat the finding as a security event.") },
+});
+/** A session start has no tool call to retry, and only a new start admits the session: its next step when another writer was there. */
+const START_STEPS: Readonly<Record<string, string>> = Object.freeze({
+  HISTORY_CONFLICT: "Start the session again.",
+  STORE_BUSY: "Start the session again once the other writer has finished.",
 });
 /** f22 step 6 (LAYER-DESIGN-02 §10): the hook's tables, read by scripts/generate-refusals.mjs for docs/reference/REFUSALS.md. */
 export const HOOK_REFUSAL_TABLES = Object.freeze({ own: HOOK_ROWS, core: CORE_ROWS });
@@ -145,6 +164,11 @@ export function withFields<E extends object>(error: E, fields: Readonly<Record<s
   Object.defineProperty(error, "refusalFields", { value: Object.freeze({ ...fields }), enumerable: false });
   return error;
 }
+/** A start that failed after it had ended the earlier session: the refusal of its last write alone would say "Nothing was changed." */
+export function withEndedSession(error: unknown, session: string): unknown {
+  if (error instanceof Error && Object.isExtensible(error)) Object.defineProperty(error, "endedSession", { value: session, enumerable: false });
+  return error;
+}
 function fieldsOf(error: unknown, extra: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
   const own = ownData(error, "refusalFields");
   const out: Record<string, string> = {};
@@ -158,14 +182,16 @@ function fieldsOf(error: unknown, extra: Readonly<Record<string, string>>): Read
  * The one failure line: message, [CODE] (and the subreason), the named fields as quoted values (a path never sits in the
  * message, MR-185), the effect sentence and the next step. `fields` are paths the caller knows (the configured history).
  */
-export function hookFailureText(error: unknown, authoredText?: string, fields: Readonly<Record<string, string>> = {}): string {
+export function hookFailureText(error: unknown, authoredText?: string, fields: Readonly<Record<string, string>> = {}, start = false): string {
   const f = hookFailure(error, authoredText);
-  let message = f.effect === "none" ? f.message : refusalShape.withoutNoneClaims(f.message);
+  const ended = ownData(error, "endedSession");
+  let message = f.effect === "none" && ended === undefined ? f.message : refusalShape.withoutNoneClaims(f.message);
   message = message.trim().replace(/[.;:,]?$/, ".");
-  const effect = refusalShape.statesEffect(message, f.effect) ? "" : " " + refusalShape.effectSentence(f.effect, { none: "Nothing was changed.", where: "the history with irontrellis status" });
+  const effect = typeof ended === "string" ? ` The earlier session ${JSON.stringify(ended)} was ended, and the history records that. ${f.effect === "none" ? "No new session was admitted." : "The new session may have been admitted: check the history with irontrellis status."}`
+    : refusalShape.statesEffect(message, f.effect) ? "" : " " + refusalShape.effectSentence(f.effect, { none: "Nothing was changed.", where: "the history with irontrellis status" });
   const named = Object.entries(fieldsOf(error, fields)).map(([k, v]) => k + ": " + JSON.stringify(v)).join(", ");
   const tag = f.subreason === undefined ? f.code : f.code + " " + f.subreason;
-  return "irontrellis-hook: " + message + " [" + tag + "]" + (named === "" ? "" : " (" + named + ")") + effect + " Next: " + f.nextStep;
+  return "irontrellis-hook: " + message + " [" + tag + "]" + (named === "" ? "" : " (" + named + ")") + effect + " Next: " + ((start ? START_STEPS[f.code] : undefined) ?? (ended === undefined ? f.nextStep : f.nextStep.replace("then retry the tool call", "then start the session again")));
 }
 
 /**

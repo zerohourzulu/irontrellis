@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { PACK_STEPS } from '#test-seams';
 import { packStorage, provePackedPairs } from '../dist/pack.js';
+import { hash } from '../dist/data.js';
 import { decodeSegment, encodeSegment, indexName, parseIndex, pendingIndexName, segmentName } from '../dist/pack-format.js';
+import { GATEWAY_REFUSAL_ROWS } from '../dist/refusal-rows.js';
 import { tracked } from './support/tmp.mjs';
 import { observe, watch } from './support/close-sweep.mjs';
 import { H, HISTORY, LAPSED, OP, OTHER_STORAGE_ID, STORAGE_ID, contextFor, stateFor, stemOf, storageWithFamilies } from './support/pack-fixture.mjs';
@@ -111,6 +113,58 @@ test('contrast 3: an uncommitted segment whose original is gone is not committed
   writeFileSync(report, bytes, { mode: 0o600 });
   const after = packStorage(contextFor(c.storage, c.state()));
   assert.deepEqual(after.recovered.map((x) => x.action), ['COMMITTED_ON_RECOVERY'], 'with the original back, the same pair commits');
+});
+
+for (const step of ['segment-linked', 'verified']) {
+  test(`a held segment (killed after "${step}", its report gone) never makes a gap: nothing is published after it, the report says what to do, and pack goes on once the file is back`, (t) => {
+    const c = setup(t), early = () => stateFor(c.digest, { lapseLater: true }); // only OP is finished when the pack is killed
+    const killed = spawnSync(process.execPath, ['--conditions=irontrellis-test', WORKER, c.storage, c.digest, step, 'early']);
+    assert.equal(killed.status, 77, String(killed.stderr));
+    const report = join(c.storage, `${stemOf(OP)}.report.json`), bytes = readFileSync(report);
+    rmSync(report);
+    assert.deepEqual(packStorage(contextFor(c.storage, early())).recovered.map((x) => x.action), ['UNCOMMITTED_HELD']);
+    const left = names(c.packed), r = packStorage(contextFor(c.storage, c.state())); // LAPSED is finished now too
+    assert.deepEqual([r.committed, names(c.packed)], [[], left], 'no batch after the held segment');
+    assert.deepEqual([[...r.held.files].sort(), r.held.waiting], [left, 1]);
+    assert.match(r.held.nextStep, /run pack again/);
+    assert.deepEqual(packStorage(contextFor(c.storage, c.state())).recovered.map((x) => x.action), ['UNCOMMITTED_HELD'], 'packed/ still loads');
+    writeFileSync(report, bytes, { mode: 0o600 });
+    const after = packStorage(contextFor(c.storage, c.state()));
+    assert.deepEqual([after.recovered.map((x) => x.action), after.committed.map((x) => [x.seq, x.operations]), after.held], [['COMMITTED_ON_RECOVERY'], [[2, [LAPSED]]], undefined]);
+    assert.deepEqual(committedOps(c.packed), [OP, LAPSED].sort());
+  });
+}
+
+/** A third finished operation beside the fixture's two: its request file, and the state in which it was admitted and has lapsed. */
+const THIRD = 'mcp:' + '3'.repeat(64);
+function withThird(c) {
+  const terms = { tool: 'create_ticket', arguments: { title: 'for 3333' } }, termsCommitment = hash(terms), state = c.state(), at = state.events.length;
+  writeFileSync(join(c.storage, `${stemOf(THIRD)}.request-${termsCommitment.slice(2)}.json`), JSON.stringify({ version: 'irontrellis-mcp-dispatch-request/1', operationId: THIRD, termsCommitment, role: 'r', tenure: 't', upstream: 'u', terms }), { mode: 0o600 });
+  const events = [...state.events, { id: 'event:admit3', type: 'TRANSACTION_INTENT_ADMITTED', data: { intentId: THIRD }, timestamp: 1000 }, { id: 'event:lapse3', type: 'ADMISSION_LAPSE_RECORDED', data: { intentId: THIRD }, timestamp: 1000 }];
+  return { ...state, events, eventHistoryHashes: events.map((_, i) => (i === 0 ? HISTORY : H(String(i)))), head: { hash: H(String(at + 1)), position: at + 1, canonicalTime: 1000 },
+    intentAdmissions: new Map([...state.intentAdmissions, [THIRD, { ...state.intentAdmissions.get(LAPSED), intentId: THIRD, admissionEventId: 'event:admit3', admissionEventPosition: at, admissionHead: state.head, adapterIdentity: { idempotencyKey: H('8'), submissionFingerprint: H('9') } }]]),
+    intentDeclarations: new Map([...state.intentDeclarations, [THIRD, { data: { termsCommitment } }]]),
+    admissionLapses: new Map([...state.admissionLapses, [THIRD, { intentId: THIRD, eventId: 'event:lapse3', position: at + 1 }]]) };
+}
+
+test('the way out of a gap in packed/ (the files of that number and of every higher number moved out, then pack): intact calls are packed again, and a call whose report is gone is named under ineligible every time', (t) => {
+  const c = setup(t), aside = join(c.storage, '..', 'aside');
+  packStorage(contextFor(c.storage, { ...c.state(), intentConsumptions: new Map() })); // OP is not finished yet
+  packStorage(contextFor(c.storage, c.state()));
+  const state = withThird(c), pack = () => packStorage(contextFor(c.storage, state));
+  assert.deepEqual(pack().committed.map((x) => [x.seq, x.operations]), [[3, [THIRD]]]);
+  // The gap is in the middle: number 2 has no index, and its call has lost its report. Number 1 is whole.
+  rmSync(join(c.storage, `${stemOf(OP)}.report.json`)); rmSync(join(c.packed, indexName(2)));
+  const gap = (e) => e.reason === 'PACK_INDEX_MISSING', first = [indexName(1), segmentName(1)].map((n) => readFileSync(join(c.packed, n)));
+  assert.throws(pack, gap);
+  mkdirSync(aside, { mode: 0o700 }); const move = (...moved) => { for (const n of moved) renameSync(join(c.packed, n), join(aside, n)); };
+  move(segmentName(2)); assert.throws(pack, gap, 'that number alone is not enough');
+  move(indexName(3), segmentName(3)); assert.deepEqual(names(c.packed), [indexName(1), segmentName(1)]);
+  const lost = [{ operationId: OP, reason: 'FILES_UNREADABLE' }], r = pack();
+  assert.deepEqual([r.committed.map((x) => [x.seq, x.operations]), r.ineligible], [[[2, [THIRD]]], lost]);
+  assert.deepEqual(pack().ineligible, lost);
+  assert.deepEqual([indexName(1), segmentName(1)].map((n) => readFileSync(join(c.packed, n))), first, 'number 1 stays as it was');
+  for (const reason of ['PACK_INDEX_MISSING', 'SEGMENT_MISSING']) assert.match(GATEWAY_REFUSAL_ROWS.PACK_TAMPERED.reasons[reason].nextStep, /only copy of a call.*names the others under ineligible; a later snapshot does not name them\.$/);
 });
 
 // Snapshot /2 (§14, SNAPSHOT2-CHOICES-02): names are counted against the bound before any file is opened, so these plants

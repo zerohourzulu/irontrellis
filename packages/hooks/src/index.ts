@@ -24,6 +24,6 @@ export { defaultStateDir, defaultStateHome, sessionsDir, handoversDir, ownerKeyP
 export { mapTool, renderTemplate, toolMatches, mcpParts, staticCapabilities } from "./policy.ts";
 export type { Mapping, TemplateContext } from "./policy.ts";
 export { codexConfigFiles, codexHooksSetting, hookCommand, init, install, mergeSettings, planSettings, lossyNumber, writeSettingsAtomically, describeChanges, unifiedDiff, listSessions, releaseSessions, sameUserWarning, signerHeldWarning, SHELL_ACTIONS } from "./setup.ts";
-export type { InitOptions, InitResult, InstallChange, InstallOptions, InstallResult, PlanOptions, SessionEntry, SettingsPlan } from "./setup.ts";
+export type { InitOptions, InitResult, InstallChange, InstallOptions, InstallResult, LastingNames, PlanOptions, SessionEntry, SettingsPlan } from "./setup.ts";
 export { PROTOCOLS, protocolFor, claudeCode, codex, cursor, PROTOCOL_IDS } from "./protocols/index.ts";
 export type { Protocol, ProtocolId, HookEvent, Verdict, ToolDecision, Reply, InstallEntry } from "./protocols/index.ts";

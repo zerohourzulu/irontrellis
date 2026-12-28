@@ -1,5 +1,5 @@
 // Focused source-level controls; end-to-end writer and signature tests exercise the complete dispatch path.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FORMAT2_2_VERSIONS, FORMAT2_3_VERSIONS, validateEvent } from "../src/events.ts";
 import { admittedAuthorityLimits, admissionLapseFailure, createReplayState, hasAdmissionDispatchEvidence, indexDispatchEffect, indexDispatchMatch, recordCounterpartyEnvelope, ownerAdmissionLapseCandidate, recordAdmissionLapse, visibleAdmissionLapses } from "../src/state.ts";

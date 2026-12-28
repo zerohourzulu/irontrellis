@@ -6,7 +6,7 @@
 // ATTESTED_STATE_ROOT_MISMATCH; the trust-mode defaults (verifyHistory full replay; the local API resumes); journal
 // compaction; the snapshot files after a writer with and without the owner key; a resume inside a migrated prefix is
 // covered by the migration tests. Timings at 1,000 events are reported as diagnostics (10,000 in E3-NOTES).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

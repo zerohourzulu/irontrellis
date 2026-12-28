@@ -1,7 +1,7 @@
 // G6.3 round 3 (ADDENDA-G6.3) for the owner-policy group: the A-116.1 `PR_eff` table, one test per row and its
 // sub-conditions; `PR_types` and `LOW_types` (A-116.2). Credential separation (A-117) is pinned by the vectors of
 // conformance/v2-owner-policy; its pure parts are checked here.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 
 const { prEffective, controlThreshold, ownerPolicyFailure, PR_TYPES, LOW_TYPES } = await import("../src/owner-policy.ts");

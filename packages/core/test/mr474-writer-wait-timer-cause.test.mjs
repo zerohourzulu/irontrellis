@@ -3,7 +3,7 @@
 // and performance.now() are separate clocks (pre97: the same trap named the wrong cause in coordinators.ts's QUERY path).
 // The red-first technique ("clock lag"): from the moment the deciding timer is set, performance.now() reads 20 ms behind, so the
 // timer ends the pause while a re-derived clock check still says the deadline has not passed.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { waitForWriterTurn, registerWriterLockPath, enterWriterTenure } from "../src/writer-wait.ts";
 

@@ -1,7 +1,7 @@
 // MR-308 (audit L3): an operator-record append that the OS completes only in part reports "not recorded" (false), and the
 // partial line is closed so the NEXT record is still read whole (before the fix: both calls returned true, the reader found zero
 // records and one malformed line).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

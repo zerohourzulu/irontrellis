@@ -1,5 +1,5 @@
 // S43 and S14. Only byte streams and time readings. No transport, timers or persistent effects.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { deliveryVerdict } from "../dist/front.js";
 import { GuardClient } from "../dist/guard-client.js";

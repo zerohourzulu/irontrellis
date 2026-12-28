@@ -1,6 +1,6 @@
 // Complete, ordinary byte streams only. Use the production collector,
 // writer and worker reader, including backpressure on a short buffer.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { PassThrough, Readable } from "node:stream";

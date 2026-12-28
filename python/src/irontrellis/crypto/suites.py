@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from ..canonical import is_content_hash, is_ethereum_address, is_public_key_hex, is_signature_64
+from ..canonical import TOOL_FAILURES, is_content_hash, is_ethereum_address, is_public_key_hex, is_signature_64
 from . import ed25519
 from .keccak import keccak256
 from .secp256k1 import HALF_N, N, eip191_digest, recover_address
@@ -43,6 +43,8 @@ def recover_content_hash_signer(content_hash: Any, signature: Any) -> str | None
         return None
     try:
         return recover_address(eip191_digest(bytes.fromhex(content_hash[2:])), bytes.fromhex(signature[2:]))
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return None
 
@@ -76,7 +78,10 @@ def _verify_ed25519(content_hash: str, signature: str, credential: str) -> bool:
     if not is_content_hash(content_hash) or not is_signature_64(signature) or not is_public_key_hex(credential):
         return False
     try:
-        return ed25519.verify(bytes.fromhex(credential[2:]), bytes.fromhex(content_hash[2:]), bytes.fromhex(signature[2:]))
+        # The TypeScript suite's pre-checks (A-32.1) hold in every format: S < L, canonical R and A, A not of small order.
+        return ed25519.verify_strict(bytes.fromhex(credential[2:]), bytes.fromhex(content_hash[2:]), bytes.fromhex(signature[2:]))
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return False
 

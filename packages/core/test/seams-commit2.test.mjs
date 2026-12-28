@@ -1,7 +1,7 @@
 // TEST-SEAMS-01 commit 2: the two writer switches the conformance generator uses for its frozen vectors (the Coordinator's
 // ruling (a) and RULING-EVERYEVENTS-01, 9 Nov 2026), through the live `#test-seams` only (the published build ignores them:
 // scripts/test-seams-pack.test.mjs TS-PACK-10), and the test-only environment switch read through the seams.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

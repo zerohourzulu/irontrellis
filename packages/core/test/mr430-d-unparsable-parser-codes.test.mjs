@@ -2,7 +2,7 @@
 // every format, never as UNPARSABLE, so UNPARSABLE's meaning (history-reader-text.ts, the public INVALID_HISTORY reference) must
 // not offer DUPLICATE_KEY as one of its parserCode values. Red at e26674cd: the meaning listed every strict-parser code,
 // DUPLICATE_KEY included.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { INVALID_HISTORY_REASON_MEANINGS } = await import("../src/history-reader-text.ts");

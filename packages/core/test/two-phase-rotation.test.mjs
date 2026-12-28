@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync, renameSync, truncateSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, renameSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { startFakeWitness } from "./helpers/fake-witness.mjs";
@@ -43,12 +43,13 @@ const tp = await import("../src/transparency/index.ts");
 let clock = 5_000_000;
 const now = () => (clock += 1);
 
-/** A transport the test can break: `net.hook(url, init)` may return "drop" (never sent) or "lose" (sent, answer lost). */
+/** A transport the test can break: `net.hook(url, init)` may return "drop" (never sent), "lose" (sent, answer lost) or "refuse" (the witness's own refusal, nothing recorded). */
 function network() {
   const net = { hook: undefined };
   net.fetch = async (url, init) => {
     const verdict = net.hook?.(new URL(url), init);
     if (verdict === "drop") throw new TypeError("fetch failed: connection refused (test)");
+    if (verdict === "refuse") return new Response(JSON.stringify({ error: { code: "KEY_EVENT_INVALID", message: "refused (test)" } }), { status: 400, headers: { "content-type": "application/json" } });
     const response = await globalThis.fetch(url, init);
     if (verdict === "lose") { await response.text(); throw new TypeError("fetch failed: connection reset (test)"); }
     return response;
@@ -156,11 +157,11 @@ test("two-phase: a witness refuses during delivery → recorded with the other (
   t.after(() => Promise.all([a.close(), b.close()]));
   const h = await setup([a, b], { mode: "sync" });
   const id = h.historyId();
-  let blocked = true;
-  h.net.hook = (url, init) => (blocked && url.origin === new URL(b.url).origin && isKeyEvents(url, init) ? "drop" : undefined);
+  let blocked = true, refusals = 1; // b refuses the delivery itself; what the queue sends afterwards does not arrive
+  h.net.hook = (url, init) => (blocked && url.origin === new URL(b.url).origin && isKeyEvents(url, init) ? (refusals-- > 0 ? "refuse" : "drop") : undefined);
   const rotated = await h.owner.rotateOwnerKey();
   assert.deepEqual(rotated.witnesses.accepted, [a.url]);
-  assert.deepEqual(rotated.witnesses.refused.map((r) => r.url), [b.url], "asked again: b still holds r - 1, a definitive no");
+  assert.deepEqual([rotated.witnesses.refused.map((r) => [r.url, r.code]), rotated.witnesses.unknown], [[[b.url, "KEY_EVENT_INVALID"]], []], "the witness's own answer, a definitive no");
   assert.equal(rotated.rotationIncomplete, true);
   assert.equal(h.owner.witnessStatus().rotationIncomplete, true);
   const report = await verifyHistoryWithWitnesses(h.historyFile, { witness: h.policy });
@@ -173,16 +174,16 @@ test("two-phase: a witness refuses during delivery → recorded with the other (
   assert.equal(h.owner.witnessStatus().rotationIncomplete, false);
 });
 
-test("two-phase: no bound witness accepts → abort cleanly: nothing appended, staged files and record removed, WITNESS_UNAVAILABLE", async (t) => {
+test("two-phase: every bound witness refuses → abort cleanly: nothing appended, staged files and record removed, WITNESS_UNAVAILABLE", async (t) => {
   const a = await startFakeWitness({ name: "tp-none-a", seed: 207 }), b = await startFakeWitness({ name: "tp-none-b", seed: 208 });
   t.after(() => Promise.all([a.close(), b.close()]));
   const h = await setup([a, b], { mode: "sync" });
   const before = h.head();
   const keyFile = readFileSync(ownerKeyPathFor(h.historyFile));
   const nextFile = readFileSync(nextOwnerKeyPathFor(h.historyFile));
-  h.net.hook = (url, init) => (isKeyEvents(url, init) ? "drop" : undefined);
+  h.net.hook = (url, init) => (isKeyEvents(url, init) ? "refuse" : undefined);
   await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.reason === "ROTATION_ABORTED" &&
-    e.message.startsWith("rotation needs every bound witness; retry, or rotate with --emergency"));
+    e.message.startsWith("Every bound witness address returned a refusal. Check the reason with each operator, including any proxy or sign-in gate. If the history is locked, follow known issue 171. Otherwise resolve the cause before retrying."));
   h.net.hook = undefined;
   assert.deepEqual(h.head(), before);
   assert.equal(pendingFiles(h).length, 0);
@@ -192,7 +193,7 @@ test("two-phase: no bound witness accepts → abort cleanly: nothing appended, s
   assert.equal(again.head.position, before.position + 1, "a retry rotates normally");
 });
 
-test("two-phase: an unknown outcome keeps the record; writes refuse ROTATION_PENDING; the next owner command discards it (no witness holds r)", async (t) => {
+test("two-phase: an unknown outcome keeps the record; writes refuse ROTATION_PENDING; the next owner command completes it", async (t) => {
   const w = await startFakeWitness({ name: "tp-unknown", seed: 209 });
   t.after(() => w.close());
   const h = await setup([w], { mode: "sync" });
@@ -216,18 +217,17 @@ test("two-phase: an unknown outcome keeps the record; writes refuse ROTATION_PEN
   resetWitnessViews();
   h.open().close();
   assert.equal(pendingFiles(h).length, 3);
-  // The witness answers again: it does not hold r, so the record is discarded and the write proceeds.
+  // The witness answers again. It shows r - 1, which does not say that the lost delivery will not arrive: the rotation is delivered
+  // again, and the witness's answer to that decides (rotation-lost-answer.test.mjs has the other answers).
   h.net.hook = undefined;
   delivering = false;
   const next = h.open();
   await next.createAgent({ id: "agent:after" });
-  assert.equal(existsSync(pendingRotationPathFor(h.historyFile)), false);
-  assert.equal(h.head().position, before.position + 1);
-  assert.notEqual(h.disk().events.at(-1).type, "OWNER_KEYS_ROTATED");
+  assert.deepEqual(h.disk().events.slice(before.position + 1).map((event) => event.type), ["OWNER_KEYS_ROTATED", "AGENT_CREATED"]);
+  assert.equal(pendingFiles(h).length, 0);
   next.close();
   resetWitnessViews();
   const later = h.open();
-  assert.equal(pendingFiles(h).length, 0, "the next settle removes the staged keys no epoch declares");
   const rotated = await later.rotateOwnerKey();
   assert.equal(rotated.witnesses.accepted.length, 1);
 });
@@ -304,7 +304,7 @@ test("MR-212 (M2): a backward wall-clock step never discards a prepared rotation
  */
 for (const [window, expectAppended, check] of [
   ["after-stage", false, (h) => assert.equal(existsSync(pendingRotationPathFor(h.historyFile)), false)],
-  ["after-record", false, (h, w, id, r) => assert.equal(w.latest(id).position, r - 1, "no witness has it")],
+  ["after-record", true, (h, w, id, r) => assert.equal(w.latest(id).position, r - 1, "no witness has it: the next owner command delivers it")],
   ["after-delivery", true, (h, w, id, r) => assert.equal(w.latest(id).position, r, "the witness holds head r, the file does not")],
   ["after-append", true, (h) => assert.ok(existsSync(pendingOwnerKeyPathFor(h.historyFile)), "the key files were not swapped")],
   ["after-owner-key-swap", true, (h) => assert.ok(existsSync(pendingNextOwnerKeyPathFor(h.historyFile)), "the next key was not moved")],
@@ -377,18 +377,24 @@ test("a planted or edited prepared-rotation record never makes the owner sign an
   t.after(() => w.close());
   const h = await setup([w], { mode: "sync" });
   const path = pendingRotationPathFor(h.historyFile);
-  // 1. Garbage: ignored by the writers, removed by the owner's settle.
+  // 1. Garbage: this release cannot tell it from a damaged record of a rotation, or a later release's: nothing is written over it and
+  //    it is not removed. Whoever planted it can stop the writes (as with any file here), not make the owner sign or lose a key.
   writeFileSync(path, "{ not json", { mode: 0o600 });
-  await h.owner.createAgent({ id: "agent:planted-1" });
+  const unread = (e) => { assert.deepEqual([e.code, e.detail?.reason], ["READ_UNAVAILABLE", "ROTATION_RECORD_UNKNOWN"]); return true; };
+  await assert.rejects(h.owner.createAgent({ id: "agent:planted-1" }), unread);
   resetWitnessViews();
-  h.open().close();
-  assert.equal(existsSync(path), false);
+  const refusing = h.open();
+  await assert.rejects(refusing.createAgent({ id: "agent:planted-1" }), unread);
+  refusing.close();
+  assert.equal(readFileSync(path, "utf8"), "{ not json");
+  rmSync(path);
+  await h.owner.createAgent({ id: "agent:planted-1" });
   // 2. A genuine record from an aborted rotation, replayed: it blocks writes only until the owner asks the witness, which
   //    does not hold its head: discarded, nothing appended, no key file changed, nothing signed for it.
   const head = h.head();
   let capture;
   h.net.hook = (url, init) => {
-    if (isKeyEvents(url, init)) { capture = readFileSync(path); return "drop"; }
+    if (isKeyEvents(url, init)) { capture = readFileSync(path); return "refuse"; }
     return undefined;
   };
   const aborted = h.open();
@@ -431,7 +437,7 @@ test("an aborted rotation's record, captured and replayed: an edited seal-covere
   const path = pendingRotationPathFor(h.historyFile);
   let capture;
   h.net.hook = (url, init) => {
-    if (isKeyEvents(url, init)) { capture = readFileSync(path); return "drop"; }
+    if (isKeyEvents(url, init)) { capture = readFileSync(path); return "refuse"; }
     return undefined;
   };
   await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.detail?.reason === "ROTATION_ABORTED");
@@ -1117,6 +1123,46 @@ for (const mode of ["local", "additional", "remote proof"]) test(mode === "remot
   assert.equal(witness.state.keyEventsReceived.filter(body => body.event.id === record.event.id).length, 1);
 });
 
+// The last look at the co-signing deadline comes before the sealed record: the record is the permission to deliver.
+for (const late of [true, false]) test(late
+  ? "a co-signing deadline that passes while the record is being sealed: refused, no record is ever written and no witness hears of it"
+  : "a co-signing deadline that passes after the record was sealed: the approved rotation is still delivered and completed, by a later command for the first time", async t => {
+  const { authorizeControlEvent, noticeForPath, noticeSha256 } = await import("../src/index.ts");
+  const witness = await startFakeWitness({ name: "sealed-deadline", seed: late ? 831 : 832 });
+  t.after(() => witness.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "sealed-deadline-"))), historyFile = join(dir, "history.jsonl"), net = network();
+  const second = createOwnerKeyFile(join(dir, "second.json"), "owner:2");
+  const options = { historyFile, domain: createLocalDomainDefault(), owner: "ops", controller: "ops", now, witness: policyOf([witness], { mode: "sync", fetch: net.fetch }) };
+  const first = await createLocalOwnerDefault({ ...options, coOwnerKeys: [{ keyId: second.keyId, scheme: second.scheme, credential: second.credential }] });
+  await first.rotateOwnerPolicy({ ownerPolicy: { threshold: 2 } });
+  await first.flush();
+  first.close();
+  const base = readFileSync(historyFile), heard = witness.state.keyEventsReceived.length, path = pendingRotationPathFor(historyFile), { signHashSync: _sync, ...key } = loadOwnerKeyFile(ownerKeyPathFor(historyFile));
+  const deadline = Date.now() + (process.platform === "win32" ? 12000 : 2500), passed = () => new Promise(done => setTimeout(done, Math.max(0, deadline - Date.now()) + 20));
+  let sealed = 0;
+  const signer = { ...key, signHash: async (hash, context) => { if (context?.purpose === "rotation-seal") { sealed += 1; if (late) await passed(); } return key.signHash(hash, context); } };
+  const authorize = Object.assign(async prepared => [await authorizeControlEvent(second, prepared)], { operationDeadline: deadline });
+  net.hook = (url, init) => isKeyEvents(url, init) ? "drop" : undefined;
+  const handle = openLocalOwnerDefault({ ...options, signer, authorize });
+  // Armed only where nothing may get so far: a record written before the last look at the deadline would end here, as a crash.
+  if (late) setRotationFaultForTests("after-record");
+  const command = "owner rotate-key --reset-policy", notice = noticeForPath(command), disposition = { path: command, intentId: "e".repeat(32), reason: "One owner key again",
+    noticeId: notice.noticeId, noticeSha256: noticeSha256(notice.text), intentAt: now(), operator: { osUser: "fixture", uid: null, host: null } };
+  try { await assert.rejects(handle.withDisposition(disposition, () => handle.rotateOwnerKey({ resetPolicy: true, reason: disposition.reason })), error => { assert.deepEqual([error.code, error.detail?.reason], late ? ["INVALID_INPUT", "COSIGN_TIMEOUT"] : ["WITNESS_UNAVAILABLE", "ROTATION_OUTCOME_UNKNOWN"], String(error?.stack)); return true; }); }
+  finally { setRotationFaultForTests(undefined); handle.close(); }
+  assert.equal(sealed, 1, "guard: the seal was asked for");
+  assert.deepEqual([readFileSync(historyFile), existsSync(path), witness.state.keyEventsReceived.length], [base, !late, heard]);
+  if (late) { assert.equal(existsSync(pendingOwnerKeyPathFor(historyFile)), false); return; }
+  await passed();
+  net.hook = undefined;
+  resetWitnessViews();
+  const record = readPendingRotation(path), later = openLocalOwnerDefault(options);
+  try { await later.flush(); } finally { later.close(); }
+  const reader = openHistoryStoreStrict(historyFile, { inspect: true, witness: false });
+  try { assert.deepEqual(reader.state().events[record.head.position], record.event); } finally { reader.close(); }
+  assert.deepEqual([existsSync(path), witness.state.keyEventsReceived.length], [false, heard + 1]);
+});
+
 // Astra 20261213T043836Z decisions 1 and 2: the rotation's side-file records wait asynchronously, outside the history writer lock,
 // and a failure to record a recovered rotation's old-key statement is reported by the call that recovered it.
 const LOCK_MODULE = new URL("../src/witness-state.ts", import.meta.url).href;
@@ -1356,6 +1402,43 @@ test("RW4 a rotation recovered by flush (resolvePending), its statement not queu
   assert.equal(recovering?.code, "COMMITTED_WITH_FINDING", String(recovering?.stack ?? "flush returned"));
   assert.equal(recovering.detail.eventId, rotation.id, recovering.message);
   await next.createAgent({ id: "agent:later" }); // not inherited
+});
+
+// Nothing is sealed by this flush without the split view either; the row holds the pair.
+test("a recovered rotation's finding and another witness's split view in one flush: the finding is reported, and no answer is sealed", async (t) => {
+  const [w, c] = await Promise.all([startFakeWitness({ name: "rw4-w", seed: 248 }), startFakeWitness({ name: "rw4-c", seed: 249 })]);
+  t.after(() => Promise.all([w.close(), c.close()]));
+  const h = await setup([w, c], { mode: "sync", quorum: 2 });
+  const id = h.historyId(), r = h.head().position + 1, statePath = witnessStatePathFor(h.historyFile);
+  let delivering = false;
+  h.net.hook = (url, init) => {
+    if (isKeyEvents(url, init)) { delivering = true; return "lose"; }
+    return delivering ? "drop" : undefined;
+  };
+  await assert.rejects(h.owner.rotateOwnerKey(), (e) => e.code === "WITNESS_UNAVAILABLE" && e.detail.reason === "ROTATION_OUTCOME_UNKNOWN");
+  assert.equal(w.latest(id).position, r, "guard: the witness holds head r");
+  h.net.hook = undefined;
+  resetWitnessViews();
+  const doc = JSON.parse(readFileSync(statePath, "utf8"));
+  for (const entry of Object.values(doc.witnesses)) delete entry.latest;
+  writeFileSync(statePath, JSON.stringify(doc), { mode: 0o600 });
+  let fired = 0;
+  wrapFs(t, "renameSync", (real) => function (from, to, ...rest) {
+    if (fired === 0 && /\.witness\.json\.tmp-/.test(String(from)) && holdsStatement(fsAll.readFileSync(from, "utf8"), r)) { fired += 1; c.splitView(); throw Object.assign(new Error("EIO: gated by the test"), { code: "EIO" }); }
+    return real.call(this, from, to, ...rest);
+  });
+  const next = h.open();
+  t.after(() => next.close());
+  let recovering;
+  try { await next.flush(); } catch (caught) { recovering = caught; }
+  assert.equal(fired, 1, "guard: the recovered statement's write was gated");
+  assert.equal(recovering?.code, "COMMITTED_WITH_FINDING", String(recovering?.stack ?? "flush returned"));
+  const { witnesses } = JSON.parse(readFileSync(statePath, "utf8"));
+  assert.deepEqual(Object.values(witnesses).map((entry) => [entry.latest !== undefined, entry.latest?.seal]), [[true, undefined], [true, undefined]]);
+  resetWitnessViews();
+  const later = h.open();
+  t.after(() => later.close());
+  await assert.rejects(later.checkWitnesses(), (e) => e.code === "WITNESS_SPLIT_VIEW"); // guard: the split view was found
 });
 
 // Astra 20261213T073616Z item 1: a rotation write (the pending rotation, or a recovered rotation's statement) waits for the side file's

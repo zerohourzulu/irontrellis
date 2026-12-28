@@ -23,7 +23,7 @@
  */
 
 /** This release (kept equal to packages/core/package.json "version" by test/format-releases.test.mjs). */
-export const IRONTRELLIS_RELEASE = "1.0.0-rc.4";
+export const IRONTRELLIS_RELEASE = "1.0.0-rc.5";
 /** The first release in the public history. */
 export const FIRST_PUBLIC_RELEASE = "1.0.0-rc.2";
 
@@ -117,7 +117,8 @@ export const FORMAT_RELEASES: readonly FormatRelease[] = Object.freeze([
   entry("irontrellis-owner-next-key-ref/1", "side-file", "a next-key reference"),
   // Side files of the hook, the witness server, managed agents and remote tools (scanned since edition 02).
   entry("irontrellis-session-key/1", "side-file", "an irontrellis-hook session key file"),
-  entry("irontrellis-guard-account/1", "side-file", "the Hooks account record (account.json), read by Hooks and the CLI", IRONTRELLIS_RELEASE),
+  entry("irontrellis-guard-account/1", "side-file", "the Hooks account record (account.json), read by Hooks and the CLI", "1.0.0-rc.4"),
+  entry("irontrellis-guard-account/2", "side-file", "the multi-host Hooks account record (account.json), read by Hooks and the CLI", "1.0.0-rc.5"),
   entry("irontrellis-hook-config/1", "side-file", "the irontrellis-hook config (irontrellis-hook.json)"),
   entry("irontrellis-hook-connector-key/1", "side-file", "the irontrellis-hook connector key file"),
   entry("irontrellis-route-choice/1", "side-file", "the irontrellis-hook route-choice file"),

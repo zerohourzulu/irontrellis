@@ -17,7 +17,7 @@ const rule = (words: number, switches: string[] = [], values: string[] = []): Ru
 // positional alternative to their switches, checked below.
 export const COMMAND_GRAMMAR = new Map<string, Rule>([
   ["init", rule(1, ["i-understand-same-user-risk", "force", "verbose", "json"],
-    ["agent", "dir", "history", "owner", "controller", "agent-id", "role", "allow", "expires"])],
+    ["agent", "dir", "history", "renew-connector", "history-id", "owner", "controller", "agent-id", "role", "connector-name", "allow", "expires"])],
   ["install", accountPlatform ?
     rule(2, ["write", "dry-run", "plugin", "client", "json", "break-stale-lock", "fail-open", "no-fail-open", "record-only", "remove"],
       ["scope", "dir", "account-policy"]) :
@@ -36,6 +36,10 @@ const information = (name: string): boolean => name === "help" || name === "vers
 const agents = ["claude-code", "codex", "cursor"];
 export const identifier = (value: string): boolean => /^(?!.*\p{Cs})[^\u0000-\u001f\u007f]{1,128}$/u.test(value) && Buffer.byteLength(value) <= 256;
 export const reservedHookId = (value: string): boolean => value.startsWith("grant-sha256:") || value.startsWith("tenure-sha256:");
+
+/** `init --connector-name`: the characters and length a computer's name is folded to, so every later step takes the id it makes. */
+export const connectorNameProblem = (value: string): string | undefined => reservedHookId(value) ? "reserved identifier prefix for --connector-name" :
+  /^[a-z0-9.-]{1,64}$/.test(value) ? undefined : "--connector-name needs 1 to 64 characters from a-z, 0-9, . and -";
 
 /** The CLI splits --resources on commas and trims each item after shell quoting. */
 export function singleGrantResource(resource: string): boolean {
@@ -169,11 +173,21 @@ export function configurationProblem(o: Options): string | undefined {
     if (flag(o, "dry-run") && flag(o, "write")) return "choose either --dry-run or --write";
   }
   if (first === "init") {
+    if (o.flags.has("renew-connector") || o.flags.has("history-id")) {
+      if (!/^hooks:[a-z0-9.-]{1,64}(:connector)?$/.test(str(o, "renew-connector") ?? "") ||
+          !str(o, "history") || !/^0x[0-9a-f]{64}$/.test(str(o, "history-id") ?? "") ||
+          ![...o.flags.keys()].every(key => ["renew-connector", "history", "history-id", "json"].includes(key)))
+        return "use init --renew-connector <connector agent> --history <absolute path> --history-id <verified ID> with optional --json";
+      return undefined;
+    }
     for (const name of ["owner", "controller", "agent-id", "role"]) {
       const value = str(o, name);
       if (value !== undefined && !identifier(value)) return "invalid identifier for --" + name;
       if (value !== undefined && reservedHookId(value)) return "reserved identifier prefix for --" + name;
     }
+    const connector = str(o, "connector-name");
+    const connectorProblem = connector === undefined ? undefined : connectorNameProblem(connector);
+    if (connectorProblem) return connectorProblem;
     const allow = str(o, "allow")?.split(",").map(a => a.trim());
     if (allow && (!allow.every(identifier) || new Set(allow).size !== allow.length)) return "--allow needs distinct action names";
     const countProblem = grantActionCountProblem(allow?.length ?? 0);
@@ -183,6 +197,7 @@ export function configurationProblem(o: Options): string | undefined {
       const time = expiryTime(expires, Date.now());
       if (Number.isNaN(time) && rolledDay(expires)) return "--expires needs a valid calendar date";
       if (!Number.isSafeInteger(time) || time < 0 || time > 8_640_000_000_000_000) return "--expires needs milliseconds, an ISO-8601 date or a duration like +7d";
+      if (allow === undefined) return "--expires sets the end of the grant that --allow makes. Add --allow, or leave --expires out";
     }
   }
   if (first === "choose") {

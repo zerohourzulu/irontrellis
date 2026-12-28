@@ -11,12 +11,12 @@ import { syncDirectorySync, writeAllSync } from "@ramex-labs/irontrellis/platfor
 import { openNewFileAtName, writePrivateFile } from "./paths.ts";
 import { OWN_LAUNCHER, claudeEntryScript, claudeSettingsFiles } from "./protect.ts";
 import { PROTOCOLS } from "./protocols/index.ts";
-import { accountSettingsPath, checkHookPaths, physicalInstallProject, planAccountSettings, planHostRemoval, shellHasPrintf, writeSettingsAtomically } from "./setup.ts";
+import { accountSettingsPath, checkHookPaths, physicalInstallProject, projectSiblingProblem, planAccountSettings, planHostRemoval, shellHasPrintf, writeSettingsAtomically } from "./setup.ts";
 import { recordedSettingsMatch } from "./guard-account-host.ts";
-import { accountDigest, ACCOUNT_LIMIT, CLAUDE_ENTRY_SHA256, CAPTURE_NAMES, entryToken, installationFailOpen, PLUGIN_TOKEN, previewAccount, previewRemoval, previewRevocation,
-  PROJECT_CONFIG_NAME, type AccountEntry, type RevocationTarget } from "./guard-account.ts";
+import { accountDigest, AccountNotice, ACCOUNT_LIMIT, CLAUDE_ENTRY_SHA256, CAPTURE_NAMES, entryToken, installationFailOpen, PLUGIN_TOKEN, previewAccount, previewRemoval, previewRevocation,
+  PROJECT_CONFIG_NAME, recordedMatches, type AccountEntry, type RevocationTarget } from "./guard-account.ts";
 import { accountDirectoryIdentity, accountLocation, installedPlugin, observedClaudeEntry, observedPluginPin, pluginPinImage, readAccount, readApprovedPolicy, readBoundFile, readPolicySource, recordedClaudeEntry } from "./guard-account-reader.ts";
-import { approvedHookConfig, approvedPolicy, signerReferences } from "./guard-account-policy.ts";
+import { approvedHookConfig, approvedPolicy, ownerAgentByVariable, signerReferences } from "./guard-account-policy.ts";
 import { validateConfig } from "./config.ts";
 
 type InstallProposal = Omit<AccountEntry, "settings" | "entriesDigest">;
@@ -25,7 +25,12 @@ const invalid = "The installation could not be verified. Review the account and 
 /** Only operator-safe text can cross the command boundary. */
 class InstallationNotice extends Error {}
 class OverlapNotice extends InstallationNotice {}
-export const installMessage = (error: unknown) => error instanceof InstallationNotice ? error.message : invalid;
+class SiblingNotice extends InstallationNotice {}
+function checkProjectSiblings(root: string) {
+  const problem = projectSiblingProblem(root);
+  if (problem) throw new SiblingNotice(problem);
+}
+export const installMessage = (error: unknown) => error instanceof InstallationNotice || error instanceof AccountNotice ? error.message : invalid;
 function check(ok: unknown): asserts ok {
   if (!ok) throw new InstallationNotice(invalid);
 }
@@ -44,12 +49,23 @@ function physical(path: string, directory: boolean): string {
 function separate(a: string, b: string): boolean {
   return relative(a, b).startsWith(".." + sep) && relative(b, a).startsWith(".." + sep);
 }
+/** Says that a folder's mode is the reason for its refusal, when it is. The text names the kind of folder, not its path. */
+export function folderModeNotice(path: string, level: "parent" | "guard"): AccountNotice | undefined {
+  const st = lstatSync(path);
+  if (!st.isDirectory() || st.uid !== process.getuid?.() || (level === "guard" ? (st.mode & 0o7777) === 0o700 : (st.mode & 0o022) === 0)) return undefined;
+  return new AccountNotice((level === "guard" ? "The guard folder in your account's IronTrellis folder doesn't have the mode 0700." :
+    "Your account's IronTrellis folder can be changed by other accounts.") + " Set its mode to 0700, then run the command again.");
+}
+function checkedFolder(path: string, level: "parent" | "guard"): void {
+  try { accountDirectoryIdentity(level); }
+  catch (error) { throw folderModeNotice(path, level) ?? error; }
+}
 function priorAccount(loc: Location) {
   accountDirectoryIdentity("home");
   if (absent(dirname(loc.directory))) return;
-  accountDirectoryIdentity("parent");
+  checkedFolder(dirname(loc.directory), "parent");
   if (absent(loc.directory)) return;
-  accountDirectoryIdentity("guard");
+  checkedFolder(loc.directory, "guard");
   if (!absent(loc.document)) return readAccount();
 }
 function ensureDirectory(loc: Location) {
@@ -84,7 +100,8 @@ function describeOwner(status: ReturnType<typeof installOwner>): string {
   if (!("pid" in status)) return "The install lock cannot be verified. Review the account directory.";
   const info = "Install lock held by PID " + status.pid + ", started " + status.started + ". ";
   return info + (status.state === "stale" ? "That process is gone. Review irontrellis-hook install --break-stale-lock." :
-    status.state === "live" ? "Wait for the installation to finish." : "The process status is unknown. Leave the lock in place.");
+    status.state === "live" ? "Wait for the installation to finish." :
+    "This computer cannot tell whether that process still runs. Its name may have changed since, or the lock may come from another computer or container that uses this home folder. If no installation is running on any of them, remove the folder ~/.irontrellis/guard/install.lock yourself. Otherwise leave it in place.");
 }
 
 // The owner record is complete before becoming visible. No existing
@@ -234,9 +251,13 @@ function captureSelectors() {
   for (const name of CAPTURE_NAMES) capture[name] = process.env[name] ?? null;
   return Object.freeze(capture);
 }
+/** The terminal may name a history only when it is this project's own. The text shows neither path. */
+export function checkHistoryVariable(named: string | null, history: string): void {
+  if (named !== null && named !== history)
+    throw new UnsupportedVariable("IRONTRELLIS_HISTORY names another history than this project's. Unset it, then run the command again.");
+}
 
 function propose(choice: InstallationChoice, loc: Location, prior: ReturnType<typeof priorAccount>): InstallProposal {
-  const capture = captureSelectors();
   const { scope, host, route } = choice;
   check(Object.hasOwn(PROTOCOLS, host));
   check(route === "hook" || route === "client" || (route === "plugin" && host === "claude-code"));
@@ -244,6 +265,8 @@ function propose(choice: InstallationChoice, loc: Location, prior: ReturnType<ty
   const requested = choice.scope === "project" ? choice.directory : choice.policy;
   check(typeof requested === "string" && requested.trim() && !/[\x00-\x1f\x7f]/.test(requested));
   const root = choice.scope === "project" ? physicalInstallProject(choice.directory) : null;
+  if (root !== null) checkProjectSiblings(root);
+  const capture = captureSelectors();
   const projectIdentity = root === null ? null : physical(root, true);
   const path = choice.scope === "user" ? resolve(choice.policy) : join(root!, PROJECT_CONFIG_NAME);
   check(capture.IRONTRELLIS_HOOK_CONFIG === null || capture.IRONTRELLIS_HOOK_CONFIG === path);
@@ -253,10 +276,13 @@ function propose(choice: InstallationChoice, loc: Location, prior: ReturnType<ty
   check(record(raw));
   // Read the binding before deciding whether the old policy carries over.
   const config = validateConfig({ ...raw, failOpen: false }, path);
-  check(!config.protocol || config.protocol === host);
+  if (config.protocol && config.protocol !== host)
+    throw new AccountNotice("This policy was prepared for " + config.protocol + ", not for " + host + ". No settings were changed. Install it for " + config.protocol + ", or give " + host + " a policy of its own.");
   const history = config.history;
+  if (absent(history))
+    throw new AccountNotice("The history file that this policy names is missing: " + JSON.stringify(history) + ". No settings were changed. Find out where the file went and put your latest copy back, then install again.");
   check(realpathSync.native(history) === history && lstatSync(history).isFile());
-  check(capture.IRONTRELLIS_HISTORY === null || capture.IRONTRELLIS_HISTORY === history);
+  checkHistoryVariable(capture.IRONTRELLIS_HISTORY, history);
   const historyId = openHistoryStore(history, { inspect: true, witness: false }).state().eventHistoryHashes[0];
   check(historyId && (!config.historyId || historyId === config.historyId));
   const project = root ? { path: root, identity: projectIdentity!, config: source } : null;
@@ -411,7 +437,8 @@ function review(choice: InstallationChoice) {
   const entryScript = row.host === "claude-code" && row.route !== "plugin" ? launcherReview(loc) : null;
   const digest = accountDigest(JSON.stringify([prior ?? null, image.document, parent, original ?? null, entryScript,
     plan?.intended ?? null, host.inputs, pin?.sha256 ?? null, projectReview ?? null]));
-  return { loc, prior, row, image, parent, plan, entryScript, pin, digest, projectReview, plugin: host.info, managed: host.managed, inputs: host.inputs };
+  const ownerAgent = selectors.ownerReference !== null && ownerAgentByVariable(selectors.history, loc.uid);
+  return { loc, prior, row, image, parent, plan, entryScript, pin, digest, projectReview, ownerAgent, plugin: host.info, managed: host.managed, inputs: host.inputs };
 }
 
 type Review = ReturnType<typeof review>;
@@ -461,6 +488,12 @@ function requireOperator() {
 }
 
 const allowWarning = "This entry ALLOWS calls when the guard fails";
+function agentNotice(socket: string | null): string {
+  return "The owner key reference uses SSH_AUTH_SOCK. " + (socket === null ?
+    "SSH_AUTH_SOCK is not set here, so the hook would refuse every new session. Set it and preview again." :
+    "This installation records the present socket " + socket + ". If its path changes, as it can with a new login or a restart, " +
+    "the hook refuses new sessions until you install again. A key reference that names a socket with a fixed path avoids this.");
+}
 function display(current: Review, json: boolean): string {
   const { loc, image, row, plan, digest } = current;
   // Keep unrelated settings, history contents and key material private.
@@ -472,6 +505,7 @@ function display(current: Review, json: boolean): string {
     projectReview: current.projectReview,
     plugin: current.plugin,
     ...(current.managed?.unverified ? { managedHooksWarning } : {}),
+    ...(current.ownerAgent ? { ownerAgentNotice: agentNotice(row.selectors.capture.SSH_AUTH_SOCK) } : {}),
     ...(current.entryScript ? { entryScript: current.entryScript } : {}),
     written: false, account: loc.document, uid: loc.uid, home: loc.home, old: image.replaced ?? null, proposed: row,
     ...(current.plugin?.source && row.project && row.settings.startsWith(row.project.path + sep)
@@ -483,25 +517,48 @@ function display(current: Review, json: boolean): string {
   }, null, 2).replace(/[\x7f-\x9f\u2028-\u202e\u2066-\u2069]/gu, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   return row.selectors.failOpen && !json ? allowWarning + "\n" + preview : preview;
 }
-async function confirmChange(preview: string, expected: string) {
+async function confirmChange(preview: string, expected: string, json: boolean, retry?: { input: InstallationChoice; digest: string }) {
   requireOperator();
-  process.stdout.write(preview + "\n");
   const prompt = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+  const stop = new AbortController();
+  const cancel = () => stop.abort();
+  prompt.once("close", cancel);
+  prompt.once("SIGINT", cancel);
+  const canceled = "Canceled. Nothing was written.";
+  const ask = async (question: string) => {
+    try { return await prompt.question(question, { signal: stop.signal }); }
+    catch { throw new InstallationNotice(canceled); }
+  };
   try {
-    const reply = await prompt.question("Type " + expected + " to confirm this change. ");
-    if (reply !== expected) throw new InstallationNotice("Canceled. Nothing was written.");
+    for (;;) {
+      requireOperator();
+      (json ? process.stderr : process.stdout).write(preview + "\n");
+      const reply = await ask("Type " + expected + " to confirm this change. ");
+      if (stop.signal.aborted) throw new InstallationNotice(canceled);
+      if (reply === expected) break;
+      if (!retry || reply.trim() === "" || reply.trim().toLowerCase() === "cancel")
+        throw new InstallationNotice(canceled);
+      const again = await ask("The phrase did not match. Nothing was written. Type review to see the same proposal again, or press Enter to cancel. ");
+      if (stop.signal.aborted || again !== "review") throw new InstallationNotice(canceled);
+      requireOperator();
+      // Another look authorizes nothing. Require the entire proposal to
+      // match before redisplaying it, including any fail-open warning.
+      const fresh = review(retry.input);
+      if (fresh.digest !== retry.digest || display(fresh, false) !== preview)
+        throw new InstallationNotice("The proposal changed. Nothing was written. Run install again and review the new proposal.");
+    }
   } finally { prompt.close(); }
   requireOperator();
 }
-async function confirm(current: Review) {
+async function confirm(current: Review, input: InstallationChoice, json: boolean) {
   const change = current.row.selectors.failOpen || current.image.replaced?.selectors.failOpen;
   await confirmChange(display(current, false), change ? "fail-open " + current.row.route + " " + current.digest :
-    "install " + current.digest.slice(0, 12));
+    "install " + current.digest.slice(0, 12), json, { input, digest: current.digest });
 }
 
 /** A revocation needs only the recorded identity. Never resolve a
  * project path, consult host settings or run installation discovery. */
-export async function revokeFailOpen(target: RevocationTarget, write: boolean) {
+export async function revokeFailOpen(target: RevocationTarget, write: boolean, json = false) {
   if (write) requireOperator();
   const owner = installOwner();
   if (owner.state !== "free") throw new InstallationNotice(describeOwner(owner));
@@ -515,7 +572,7 @@ export async function revokeFailOpen(target: RevocationTarget, write: boolean) {
     text: JSON.stringify({ ...display, written }, null, 2)
       .replace(/[\x7f-\x9f\u2028-\u202e\u2066-\u2069]/gu, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")) });
   if (!write || !display.changed) return response(false);
-  await confirmChange(response(false).text, "fail-open " + display.route + " " + display.review);
+  await confirmChange(response(false).text, "fail-open " + display.route + " " + display.review, json);
   try {
     check(read().display.review === display.review);
     serialized(loc, verify => {
@@ -665,7 +722,12 @@ function publishRemoval(current: RemovalReview, verify: () => void) {
   validateHost();
 }
 
-export async function removeAccountEntry(input: RevocationTarget, write: boolean) {
+// Only a record that can be read and verified shows that an entry is absent.
+function nothingRecorded(target: RevocationTarget): boolean {
+  try { return recordedMatches(readAccount(), target).length === 0; } catch { return false; }
+}
+
+export async function removeAccountEntry(input: RevocationTarget, write: boolean, json = false) {
   const target = Object.freeze({ ...input });
   if (write) requireOperator();
   const owner = installOwner();
@@ -674,11 +736,13 @@ export async function removeAccountEntry(input: RevocationTarget, write: boolean
   try { initial = removalReview(target); }
   catch (error) {
     if (error instanceof PluginNotice) throw error;
-    throw new InstallationNotice("Cannot verify the recorded entry. Review the host, route, scope, exact absolute path and complete handler set.");
+    if (nothingRecorded(target))
+      throw new InstallationNotice("No installation is recorded for this host, route, scope and exact path, so there is nothing to remove. Nothing was changed. If you expected one, use the absolute path that the installation was made with.");
+    throw new InstallationNotice("Cannot verify the recorded entry. Review the host, route, scope, exact absolute path and complete handler set. If an installation was interrupted, run the same install command again before removing it.");
   }
   const preview = removalText(initial, false);
   if (!write) return { written: false, text: preview };
-  await confirmChange(preview, "remove " + target.host + " " + target.scope);
+  await confirmChange(preview, "remove " + target.host + " " + target.scope, json);
   try {
     check(removalReview(target).digest === initial.digest);
     serialized(initial.loc, verify => {
@@ -698,6 +762,9 @@ function publish(current: Review, verify: () => void) {
   const { loc, image, prior, plan, pin, row, parent } = current;
   verify();
   check(JSON.stringify(priorAccount(loc)) === JSON.stringify(prior));
+  // Check again immediately before the first installation write, even
+  // when the account record itself would stay unchanged.
+  if (row.project) checkProjectSiblings(row.project.path);
   if (JSON.stringify(prior) !== JSON.stringify(image.account)) writePrivateFile(loc.document, image.document);
   check(syncDirectorySync(loc.directory));
   verify();
@@ -740,11 +807,12 @@ export async function installAccount(input: InstallationChoice, write: boolean, 
   let initial: Review;
   try { initial = review(input); }
   catch (error) {
-    if (error instanceof ShellNotice || error instanceof UnsupportedVariable || error instanceof PluginNotice || error instanceof ManagedHooksNotice || error instanceof OverlapNotice) throw error;
+    if (error instanceof SiblingNotice) throw error;
+    if (error instanceof ShellNotice || error instanceof UnsupportedVariable || error instanceof PluginNotice || error instanceof ManagedHooksNotice || error instanceof OverlapNotice || error instanceof AccountNotice) throw error;
     throw new InstallationNotice(invalid);
   }
   if (!write) return { written: false, preview: display(initial, json) } as const;
-  await confirm(initial);
+  await confirm(initial, input, json);
   try {
     check(review(input).digest === initial.digest);
     serialized(initial.loc, verify => {
@@ -754,7 +822,8 @@ export async function installAccount(input: InstallationChoice, write: boolean, 
       publish(final, verify);
     });
     return { written: true, settings: initial.row.settings } as const;
-  } catch {
+  } catch (error) {
+    if (error instanceof SiblingNotice) throw error;
     throw new InstallationNotice("Installation could not be confirmed. Some changes may have been saved. Review the account and host settings before retrying.");
   }
 }

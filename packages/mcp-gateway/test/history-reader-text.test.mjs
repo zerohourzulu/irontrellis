@@ -1,7 +1,7 @@
 // MR-317 (Coordinator, 4 Dec 2026): an INVALID_HISTORY refusal carries Core's reader text only when the text is one of Core's
 // fixed reader templates (record numbers and codes filled in). Any other text, including a crafted history's own values,
 // gets the generic sentence. AT-M15 POSITION and MIGRATION (fin-g1a round 02) found the defect's identity dropped.
-import assert from 'node:assert/strict';
+import "../../../scripts/test-runner-only.mjs"; import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {EngineError} from '../../core/src/errors.ts';
 import {publicRefusalDiagnostic} from '../dist/snapshot-public-error.js';
@@ -25,7 +25,7 @@ test('MR-317: a fixed reader template behind "record N: " is carried, with its p
 // is its own field, rejectionCode (before, the code itself was errorReason).
 test('MR-317: a migration rejection with a fixed reason keeps its text, HISTORY_REJECTED as errorReason, its code as rejectionCode and its position', () => {
   const d = publicRefusalDiagnostic(refuse('history rejected: TRANSITION_INVALID (migrated prefix incomplete)', {position: 1, reason: 'HISTORY_REJECTED', code: 'TRANSITION_INVALID'}), 'inspect');
-  assert.equal(d.detail, 'The history file is damaged: history rejected: TRANSITION_INVALID (migrated prefix incomplete). Nothing was reported.');
+  assert.equal(d.detail, 'The history did not pass its replay check: history rejected: TRANSITION_INVALID (migrated prefix incomplete). Nothing was reported.');
   assert.equal(d.errorReason, 'HISTORY_REJECTED');
   assert.equal(d.rejectionCode, 'TRANSITION_INVALID');
   assert.equal(d.position, 1);
@@ -35,7 +35,7 @@ test('MR-317: a migration rejection with a fixed reason keeps its text, HISTORY_
 // (EVENT_DATA_INVALID) where it was GRANT_DENIED, which is not one (mr430-d-rejection-code.test.mjs).
 test('MR-317: a rejection whose reason is not a fixed text names only the position and the code', () => {
   const d = publicRefusalDiagnostic(refuse('history rejected at position 4: EVENT_DATA_INVALID (actor carol-payroll-7731 has no grant)', {position: 4, reason: 'HISTORY_REJECTED', code: 'EVENT_DATA_INVALID'}), 'inspect');
-  assert.equal(d.detail, 'The history file is damaged: history rejected at position 4: EVENT_DATA_INVALID. Nothing was reported.');
+  assert.equal(d.detail, 'The history did not pass its replay check: history rejected at position 4: EVENT_DATA_INVALID. Nothing was reported.');
   assert.ok(!d.detail.includes('carol'), 'the event value never leaves: ' + d.detail);
   assert.equal(d.errorReason, 'HISTORY_REJECTED');
   assert.equal(d.rejectionCode, 'EVENT_DATA_INVALID');

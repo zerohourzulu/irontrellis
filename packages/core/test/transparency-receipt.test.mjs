@@ -1,6 +1,6 @@
 // Witness receipts (WITNESS-DESIGN §2.6): a log of real entries, signed
 // checkpoints, receipts for every entry, and every rejection reason.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { transparency: t, buildScenario, ORIGIN } = await import("./transparency-scenario.mjs");

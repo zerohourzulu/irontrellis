@@ -38,7 +38,7 @@ function world(t) {
   const project = join(root, "project"), codexHome = join(root, "codex-home"), bin = join(root, "bin");
   for (const d of [join(project, ".claude"), codexHome, bin]) mkdirSync(d, { recursive: true });
   // Stand-in files, not copies of Node (about 120 MB each on Linux, where a copy is not a clone): the guard only needs files on
-  // PATH named node / node.exe (protect.ts onPath), never runs them. (MR-461 pre91: the copies loaded test129's disk under the full set.)
+  // PATH named node / node.exe (guarded-paths.ts onPath), never runs them. (MR-461 pre91: the copies loaded test129's disk under the full set.)
   for (const name of ["node", "node.exe"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
   const config = validateConfig({ history: join(root, "state", "h.jsonl"), owner: "o", agentId: "claude-code", policy: { sideEffecting: [], readOnly: [] } }, join(project, "irontrellis-hook.json"));
   const env = { ...homeEnv(join(root, "home")), CODEX_HOME: codexHome, PATH: bin };

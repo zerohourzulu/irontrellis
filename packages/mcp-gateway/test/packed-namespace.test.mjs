@@ -11,6 +11,7 @@ import { packStorage } from '../dist/pack.js';
 import { indexName, parseIndex } from '../dist/pack-format.js';
 import { encodeRecord } from '../dist/pack-records.js';
 import { checkAgreement, loadNamespace, packedBound } from '../dist/packed-namespace.js';
+import { GATEWAY_REFUSAL_ROWS } from '../dist/refusal-rows.js';
 import { tracked } from './support/tmp.mjs';
 import { GENERATION, H, HISTORY, SLOT, STORAGE_ID, contextFor, stateFor, storageWithFamilies } from './support/pack-fixture.mjs';
 
@@ -68,7 +69,7 @@ test('the high-water record is read first: it gives A, it must name this history
   refusesWith(() => c.load(), 'PACK_TAMPERED', 'PACK_INDEX_MISSING'); // MR-173 (f22 §6, FLIPS-02 §3 item 5): renamed from INDEX_MISSING
 });
 
-test('IMPL-03 (r3 §3.10): no high-water record and a dense index run above A refuse HIGH_WATER_MISSING with both remedies; a gap stays INDEX_MISSING; with the record present the run loads', (t) => {
+test('IMPL-03 (r3 §3.10): no high-water record and a dense index run above A refuse HIGH_WATER_MISSING with the remedy; a gap stays INDEX_MISSING; with the record present the run loads', (t) => {
   const c = setup(t);
   assert.equal(c.load().allowance, 2); // A for this fixture; names up to A + 1 = 3 pass the §14 bound
   const one = readFileSync(join(c.dir, indexName(1)));
@@ -78,8 +79,8 @@ test('IMPL-03 (r3 §3.10): no high-water record and a dense index run above A re
   assert.throws(() => c.load(), (e) => e.code === 'PACK_NAMESPACE_TOO_LARGE' && e.reason === 'HIGH_WATER_MISSING'
     && /holds 3 index files, numbered 1 to 3, and no high-water record; this history accounts for 2/.test(e.detail)
     && /Nothing was read, deleted or changed/.test(e.detail)
-    && /high-water\.json back from your last snapshot/.test(e.detail)
-    && /recover-storage --config <gateway\.json> --accept-segments 3/.test(e.detail), 'HIGH_WATER_MISSING');
+    && e.detail.endsWith(' Put back the history and the record directory that belong together, from the same backup.') && !e.detail.includes('--accept-segments'), 'HIGH_WATER_MISSING');
+  assert.equal(GATEWAY_REFUSAL_ROWS.PACK_NAMESPACE_TOO_LARGE.reasons.HIGH_WATER_MISSING.nextStep, 'Put back the history and the record directory that belong together, from the same backup.');
   c.put('high-water.json', encodeRecord('high-water', { version: 'irontrellis-mcp-high-water/1', historyId: HISTORY, slot: SLOT, segments: 3, head: c.head(6), generationId: GENERATION }));
   const ns = c.load(); // the record accounts for the run: this step passes (agreement is checked elsewhere)
   assert.deepEqual([ns.allowance, ns.entries.filter((e) => e.kind === 'index').length], [3, 3]);

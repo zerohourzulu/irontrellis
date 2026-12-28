@@ -8,7 +8,7 @@ These vectors test those rules. `generate.mjs` builds every history from fixed k
 
 ```
 pnpm --filter @ramex-labs/irontrellis build
-node conformance/run.mjs --suite v2-human-attestation --adapter conformance/adapters/node.mjs
+node scripts/with-test-seams.mjs conformance/run.mjs --suite v2-human-attestation --adapter conformance/adapters/node.mjs
 node conformance/v2-human-attestation/generate.mjs            # write vectors.json, MANIFEST.json, histories/
 node conformance/v2-human-attestation/generate.mjs --check    # exit 1 when a fresh generation differs
 node conformance/v2-owner-policy/compare-checker.mjs <checker pin file> …   # replay a separately written checker's pins here

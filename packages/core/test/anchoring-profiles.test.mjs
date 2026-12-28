@@ -1,5 +1,5 @@
 // A-183.1 / A-195.2 / A-195.3: the closed anchoring-profile class table (one module for the outbox, the gateway and verify).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 
 const { anchoringProfileClass, ANCHORING_PROFILE_CLASSES, PRODUCTION_ANCHORING_PROFILE, TEST_ANCHORING_PROFILE, TEST_PROFILE_LABEL, TEST_TRUSTED_NODE_BARRIER_LABEL, isIdentifier } = await import("../src/index.ts");

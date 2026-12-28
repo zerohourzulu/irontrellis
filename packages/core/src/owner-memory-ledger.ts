@@ -2,6 +2,7 @@ import {representationByteCount} from './representation-byte-count.ts';
 import {BackingVersion,backingEpoch,backingEpochGeneration} from './backing-version.ts';
 import {LEDGER as LEDGER_SEAMS,ALLOCATION_ORIGINS} from '#test-seams';
 import {ownSeam} from './seam-read.ts';
+import {tellOperator} from './operator-output.ts';
 import {throwWithCleanup} from './mem-internal/cleanup-error.ts';
 import {SlabPool,type SlabSlot,pinPageChunks,unpinPageChunks} from './slab-pool.ts';
 import {stagingBuffer,dedicatedBuffer} from './staging-buffer.ts';
@@ -247,7 +248,7 @@ export class OwnerMemoryLedger {
  #sealReadout():void{
    if(this.#sealEntries===undefined||process.env['IRONTRELLIS_REPLAY_PROGRESS']!=='1')return;
    const p=this.#sealPhases;
-   try{writeSync(2,JSON.stringify({schema:'irontrellis-replay-progress/1',phase:'seal',seal:this.sealOutcome().seal,sweeps:p.OPEN+p.CLOSE+p.RETIRE+p.QUERY,open:p.OPEN,close:p.CLOSE,retire:p.RETIRE,query:p.QUERY,sweptFiles:this.#sealSwept,sweepReadBytes:this.#sealReadBytes,writeHashedBytes:this.#sealHashedBytes})+'\n');}catch{}
+   try{tellOperator(JSON.stringify({schema:'irontrellis-replay-progress/1',phase:'seal',seal:this.sealOutcome().seal,sweeps:p.OPEN+p.CLOSE+p.RETIRE+p.QUERY,open:p.OPEN,close:p.CLOSE,retire:p.RETIRE,query:p.QUERY,sweptFiles:this.#sealSwept,sweepReadBytes:this.#sealReadBytes,writeHashedBytes:this.#sealHashedBytes})+'\n',line=>writeSync(2,line));}catch{}
  }
  /** The resident readout: at a stage-3A ledger's first close its owner's arena stops counting as live; with
   * IRONTRELLIS_REPLAY_PROGRESS=1 one scalar-only line follows the seal line (an owner that made no arena writes none): the owners whose arenas were live at the peak,
@@ -256,7 +257,7 @@ export class OwnerMemoryLedger {
  #residentReadout():void{
    const r=residentOwnerClosed(this);
    if(r===undefined||process.env['IRONTRELLIS_REPLAY_PROGRESS']!=='1')return;
-   try{writeSync(2,JSON.stringify({schema:'irontrellis-replay-progress/1',phase:'resident',owners:r.owners,peakPages:r.peakPages,spills:r.spills,spilledReads:r.spilledReads,spillCompactions:r.spillCompactions,arenaBytes:r.arenaBytes})+'\n');}catch{}
+   try{tellOperator(JSON.stringify({schema:'irontrellis-replay-progress/1',phase:'resident',owners:r.owners,peakPages:r.peakPages,spills:r.spills,spilledReads:r.spilledReads,spillCompactions:r.spillCompactions,arenaBytes:r.arenaBytes})+'\n',line=>writeSync(2,line));}catch{}
  }
  /** Physical registered Core and Gateway metadata files. Semantic live/compaction
   * bookkeeping are not supplied, so this is never a complete memory/1 ledger. */

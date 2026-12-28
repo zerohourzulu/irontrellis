@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GUARD_EXEC_PREFIX, validAccountStartEnvironment as valid } from "../dist/guard-entry.js";
 

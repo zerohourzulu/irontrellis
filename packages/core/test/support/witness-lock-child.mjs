@@ -1,8 +1,12 @@
 // Witness side-file lock tests: one process that updates the side file with real schema fields (witness-state-lock.test.mjs).
-// argv[2] is a JSON spec: { id, dir, module, statePath, lockPath, observer, edit, repeat?, hold?, backdate?, clockOriginNs? }.
+// argv[2] is a JSON spec: { id, dir, module, statePath, lockPath, observer, edit, repeat?, hold?, backdate?, sentinel?, clockOriginNs? }.
+// With `sentinel`, the change creates <dir>/inside.sentinel exclusively and removes it at its end; "<id> sentinel EEXIST" is noted when
+// it was there already, because another writer is inside (witness-tenures.mjs).
 // It writes <dir>/<id>.inside each time its change runs, and <dir>/<id>.result.json at the end ({ ok } or { ok: false, code,
 // detail }). A child killed by the test cannot write the result; the test then relies on its markers and its exit signal.
-import { appendFileSync, existsSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { SENTINEL } from "./witness-tenures.mjs";
 
 const spec = JSON.parse(process.argv[2]);
 const { updateWitnessState } = await import(spec.module);
@@ -47,6 +51,8 @@ try {
     updateWitnessState(spec.statePath, undefined, (doc) => {
       note("inside");
       mark("inside");
+      let mine = false;
+      if (spec.sentinel === true) { try { closeSync(openSync(join(spec.dir, SENTINEL), "wx")); mine = true; } catch (error) { if (error?.code !== "EEXIST") throw error; note("sentinel EEXIST"); } }
       // A stalled holder, as another process sees it: its lock's modification time is older than ten seconds. (Where the lock
       // cannot be touched, as under a Windows handle without sharing, the attempt is skipped: only an old release reads it.)
       if (spec.backdate === true) { try { const past = new Date(Date.now() - 11000); utimesSync(spec.lockPath, past, past); } catch { /* see above */ } }
@@ -54,6 +60,7 @@ try {
       if (spec.hold !== undefined) { waitFor(spec.hold); mark("holdSeen"); }
       if (spec.stallMs !== undefined) pause(spec.stallMs);
       const next = apply(doc, spec.edit, i);
+      if (mine) unlinkSync(join(spec.dir, SENTINEL));
       note("changed");
       mark("changed");
       return next;

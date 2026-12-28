@@ -18,10 +18,10 @@ import { Server, type CallToolResult, type Tool } from "@modelcontextprotocol/se
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from "@modelcontextprotocol/server/stdio";
 import { Ajv, AjvJsonSchemaValidator, addFormats } from "@modelcontextprotocol/server/validators/ajv";
 import type { LocalEvidenceTool } from "@ramex-labs/irontrellis";
-import { ConfigError, describeConfigError, loadEvidenceTool } from "./config.ts";
+import { ConfigError, describeConfigError, loadWitnessedEvidenceTool } from "./config.ts";
 import { guardedInput, type GuardOptions } from "./guard.ts";
 import { isEntryPoint } from "./entry.ts";
-import { recordRefusal } from "@ramex-labs/irontrellis/internal-operator";
+import { isRefusedBeforeOperation, recordRefusal } from "@ramex-labs/irontrellis/internal-operator";
 
 const packageVersion = (): string => {
   try { return (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version; } catch { return "0.0.0"; }
@@ -45,15 +45,16 @@ type EvidenceEffect = "none" | "possible";
 const EVIDENCE_ROWS: Readonly<Record<string, Readonly<{ nextStep: string; effect: EvidenceEffect }>>> = Object.freeze({
   INVALID_INPUT: { effect: "none", nextStep: "Correct the tool's arguments, then call it again with a new operationId." },
   OPERATION_CONFLICT: { effect: "none", nextStep: "Use a new operationId, or repeat the recorded call with its original arguments." },
-  RUNTIME_NOT_CURRENT: { effect: "none", nextStep: "Restart the evidence server so it opens a current session, then call the tool again." },
+  RUNTIME_NOT_CURRENT: { effect: "none", nextStep: "The owner must admit a new session and put its name and key file in gateway.json (session, keyFile); then restart the evidence server and call the tool again." },
   HISTORY_CONFLICT: { effect: "none", nextStep: "Call the tool again with the same operationId and arguments." },
-  HISTORY_LIMIT: { effect: "none", nextStep: "Start a new history: this one has reached a hard limit." },
-  HISTORY_FILE_LIMIT: { effect: "none", nextStep: "Migrate the history to continue: its file has reached its size limit." },
-  CAPACITY_CONTROL_ONLY: { effect: "none", nextStep: "Start a new history for new work: this one admits only control events now." },
+  HISTORY_LIMIT: { effect: "none", nextStep: "Keep this history as a read-only archive: it has reached a hard limit. Start a new history at a fresh path. Follow \"Moving to a new history\" in docs/reference/operator-monitoring-incidents.md before anything acts on the new one." },
+  HISTORY_FILE_LIMIT: { effect: "none", nextStep: "Stop every gateway, hook and agent of this history: it has reached its size limit. Start a new history with irontrellis init and follow \"Moving to a new history\" in docs/reference/operator-monitoring-incidents.md: compare the two histories, carry over the agents and root permissions first, then the prohibitions, then every other limit and what remains of the budgets, and only then let anything act. Keep this one as a read-only archive." },
+  CAPACITY_CONTROL_ONLY: { effect: "none", nextStep: "Keep this history: it admits only control events now. Start a new history at a fresh path for new work. Follow \"Moving to a new history\" in docs/reference/operator-monitoring-incidents.md before anything acts on the new one." },
   CAPACITY_EVENT_LIMIT: { effect: "none", nextStep: "Call the tool with smaller arguments: one event of this history cannot hold them." },
   SIGNER_FAILED: { effect: "none", nextStep: "Check that the server's signing key is available, then call the tool again with the same operationId." },
   WRITE_UNCONFIRMED: { effect: "possible", nextStep: "Repeat the same operationId and arguments to learn whether the call was recorded." },
   POLICY_EVIDENCE_UNAVAILABLE: { effect: "none", nextStep: "Supply the policy evidence this call needs, then call the tool again." },
+  WITNESS_UNAVAILABLE: { effect: "none", nextStep: "Check that the server's computer can reach the witness, then call the tool again with the same operationId and arguments. If it is refused again while the witness can be reached, tell the owner of the history: irontrellis witness status shows what the witness answers." },
   ROLLBACK_DETECTED: { effect: "none", nextStep: "Stop using the server; an operator checks the history with irontrellis verify before restarting it." },
   READ_UNAVAILABLE: { effect: "none", nextStep: "Check that the server's history and key files are present and readable, then restart it." },
   PROFILE_MISMATCH: { effect: "none", nextStep: "Check that gateway.json names the history this server serves, then restart it." },
@@ -68,11 +69,11 @@ export const EVIDENCE_REFUSAL_ROWS = EVIDENCE_ROWS;
 const evidenceRow = (code: string) => EVIDENCE_ROWS[code] ?? EVIDENCE_ROWS.GATEWAY_UNAVAILABLE!;
 /** Whether a core-policy denial left a REQUEST_REFUSED in the history (the gateway's shape): coalesced, rate-limited or failed ones say why not. */
 export type RefusalRecord = Readonly<{ recorded: true; eventId?: string } | { recorded: false; reason?: string }>;
-export type EvidenceSummary = Readonly<{ operationId: string; status: string; reason?: string; refusal?: RefusalRecord; disposition?: string; packetVerified: boolean; acknowledgment?: unknown; externalOutcome?: "NOT_PROVEN" }>;
+export type EvidenceSummary = Readonly<{ operationId: string; status: string; reason?: string; refusal?: RefusalRecord; disposition?: string; packetVerified: boolean; mayHaveCommitted?: true; acknowledgment?: unknown; externalOutcome?: "NOT_PROVEN" }>;
 
 /** The agent-facing summary of a collection result: status, disposition and whether the packet verified. */
 export function summary(output: Awaited<ReturnType<LocalEvidenceTool["collect"]>>, operationId: string): EvidenceSummary {
-  const result = output.result as Readonly<{ status: string; admission?: Readonly<{ status: string }>; invocation?: Readonly<{ status: string }>; result?: Readonly<{ status: string }>;
+  const result = output.result as Readonly<{ status: string; admission?: Readonly<{ status: string; admissionMayHavePersisted?: boolean }>; invocation?: Readonly<{ status: string }>; result?: Readonly<{ status: string }>;
     refusalRecorded?: boolean; refusal?: Readonly<{ eventId: string }>; refusalNotRecorded?: Readonly<{ reason: string }> }>;
   const packetVerified = output.packet.status === "PACKET_VERIFIED";
   if (result.status === "POLICY_REFUSED") return { operationId, status: "DENIED", reason: "ADDITIONAL_POLICY", packetVerified };
@@ -81,7 +82,10 @@ export function summary(output: Awaited<ReturnType<LocalEvidenceTool["collect"]>
       : result.refusalRecorded === false ? { recorded: false, ...(result.refusalNotRecorded?.reason === undefined ? {} : { reason: result.refusalNotRecorded.reason }) } : undefined;
     return { operationId, status: "DENIED", reason: "CORE_POLICY", ...(refusal === undefined ? {} : { refusal }), packetVerified };
   }
-  if (result.status === "NOT_ADMITTED") return { operationId, status: "REFUSED", reason: result.admission?.status ?? "NOT_ADMITTED", packetVerified };
+  if (result.status === "NOT_ADMITTED") {
+    const refused = { operationId, status: "REFUSED", reason: result.admission?.status ?? "NOT_ADMITTED", packetVerified };
+    return result.admission?.admissionMayHavePersisted === true ? { ...refused, mayHaveCommitted: true } : refused;
+  }
   const disposition = result.invocation ?? result.result;
   return {
     operationId,
@@ -163,7 +167,7 @@ export function recordEvidenceToolResult(value: unknown): void {
     const code = typeof v.reason === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(v.reason) ? v.reason : undefined;
     if (v.status === "REFUSED") {
       const effect = typeof v.outcome === "string" && /^The change was recorded\b/.test(v.outcome) ? "recorded" as const
-        : typeof v.outcome === "string" && /\bmay have been recorded\b/.test(v.outcome) ? "possible" as const : "none" as const;
+        : v.mayHaveCommitted === true || (typeof v.outcome === "string" && /\bmay have been recorded\b/.test(v.outcome)) ? "possible" as const : "none" as const;
       recordRefusal({ surface: "irontrellis-evidence", operation: EVIDENCE_TOOL_ROUTE, code: code ?? "GATEWAY_UNAVAILABLE", effect });
     } else if (v.status === "DENIED" && v.refusal?.recorded !== true) {
       recordRefusal({ surface: "irontrellis-evidence", operation: EVIDENCE_TOOL_ROUTE, code: code ?? "CORE_POLICY", effect: "none" });
@@ -178,12 +182,26 @@ export function recordEvidenceCommandRefusal(operation: "start" | "setup" | "dem
   } catch { /* P9 */ }
 }
 
+let watched: Writable | undefined;
+/** Without a listener, Node ends the process on the first write after the client closed the error output (EPIPE). */
+function operatorOutput(): Writable {
+  const stream: Writable = process.stderr;
+  if (watched !== stream) { stream.on("error", () => {}); watched = stream; }
+  return stream;
+}
+/** A line of the running server for its operator is best effort: it never throws, never waits and never ends the server. With more than
+ * 64 KiB waiting for a reader it is dropped. A start that is refused doesn't use this: there the text has to arrive. */
+function operatorLine(line: string): void {
+  try { const stream = operatorOutput(); if (stream.writableLength + Buffer.byteLength(line) <= 64 * 1024) stream.write(line); } catch { /* best effort */ }
+}
+
 export type ServeOptions = Readonly<{ input?: Readable; output?: Writable; guard?: GuardOptions }>;
 /** Serve the tool on stdio behind the strict-JSON input guard, for 2026-07-28 and 2025-era clients alike (no subscriptions). */
 export async function serveEvidence(tool: LocalEvidenceTool, options: ServeOptions = {}): Promise<StdioServerHandle> {
+  try { operatorOutput(); } catch { /* best effort */ }
   const transport = new StdioServerTransport(guardedInput(options.input ?? process.stdin, options.guard), options.output ?? process.stdout,
     { maxBufferSize: (options.guard?.maxFrameBytes ?? 16384) + 1 });
-  return serveStdio(() => createEvidenceServer(tool), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => process.stderr.write("MCP_TRANSPORT_ERROR\n") });
+  return serveStdio(() => createEvidenceServer(tool), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => operatorLine("MCP_TRANSPORT_ERROR\n") });
 }
 
 const USAGE = `◆ IronTrellis evidence MCP server
@@ -195,7 +213,7 @@ Serves one tool, ${TOOL_NAME}, on stdio. Create a configuration with
 irontrellis-evidence-setup <new-directory> and try it with irontrellis-evidence-demo <config>.
 `;
 /** The `irontrellis-evidence` command line. Called without `await` below, so this module (and the package index) has no top-level await and `require()` of the package works. */
-async function cli(args: readonly string[]): Promise<void> {
+export async function cli(args: readonly string[]): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h" || args[0] === "help")) {
     process.stdout.write(USAGE);
     process.exit(0);
@@ -206,7 +224,7 @@ async function cli(args: readonly string[]): Promise<void> {
   }
   try {
     if (args.length !== 2 || args[0] !== "--config") throw new ConfigError("USAGE", args.length === 0 ? "missing --config <gateway.json>" : "expected exactly --config <gateway.json>");
-    await serveEvidence(loadEvidenceTool(args[1]!));
+    await serveEvidence(await loadWitnessedEvidenceTool(args[1]!));
   } catch (error) {
     writeEvidenceStartRefusal(error, (text) => process.stderr.write(text));
     process.exitCode = 2;
@@ -216,7 +234,8 @@ async function cli(args: readonly string[]): Promise<void> {
 /** The tool's public refusal for a failed collect (f22 step 1: moved out of the handler unchanged, so a test runs the same code). */
 export function evidenceToolRefusal(error: unknown, operationId: string): Readonly<Record<string, unknown>> {
   const code = (error as { code?: unknown }).code;
-  const reason = typeof code === "string" && SAFE_CODES.has(code) ? code : "GATEWAY_UNAVAILABLE";
+  // The witness could not be asked, or the history not be opened, before the call: nothing of it was done. The same code later in a call proves nothing.
+  const early = isRefusedBeforeOperation(error), reason = typeof code === "string" && (SAFE_CODES.has(code) || (early && code === "WITNESS_UNAVAILABLE")) ? code : "GATEWAY_UNAVAILABLE";
   const mayHaveCommitted = (error as { mayHaveCommitted?: unknown }).mayHaveCommitted === true;
   const row = evidenceRow(reason);
   const recorded = typeof code === "string" && ["WRITTEN_UNATTESTED", "COMMITTED_WITH_FINDING", "DISPOSITION_NOT_RECORDED", "WRITTEN_PENDING"].includes(code);
@@ -224,14 +243,18 @@ export function evidenceToolRefusal(error: unknown, operationId: string): Readon
   // Error) proves nothing about the step it stopped, and collecting writes the packet and the history: "possible", never
   // "Nothing was dispatched.".
   // (USAGE, the command line's own refusal, is raised before anything is done.)
-  const possible = !recorded && (mayHaveCommitted || row.effect === "possible" || (reason === "GATEWAY_UNAVAILABLE" && code !== "USAGE"));
+  // Admitted before, under another session, policy or selection (core says so): a repeat gets this answer again and a new id would do the work twice.
+  const before = reason === "OPERATION_CONFLICT" && mayHaveCommitted;
+  const possible = !recorded && (mayHaveCommitted || row.effect === "possible" || (reason === "GATEWAY_UNAVAILABLE" && code !== "USAGE" && !early));
   return {
     operationId, status: "REFUSED", reason, mayHaveCommitted,
-    nextStep: possible || recorded ? EVIDENCE_ROWS.WRITE_UNCONFIRMED!.nextStep : row.nextStep,
-    outcome: recorded ? "The change was recorded; repeat the same operationId to read its outcome." : possible ? "The call may have been recorded; repeat the same operationId and arguments to learn its outcome." : "Nothing was dispatched.",
+    nextStep: before ? "Do not use a new operationId for this work: it may be done already. Ask the operator to look in the output folder. The same operationId may also have been used for other work: have the operator compare the recorded operation with this request before a new operationId is used." : possible || recorded ? EVIDENCE_ROWS.WRITE_UNCONFIRMED!.nextStep : row.nextStep,
+    outcome: before ? "An earlier call with this operationId was admitted under another session, policy or selection, and may have been recorded. This call did nothing." : recorded ? "The change was recorded; repeat the same operationId to read its outcome." : possible ? "The call may have been recorded; repeat the same operationId and arguments to learn its outcome." : "Nothing was dispatched.",
   };
 }
 
+/** Whoever starts the server need not have the owner key, and neither the configuration nor a new case is at fault. */
+const WITNESS_START_STEP = "Check that this computer can reach the witness, then start the server again. If it is refused again while the witness can be reached, give this line to the owner of the history: irontrellis witness status shows what the witness answers.";
 /** The command's start-up refusal output (f22 step 1: moved out of cli() unchanged, so a test runs the same code). */
 export function writeEvidenceStartRefusal(error: unknown, stderr: (text: string) => void): void {
   // f22 step 6: a guard or JSON error whose message is only its closed code (guard.ts: throw new Error("INPUT_LIMIT")) is that code.
@@ -253,7 +276,7 @@ export function writeEvidenceStartRefusal(error: unknown, stderr: (text: string)
     detail: internal ? "an internal error stopped the start; its details are not shown"
       : errno !== undefined && !(error instanceof ConfigError) ? `a file the server reads could not be used: ${(refusalShape.ERRNO_TEXT as Readonly<Record<string, string>>)[errno] ?? "an unexpected file system error"} (${errno})` : describeConfigError(error),
     ...(errno === undefined ? {} : { errorReason: errno }),
-    nextStep: internal ? "Report this to the maintainers with the command you ran." : row.nextStep, outcome: "Nothing was started.",
+    nextStep: internal ? "Report this to the maintainers with the command you ran." : code === "WITNESS_UNAVAILABLE" ? WITNESS_START_STEP : row.nextStep, outcome: "Nothing was started.",
   }) + "\n");
   // f25 P2: one operator-record line, after the refusal is written; USAGE is not persisted (P4).
   recordEvidenceCommandRefusal("start", shownCode, errno);

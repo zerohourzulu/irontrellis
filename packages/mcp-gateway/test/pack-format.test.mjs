@@ -1,7 +1,7 @@
 // B2 step 2 (B2-PACKING-06 §3, B2-STEP2-ELIGIBILITY-01): the packed-segment format and its identity checks. A round trip
 // returns the exact bytes; every tamper, cross-binding mismatch, foreign storage id, bound breach or non-canonical form
 // refuses, and nothing is silently skipped.
-import { test } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { decodeSegment, encodeSegment, indexName, MAX_ITEMS, MAX_MEMBER_BYTES, parseIndex, parsePackedName, pendingIndexName, segmentName } from '../dist/pack-format.js';

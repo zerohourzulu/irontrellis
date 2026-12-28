@@ -4,7 +4,7 @@
 // shared maps; an event failing its transition too still reports the transition's code. Then the genesis whose shadow does
 // not open, and a generic check over the rejection vectors: the state dump (every map, the shadow, rootAt(head)) is the
 // same before and after each rejected event, and a prospective check never writes to its base.
-import { fileURLToPath } from "node:url";
+import "../../../scripts/test-runner-only.mjs"; import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

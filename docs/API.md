@@ -18,7 +18,7 @@ The owner `ops` lets agent `bea` collect evidence for an incident.
 | 6 | `ops` replaces `bea` with `alex` | `owner.succeed(...)` | Retirement, role transfer and a checkpoint; `bea`'s grants do not pass to `alex` |
 | 7 | An auditor checks the file without the host | `verifyHistory(historyFile)` | Nothing: verification only reads |
 
-The rest of this guide takes these calls one at a time. The shape stays the same at any size: two kinds of writers, one file, and readers who replay it.
+The rest of this guide takes these calls one at a time. The shape stays the same at any size: two kinds of writers, one shared history, and readers who replay it.
 
 ```mermaid
 flowchart LR
@@ -158,7 +158,9 @@ A local owner holds one key. The other owners' signatures can reach it in two wa
 
 1. Call `prepareControlEvent({ type, data })` to fix the event, previous head and challenge.
 2. Have each owner sign the prepared `challengeHash`, for example with `authorizeControlEvent(signer, prepared, { historyId })`.
-3. Call `submitControlEvent(prepared, authorizations)`. A changed head requires preparation and signatures again. An insufficient quorum is refused before writing.
+3. Call `submitControlEvent(prepared, authorizations)`. A changed head or too few signatures prevents this submission.
+
+For an urgent stop, pause the agent and all writers to this history before collecting signatures. Check the current state. If the head changes, prepare again and collect fresh signatures. Keep work paused until you verify the recorded stop.
 
 ```mermaid
 sequenceDiagram
@@ -196,11 +198,13 @@ Runtime handles require an admitted session under the configured controller and 
 
 The simulation, execution and runtime handles also share the session-signed writes `recordRefusal`, `recordEffect`, `recordCounterpartyReceipt` and `recordObservation`, and the reads `headroom`, `counterpartyState` and `inspectDutyPolicy`. A runtime handle has no `exportView`.
 
-The [runtime contracts](reference/api-runtime.md) retain the exported method shapes and a historical worked example. That example depends on the old format-1 creation setup; it is not a current format-2 setup recipe and was not rerun.
+The [runtime contracts](reference/api-runtime.md) hold the exported method shapes and a complete worked example with the simulated adapter.
 
 ### Running an operation
 
 An operation names `id`, `action`, `resource`, `role`, `tenure` and `termsCommitment`, and optionally `amount` (a `bigint`), `counterparty`, `metric` and `intentId`. `commitTerms(terms)` hashes the terms; keep the terms themselves in application storage.
+
+A price in the tool input alone counts for no budget: supply `amount` ([details](reference/api-execution-dispatch.md#amounts-and-budgets)).
 
 `run(operation)` fixes an operation's identity, declares its intent, authorizes it, signs and rechecks after asynchronous work, admits it durably, then invokes the adapter. The flow shows where each result comes from:
 
@@ -251,7 +255,7 @@ Trusted gateway integrations can import `openGatewaySharedCore(options)` from `@
 
 With hooks, `run` can return `NOT_DISPATCHED`, and a later `run` of the same operation can dispatch an admitted call that never started, once. A call whose attempt-start record exists is only reconciled. Without hooks, the return type and the reconciliation-only behavior are unchanged. `DurableAdmissionCoordinator.resumeInvocation` performs the resumption check under the writer lock. It appends nothing, and its capability still passes through `invoke`. A delayed or undispatched call adds no Core refusal event. See [dispatch hooks and resumption](reference/api-execution-dispatch.md).
 
-The root package also exports four read-only host-reconciliation helpers. `visibleAdmissionLapses(state, intentId, at)` returns visible revocations, expirations and fencing, or `undefined` if they cannot be established. `currentAdmittedDenial(state, intentId, at)` returns a denial code, `null` for an established allow, or `undefined` when the check is indeterminate. `hasAdmissionDispatchEvidence(state, intentId)` reports dispatch evidence in the supplied replay state. `hasRecordedIntentEffect(state, intentId)` reports whether that state records an effect for the intent; a false result does not prove that no external effect occurred. They neither inspect private host attempt files nor create a dispatch capability; use an authoritative state and perform host checks under the writer lock.
+Four read-only [host-reconciliation helpers](reference/api-execution-dispatch.md#host-reconciliation-helpers) answer from a replayed state. They create no dispatch capability.
 
 ### Receipts, duties and observations
 
@@ -347,7 +351,7 @@ An established answer (`epistemicStatus: "ESTABLISHED"`) carries scope and evide
 
 ## 7. Signing, pinning and anchoring
 
-A `Signer` supplies a key id, scheme, credential and signing callback. Key-file helpers enforce their documented loading rules; signer references keep the private key in an external backend. An owner signature is judged against the keys in force at the relevant position. A valid signature and a head being a prefix are separate checks.
+A `Signer` supplies a key id, scheme, credential and signing callback. Key-file helpers enforce their documented loading rules; with a signer reference, an external backend signs and IronTrellis doesn't receive the private key. An owner signature is judged against the keys in force at the relevant position. A valid signature and a head being a prefix are separate checks.
 
 | Call | What it does |
 |---|---|
@@ -357,7 +361,7 @@ A `Signer` supplies a key id, scheme, credential and signing callback. Key-file 
 
 A local anchor log can be consulted during verification; Rekor receipts are checked by `verifyRekorAnchors` against pinned log keys. An anchor does not bind a remote witness.
 
-`verifyRotationEvent(event, context)` can check a rotation from a supplied prior head and epochs, but reports `stateChecked: false`; it does not establish that prior head or the full replay-only conditions. If missing `canonicalTime` prevents the helper from deciding T2, it refuses with `notJudged: "T2"`; the separate export verifier retries with `omitT2: true` and notes that T2 was not judged. Preserve those qualifications when presenting its result. The [signing and verification reference](reference/api-observations-signing.md) contains challenge helpers, epoch rules, report fields and failure meanings.
+`verifyRotationEvent(event, context)` can check a rotation from a supplied prior head and epochs, but reports `stateChecked: false`; it does not establish that prior head or the full replay-only conditions. It can also leave the time rule T2 unjudged. Preserve those qualifications when presenting its result. The [signing and verification reference](reference/api-observations-signing.md) contains challenge helpers, epoch rules, report fields and failure meanings.
 
 **Anchoring on a public chain is separate.** It belongs to the anchor outbox package, `@ramex-labs/irontrellis-anchor-outbox`, and the MCP gateway's pre-dispatch barrier, not to `anchorHead`. Core verification does not read chain anchors in this release (known issue 56). The outbox's anchor check produces no report either, and the barrier takes the mode a supplied report declares on its producer's word. The separate tools used for the demonstration anchoring records report `TRUSTED_NODE` only, never consensus-verified (known issues 54 and 71).
 
@@ -371,7 +375,7 @@ The witness verifier key is selected out of band. Signed latest answers bind a f
 |---|---|---|
 | `verify()` | No | Reports locally known witness state |
 | `witnessStatus()` | No | A local inspection |
-| `checkWitnesses(options?)` | Yes | Asks the witnesses now |
+| `checkWitnesses(options?)` | Yes | Asks the witnesses now; under `requireOnOpen`, call it before each decision |
 | `verifyWithWitnesses(options?)`, `verifyHistoryWithWitnesses(historyFile, options?)` | Yes | Verification with the live witnesses |
 
 Owner-signed bindings remain effective if the side file is lost; an out-of-band minimum is needed to cover copies from before a binding.
@@ -444,13 +448,15 @@ Use `IronTrellisError.code`, optional `detail` and `mayHaveCommitted`, not messa
 
 The [complete error catalog](reference/api-engine-errors.md) includes every code and its detail fields. Follow [OPERATOR](OPERATOR.md) for recovery; a new operation id is not a safe way to retry an unknown effect.
 
+**Lines for the operator.** To receive the lines Core writes for whoever runs your program, never for an agent, use [`setOperatorOutput`](reference/api-engine-errors.md#lines-for-the-operator).
+
 ## 12. Known limits of this API
 
 | Limit | What it means |
 |---|---|
 | Opening is not verifying | Opening a handle validates replay state; later supported paths use the cache under their documented checks. An ordinary open does not perform every check that a complete verification does. This describes behavior, not a latency promise: see [BENCHMARKS](BENCHMARKS.md) |
 | Witnesses are not consulted on open | A plain reader without `requireOnOpen` does not consult witnesses |
-| A restore brings its local evidence | Local pins and anchors stored beside a history can be restored with it; independent later-head evidence is needed to detect that rollback. Always verify after restoring and before restarting writers |
+| A restore brings its local evidence | Local pins and anchors stored beside a history can be restored with it; independent later-head evidence is needed to detect that rollback (`verifyHistoryWithWitnesses` asks the witnesses). Always verify after restoring and before restarting writers |
 | Session-signed writes wait for the owner | Unattested and unwitnessed until the next owner write (§2) |
 | The Python verifier takes no expected identity | The Python verifier takes no expected history id or owner keys. The TypeScript verify functions do: `verifyHistory` and its async and witness forms, and `verifyExportView`, take `expectHistoryId` and `expectOwnerKeys` |
 | Evidence-tool ids are raw | The tool uses its `operationId` as the intent id: you own the collision risk (known issue 14) |

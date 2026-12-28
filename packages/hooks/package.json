@@ -1,6 +1,6 @@
 {
   "name": "@ramex-labs/irontrellis-hooks",
-  "version": "1.0.0-rc.4",
+  "version": "1.0.0-rc.5",
   "description": "Use irontrellis-hook with Claude Code, OpenAI Codex CLI and Cursor to request session admission, check mapped tool actions against recorded grants and record handovers. Agents change. The structure holds.",
   "license": "Apache-2.0",
   "type": "module",

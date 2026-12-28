@@ -34,6 +34,9 @@ MAX_SAFE_INTEGER = 2**53 - 1
 MAX_PROTOCOL_BIGINT = (1 << 256) - 1
 BIGINT_MARKER_KEY = "$continuity.bigint"
 RESERVED_KEY_PREFIX = "$continuity."
+# No memory left, a file error, a missing module: the computer failed, the input was not judged. A check that turns every other
+# exception into "not valid" lets these through, so that they end as an error without a verdict.
+TOOL_FAILURES = (MemoryError, OSError, ImportError)
 
 
 @dataclass(frozen=True, order=True)

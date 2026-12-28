@@ -6,7 +6,7 @@ IronTrellis (formerly Continuity) keeps a checkable record of who may act for wh
 
 Need several approved tools, or tools the model may call repeatedly? Use [`@ramex-labs/irontrellis-mcp-gateway`](../mcp-gateway/README.md) (exactly-once jobs and per-call mode). This package is the smallest complete example of the same boundary: your application chooses the agent, the source files, the destination and the key before launching the server; none of them is a tool argument. Concepts: [docs/PRINCIPLES.md](../../docs/PRINCIPLES.md), [docs/GLOSSARY.md](../../docs/GLOSSARY.md).
 
-This is 1.0.0-rc.4; install it from the `next` tag.
+This is 1.0.0-rc.5; install it from the `next` tag.
 
 For guide links, find `version` in this npm package’s `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open `packages/mcp-evidence/README.md`.
 
@@ -22,15 +22,17 @@ The quickstart below builds this example in a new case directory and runs its fi
 
 ## 60-second quickstart
 
+The package brings `irontrellis-evidence` (alias `irontrellis-mcp`), `irontrellis-evidence-setup` and `irontrellis-evidence-demo`. The setup makes a synthetic input, a disposable Ed25519 key, a format-2 history and `gateway.json`.
+
 ```sh
-npm install -g @ramex-labs/irontrellis-mcp@next   # provides irontrellis-evidence (alias irontrellis-mcp), -setup and -demo
-irontrellis-evidence-setup /absolute/new-case     # synthetic input, disposable Ed25519 key, format-2 history, gateway.json
+npm install -g @ramex-labs/irontrellis-mcp@next
+irontrellis-evidence-setup /absolute/new-case
 irontrellis-evidence-demo /absolute/new-case/gateway.json
 ```
 
 Expected: `Tools: irontrellis_collect_evidence`, then a `RECORDED` packet on the first call and `RECONCILIATION_ONLY` on the repeat, with `packetVerified: true` both times. To connect another MCP client, configure it to launch `irontrellis-evidence --config /absolute/new-case/gateway.json` (stdio).
 
-Keep the case directory private; setup refuses to overwrite an existing directory. All three commands take `--help` and `--version`. A refusal (an existing target, a missing parent, a configuration that is missing, not 0600 or not valid) is one JSON line on stderr with exit code 2, `{"status":"REFUSED","reason":<CODE>,"detail":<why>}` (the server's own line names `GATEWAY_CONFIGURATION_UNAVAILABLE` as its `reason` and may add the underlying `code`), where `detail` names the file, field or limit at fault and never echoes configuration values or keys.
+Keep the case directory private; setup refuses to overwrite an existing directory. All three commands take `--help` and `--version`. A refusal (an existing target, a missing parent, a configuration that is missing, accessible to others or not valid) is one JSON line on stderr with exit code 2, `{"status":"REFUSED","reason":<CODE>,"detail":<why>}` (the server's own line names `GATEWAY_CONFIGURATION_UNAVAILABLE` as its `reason` and may add the underlying `code`), where `detail` names the file, field or limit at fault and never echoes configuration values or keys. While the server runs, its lines on stderr are best effort: when more than 64 KiB would wait for a reader, a line is dropped, and nothing counts it.
 
 ## The tool
 
@@ -48,7 +50,7 @@ Annotations: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: t
 | `RECORDED` | Admitted, copied, acknowledged in the history; `acknowledgment` is the recorded packet acknowledgment. | no |
 | `RECONCILIATION_ONLY` | The original attempt was inspected; nothing was copied. If that attempt's acknowledgment was never recorded, it may be recorded now; `packetVerified` and `disposition` say what the attempt achieved. | yes when `disposition` is `OUTCOME_UNKNOWN` (the original attempt's outcome is still unknown); otherwise no |
 | `OUTCOME_UNKNOWN` | Admitted, but the copy or its acknowledgment is not confirmed (for example the selected input changed); `packetVerified` says whether the packet verified. Investigate; do not pick a new id. | yes |
-| `DENIED` | `reason: CORE_POLICY` (no current grant): the agent's own session records the refusal in the history, unless an identical refusal was recorded in the last minute or the agent's refusals pass six a minute; the reply's `refusal` says which (`recorded: true` with the `eventId`, or `recorded: false` with the reason). `reason: ADDITIONAL_POLICY`: an additional policy supplied by an embedding host refused the call or could not answer; the history records no refusal for it, and the policy's own audit holds the decision. | yes |
+| `DENIED` | `reason: CORE_POLICY` (no current grant): the agent's own session records the refusal in the history, within two limits. By default, a match with the agent's latest refusal within 60 seconds is coalesced. Each agent starts with six recording slots per history in this server process and regains one every ten seconds. The reply's `refusal` says whether it was recorded (`recorded: true` with the `eventId`, or `recorded: false` with the reason). `reason: ADDITIONAL_POLICY`: an additional policy supplied by an embedding host refused the call or could not answer; the history records no refusal for it, and the policy's own audit holds the decision. | yes |
 | `REFUSED` | A bounded code: `INVALID_ARGUMENTS`, `RUNTIME_NOT_CURRENT` (retired or expired session), `OPERATION_CONFLICT`, `CAPACITY_CONTROL_ONLY`, … or `GATEWAY_UNAVAILABLE`. | yes |
 | `BUSY` | One collection at a time; repeat the same call. | yes |
 
@@ -74,7 +76,7 @@ The copy is bounded: at most 8 files, 64 KiB each, 256 KiB in total, into `outpu
 
 ## Embedding
 
-`createEvidenceServer(loadEvidenceTool(configFile, { additionalPolicy? }))` returns an SDK `Server` (`@modelcontextprotocol/server`); `serveEvidence(tool)` serves it on stdio, to 2026-07-28 and 2025-era clients alike, behind a strict-JSON input guard (16 KiB frames, no duplicate keys, 5-second frame deadline, at most 1,024 messages in any 60 seconds). Input that breaks the guard never reaches the tool: the server stops with exit code 2.
+`createEvidenceServer(loadEvidenceTool(configFile, { additionalPolicy? }))` returns an SDK `Server` (`@modelcontextprotocol/server`); `serveEvidence(tool)` serves it on stdio, to 2026-07-28 and 2025-era clients alike, behind a strict-JSON input guard (16 KiB frames, no duplicate keys, 5-second idle timeout on a partial frame, at most 1,024 messages in any 60 seconds). Input that breaks the guard never reaches the tool: the server stops with exit code 2.
 
 The server refuses at startup rather than serving a configuration it cannot verify (`GATEWAY_CONFIGURATION_UNAVAILABLE`, exit 2). A legacy or format-1 history opens read only and the tool does not act on it; migrate it with `irontrellis migrate`.
 

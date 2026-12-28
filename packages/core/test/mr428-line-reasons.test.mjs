@@ -9,7 +9,7 @@
 // the last line) of a repository format-2 history. With MR428_M20_CORPUS set to the M20 corpus directory (the one holding
 // generate-m20.py, cases.jsonl and seeds/), the M20 cases themselves (format2-duplicateKey-0/-307/-613,
 // format2-invalidUtf8-0/-307/-613) are rebuilt from the seed, checked against the generator's sha256 in cases.jsonl, and read.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";

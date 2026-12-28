@@ -28,10 +28,10 @@ flowchart TD
 Build the packages first (`pnpm -r build`): the harness drives the built `dist/` of each package. The Python side imports the package from `python/src` and needs python3 3.11 or later. When no Python can import it, the differential checks are skipped, with a notice.
 
 ```sh
-node fuzz/run.mjs --smoke                                   # CI smoke: regression vectors + a few seeded iterations per target (~20 s)
-node fuzz/run.mjs --regressions                             # replay fuzz/regressions/** only
-node fuzz/run.mjs --target replay --seed 7 --minutes 30 --corpus ../fuzz-corpus --resume --minimize
-node fuzz/run.mjs --target all --iterations 500 --seed 3    # every target, 500 iterations each
+node scripts/with-test-seams.mjs fuzz/run.mjs --smoke                                   # CI smoke: regression vectors + a few seeded iterations per target (~20 s)
+node scripts/with-test-seams.mjs fuzz/run.mjs --regressions                             # replay fuzz/regressions/** only
+node scripts/with-test-seams.mjs fuzz/run.mjs --target replay --seed 7 --minutes 30 --corpus ../fuzz-corpus --resume --minimize
+node scripts/with-test-seams.mjs fuzz/run.mjs --target all --iterations 500 --seed 3    # every target, 500 iterations each
 ```
 
 | Option | What it does |
@@ -104,7 +104,7 @@ Fixed defects are kept as regression vectors in `fuzz/regressions/`, each with i
 | October 2026 | `cli-args` | `irontrellis --json status false` printed the human-readable status, with exit 0 | It is a usage error, answered as JSON |
 | October 2026 | `replay` | The conformance adapters cut a request in two at a U+2028 inside a JSON string, then paired every later answer with the wrong request | The adapters end a line at `\n` only; the frozen legacy adapter keeps its old reader ([known issue 73](../docs/records/KNOWN-ISSUES-r4.md)) |
 
-Three differences found in October 2026 are still open. For a malformed legacy genesis, and for an undeclared format-1 field over 256 bytes, the two engines reject with different codes. And the TypeScript format-1 parser accepts a string whose lone surrogates pair up only after parsing, which only JavaScript can produce, while the Python verifier rejects it ([known issues 72, 74 and 75](../docs/records/KNOWN-ISSUES-r4.md)).
+Four differences are still open. For a malformed legacy genesis, and for some long nested identifiers, the two engines can reject with different codes. The TypeScript format-1 parser accepts a string whose lone surrogates pair up only after parsing, which only JavaScript can produce, while the Python verifier rejects it. And the Python verifier refuses a valid legacy history that contains a duty-policy event ([known issues 72, 89, 74 and 88](../docs/records/KNOWN-ISSUES-r4.md)).
 
 ## Limits
 
@@ -159,12 +159,12 @@ New targets must use the same helpers:
 
 A campaign de-duplicates failures by **failure key** (invariant, where, codes). With `--corpus`, it writes one record per key to `<corpus>/<target>/failures/<hash>.json`: the target, seed, iteration, message, the input and, with `--minimize`, a greedy delta-debugged input. Every input is self-contained JSON, so a record reproduces without the campaign state.
 
-Fixed defects become **regression vectors** in `fuzz/regressions/<target>/<id>.json`: `{id, target, description, rootCause, fix, found, input, expect}`, plus `requires: "python"` when the `expect` comparison needs Python. `expect` is a projection of the target's outcome: the fields it names must match. Replay them with `node fuzz/run.mjs --regressions`; CI replays them in the smoke tests and in `python/tests/test_fuzz_regressions.py`.
+Fixed defects become **regression vectors** in `fuzz/regressions/<target>/<id>.json`: `{id, target, description, rootCause, fix, found, input, expect}`, plus `requires: "python"` when the `expect` comparison needs Python. `expect` is a projection of the target's outcome: the fields it names must match. Replay them with `node scripts/with-test-seams.mjs fuzz/run.mjs --regressions`; CI replays them in the smoke tests and in `python/tests/test_fuzz_regressions.py`.
 
 To add one after the fix:
 
 ```sh
-node fuzz/tools/promote.mjs <failure.json> --id <name> --root-cause "…" --fix "…"
+node scripts/with-test-seams.mjs fuzz/tools/promote.mjs <failure.json> --id <name> --root-cause "…" --fix "…"
 ```
 
 It also takes `--description`, `--expect '<json>'` and `--requires python`. Without `--expect`, it records the fixed code's outcome as the expectation and refuses while the input still fails; it never overwrites a vector. Vectors that must regenerate deterministically belong in `fuzz/tools/make-regressions.mjs` instead (`--check` verifies the committed files regenerate byte for byte).
@@ -176,7 +176,7 @@ Campaigns are resumable: a corpus directory keeps the mutation queue and, per se
 ```sh
 CORPUS=/path/to/fuzz-corpus
 for t in replay store canonical events transparency sidefile witness-http cli-args; do
-  node fuzz/run.mjs --target $t --seed 21 --minutes 45 --corpus $CORPUS --resume --minimize --json > $CORPUS/report-$t.json
+  node scripts/with-test-seams.mjs fuzz/run.mjs --target $t --seed 21 --minutes 45 --corpus $CORPUS --resume --minimize --json > $CORPUS/report-$t.json
 done
 ```
 

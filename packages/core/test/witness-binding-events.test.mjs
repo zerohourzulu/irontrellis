@@ -4,7 +4,7 @@
 // bound, the quorum against the witnesses bound after the event, unbinding only bound witnesses, an accepted loss only of
 // a head this copy lacks), the state readers, and that no anchor, whatever its receipt, binds anything. The same cases
 // run in Python (python/tests/test_witness_bindings.py).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

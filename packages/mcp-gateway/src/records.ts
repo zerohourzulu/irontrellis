@@ -25,6 +25,7 @@ import {
 import { existsSync } from "node:fs";
 import { appendSideLogLine as appendPrivateSideLogLine, SIDE_LOG_NOT_PRIVATE } from "@ramex-labs/irontrellis/platform";
 import { GatewayError, codeOf, defineField, describeError, hash, type Json } from "./data.ts";
+import { operatorLine } from "./operator-output.ts";
 
 /** A-42: the local side log of rendered requests, the hook's file (packages/hooks/src/refusals.ts): beside the history, deletable. */
 export const renderedRequestLogPathFor = (historyFile: string): string => `${historyFile}.refusals.rendered.log`;
@@ -194,7 +195,7 @@ export function createRecorder(local: LocalExecutionOptions, connector: Connecto
       const log = renderedRequestLogPathFor(historyFile);
       side = write.then((result) => ("eventId" in result ? h2Await("records/await-014", () => appendSideLogLine(log, { refusalId, detailDigest, rendered })).then(() => undefined, (error: unknown) => {
         // The record stands with its digest; the operator is told why no local line explains it (bounded by A-23 with the records).
-        process.stderr.write(`irontrellis-mcp: refusal ${refusalId} is recorded by its digest only: its rendered request was not written to the side log: ${describeError(error)}\n`);
+        operatorLine(`irontrellis-mcp: refusal ${refusalId} is recorded by its digest only: its rendered request was not written to the side log: ${describeError(error)}\n`);
       }) : undefined)).then(() => undefined, () => undefined);
       const tracked = side;
       sideLines.add(tracked); void tracked.then(() => sideLines.delete(tracked));

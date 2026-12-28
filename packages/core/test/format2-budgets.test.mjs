@@ -3,7 +3,7 @@
 // `budgetCheckAfterAllow` (= `evaluateBudgets`), `chargedUsage` (= `chargeBudgets`) and `headroom`; plus the rules the
 // architect's vectors cannot cover (README): saturation at MAX, `carryBase` with `k₀ = null`, `firstPeriod`,
 // `expiresAt ≤ timestamp`, the metric rule, and the 17th budget of BUDGET_SET_TOO_LARGE in byte order.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -187,4 +187,38 @@ test("SPEC §9.4 saturation and §9.5 carryBase: allowed = min(MAX, cap + carryI
   assert.equal(core.MAX_MATCHING_BUDGETS, 16);
   assert.equal(core.MAX_BUDGETS, 256);
   assert.equal(core.MAX_EFFECTS_PER_INTENT, 64);
+});
+
+// The reader that keeps records outside memory finds the used periods of a budget in PeriodSelector; the ordinary store
+// finds them in its map. Both must give the same carry-over for every name an identifier may have.
+test("SPEC §9.5 carry-over: the memory-saving period selector gives what the ordinary store gives, for names of 1 to 200 characters in any script", async () => {
+  const { PeriodSelector } = await import("../src/period-selector.ts");
+  const { createBudgetUsageRangeView } = await import("../src/budget-period-range.ts");
+  const letters = ["a", "ü", "予", "🪙", "a予", '"'], lengths = [1, 2, 3, 5, 6, 7, 8, 10, 15, 16, 17, 50, 100, 200];
+  const sets = [[0], [1], [0, 1, 2], [9, 10, 11, 12], [2345, 12345], [20812, 20813, 20820], [1, 10, 101, 1010], [1798243200000, 1798243200001], [Number.MAX_SAFE_INTEGER - 1]];
+  const count = { equal: 0, refused: 0, wrong: 0 };
+  for (const letter of letters) for (const length of lengths) for (const periods of sets) {
+    const id = letter.repeat(length), other = id + "x";
+    const state = stateWith({}), selector = new PeriodSelector(), rows = new Map();
+    const view = createBudgetUsageRangeView({
+      get size() { return rows.size; }, get selectorEntryCount() { return selector.tree.size; }, has: (key) => rows.has(key), get: (key) => rows.get(key),
+      *range(budgetId, from, to) { for (const p of selector.range(budgetId, from, to)) { const key = budgets.usageKey(budgetId, p); yield { key, record: rows.get(key) }; } },
+    });
+    for (const budgetId of [id, other]) for (const p of periods) {
+      const record = { budgetId, periodIndex: p, amount: String(30 + (p % 50)), count: 1 };
+      state.budgetUsage.set(budgets.usageKey(budgetId, p), record); rows.set(budgets.usageKey(budgetId, p), record); selector.add(budgetId, p);
+    }
+    for (const budgetId of [id, other]) {
+      const b = budget(budgetId, { period: window(1000, 0, true, "70"), firstPeriod: periods.length % 2 === 0 ? 0 : periods[0] });
+      for (const k of [...periods, periods.at(-1) + 1]) {
+        const ordinary = budgets.carryIn(state, b, k);
+        let saving;
+        try { saving = budgets.carryIn({ ...state, budgetUsage: view }, b, k); } catch { count.refused += 1; continue; }
+        count[saving === ordinary ? "equal" : "wrong"] += 1;
+      }
+    }
+    selector.close();
+  }
+  assert.deepEqual([count.refused, count.wrong], [0, 0], JSON.stringify(count));
+  assert.ok(count.equal > 4000, JSON.stringify(count));
 });

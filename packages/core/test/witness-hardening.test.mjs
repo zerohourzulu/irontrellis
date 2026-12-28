@@ -257,6 +257,21 @@ test("addWitness checks everything before it binds: another key or a refusal →
   assert.ok(boundRegistrationOf(h.disk(), added.verifierKey) !== undefined);
 });
 
+test("addWitness, KEY_UNAVAILABLE: detail.retiredKey says that only a retired key is missing; without the present key the refusal says nothing about a retired one", async (t) => {
+  const added = await startFakeWitness({ name: "added", seed: 8 });
+  t.after(() => added.close());
+  const h = await setup(undefined, 1), rotated = await h.owner.rotateOwnerKey({ reason: "before the witness" });
+  await h.owner.createAgent({ id: "agent:later" });
+  h.owner.close();
+  renameSync(rotated.retiredKeyFile, `${h.directory}/elsewhere.json`);
+  const at = rotated.head.position, cases = [[{}, [at], true], [{ signer: createOwnerKeyFile(`${h.directory}/other.json`, "owner:9") }, undefined, undefined]]; // without the present key, binding is refused before the heads are looked at
+  for (const [options, positions, retiredKey] of cases) {
+    const owner = h.open(options);
+    await assert.rejects(owner.addWitness(config(added)), (e) => { assert.deepEqual([e.code, e.detail?.positions, e.detail?.retiredKey], ["KEY_UNAVAILABLE", positions, retiredKey], String(e.stack)); return true; });
+    owner.close();
+  }
+});
+
 test("addWitness refuses a witness that holds a head this copy lacks (ROLLBACK_DETECTED), before binding", async (t) => {
   const w = await startFakeWitness({ name: "ahead", seed: 10 });
   t.after(() => w.close());

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { SERVER_INFO, TOOL_NAME, recordEvidenceCommandRefusal } from "./server.ts";
-import { describeConfigError, loadEvidenceTool } from "./config.ts";
+import { describeConfigError, loadWitnessedEvidenceTool } from "./config.ts";
 import { isEntryPoint } from "./entry.ts";
 
 /**
@@ -58,8 +58,8 @@ const refuse = (reason: string, detail: string, usage = false): void => {
 };
 
 /** The `irontrellis-evidence-demo` command line. Called without `await` below, so this module (and the package index) has no top-level await and `require()` of the package works. */
-async function cli(args: readonly string[]): Promise<void> {
-  if (args.some((a) => a === "--help" || a === "-h" || a === "help")) process.stdout.write(USAGE);
+export async function cli(args: readonly string[]): Promise<void> {
+  if (args.length === 1 && args.some((a) => a === "--help" || a === "-h" || a === "help")) process.stdout.write(USAGE);
   else if (args.length === 1 && args[0] === "--version") process.stdout.write(`irontrellis-evidence-demo ${SERVER_INFO.version}\n`);
   else if (args.length !== 1) refuse("USAGE", args.length === 0 ? "missing the path of gateway.json" : "expected exactly one configuration path", true);
   else if (args[0]!.startsWith("-")) refuse("USAGE", `unknown option ${JSON.stringify(args[0]!.slice(0, 64))}`, true);
@@ -67,7 +67,7 @@ async function cli(args: readonly string[]): Promise<void> {
     // Check the configuration here first, so a wrong path or file is reported with its cause instead of a closed connection.
     let ready = true;
     try {
-      loadEvidenceTool(args[0]!);
+      await loadWitnessedEvidenceTool(args[0]!);
     } catch (error) {
       ready = false;
       refuse("GATEWAY_CONFIGURATION_UNAVAILABLE", describeConfigError(error));

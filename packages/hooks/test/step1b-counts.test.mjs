@@ -1,5 +1,5 @@
 // Pure bookkeeping checks for the changed expectation. No daemon or clients.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { addendum02Reasons, checkColdSequence } from "./support/step1b-counts.mjs";
 

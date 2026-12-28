@@ -1,5 +1,5 @@
 // S29: deterministic in-memory checks. No host, clock change, processes or worker.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { deliverReply, firstWriteGate } from "../dist/front.js";
 

@@ -2,7 +2,7 @@
 
 IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. `@ramex-labs/irontrellis-remote` is the public SDK for the format-2 cooperative remote executor: it lets an agent's tool call run at a remote service that cooperates with that record. The service, called the destination, receives the history itself and checks each operation against it before acting.
 
-This 1.0.0-rc.4 port, rebuilt on the format-2 engine (`@ramex-labs/irontrellis`, called Core below), requires Node.js 22.18 or later and the exact 1.0.0-rc.4 Core and remote-tools packages named in `package.json`.
+This 1.0.0-rc.5 port, rebuilt on the format-2 engine (`@ramex-labs/irontrellis`, called Core below), requires Node.js 22.18 or later and the exact 1.0.0-rc.5 Core and remote-tools packages named in `package.json`.
 
 For guide links, find `version` in this npm package’s `package.json`, select [tag `v<version>`](https://github.com/zerohourzulu/irontrellis/tags) and open `packages/remote/README.md`.
 
@@ -30,6 +30,8 @@ An application lets an agent open a ticket at a remote service. The agent suppli
 The first two come from `@ramex-labs/irontrellis-remote-tools`; the latter three are direct Core re-exports.
 
 Keep owner handles, paths, clocks, signers, trusted registries and all of their configuration outside agent control. Supplying a tool argument does not select an identity or grant authority.
+
+**A price in the tool input alone adds nothing to budget usage.** Before you use a tool that costs money, check that your trusted integration supplies the amount in the admission request. This also holds when you call `run()` directly.
 
 ## How the destination trusts a history
 
@@ -61,7 +63,7 @@ No exactly-once external execution, public deployment or whole-Core verification
 
 ## Check it yourself
 
-In the repository, run `pnpm install` and `pnpm -r build`, then `node --test test/*.test.mjs` in `packages/remote`. `test/verify-install.py` packs Core, remote-tools and this SDK, installs the three tarballs in a clean project, runs the SDK tests there and type-checks all five imports strictly. The release check (`scripts/verify-install.mjs`) also exercises these imports and declarations in an isolated installation made from the actual packed tarballs.
+In the repository, run `pnpm install` and `pnpm -r build`, then `npm test` in `packages/remote`. `test/verify-install.py` packs Core, remote-tools and this SDK, installs the three tarballs in a clean project, runs the SDK tests there and type-checks all five imports strictly. The release check (`scripts/verify-install.mjs`) also exercises these imports and declarations in an isolated installation made from the actual packed tarballs.
 
 The executable API and the precise recovery limits are in the [remote-tools README](../remote-tools/README.md).
 

@@ -6,13 +6,15 @@ import type { ProfileTrustRoot } from "@ramex-labs/irontrellis-mcp-gateway";
 
 export class OutboxError extends Error {
   readonly code: string;
-  constructor(code: string) { super(code); this.name = "OutboxError"; this.code = code; }
+  /** On `ACCOUNT_BUSY`: the unfinished attempt that holds the publisher account, for `status`, `advanceAttempt` and `reconcileAttempt`. */
+  readonly attemptId?: ContentHash;
+  constructor(code: string, attemptId?: ContentHash, text: string = code) { super(text); this.name = "OutboxError"; this.code = code; if (attemptId !== undefined) this.attemptId = attemptId; }
 }
 export function need(value: unknown, code: string): asserts value { if (!value) throw new OutboxError(code); }
 export const hash = (value: unknown): value is ContentHash => typeof value === "string" && value.length === 66 && /^0x[0-9a-f]{64}$/.test(value);
 export const address = (value: unknown): value is `0x${string}` => typeof value === "string" && value.length === 42 && /^0x[0-9a-f]{40}$/.test(value) && value !== `0x${"00".repeat(20)}`;
 export const digest = (value: unknown): ContentHash => hashCanonical(value, "sha256");
-export const LIMITS = Object.freeze({ statementBytes: 32768, attestationBytes: 16384, rawTransactionBytes: 49152, observations: 128 });
+export const LIMITS = Object.freeze({ statementBytes: 32768, attestationBytes: 16384, rawTransactionBytes: 49152, observations: 128, attempts: 4096, accountAttempts: 65536 });
 /** Own data fields; byte buffers and explicitly trusted callback values are captured by their callers. */
 export function fields(input: unknown, required: readonly string[], optional: readonly string[] = []): Record<string,unknown> {
   need(input !== null && typeof input === "object" && !types.isProxy(input) && !Array.isArray(input),"INVALID_INPUT");

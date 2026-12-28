@@ -270,16 +270,6 @@ export function boundedReceipt(receipt: unknown): Receipt {
     throw new EngineError("RECEIPT_INVALID", `anchor receipt is not a bounded protocol record: ${error instanceof CanonicalError ? error.reason : messageOf(error)}`);
   }
 }
-const parseBody = (text: string): Receipt => {
-  if (text.trim() === "") return Object.freeze({});
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return Object.freeze({ body: text });
-  }
-  return boundedReceipt(isRecord(parsed) ? parsed : { value: parsed });
-};
 const requireContext = (context: AnchorContext | undefined, target: string): AnchorContext => {
   if (context === undefined) throw new EngineError("INVALID_INPUT", `${target} needs the anchor context (domain, algorithm, ownerKeys)`);
   return context;
@@ -316,22 +306,7 @@ const readLocalLog = (path: string): readonly AnchorLogEntry[] | undefined => {
   if (lines.at(-1) !== "") throw new EngineError("ANCHOR_LOG_UNREADABLE", `anchor log ${path} ends with an incomplete line`, { location: path });
   lines.pop();
   lines.forEach((line, index) => {
-    requireAnchorLineBytes(Buffer.byteLength(line, "utf8"),path,index);
-    let entry: unknown;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      entry = undefined;
-    }
-    const attestation = isRecord(entry) ? entry.attestation : undefined;
-    const head = isRecord(attestation) ? attestation.head : undefined;
-    const receivedAt = isRecord(entry) ? entry.receivedAt : undefined;
-    // Positions and times are canonical U53s; JSON.parse reads `-0` as -0 (fuzz VAST-FUZZ-01 F4).
-    if (!isRecord(attestation) || !isRecord(head) || typeof head.hash !== "string" || !isU53(head.position) ||
-      !isU53(head.canonicalTime) || typeof attestation.keyId !== "string" || (receivedAt !== undefined && !isU53(receivedAt))) {
-      throw new EngineError("ANCHOR_LOG_UNREADABLE", `anchor log ${path} line ${index + 1} is not an anchor log entry`, { location: path, line: index + 1 });
-    }
-    entries.push(Object.freeze({ attestation: attestation as unknown as HeadAttestation, ...(receivedAt === undefined ? {} : { receivedAt: receivedAt as U53 }) }));
+    entries.push(parseInspectAnchorEntry(line, path, index));
   });
   return Object.freeze(entries);
 };
@@ -1135,27 +1110,12 @@ export function parseInspectAnchorLog(text: string, path: string): readonly Anch
   if (lines.at(-1) !== "") throw new EngineError("ANCHOR_LOG_UNREADABLE", `anchor log ${path} ends with an incomplete line`, { location: path });
   lines.pop();
   lines.forEach((line, index) => {
-    requireAnchorLineBytes(Buffer.byteLength(line, "utf8"),path,index);
-    let entry: unknown;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      entry = undefined;
-    }
-    const attestation = isRecord(entry) ? entry.attestation : undefined;
-    const head = isRecord(attestation) ? attestation.head : undefined;
-    const receivedAt = isRecord(entry) ? entry.receivedAt : undefined;
-    // Positions and times are canonical U53s; JSON.parse reads `-0` as -0 (fuzz VAST-FUZZ-01 F4).
-    if (!isRecord(attestation) || !isRecord(head) || typeof head.hash !== "string" || !isU53(head.position) ||
-      !isU53(head.canonicalTime) || typeof attestation.keyId !== "string" || (receivedAt !== undefined && !isU53(receivedAt))) {
-      throw new EngineError("ANCHOR_LOG_UNREADABLE", `anchor log ${path} line ${index + 1} is not an anchor log entry`, { location: path, line: index + 1 });
-    }
-    entries.push(Object.freeze({ attestation: attestation as unknown as HeadAttestation, ...(receivedAt === undefined ? {} : { receivedAt: receivedAt as U53 }) }));
+    entries.push(parseInspectAnchorEntry(line, path, index));
   });
   return Object.freeze(entries);
 }
 
-/** Private streaming bridge: byte-identical existing per-line grammar and one-based error coordinates. */
+/** The rule for one line of a local anchor log, for every reader of one; `index` counts from 0, the refusals count lines from 1. */
 export function parseInspectAnchorEntry(line: string, path: string, index: number): AnchorLogEntry {
   requireAnchorLineBytes(Buffer.byteLength(line,"utf8"),path,index);
   let entry: unknown;

@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hookWriteFailure } from "../dist/hook-record-ids.js";
 

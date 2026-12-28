@@ -28,6 +28,8 @@ On a clean checkout, pnpm may warn that it cannot create the `irontrellis-mcp-ga
 
 Tests run against the TypeScript sources with `--experimental-strip-types`, so a `pnpm build` is not needed before `pnpm test` inside a package; packages that depend on `@ramex-labs/irontrellis` do need core's `dist/` and get it from `pnpm -r build`.
 
+To run one test file, use its package's runner, for example in `packages/cli`: `node ../../scripts/with-test-seams.mjs --test --experimental-strip-types test/args-boundary.test.mjs`. A file started without a runner stops before its first test, because it could write into your own `~/.irontrellis`.
+
 Before a pull request, run the other checks too:
 
 | Command | What it checks |

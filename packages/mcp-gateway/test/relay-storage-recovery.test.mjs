@@ -114,7 +114,7 @@ async function issueActualPermit(f, storage = f.config.storage, configFile = f.c
       operationId => records.attemptPresent(operationId));
     });
   } finally { try { records?.release(); } finally { reader.close(); } }
-  const issued = await reconcileFencedAdmission({ configFile, operationId: f.operationId });
+  const issued = await reconcileFencedAdmission({ configFile, operationId: f.operationId, allowPossibleSecondSend: true });
   assert.equal(issued.status, 'AMBIGUOUS_STOP_CLEARED', JSON.stringify(issued));
   return join(storage, `${f.operationId.split(':')[1]}.recovery-permit.json`);
 }
@@ -132,7 +132,7 @@ test('AT-110(n): losing the retained request immediately before V1 leaves no bar
     renameSync(request, held);
     parked.release();
     const refused = await parked.run;
-    assert.equal(refused.status, 'NOT_DISPATCHED', JSON.stringify(refused));
+    assert.equal(refused.status, 'OUTCOME_UNKNOWN', JSON.stringify(refused)); // this run sent nothing, but during the wait another process may have sent the job, and its files may be lost together with the request
     assert.equal(refused.reason, 'RELAY_STORAGE_MISMATCH');
     assert.equal(existsSync(firstBarrier(f)), false);
     assert.equal(existsSync(f.paths().attempt), false);
@@ -305,7 +305,7 @@ test('AT-111(f): a no-anchoring handle using an actual owner recovery permit rea
     const { answer, invokes } = await runThroughInvoke(off);
     t.diagnostic(`Supported permit path: ${JSON.stringify({ invokes, status: answer.status, reason: answer.reason })}`);
     assert.equal(invokes, 1, 'if base prevents submit, retain the failure for the r4 reachability ruling');
-    assert.equal(answer.status, 'NOT_DISPATCHED', JSON.stringify(answer));
+    assert.equal(answer.status, 'OUTCOME_UNKNOWN', JSON.stringify(answer));
     assert.equal(answer.reason, 'RELAY_HELD');
     assert.equal(existsSync(permit), true, 'refusal does not consume the actual permit');
     assert.equal(existsSync(f.paths().barrier), false);
@@ -421,7 +421,7 @@ test('AT-110(l): a no-anchoring permit handle on an unused folder of the same st
     const before = f.historyBytes(), { answer, invokes } = await runThroughInvoke(off);
     t.diagnostic(`Second-folder supported permit path: ${JSON.stringify({ invokes, status: answer.status, reason: answer.reason })}`);
     assert.equal(invokes, 1, 'retain a base reachability failure for the explicit r4 proviso');
-    assert.equal(answer.status, 'NOT_DISPATCHED', JSON.stringify(answer));
+    assert.equal(answer.status, 'OUTCOME_UNKNOWN', JSON.stringify(answer));
     assert.equal(answer.reason, 'RELAY_STORAGE_MISMATCH');
     assert.equal(existsSync(dispatchPaths(other, f.operationId).barrier), false);
     assert.equal(existsSync(dispatchPaths(other, f.operationId).attempt), false);

@@ -1,6 +1,6 @@
 // Old-view fixtures generated from 4f96165 on conformance/v2-g3/histories/budget-v2.json.
 // This pins both old-view verification and the earlier referenced-body positions.
-import { test } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

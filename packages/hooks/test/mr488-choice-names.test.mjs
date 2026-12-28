@@ -3,7 +3,7 @@
 // resolution is refused refuses in BOTH branches. Red at 4a5722c1: the shell branch compared command text with fallback spellings
 // and never checked that the names resolved (the call went through). The file-tool branch already refused there (MR-485 item 3):
 // its arm is a guard, green at 4a5722c1, named.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

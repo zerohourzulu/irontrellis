@@ -15,13 +15,15 @@ The records also say how the account signed in, where the operating system says 
 | Moment | What you get |
 |---|---|
 | The first eligible `irontrellis` command on a history in a logon session, at a terminal | If there are items to show, a short briefing follows the command's output on standard error. In at most 12 lines it lists what needs attention, how much is open and new, and how to read or mark the briefing |
-| The same, without a terminal (a script, a scheduled job, a service, CI) | No short briefing. A report with items to show can be written as JSON to `~/.irontrellis/briefings/<history id>.json`, at most once every 8 hours for each account and history, and only when it changed |
+| The same, without a terminal (a script, a scheduled job, a service, CI) | No short briefing. A report with items to show can be written as JSON to `~/.irontrellis/briefings/<history id>.json`, at most once every 8 hours for each account and history (with the account's cache intact), and only when it changed |
 | `irontrellis brief` | The full briefing, at any time |
 | A coding agent's session start under `irontrellis-hook` | A short paragraph for the agent, after its opening context |
 
 The short briefing follows the command's own output on standard error. The command keeps its exit code. Without a terminal it prints nothing extra. No automatic briefing follows `brief`, `init`, `doctor`, `demo`, `operator-store init`, `operator-store status`, `help` or `version`. It also skips commands that opened no history and commands run under `sudo` (see "Under sudo" below). Only the `irontrellis` command gives the short briefing. The other commands record their refusals for it.
 
 A session becomes eligible again after more than 8 hours. The automatic step suppresses an identical short briefing for 10 minutes.
+
+**When a briefing asks a witness:** `irontrellis brief` and `irontrellis status` ask the remote witnesses if the history requires checks before reads (`requireOnOpen`, the default after `init --witness`) and the last verified answer is older than `cacheMs`, one minute by default. If too few answer, the briefing lists that under “Needs attention” and `--exit-status` gives 20; `status` is refused with exit 1. Otherwise neither asks a witness.
 
 **At a shift change, run `irontrellis brief --history <file>`.** Replace `<file>` with the history path. A new person attaching to tmux or screen can inherit a session that already had its briefing. On macOS and Windows, a shell that reuses a process ID can also inherit cached session information for up to 15 minutes. See [how each platform recognizes a session](../PLATFORMS.md#logon-sessions-and-sign-in-briefings).
 
@@ -40,10 +42,10 @@ If a command wrote a report without a terminal, the doctor shows the newest repo
 | Decisions | Grants and revocations, agents, roles and appointments, sessions admitted and fenced, duty dispositions, relay decisions, overrides used, witnesses bound and unbound, budgets, counterparties and version-set upgrades |
 | Key rotations | Owner keys rotated, next keys committed, recoveries |
 | Refusals | Refused requests from the history and refusals recorded locally. The briefing skips a local refusal when its ID matches a refused request in the history events reviewed. |
-| Known issues | Counts of open issues and new or changed issues. After acknowledgment, `irontrellis brief --json` lists changes by number and status in `knownIssues.new`. Wording changes alone don’t count. |
+| Known issues | Your first briefing shows only the command that lists them. Later ones count the open issues and the new or changed ones. After acknowledgment, `irontrellis brief --json` lists changes by number and status in `knownIssues.new`. Wording changes alone don’t count. |
 | Footer | Who else marked a briefing of this history as seen, and when |
 
-Every item in "Needs attention" and "Open now" ends with a command you can run. For a local refusal, the text shows the code and any subreason. Look up the code in [Refusals](REFUSALS.md) for the meaning, next step and effect. Times are this computer's local time, with the offset and the zone; times of history events are as their writers recorded them. A witness is named by its configured name or its verifier key's id, never by its URL. An override's comment is shown, quoted, in the full text briefing only; the JSON forms and the report say only that there is one, and how long it is.
+Every item in "Needs attention" and "Open now" ends with a command you can run. For refused requests in the history, the item names the agent and up to three actions. In `--json` these are `signer` and `actions`; `signer` is absent if the record names no agent. For a local refusal, the text shows the code and any subreason. Look up the code in [Refusals](REFUSALS.md) for the meaning, next step and effect. Times are this computer's local time, with the offset and the zone; times of history events are as their writers recorded them. A witness is named by its configured name or its verifier key's id, never by its URL. An override's comment is shown, quoted, in the full text briefing only; the JSON forms and the report say only that there is one, and how long it is.
 
 When nothing has happened and nothing is open, the briefing says "Nothing has happened in this history since you last signed in (`<time>`), and nothing is open." Your first briefing for a history on a computer covers what is open now and the last 14 days.
 
@@ -58,7 +60,7 @@ When nothing has happened and nothing is open, the briefing says "Nothing has ha
 | `--no-names` | Replaces every account name and id with "an operator", and shows each path as its file name only, for a briefing that will leave the computer (a ticket, a log collector, a chat) |
 | `--from <position>` | Shows history events **after** that position. For example, `--from 7` starts at position 8. Incompatible with `--ack`. |
 | `--known-issues` | Lists open and partly resolved issues. With `--json`, read `release` and `open`. Incompatible with `--ack`. |
-| `--exit-status` | For a full briefing, exits 20 for “Needs attention”, otherwise 10 for “Open now”, otherwise 0. A past refusal alone leaves the status at 0. If the command itself is refused, it keeps its own exit code. |
+| `--exit-status` | Exits 20 for “Needs attention” (also when the history cannot be opened), otherwise 10 for “Open now”, otherwise 0. A past refusal alone leaves the status at 0. If the command itself is refused, it keeps its own exit code. |
 
 A full briefing opens the history read-only with the usual checks. At a terminal it counts as a sign-in. Running it without a terminal does not count as a terminal sign-in. If `brief` cannot open the history, you still see the refusal, recorded refusals for that path and known issues.
 
@@ -86,8 +88,10 @@ With `--from`, the JSON shows `cursorCheck.status` as `NOT_CHECKED`. To check th
 |---|---|---|
 | Your records: refusals, briefings shown, acknowledgements | `<home>/operator-records/uid-<n>.jsonl` (0600, in a 0700 folder) | `%ProgramData%\IronTrellis\operator-records\<SID>.jsonl`, the store the publication helper's approvals use ([PLATFORMS §3](../PLATFORMS.md#3-windows-acls-instead-of-modes-and-full-paths)) |
 | A shared store, when an administrator made one | `/var/lib/irontrellis/operator-records/` (Linux) or `/Library/Application Support/IronTrellis/operator-records/` (macOS) | The same folder as above |
-| A small cache (which sessions were briefed, counts); safe to delete | `<home>/operator-state.json` | The same, under your profile |
-| The reports written without a terminal (the 32 newest) | `<home>/briefings/` | The same, under your profile |
+| A small cache (which sessions were briefed, counts). It also holds the count of refusals and briefings that could not be recorded; if you delete it, that count is lost | `<home>/operator-state.json` | The same, under your profile |
+| The reports written without a terminal: one for each history, replaced by the next one, and only the 32 newest. Copy a report elsewhere if you need it for an audit | `<home>/briefings/` | The same, under your profile |
+
+**These record files are never pruned.** Refusals that repeat all day can add about 2.3 MiB a day for each account and history; otherwise it is less than 250 KiB. `irontrellis doctor` warns above 64 MiB ([known issue 125](../records/KNOWN-ISSUES-r4.md)).
 
 On Windows, IronTrellis uses the file ID saved during setup to find your `<SID>.jsonl` file. It writes your records only to that file. Setup runs in `irontrellis brief` or once after the first short briefing at a terminal. It takes a second or two.
 
@@ -101,7 +105,7 @@ If an interactive `irontrellis` command cannot save a refusal for the next brief
 
 To check this account, run `irontrellis doctor <history> --offline`. When the local cache shows one or more refusals or briefing lines that could not be recorded, the `REFUSALS_NOT_RECORDED` warning gives the count, the time of the first missed entry and the reported cause.
 
-`<home>` is `IRONTRELLIS_HOME`, or `~/.irontrellis` when it is not set. IronTrellis never writes into a folder another account owns: if one of these folders belongs to another account (for example after a command was run with `sudo`), nothing is written there, and `irontrellis doctor <history> --offline` names the folder, its owner and the command that gives it back to you. They are not side files of a history: backups leave them out, and deleting them loses nothing in a history.
+`<home>` is `IRONTRELLIS_HOME`, or `~/.irontrellis` when it is not set. IronTrellis never writes into a folder another account owns: if one of these folders belongs to another account (for example after a command was run with `sudo`), nothing is written there, and `irontrellis doctor <history> --offline` names the folder, its owner and the command that gives it back to you. They are not side files of a history: backups leave them out, and deleting them loses nothing in a history. [What stays after a call](what-stays-after-a-call.md) lists every place that can hold personal data.
 
 ## A shared store for several accounts (Linux and macOS)
 
@@ -127,7 +131,7 @@ It creates and never adopts. It refuses, changing nothing, when:
 - a folder on the path is a symbolic link, or writable by an account other than root;
 - the store already exists.
 
-It prints what it made; to undo it, remove the folder. `irontrellis operator-store status` shows the stores and whether each passes its checks. The shared store was tested on Linux; on macOS it is untested in this release. Windows has no such command: its store is shared already, and every account can read every file there.
+It prints what it made. The folder holds every member's records: before removing it to undo the setup, look with `irontrellis operator-store status` and keep a copy. `irontrellis operator-store status` shows the stores and whether each passes its checks. The shared store was tested on Linux; on macOS it is untested in this release. Windows has no such command: its store is shared already, and every account can read every file there.
 
 Every line is shown as written by the owner of the file it is in. A line that names another account than its file's owner is shown as "written by bob, claiming alice": an account can write such a line in its own file, but it cannot make it read as someone else's.
 
@@ -153,9 +157,9 @@ IronTrellis tries to count missed refusal and briefing records. Run `irontrellis
 
 **Missing refusal records on Linux.** We checked what happens when the coding-agent hook denies access to a protected path and when `irontrellis status` reports a missing history. Both refusals still stand if `operator-state.json` contains invalid JSON, uses an unsupported format version, is a symbolic link or is readable by other accounts. In all four cases IronTrellis neither records nor counts the refusal. The hook gives no warning about the missing record.
 
-Of these four problems, `irontrellis doctor` warns only about the link and the file permissions. The reported count can therefore understate how many records are missing. Move the unusable cache aside or delete it. For a symbolic link, move only the link and leave its target alone. With the cache absent, IronTrellis can record the next refusal. This does not recover missing records.
+When IronTrellis cannot load the file, doctor and the terminal briefing name `operator-state.json`. The full briefing includes `operatorStateWarning` in JSON while the problem persists. The reported count can therefore understate how many records are missing. Move the unusable cache aside or delete it. For a symbolic link, move only the link and leave its target alone. With the cache absent, IronTrellis can record the next refusal. This does not recover missing records.
 
-For each account and history, the CLI saves up to three “briefing shown” records in eight hours. You can still read a full briefing after that. A briefing says how many refusals were counted and omitted. [Known issue 125](../records/KNOWN-ISSUES-r4.md) gives the caps and the bound on growth; `irontrellis doctor <history> --offline` warns when the store passes 64 MiB.
+With the account's cache intact, the CLI saves up to three “briefing shown” records in eight hours for each account and history. You can still read a full briefing after that. A briefing says how many refusals were counted and omitted. [Known issue 125](../records/KNOWN-ISSUES-r4.md) gives the caps and the bound on growth; `irontrellis doctor <history> --offline` warns when the store passes 64 MiB.
 
 ## What a briefing cannot show
 
@@ -172,6 +176,6 @@ A briefing is advisory and not signed. Read it as a reminder of where to look, a
 
 ## Cost
 
-An ordinary command that is not a sign-in reads one small cache file and works out its logon session: on Linux a few small reads of `/proc` and `/run`; on macOS and Windows nothing, or at most once every 15 minutes for each shell one short system program with a 2-second limit (`/bin/ps`, `whoami.exe`). It never starts Windows PowerShell. A sign-in builds the briefing from the history the command already opened, without reading the history again, plus at most 4 MiB of each record file; every limit it reaches is said in the briefing.
+An ordinary command that is not a sign-in reads one small cache file and works out its logon session: on Linux a few small reads of `/proc` and `/run`; on macOS and Windows it reuses a shell's cached result for up to 15 minutes, and without one it can run one short system program with a 2-second limit (`/bin/ps`, `whoami.exe`). The cache keeps the results of 16 shells. It never starts Windows PowerShell. A sign-in builds the briefing from the history the command already opened, without reading the history again, plus at most 4 MiB of each record file; every limit it reaches is said in the briefing.
 
 *Last reviewed: 22 December 2026. This page is revisited at each release.*

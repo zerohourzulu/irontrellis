@@ -13,6 +13,15 @@ const identifierField=z.string().min(1).max(128).regex(controlFree,'Identifiers 
 const integerField=z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
   .refine(value=>!Object.is(value,-0),'Use zero rather than negative zero.');
 
+const MAY_BE_RECORDED='This call may be recorded in the history. Look it up under the same operation ID before anything else.';
+const NOT_RECORDED='This call was not admitted, and nothing was sent.';
+/** Whether an operation that was not admitted may be recorded all the same, and why a checkpoint was refused: facts only, fixed texts. */
+function unsettledFacts({execution,diagnostic}) {
+  const persisted=execution.status==='NOT_ADMITTED'?execution.admission?.admissionMayHavePersisted:undefined;
+  return {...(typeof persisted==='boolean'?{admissionMayHavePersisted:persisted,notice:persisted?MAY_BE_RECORDED:NOT_RECORDED}:{}),
+    ...(diagnostic===undefined?{}:{diagnostic})};
+}
+
 /** One application-owned business operation, exposed as an ordinary LangChain tool. */
 export function createIronTrellisTool(options) {
   const {registry,executor}=options;
@@ -43,7 +52,7 @@ export function createIronTrellisTool(options) {
       return JSON.stringify({operationId:settings.operationId,status:result.execution.status,
         lastReportedServiceState:result.serviceReport?.result.state??'REPORT_UNAVAILABLE',
         invocation:result.execution.invocation?.status??result.execution.result?.status??null,
-        externalOutcome:result.externalOutcome,revocationBoundary:result.revocationBoundary});
+        externalOutcome:result.externalOutcome,revocationBoundary:result.revocationBoundary,...unsettledFacts(result)});
     },
   });
 }

@@ -1,5 +1,5 @@
 // MR-539 addendum 09. Ordinary complete requests, in memory only.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { ColdGuard } from "../dist/guard-handback.js";
 

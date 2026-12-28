@@ -1,7 +1,7 @@
 // Rekor part (e): C2SP cosignature/v1 witness cosignatures. The live production checkpoint Astra captured on 4 Nov 2026
 // (H1-WITNESS-VERIFICATION-02) carries four third-party cosignatures; each must verify under the key its operator
 // published, and a changed line, time or checkpoint must not.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";

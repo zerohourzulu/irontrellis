@@ -2,7 +2,7 @@
 // the owner-only diagnostic). In the single-account setup they run under the agent's account, so their protection is that the hook
 // refuses them to the agent: every `irontrellis signer ...` already was (a control command); doctor is now refused too, with its own
 // reason. `doctor --as-agent` stays a command the OWNER runs in the agent's environment (docs/CUSTODY.md §8), never a tool call.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 
 const { protection, DIAGNOSTIC_REASON, controlCommand } = await import("../src/protect.ts");

@@ -828,7 +828,7 @@ function assertSemanticBindings(ts, texts) {
   guard(calls(ts, relayBodies, 'writes().compensation').some(c => callArgs(c)[2] === 'selector'), 'selector-owner', 'step selector forwarded');
   proofs.push('operator/queued/step immutable selector ownership and locked current final projector delivery');
 
-  const outer = observeWork(ts, top(GW + 'operations.ts', 'relayHostCheck'), 'relayHostCheck', 'context.historyFile');
+  const outer = observeWork(ts, top(GW + 'operations-relay.ts', 'relayHostCheck'), 'relayHostCheck', 'context.historyFile');
   guard(ts.isCallExpression(outer.body) && callee(ts, outer.body) === 'relayDispatchNotStarted' && callArgs(outer.body).join('|') === 'context|intentId|facts',
     'host-outer', 'actual outer host delegates inner reader');
   const inner = observeWork(ts, top(OUTBOX_PATH, 'relayDispatchNotStarted'), 'relayDispatchNotStarted', 'host.historyFile');
@@ -837,8 +837,8 @@ function assertSemanticBindings(ts, texts) {
     'host-inner', 'actual nested host uses current central reader');
   guard(inner.body.statements.length === 4 && text(inner.body.statements.at(-1)) === 'return!read.attemptPresent;', 'host-inner', 'request/attempt answer is not a false-zero bypass');
   requireImport(ts, file(OUTBOX_PATH), './history-read-observation.ts', 'observeRelayHost');
-  requireImport(ts, file(GW + 'operations.ts'), './outbox-relay.ts', 'relayDispatchNotStarted');
-  requireImport(ts, file(GW + 'operations.ts'), './history-read-observation.ts', 'observeRelayHost');
+  requireImport(ts, file(GW + 'operations-relay.ts'), './outbox-relay.ts', 'relayDispatchNotStarted');
+  requireImport(ts, file(GW + 'operations-relay.ts'), './history-read-observation.ts', 'observeRelayHost');
   const retainedPath = GW + 'retained-request.ts', live = top(retainedPath, 'openRetainedRequestReader');
   noAcquisition(ts, live, 'live-reader', ['acquire', 'beginRecordReadOperation']);
   const lookup = one(calls(ts, live, 'openRecordLookup'), 'live RecordLookup constructor'), options = unwrap(ts, lookup.arguments[0]);
@@ -879,7 +879,7 @@ function assertSemanticBindings(ts, texts) {
   const clears = find(ts, offlineRead, n => ts.isTryStatement(n) && n.finallyBlock &&
     find(ts, n.finallyBlock, m => ts.isBinaryExpression(m) && text(m) === 'current=undefined').length === 1);
   guard(clears.length === 1 && calls(ts, offlineRead, 'requireStorageGeneration').length === 1, 'offline-clear', 'completed state capability must clear in finally');
-  const metadata = top(GW + 'operations.ts', 'relayQueue');
+  const metadata = top(GW + 'operations-relay.ts', 'relayQueue');
   guard(calls(ts, metadata, 'reader.withExclusiveWriter').length === 1 && calls(ts, metadata, 'records.read').some(c => callArgs(c).join('|') === 'operationId|completedState') &&
     calls(ts, metadata, 'openCompletedHistoryRequestReader').length === 1 && calls(ts, metadata, 'openRetainedRequestReader').length === 0,
     'offline-owner', 'metadata path uses completed owner, never a fake LOCKED facade');
@@ -896,7 +896,7 @@ function assertSemanticBindings(ts, texts) {
   const binding = top(OUTBOX_PATH, 'createRelayBinding'), sweep = decl(ts, binding, 'sweep');
   guard(calls(ts, binding, 'writer.recordRelayExpired').some(c => callArgs(c).at(-1) === 'retained.selector') &&
     text(sweep).includes('ownOperation'), 'sweep-selector', 'EXPIRED carries exact retained selector and own operation context');
-  const decide = top(GW + 'operations.ts', 'relayOperatorDecision'), operate = top(GW + 'operations.ts', 'executeRelayOperatorCommand');
+  const decide = top(GW + 'operations-relay.ts', 'relayOperatorDecision'), operate = top(GW + 'operations-relay.ts', 'executeRelayOperatorCommand');
   guard(calls(ts, decide, 'context.readRecord').length === 1 && calls(ts, operate, 'handle.record').some(c => callArgs(c).join('|') === 'input|decision.selector'),
     'operator-preflight', 'prepared selector reaches real operator command');
   const generic = decl(ts, shared, 'operationProjection');

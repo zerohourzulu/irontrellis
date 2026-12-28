@@ -11,7 +11,9 @@
  * already recorded is an idempotent no-op, never a second refusal.
  *
  * Draining (A-38.2): the next refusal that a hook process or the gateway records through the actor's own session drains
- * the spool first, and the runtime's `drainRefusals()` drains it on request; an allowed call does not (KNOWN-ISSUES 70). Each entry
+ * the spool first, and the runtime's `drainRefusals()` drains it on request. An execution handle with a `refusalPolicy` drains it at
+ * the start of a `run`, also of one that is then allowed, unless its host stages the first admission or the run resumes one. So the
+ * gateway drains with live anchoring only; an allowed hook call does not drain (KNOWN-ISSUES 70). Each entry
  * is recorded as a new refusal at the head then current, re-derived there (A-12.3): `request.claimedAt` is the drain
  * time (A-68: never the original attempt time, which goes to the side log `<history>.refusals.log`, surfaced by
  * `inspect`). An entry whose re-derivation is ALLOW is dropped with `NOT_REPRODUCED_AT_DRAIN` (never a thrown

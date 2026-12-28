@@ -4,7 +4,7 @@
 // over a folder it could not examine and answered "no link" when its depth ran out: "false" could mean "not checked".) The rule runs
 // on any host through the live seams IRONTRELLIS_TEST_PROFILE_RULE_PLATFORM=win32 and _HOME; a component's stat failure is made
 // through the walk's own test seam (setProfileAncestryLstatForTests). Every arm counts the requests a loopback "Vault" listener gets.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";

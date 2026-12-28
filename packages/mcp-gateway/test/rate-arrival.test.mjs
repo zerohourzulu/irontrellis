@@ -2,7 +2,7 @@
 // (a request takes its reply's slot before it is written) and the raw arrival cap (every received frame counts at arrival).
 // Astra's five review controls, adapted to this tree (her finding is now a regression: it must trip at the 1,025th arrival),
 // and a contrast: the same 2,048 replies once the first 1,024 have aged out of the window all pass.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { ProtectedStdioTransport, UpstreamFrameWindow } from "../dist/stdio.js";
 

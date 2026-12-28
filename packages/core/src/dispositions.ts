@@ -39,6 +39,7 @@ import { canonicalEncode, isProtocolString } from "./canonical.ts";
 import { EngineError } from "./errors.ts";
 import { TEST_HOOKS } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
+import { tellOperator, toStandardError } from "./operator-output.ts";
 import { hardLink, noHardLinksProbe } from "./hard-links.ts";
 import { openNewFileAtName, syncDirectorySync, windowsInoExact, writeAllSync } from "./platform.ts";
 import type { Signer } from "./signer.ts";
@@ -362,9 +363,7 @@ function keepRetained(path: string, token: string, ino: bigint | undefined, caus
   const earlier = retainedLocks.get(path);
   retainedLocks.set(path, Object.freeze({ token, ino, cause }));
   if (earlier?.token === token) return;
-  try {
-    process.stderr.write(`irontrellis: the disposition log lock file ${path} could not be removed (${cause}); it stays, held by this process (pid ${process.pid}), until this process takes that log's lock again or ends. Other writers of the log wait for it and are refused meanwhile\n`);
-  } catch { /* the result, the refusal and retainedDispositionLocks() still name it */ }
+  tellOperator(`irontrellis: the disposition log lock file ${path} could not be removed (${cause}); it stays, held by this process (pid ${process.pid}), until this process takes that log's lock again or ends. Other writers of the log wait for it and are refused meanwhile\n`, toStandardError); /* the result, the refusal and retainedDispositionLocks() still name it */
 }
 
 /** Removes `path` only if it is still the lock instance `token` names (same token, same inode; inode unknown: the token and an exact
@@ -1263,7 +1262,7 @@ export function repairTornTail(logPath: string, reason: string, options: AppendO
     const original = pending ? readWhole(backup) : readWhole(logPath);
     const before = parseLog(original);
     if (before.torn === undefined) {
-      if (pending) throw new EngineError("DISPOSITION_LOG_UNREADABLE", `the repair backup ${backup} has no torn tail; check it and remove it by hand`, { logPath });
+      if (pending) throw new EngineError("DISPOSITION_LOG_UNREADABLE", `the repair backup ${backup} has no torn tail, so this repair did not make it or it was changed. Stop writers, keep both files as they are and make a private copy of each: the backup may be the only whole copy. Ask for help before you change either (docs/OPERATOR.md, "Ask for help after a refusal")`, { logPath });
       if (wp === undefined) throw new EngineError("DISPOSITION_LOG_NOT_TORN", `disposition log ${logPath} has no torn tail; nothing to repair`, { logPath });
       const prior = typeof wp.markerId === "string" ? before.lines.find((l) => l.kind === "repair" && l.markerId === wp.markerId) : undefined;
       const line = prior ?? appendLineLocked(logPath, before, { kind: "repair", ...markerFields(original), reason: text, operator: reportedOperator() }, options, "repair");

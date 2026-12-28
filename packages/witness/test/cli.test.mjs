@@ -2,9 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BIN, buildHistory, t, tempDir, witnessLib } from "./helpers.mjs";
+import { BIN, TestClient, buildHistory, startWitness, t, tempDir, witnessLib } from "./helpers.mjs";
 
 const run = (args, options = {}) => spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ...options.env } });
 
@@ -153,6 +153,65 @@ test("serve: listens, SIGHUP (or --reload-interval) reloads admin tokens, SIGTER
       assert.equal(existsSync(join(dir, "server.lock")), false);
     }
     assert.equal(JSON.parse(run(["check-log", "--data", dir, "--json"]).stdout).entries, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("token create says whose file the config is now, and to run it as the server's account", () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const data = join(dir, "data");
+    assert.equal(run(["init", "--data", data, "--name", "account.witness"]).status, 0);
+    const created = run(["token", "create", "--data", data]);
+    assert.equal(created.status, 0, created.stderr);
+    assert.match(created.stdout, /The config now belongs to the account that ran this command\..*run token create as that account/);
+  } finally { cleanup(); }
+});
+
+test("--help and --version beside another argument: nothing is done, exit 2; as the value of an option they stay a value", () => {
+  assert.equal(run(["check-log", "--help"]).status, 0); assert.equal(run(["token", "create", "-h"]).status, 0);
+  for (const value of ["--help", "-h", "--version", "-v"]) for (const args of [["import-key-events", "--data", "d", value], ["check-log", "--data", "d", value], ["verifier-key", value, "--data", "d"]]) {
+    const r = run(args);
+    assert.deepEqual([r.status, r.stdout], [2, ""], args.join(" ")); assert.match(r.stderr, /\nnothing was done: --help and --version stand alone\./);
+  }
+  const value = run(["check-log", "--data", "--help"]);
+  assert.equal(value.status, 1); assert.doesNotMatch(value.stderr, /nothing was done/);
+});
+
+test("AUD-6: check-log says that it does not compare with a later log, and a copy without the key file is told which options to give", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const data = join(dir, "data"), handle = await startWitness({ dir: data }), key = { verifierKey: handle.witness.verifierKey, origin: witnessLib.loadConfig(join(data, "config.json")).origin };
+    try {
+      const client = new TestClient(handle.url, key.verifierKey);
+      for (const name of ["one", "two"]) await client.register((await buildHistory({ name, agents: 1 })).genesis);
+    } finally { await handle.close(); }
+    const said = "Not compared with: a later log of this witness. A shorter log with matching checkpoints can also pass.";
+    const check = (...more) => ({ human: run(["check-log", "--data", data, ...more]), json: run(["check-log", "--data", data, ...more, "--json"]) });
+    const whole = check();
+    assert.equal(whole.human.status, 0, whole.human.stdout + whole.human.stderr);
+    assert.ok(whole.human.stdout.includes(said), whole.human.stdout);
+    assert.deepEqual([JSON.parse(whole.json.stdout).entries, JSON.parse(whole.json.stdout).notCompared], [2, ["a later log of this witness", "the log its clients were shown"]]);
+    // The last entry and every checkpoint that covers it are taken out: VALID, as the sentence says.
+    const cut = (name, keep) => { const path = join(data, name), all = readFileSync(path, "utf8"); writeFileSync(path, all.trimEnd().split("\n").filter(keep).join("\n") + "\n"); return all; };
+    const log = cut("log.jsonl", (_, n) => n < 1), signed = cut("checkpoints.jsonl", (line) => JSON.parse(line).size <= 1);
+    const shorter = check();
+    assert.deepEqual([shorter.human.status, JSON.parse(shorter.json.stdout).entries], [0, 1]);
+    assert.ok(shorter.human.stdout.includes(said));
+    // Only the log is cut: INVALID, and the sentence stays true.
+    writeFileSync(join(data, "checkpoints.jsonl"), signed);
+    const lost = check();
+    assert.equal(lost.human.status, 1);
+    assert.ok(lost.human.stdout.includes("Log INVALID") && lost.human.stdout.includes(said), lost.human.stdout);
+    writeFileSync(join(data, "log.jsonl"), log);
+    // An auditor's copy without the witness key: refused as before, and the text names the options that work.
+    rmSync(join(data, "witness-key.json"));
+    const refused = check();
+    assert.equal(refused.human.status, 1);
+    assert.match(refused.human.stderr, /cannot read the witness key .*\(ENOENT\)\. To check a copy of the log without them, give the witness's --verifier-key <vkey> and --origin <origin>\. \[CONFIG\]/);
+    assert.equal(JSON.parse(refused.json.stdout).error.code, "CONFIG");
+    assert.equal(check("--verifier-key", key.verifierKey, "--origin", key.origin).human.status, 0);
   } finally {
     cleanup();
   }

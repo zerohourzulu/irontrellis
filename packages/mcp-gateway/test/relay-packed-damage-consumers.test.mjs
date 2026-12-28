@@ -1,6 +1,6 @@
 // Sec150519 §6 native slice: genuine signed/packed family, owned damage/foreign
 // namespace, actual consumer APIs. Not a full matrix or packed compensation positive.
-import test, {after} from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test, {after} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';

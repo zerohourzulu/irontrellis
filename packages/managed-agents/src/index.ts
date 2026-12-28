@@ -2,6 +2,7 @@
 import { types } from "node:util";
 import { mkdirSync, rmSync } from "node:fs";
 import {
+  IronTrellisError,
   admittedSubmissionIdentity,
   type ContentHash,
   type AuthorizationProof,
@@ -62,6 +63,19 @@ export function assertGuard(guard: Guard): void {
 export function capture<T>(input: T): T {
   return captureData(input, 65_536, 4096, 16) as T;
 }
+/** The handler returned, or `status` knew the call: that settles it. A value outside the capture bounds is recorded as just that. */
+const resultDigest = (source: string, value: unknown): ContentHash => {
+  try {
+    return hashCanonical({ source, result: capture({ value }) }, "sha256");
+  } catch {
+    return hashCanonical({ source, unrepresentable: true }, "sha256");
+  }
+};
+/** What `status` says when it knows no result: `undefined`. These are other ways to say it, and are never recorded as a result. */
+const notKnown = (value: unknown): boolean =>
+  value === null ||
+  value === false ||
+  (typeof value === "object" && ["UNKNOWN", "OUTCOME_UNKNOWN"].includes((value as { status?: string }).status!));
 export type DispatchContext = Readonly<{
   idempotencyKey: ContentHash;
   admissionHead: HistoryHead;
@@ -88,6 +102,7 @@ export type ToolMapping = Readonly<{
     args: GovernedCall["arguments"],
     context: DispatchContext,
   ): unknown | Promise<unknown>;
+  /** The result of a finished call, or `undefined` while it is not known (also: still running, not found, lookup failed). */
   status?(idempotencyKey: ContentHash): Promise<unknown | undefined>;
 }>;
 export type GovernedOptions = Readonly<{
@@ -164,6 +179,30 @@ export function captureCall(raw: GovernedCall, route: Route): GovernedCall {
     throw TypeError("arguments must be a plain record");
   return c;
 }
+/** Core's bound on a wait for the writer lock (writer-wait.ts WRITER_LOCK_WAIT_MS; writer-busy.test.mjs compares the two). */
+const WRITER_BUSY_WAIT_MS = 5_000;
+/**
+ * One entry, made again while another program holds the history's writer lock, up to the bound; then the last refusal. Only
+ * an error that `lockRefused` knows as the lock's own refusal, before anything was done, is waited for. A free lock: no wait.
+ */
+async function whenWriterFree<T>(enter: () => T | Promise<T>, lockRefused: (error: unknown) => boolean): Promise<T> {
+  const deadline = performance.now() + WRITER_BUSY_WAIT_MS;
+  for (let waits = 0; ; waits++) {
+    try {
+      return await enter();
+    } catch (error) {
+      if (!lockRefused(error) || performance.now() >= deadline) throw error;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, Math.min(2 * 2 ** Math.min(waits, 5), 50));
+    });
+  }
+}
+/** Core's refusal of a write because the history was changed or being changed, with nothing of this call written by it. */
+const isConflict = (error: unknown): error is IronTrellisError =>
+  error instanceof IronTrellisError && error.code === "HISTORY_CONFLICT" && !error.mayHaveCommitted;
+const CONFLICT_MESSAGE =
+  "Another program was writing to the history at that moment. Nothing was admitted; the same call may be repeated.";
 const keyOf = (c: GovernedCall) =>
   hashCanonical(
     [
@@ -209,6 +248,21 @@ function admittedCurrent(s: ReplayState, o: GovernedOptions, id: string) {
     ).live
   );
 }
+/** Asks a history's witnesses when a policy requires their answer before a reading and the last one has run out; undefined otherwise. */
+function confirmed(
+  store: ReturnType<typeof openConfiguredEventStore>,
+): Promise<unknown> | undefined {
+  try {
+    if (store.witnessStatus()?.checkRequired !== true) return undefined;
+  } catch {
+    return undefined; // the reading that follows gives the refusal
+  }
+  return store.checkWitnesses();
+}
+/**
+ * The backend of one route. `decide` is advisory: Core's answer for the head and time in `core`, and DENY when the session or the
+ * role tenure is no longer current. It reserves nothing and records nothing; `record` decides again before the handler runs.
+ */
 export function governed(raw: GovernedOptions) {
   const options = Object.freeze({
     ...raw,
@@ -351,6 +405,8 @@ export function governed(raw: GovernedOptions) {
   const decide = async (rawCall: GovernedCall) => {
     const call = captureCall(rawCall, options.route);
     try {
+      const asked = confirmed(store);
+      if (asked) await asked;
       const p = prepare(call),
         core = authorize(p);
       return Object.freeze({
@@ -373,13 +429,45 @@ export function governed(raw: GovernedOptions) {
       });
     }
   };
+  // One queue for the calls of this backend: a framework starts the calls of one turn together, and two calls that sign
+  // against the same head refuse each other. A call leaves its turn while it waits for the host (finality, handler, status):
+  // a slow one holds up nobody, and a handler may itself record a call.
+  let lastTurn = Promise.resolve();
+  const takeTurn = (): Promise<() => void> => {
+    const before = lastTurn;
+    let leave!: () => void;
+    lastTurn = new Promise<void>((resolve) => { leave = resolve; });
+    return before.then(() => leave);
+  };
   const record = async (
     rawCall: GovernedCall,
     guards: Readonly<{ assertCurrent?: Guard }> = {},
   ): Promise<GovernedResult> => {
-    const capturedCall = captureCall(rawCall, options.route);
+    const call = captureCall(rawCall, options.route);
+    let leave = await takeTurn();
+    const outsideTurn = async <T>(host: () => T | Promise<T>): Promise<T> => {
+      leave();
+      try {
+        return await host();
+      } finally {
+        leave = await takeTurn();
+      }
+    };
+    try {
+      return await recordInTurn(call, guards, outsideTurn);
+    } finally {
+      leave();
+    }
+  };
+  const recordInTurn = async (
+    capturedCall: GovernedCall,
+    guards: Readonly<{ assertCurrent?: Guard }>,
+    outsideTurn: <T>(host: () => T | Promise<T>) => Promise<T>,
+  ): Promise<GovernedResult> => {
     let p: ReturnType<typeof prepare>;
     try {
+      const asked = confirmed(store);
+      if (asked) await asked;
       p = prepare(capturedCall);
     } catch (error) {
       if (error instanceof Error && error.message === "CALL_CONFLICT")
@@ -399,11 +487,19 @@ export function governed(raw: GovernedOptions) {
       if (guards.assertCurrent) assertGuard(guards.assertCurrent);
     };
     guard();
-    journal.update((s) => {
-      const prior = s.calls[p.key];
-      if (prior && prior.digest !== p.digest) throw Error("CALL_CONFLICT");
-      s.calls[p.key] ??= { digest: p.digest, phase: "BOUND" };
-    });
+    try {
+      journal.update((s) => {
+        const prior = s.calls[p.key];
+        if (prior && prior.digest !== p.digest) throw Error("CALL_CONFLICT");
+        s.calls[p.key] ??= { digest: p.digest, phase: "BOUND" };
+      });
+    } catch (error) {
+      if (errorData(error).code !== "JOURNAL_LOCKED") throw error;
+      throw Object.assign(
+        Error(`${(error as Error).message}. This try started nothing: the same call may be made again`),
+        { code: "JOURNAL_LOCKED", mayHaveCommitted: false },
+      );
+    }
     let entered = false,
       adapterError: NativeError | undefined;
     const base = { callHash: p.digest, externalOutcome: "NOT_PROVEN" as const };
@@ -441,6 +537,7 @@ export function governed(raw: GovernedOptions) {
               evidence,
             };
       };
+      let lock: "REFUSED" | "HELD" | undefined;
       try {
         guard();
         if (
@@ -453,17 +550,22 @@ export function governed(raw: GovernedOptions) {
         if (prior.resultDigest) return acknowledge(prior.resultDigest);
         if (retry || prior.phase !== "BOUND") {
           if (!p.mapping.status) return unknown();
-          const known = await p.mapping.status(identity.idempotencyKey);
+          const known = await outsideTurn(() => p.mapping.status!(identity.idempotencyKey));
           guard();
           if (
             !admittedCurrent(store.state(), options, p.operation.id) ||
             known === undefined
           )
             return unknown();
-          const digest = hashCanonical(
-            { source: "DOWNSTREAM_STATUS", result: capture({ value: known }) },
-            "sha256",
-          );
+          if (notKnown(known)) {
+            adapterError = {
+              code: "STATUS_RESULT_INVALID",
+              mayHaveCommitted: false,
+              detail: { message: "status() returned null, false or an object that says UNKNOWN. Nothing was recorded and the call stays open: return undefined while the result is not known, and any other value only for a finished call." },
+            };
+            return unknown();
+          }
+          const digest = resultDigest("DOWNSTREAM_STATUS", known);
           journal.update((s) => {
             s.calls[p.key] = {
               digest: p.digest,
@@ -478,10 +580,10 @@ export function governed(raw: GovernedOptions) {
           s.calls[p.key] = { digest: p.digest, phase: "PREPARED" };
         });
         const finality = capture(
-          await options.awaitFinality({
+          await outsideTurn(() => options.awaitFinality({
             idempotencyKey: identity.idempotencyKey,
             admissionHead: identity.admissionHead,
-          }),
+          })),
         );
         guard();
         if (finality.status !== "FINALIZED") {
@@ -505,7 +607,9 @@ export function governed(raw: GovernedOptions) {
           admissionHead: identity.admissionHead,
           fencingToken: finality.fencingToken,
         });
-        const started = store.withExclusiveWriter(() => {
+        // Another program may be writing: wait for the lock. Every check below is made under it, on the state read then.
+        const started = await whenWriterFree(() => store.withExclusiveWriter(() => {
+          lock = "HELD";
           guard();
           const state = store.state(),
             admission = state.intentAdmissions.get(p.operation.id);
@@ -530,18 +634,19 @@ export function governed(raw: GovernedOptions) {
           assertGuard(() => options.assertFence(context));
           entered = true;
           return { pending: p.mapping.execute(p.call.arguments, context) };
+        }), (error) => {
+          if (lock === "HELD" || errorData(error).code !== "STORE_BUSY") return false;
+          lock = "REFUSED";
+          return true;
         });
-        const result = await started.pending;
+        const result = await outsideTurn(() => started.pending);
         guard();
         if (
           !sessionCurrent(store.state(), options, p.mapping) ||
           !admittedCurrent(store.state(), options, p.operation.id)
         )
           return unknown();
-        const digest = hashCanonical(
-          { source: "LOCAL_HANDLER", result: capture({ value: result }) },
-          "sha256",
-        );
+        const digest = resultDigest("LOCAL_HANDLER", result);
         journal.update((s) => {
           s.calls[p.key] = {
             digest: p.digest,
@@ -552,6 +657,10 @@ export function governed(raw: GovernedOptions) {
         return acknowledge(digest);
       } catch (error) {
         adapterError = errorData(error);
+        // This try alone moved the call to PREPARED, and the handler is entered only under the lock: it was not entered.
+        // The same holds when the journal's lock was refused there, where this try writes DISPATCHED before the handler.
+        if (lock === "REFUSED" || (lock === "HELD" && !entered && adapterError.code === "JOURNAL_LOCKED"))
+          adapterError = { ...adapterError, detail: { ...(adapterError.detail as object | undefined), handlerEntered: false } };
         return unknown();
       }
     };
@@ -573,9 +682,36 @@ export function governed(raw: GovernedOptions) {
       adapter,
       "REMOTE_REPORT",
     );
+    // The handler has run. Core first looks for the receipt in the history, so a further try records it at most once, and only
+    // the receipt: up to five tries, each after the writer lock was free, because another program's write stops the record.
+    const recordedReceipt = async () => {
+      for (let tries = 1; ; tries++) {
+        let last: () => NativeReceipt;
+        try {
+          const receipt = await execution.recordReceipt(p.operation);
+          if (receipt.status !== "RECEIPT_RESULT" || receipt.recording.status === "ADMITTED") return receipt;
+          last = () => receipt;
+        } catch (error) {
+          if (!isConflict(error)) throw error;
+          last = () => { throw error; };
+        }
+        if (tries === 5) return last();
+        try {
+          await whenWriterFree(() => store.withExclusiveWriter(() => undefined), (error) => errorData(error).code === "STORE_BUSY");
+        } catch {
+          return last();
+        }
+      }
+    };
     try {
-      guard();
-      const core = await execution.run(p.operation);
+      // Refused by the lock before the admission: run again, and Core makes every check on the history as it is then. A call
+      // that is admitted by then is only looked up, never admitted a second time.
+      const core = await whenWriterFree(() => {
+        guard();
+        return execution.run(p.operation);
+      }, (error) =>
+        !entered && isConflict(error) && typeof (error.detail as { lockPath?: unknown } | undefined)?.lockPath === "string" &&
+        !store.state().intentAdmissions.has(p.operation.id));
       guard();
       if (core.status === "NOT_AUTHORIZED" || core.status === "POLICY_REFUSED")
         return { ...base, status: "DENIED", core, reason: core.status };
@@ -611,7 +747,7 @@ export function governed(raw: GovernedOptions) {
           reason: "AUTHORITY_CHANGED",
         };
       try {
-        const receipt = await execution.recordReceipt(p.operation);
+        const receipt = await recordedReceipt();
         guard();
         if (
           !sessionCurrent(store.state(), options, p.mapping) ||
@@ -623,6 +759,22 @@ export function governed(raw: GovernedOptions) {
             core,
             reason: "AUTHORITY_CHANGED",
           };
+        // Core gives the receipt back also when its record in the history failed: only ADMITTED or ALREADY_RECORDED is recorded.
+        if (receipt.status === "RECEIPT_RESULT" && receipt.recording.status !== "ADMITTED") {
+          const { recording } = receipt;
+          return {
+            ...base,
+            status: "UNCERTAIN",
+            core,
+            receipt,
+            receiptError: {
+              code: recording.status === "CONFLICT" ? "HISTORY_CONFLICT" : "RECEIPT_UNAVAILABLE",
+              detail: recording,
+              mayHaveCommitted: recording.status === "UNAVAILABLE" && recording.recordMayHavePersisted,
+            },
+            reason: "RECEIPT_OR_OUTPUT_UNAVAILABLE",
+          };
+        }
         return { ...base, status: "CORE_RESULT", core, receipt };
       } catch (error) {
         return {
@@ -634,11 +786,12 @@ export function governed(raw: GovernedOptions) {
         };
       }
     } catch (error) {
-      const admitted = store.state().intentAdmissions.has(p.operation.id);
+      const uncertain = entered || store.state().intentAdmissions.has(p.operation.id),
+        data = errorData(error);
       return {
         ...base,
-        status: admitted || entered ? "UNCERTAIN" : "INDETERMINATE",
-        error: errorData(error),
+        status: uncertain ? "UNCERTAIN" : "INDETERMINATE",
+        error: uncertain || !isConflict(error) ? data : { ...data, detail: { ...(data.detail as object | undefined), message: CONFLICT_MESSAGE } },
       };
     }
   };
@@ -658,7 +811,10 @@ export function governed(raw: GovernedOptions) {
   return Object.freeze({
     decide,
     record,
-    async reconcile(input: ReconcileInput): Promise<ReconcileResult> {
+    async reconcile(raw: ReconcileInput): Promise<ReconcileResult> {
+      const asked = confirmed(store),
+        input = asked ? capture(raw) : raw;
+      if (asked) await asked;
       current();
       if (!reconciler) throw Error("RECONCILIATION_NOT_CONFIGURED");
       return reconciler.reconcile(input);
@@ -804,7 +960,9 @@ export function createManagedReconciler(raw: ReconcilerOptions) {
   const reconcile = async (
     rawBatch: ReconcileInput,
   ): Promise<ReconcileResult> => {
-    const b = capture(rawBatch);
+    const b = capture(rawBatch),
+      asked = confirmed(store);
+    if (asked) await asked;
     guard();
     for (const k of ["tenantId", "host", "workflowId", "sessionId"] as const)
       if (b[k] !== o.route[k]) throw TypeError("unauthorized stream route");
@@ -975,7 +1133,18 @@ export function createManagedReconciler(raw: ReconcilerOptions) {
   });
 }
 
-/** A provider-mediated veto only. The caller owns sending the confirmation through its authenticated API. */
+/**
+ * A provider-mediated veto only. The caller owns sending the confirmation through its authenticated API.
+ *
+ * The answer is good for this one asking event and the moment it is given. It reserves nothing and records nothing. Send it at
+ * once; do not keep it. A confirmation that is sent later needs a new call, which checks the live request, the host's
+ * configuration and the agent's authority again.
+ *
+ * Nothing here checks after the answer: once `event` is sent, the provider runs the tool, also when the grant is withdrawn in
+ * between. If the tool runs in a program of yours, check directly before it runs: the live session, the effective
+ * configuration and `decide` for this exact call. A tool that consumes a limit or must not run without a current grant
+ * belongs behind `record`, which decides again itself.
+ */
 export async function resolveAlwaysAsk(
   options: Readonly<{
     backend: Pick<ReturnType<typeof governed>, "decide">;
@@ -1056,6 +1225,17 @@ export async function resolveAlwaysAsk(
     tool_use_id: call.callId,
     allow: reason === "ALLOW",
     reason,
+    // What the provider's API takes, ready to send: its fields are `result` and `deny_message`, and it names the asking event.
+    event: Object.freeze({
+      type: "user.tool_confirmation" as const,
+      tool_use_id: event.id,
+      ...(reason === "ALLOW"
+        ? { result: "allow" as const }
+        : {
+            result: "deny" as const,
+            deny_message: `IronTrellis did not allow this call (${reason}).`,
+          }),
+    }),
     ...(core && "core" in core ? { core: core.core } : {}),
     scope: "CAPTURED_HISTORY_ONLY" as const,
     executionCapability: false as const,

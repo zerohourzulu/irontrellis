@@ -2,7 +2,7 @@
 // that finds PowerShell outside full language mode ends with class 20 and an error naming the mode; Core turns that into
 // EPERM with the closed field languageMode and a sentence that names the mode and its cause. The real constrained run is
 // the Builder part of the f24 founder package on Windows (test 10 asserts exit 2000001 there).
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const wr = await import('../src/windows-rotation.ts');

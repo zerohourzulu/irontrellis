@@ -8,7 +8,7 @@ import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addend
 import { runBounded } from "./support/bounded-child.mjs";
 import { existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { commandSignerScript, fakeKey, haveOpenSsh, scratchDir, sshKeygen, startFakeAgent, startSshAgent } from "../../core/test/helpers/ssh-agent.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -191,6 +191,86 @@ test("CLI signer to-ssh: an existing owner key file moves into a real ssh-agent 
   assert.equal(after.custody[0].level, "OK");
 });
 
+test("W7-1: the file given to rotate-key --next-key holds the owner key in force afterwards, but in the owner key's place it is refused by name with the way that works; signer to-ssh prints the owner key's reference line", async (t) => {
+  const { chmodSync, copyFileSync, renameSync } = await import("node:fs");
+  const dir = realpathSync(scratchDir(t, "itcli-")), history = join(dir, "h.jsonl"), key = `${history}.owner-key.json`, away = join(dir, "away.json");
+  const env = { IRONTRELLIS_HISTORY: history }, off = { IRONTRELLIS_HISTORY: "" };
+  ok(json(["init"], env));
+  renameSync(`${history}.owner-next-key.json`, away);
+  // Before the rotation the key is only the committed next key: the reference line stays a next-key line.
+  const early = ok(run(["signer", "to-ssh", "--from", away, "--out", join(dir, "k0")], env)).stdout;
+  assert.match(early, /signer ref .* --next --out '?.*away\.json/);
+  assert.match(early, /not an owner key in force now/);
+  const rotated = ok(run(["owner", "rotate-key", "--next-key", away, "--key-id", "operations-2"], env)).stdout;
+  assert.doesNotMatch(rotated, /destroy that copy|protected backup/);
+  assert.match(rotated, /away\.json now holds the owner key in force \(operations-2\), not a next key, and as it stands it cannot be put back as the owner key file\. Move it aside, offline, and not where you keep the new next key\./);
+  assert.match(rotated, /copy of \S*h\.jsonl\.owner-key\.json/);
+  // The real owner key file is lost, and the old next-key file is put in its place.
+  const lost = join(dir, "lost.json"), refusal = (args) => { const r = json(args, env); assert.equal(r.code, 1, r.stdout); assert.equal(r.value.error.code, "KEY_UNAVAILABLE"); return r.value.error; };
+  renameSync(key, lost);
+  copyFileSync(away, key); chmodSync(key, 0o600);
+  for (const args of [["agent", "create", "bea"], ["signer", "test", "--key", "current"]]) {
+    const error = refusal(args);
+    assert.match(error.message, /in the owner key's place is a next-key file, not an owner key file/);
+    assert.doesNotMatch(error.message, /missing or unreadable/);
+    assert.match(error.nextStep, /aside and keep it, offline.*--history "[^"]*h\.jsonl" signer to-ssh --from .*copy of the owner key file/);
+  }
+  const seen = ok(json(["owner", "status"], env)).value.custody[0];
+  assert.equal(seen.code, "KEY_FILE_UNREADABLE");
+  assert.match(seen.message, /is a next-key file or reference, not an owner key file/);
+  const doctor = json(["doctor", history, "--offline"], env).value.findings.find((f) => f.code === "KEY_FILE_UNREADABLE");
+  assert.match(doctor.fix, /signer to-ssh --from/);
+  unlinkSync(key);
+  // Without a history the command cannot tell: the line of a next key, and one sentence. With it: the owner key's own line, which works.
+  const blind = ok(run(["signer", "to-ssh", "--from", away, "--out", join(dir, "k1")], off)).stdout;
+  assert.match(blind, / --next --out /);
+  assert.match(blind, /in force by now, do not use the reference line above: run this command again with --history/);
+  const told = ok(run(["signer", "to-ssh", "--from", away, "--out", join(dir, "k2")], env)).stdout, line = told.split("\n").find((l) => l.startsWith("irontrellis signer ref "));
+  assert.doesNotMatch(told, /--next/);
+  assert.match(told, /This key is operations-2, an owner key in force/);
+  assert.equal(line.includes("--key-id=operations-2") && line.includes(key), true, line);
+  const words = [...line.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]).slice(1);
+  ok(run(words, env));
+  const held = ok(json(["owner", "status"], env)).value.custody[0];
+  assert.deepEqual([held.code, held.keyId], ["OWNER_KEY_REFERENCE", "operations-2"]);
+  // A next-key reference in that place is named as one; the way out names --next and the key id.
+  unlinkSync(key);
+  ok(run([...words, "--next"], env));
+  const reference = refusal(["agent", "create", "bea"]);
+  assert.match(reference.message, /is a next-key reference, not an owner key file/);
+  assert.match(reference.nextStep, /without --next .*--key-id/);
+  // Contrast: a file that is no key file at all keeps the general sentence.
+  writeFileSync(key, "{}\n", { mode: 0o600 });
+  assert.match(refusal(["agent", "create", "bea"]).message, /The key file is damaged, or it is not a key file of this kind/);
+});
+
+test("W7-10: init, rotate-key, owner status and doctor say that the owner key needs a second copy of its own; a recovery that was never set up says what that means", async (t) => {
+  const { renameSync } = await import("node:fs");
+  const dir = realpathSync(scratchDir(t, "itcli-")), history = join(dir, "h.jsonl"), next = join(dir, "n1.json"), env = { IRONTRELLIS_HISTORY: history };
+  const copy = `Keep a second copy of the owner key itself, a copy of ${history}.owner-key.json, protected, not on this computer and not beside the next key. A next key does not replace a lost owner key unless recovery was enabled before.`;
+  assert.ok(ok(run(["init"], env)).stdout.includes(copy), "init");
+  assert.ok(ok(run(["owner", "status"], env)).stdout.includes(copy), "owner status");
+  const findings = json(["doctor", history, "--offline"], env).value.findings, fix = (code) => findings.find((f) => f.code === code).fix;
+  assert.match(fix("OWNER_KEY_FILE_ON_HOST"), /second copy of the key, protected, not on this computer and not beside the next key/);
+  assert.match(fix("NEXT_KEY_ON_HOST"), /does not replace a lost owner key unless recovery was enabled before: keep a second copy of the owner key itself/);
+  renameSync(`${history}.owner-next-key.json`, next);
+  assert.ok(ok(run(["owner", "rotate-key", "--next-key", next], env)).stdout.includes(copy), "rotate-key");
+  // Only the next key is left, and recovery was never enabled.
+  renameSync(`${history}.owner-key.json`, join(dir, "lost.json"));
+  const without = ok(run(["owner", "status"], env)).stdout;
+  assert.ok(without.includes("Keep a second copy of the owner key itself, made where that key is held, protected") && !without.includes("itself, a copy of"), "no key file here, so none is named as the one to copy");
+  const refused = json(["owner", "recover", "--next-key", `${history}.owner-next-key.json`, "--new-next-public-key", core.generateKeyPair("ed25519", "x").credential, "--dry-run"], env);
+  assert.equal(refused.code, 1);
+  assert.deepEqual([refused.value.error.code, refused.value.error.context.reason], ["TRANSITION_REJECTED", "RECOVERY_NOT_ENABLED"]);
+  assert.match(refused.value.error.message, /not set up in this history beforehand/);
+  assert.match(refused.value.error.nextStep, /second copy of the owner key file .*nothing in this history can be changed any more.*unless the other owner keys in force can still give every signature that the owner policy asks for\. If they cannot, stop the agents outside IronTrellis/);
+  // A key a signer holds: the copy is made there, the reference is none.
+  const held = core.generateKeyPair("ed25519", "owner:1"), other = join(dir, "s.jsonl"), at = { IRONTRELLIS_HISTORY: other };
+  const made = ok(run(["init", "--signer", "command", "--signer-command", JSON.stringify([process.execPath, commandSignerScript(dir, held.privateKey)]), "--public-key", held.credential], at)).stdout;
+  assert.match(made, /made with the means of the signer that holds it \(\S*s\.jsonl\.owner-key\.json is only a reference\)/);
+  assert.match(json(["doctor", other, "--offline"], at).value.findings.find((f) => f.code === "OWNER_KEY_REFERENCE").message, /second copy of the key, made with the means of that signer/);
+});
+
 test("CLI: a fake ssh-agent that returns a signature by another key is refused at init (nothing created)", async (t) => {
   const dir = scratchDir(t, "itcli-");
   const k = fakeKey(core.generateKeyPair);
@@ -201,6 +281,40 @@ test("CLI: a fake ssh-agent that returns a signature by another key is refused a
   assert.equal(r.value.error.context.reason, "SIGNATURE_INVALID");
   assert.equal(existsSync(history), false);
   assert.equal(existsSync(`${history}.owner-key.json`), false);
+});
+
+test("CLI: init and migrate refuse --public-key without --signer, or beside --owner-key-ref: no history under another key than the one named", (t) => {
+  const dir = scratchDir(t, "itcli-"), history = join(dir, "h.jsonl"), other = core.generateKeyPair("ed25519", "owner:1").credential;
+  const held = core.generateKeyPair("ed25519", "owner:1"), ref = join(dir, "owner-key-ref.json");
+  ok(json(["signer", "ref", "--out", ref, "--signer", "command", "--signer-command", JSON.stringify([process.execPath, commandSignerScript(dir, held.privateKey)]), "--public-key", held.credential]));
+  const source = join(dir, "legacy.jsonl");
+  writeFileSync(source, readFileSync(resolve(here, "../../reference-0.2/tests/fixtures/handover-history.jsonl")));
+  const commands = [["init", "--history", history], ["migrate", source, history, "--accept-unpinned-source", "--reason", "test: legacy fixture has no pinned head"]];
+  for (const command of commands) {
+    for (const [extra, message] of [[["--public-key", other], /--public-key needs --signer <kind>/], [["--owner-key-ref", ref, "--public-key", other], /give the owner key once/]]) {
+      const r = json([...command, ...extra]);
+      assert.equal(r.code, 1, r.stdout);
+      assert.equal(r.value.error.code, "USAGE");
+      assert.match(r.value.error.message, message);
+      assert.ok(!existsSync(history) && !existsSync(`${history}.owner-key.json`), "nothing was created");
+    }
+  }
+});
+
+test("CLI signer test verifies the signature of a key file too: a wrong one is SIGNER_FAILED, never SIGNED", (t) => {
+  const dir = scratchDir(t, "itcli-"), history = join(dir, "h.jsonl"), wrongSign = join(dir, "wrong-sign.mjs");
+  ok(json(["init", "--history", history]));
+  // node:crypto's sign answers with one bit changed, as a damaged library or computer would.
+  writeFileSync(wrongSign, 'import crypto from "node:crypto"; import { syncBuiltinESMExports } from "node:module"; const sign = crypto.sign; crypto.sign = (...a) => { const s = sign(...a); s[0] ^= 1; return s; }; syncBuiltinESMExports();');
+  for (const key of ["current", "next"]) {
+    const args = ["signer", "test", "--key", key, "--history", history];
+    assert.match(ok(run(args)).stdout, /^SIGNED/m);
+    const r = spawnSyncBounded(process.execPath, ["--import", pathToFileURL(wrongSign).href, BIN, ...args, "--json"], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } }, 60_000);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    const { error } = JSON.parse(r.stdout);
+    assert.deepEqual([error.code, error.context.reason], ["SIGNER_FAILED", "SIGNATURE_INVALID"]);
+    assert.match(error.fields.signerSaid, /^the key file .* returned a signature that does not verify against its public key/);
+  }
 });
 
 test("CLI help lists the custody commands and flags", () => {

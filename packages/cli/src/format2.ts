@@ -9,18 +9,18 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } f
 import { inputPathExists, readInputFileSync, resolveInputPath } from "@ramex-labs/irontrellis/platform";
 import { resolve } from "node:path";
 import {
-  MAX_MATCHING_BUDGETS, cosignReaderPin, headroom, loadOwnerKeyFile, ownerKeyPathFor, readerPinCoverage, inspectDutyPolicyState, keyPairFromPrivateKey, openLocalDutyPolicy, openLocalRuntime, projectionHeadAt, replay, rootAt, signHashWith, stateRootOf,
+  MAX_MATCHING_BUDGETS, cosignReaderPin, headroom, loadOwnerKeyFile, ownerKeyPathFor, periodIndex, readerPinCoverage, inspectDutyPolicyState, keyPairFromPrivateKey, openLocalDutyPolicy, openLocalRuntime, projectionHeadAt, replay, rootAt, signHashWith, stateRootOf,
   exportViewState, jsonStringifyWithBigints, verifyExportView, readTrustedInputSync, trustedInputProfileRule,
   type BudgetDeclaration, type ContentHash, type CounterpartyKey, type ReplayState, type SignHash, type WriteResult,
 } from "@ramex-labs/irontrellis";
 import { UsageError, flag, list, need, num, positionals, str, type OptionSpec, type Parsed } from "./args.ts";
 import { causeToken, withFields } from "./refusal-text.ts";
 import type { Command, Outcome } from "./commands.ts";
-import { CliError, writeStderr, READ_RELAXATION_OPTIONS, evaluationTime, openOwnerReader, openReader, parseAmount, parseTime, profileOf, readRelaxationOf, refuseOwnerWriteHeapFor, write, writableFormat, type Global, type Reader } from "./history.ts";
+import { CliError, writeStderr, READ_RELAXATION_OPTIONS, evaluationTime, NOT_COMPARED, notComparedLine, openOwnerReader, openReader, parseAmount, parseTime, profileOf, readRelaxationOf, refuseOwnerWriteHeapFor, write, writableFormat, type Global, type Reader, alreadyRecorded, readNotes } from "./history.ts";
 import { formatTime, plural, rows, type Lines, type Style } from "./output.ts";
 import { headLine, identityRows } from "./render.ts";
-import { argsOf, askOnTerminal, historyOverrideContext, LOG_ONLY_REMINDER, usesOf, withOverrides } from "./overrides.ts";
-import { IDENTITY_OPTIONS, expectedIdentity, historyIdOfGenesisEventHash, identityCaveat, identityOfView, identityView, mismatchesOf } from "./identity.ts";
+import { argsOf, askOnTerminal, historyOverrideContext, LOG_ONLY_REMINDER, usesOf, withOverrides, refuseUnpaired } from "./overrides.ts";
+import { IDENTITY_OPTIONS, expectedIdentity, historyIdOfGenesisEventHash, identityCaveat, identityOfView, identityView, laterOwnerKeys, mismatchesOf } from "./identity.ts";
 
 const o = (name: string, kind: OptionSpec["kind"], help: string, extra: Partial<OptionSpec> = {}): OptionSpec => ({ name, kind, help, ...extra });
 const id = (name: string, kind: "string" | "list", help: string, extra: Partial<OptionSpec> = {}): OptionSpec => o(name, kind, help, { ...extra, identifier: true });
@@ -142,6 +142,8 @@ const overlaps = (a: Rec, b: Rec): boolean => {
   const dims = SUBJECT_KEYS.every(([, key]) => sa[key] === null || sb[key] === null || sa[key]!.some((v) => sb[key]!.includes(v)));
   return dims && (a.metric === null || b.metric === null || a.metric === b.metric);
 };
+/** Said by `budget declare` and `budget update` whenever an amount or per-operation cap is set: a call without an amount passes it. */
+const AMOUNT_CAP_NOTE = "An amount cap counts only calls that carry an amount. Calls through the hook and through an MCP gateway that runs from gateway.json carry none. For the gateway, --count-cap (it counts jobs and recorded calls only) and the provider's own spending limit still limit them. No budget counts a hook call, though a count cap that other calls have used up can still refuse it. A grant with maxAmount (--max-amount) refuses every such call.";
 /** The warnings of `budget declare` (A-39.3, docs/API.md §1, A-25.1). */
 function budgetWarnings(state: ReplayState, budgetId: string, witnessed: { bound: boolean; requireOnOpen: boolean }): string[] {
   const warnings: string[] = [];
@@ -153,7 +155,13 @@ function budgetWarnings(state: ReplayState, budgetId: string, witnessed: { bound
   if (!witnessed.bound) warnings.push("NO_WITNESS: no remote witness is bound, so an older copy of this history (with less usage) cannot be told apart from the latest one; bind one with irontrellis witness add --require-on-open");
   else if (!witnessed.requireOnOpen) warnings.push("WITNESS_NOT_REQUIRED_ON_OPEN: the witness policy does not ask the witnesses before reads, so a rolled-back copy restores spent budget until the next write; set --require-on-open");
   warnings.push("ADMITTED_ONLY: a budget is charged only by admitted operations (gateway jobs, gateway calls with recordCalls, run() callers); hook checks and per-call gateway checks are never charged");
+  if (typeof declared?.amountCap === "string" || typeof declared?.perOperationCap === "string") warnings.push(AMOUNT_CAP_NOTE);
   return warnings;
+}
+
+/** As for a grant: an end that has already passed is recorded as asked and limits nothing: said, never refused. */
+function noteEndedBudget(expiresAt: number | null | undefined): void {
+  if (typeof expiresAt === "number" && expiresAt <= Date.now()) writeStderr(`NOTICE: --expires ${formatTime(expiresAt)} has already passed: this budget is recorded, and it limits nothing.\n`);
 }
 
 const budgetDeclare = command("budget declare", "budget declare <id> (--amount-cap <n> | --count-cap <n> | --per-operation-cap <n>) [--actors <a,b>] [--roles <r>] [--actions <a>] [--resources <r>] [--metric <name>] [--period-ms <n> [--origin <t>] [--carry-unused --carry-cap <n>]] [--not-before <t>] [--expires <t>]",
@@ -163,14 +171,15 @@ const budgetDeclare = command("budget declare", "budget declare <id> (--amount-c
     ...CAP_OPTIONS,
     o("period-ms", "number", "the length of one period in milliseconds (default: one period for the budget's whole life)", { value: "<n>" }),
     o("origin", "string", "with --period-ms: when period 0 starts (default: now)", { value: TIME }),
-    o("carry-unused", "boolean", "with --period-ms: roll unused allowance into later periods, up to --carry-cap"),
-    o("carry-cap", "string", "with --carry-unused: the most allowance that can roll over", { value: "<integer>" }),
+    o("carry-unused", "boolean", "with --period-ms and --amount-cap: roll the unused amount into later periods, up to --carry-cap (calls don't roll over)"),
+    o("carry-cap", "string", "with --carry-unused: the largest amount that can roll over", { value: "<integer>" }),
     o("not-before", "string", "when the budget starts applying", { value: TIME }),
   ], async (p, g) => {
     const [budgetId] = positionals(p, ["id"]);
     const lengthMs = num(p, "period-ms");
     for (const name of ["origin", "carry-unused", "carry-cap"]) if (lengthMs === undefined && p.options.has(name)) throw new UsageError(`--${name} needs --period-ms`);
     if (flag(p, "carry-unused") !== (str(p, "carry-cap") !== undefined)) throw new UsageError("--carry-unused and --carry-cap go together");
+    if (flag(p, "carry-unused") && !p.options.has("amount-cap")) throw new UsageError("--carry-unused needs --amount-cap: only an unused amount rolls over into the next period, unused calls don't");
     if (!["amount-cap", "count-cap", "per-operation-cap"].some((name) => p.options.has(name))) throw new UsageError("give at least one cap: --amount-cap, --count-cap or --per-operation-cap");
     const input: BudgetDeclaration = {
       budgetId: budgetId!, subjects: subjectsOf(p), metric: str(p, "metric") ?? null,
@@ -184,7 +193,8 @@ const budgetDeclare = command("budget declare", "budget declare <id> (--amount-c
       const witness = w.owner.witnessStatus();
       const state = (await openReader(g)).state;
       return { result: done, warnings: budgetWarnings(state, budgetId!, { bound: (witness?.bound.length ?? 0) > 0, requireOnOpen: witness?.policy.requireOnOpen === true }) };
-    });
+    }).catch(alreadyRecorded(g, "a budget", (state) => state.budgets.has(budgetId!)));
+    noteEndedBudget(input.expiresAt);
     return written(`budget ${budgetId}`, result, { budget: input, warnings }, (s, out) => {
       for (const warning of warnings) out.add(warning.startsWith("ADMITTED_ONLY") ? s.paint(`  ${warning}`, "secondary") : s.strong(`  ${warning}`));
     });
@@ -202,6 +212,7 @@ const budgetUpdate = command("budget update", "budget update <id> [--actors …]
       if (!known.includes(name)) throw new UsageError(`--clear: unknown name "${name}" (one of ${known.join(", ")})`);
       if (p.options.has(name)) throw new UsageError(`--clear ${name} and --${name} exclude each other`);
     }
+    let recordedEnd: number | null | undefined; // a relative --expires means another instant each time it is read
     const result = await write(g, async (w) => {
       writableFormat(w.reader.store, "budget update");
       const current = w.reader.state.budgets.get(budgetId!) as Rec | undefined;
@@ -213,10 +224,12 @@ const budgetUpdate = command("budget update", "budget update <id> [--actors …]
         budgetId: budgetId!, subjects: subjects as Subjects,
         amountCap: pick("amount-cap", amountOpt(p, "amount-cap"), current.amountCap as string | null), countCap: pick("count-cap", num(p, "count-cap"), current.countCap as number | null),
         perOperationCap: pick("per-operation-cap", amountOpt(p, "per-operation-cap"), current.perOperationCap as string | null),
-        expiresAt: pick("expires", str(p, "expires") === undefined ? undefined : parseTime(str(p, "expires")!, "expires"), current.expiresAt as number | null),
+        expiresAt: recordedEnd = pick("expires", str(p, "expires") === undefined ? undefined : parseTime(str(p, "expires")!, "expires"), current.expiresAt as number | null),
       });
     });
-    return written(`update of budget ${budgetId}`, result);
+    if (str(p, "expires") !== undefined) noteEndedBudget(recordedEnd);
+    const warnings = p.options.has("amount-cap") || p.options.has("per-operation-cap") ? [AMOUNT_CAP_NOTE] : [];
+    return written(`update of budget ${budgetId}`, result, warnings.length === 0 ? {} : { warnings }, (s, out) => { for (const warning of warnings) out.add(s.strong(`  ${warning}`)); });
   });
 
 const budgetClose = command("budget close", "budget close <id>", "close an active budget for good (it never reopens)", ["id"], [], async (p, g) => {
@@ -233,7 +246,7 @@ const subjectLine = (b: Rec): string => {
 };
 const periodLine = (b: Rec): string => {
   const period = b.period as Rec;
-  return period.kind === "NONE" ? "one period" : `every ${String(period.lengthMs)} ms from ${formatTime(period.originMs as number)}${period.carryUnused === true ? ` · unused rolls over, up to ${String(period.carryCap)}` : ""}`;
+  return period.kind === "NONE" ? "one period" : `every ${String(period.lengthMs)} ms from ${formatTime(period.originMs as number)}${period.carryUnused !== true ? "" : b.amountCap === null ? " · calls don't roll over" : ` · unused rolls over, up to ${String(period.carryCap)}${b.countCap === null ? "" : " (calls don't roll over)"}`}`;
 };
 const headroomLines = (s: Style, out: Lines, h: Rec | null): void => {
   if (h === null) return;
@@ -244,6 +257,42 @@ const headroomLines = (s: Style, out: Lines, h: Rec | null): void => {
   ]));
 };
 
+/**
+ * What a budget's own numbers do not say: admitted calls it counted without an amount (nothing was deducted for them), and a
+ * metric that no admitted call has used while calls it would otherwise cover used another one. Empty for every other budget.
+ */
+const uncountedNotes = (r: Reader, state: ReplayState, budgets: readonly Rec[], at: number): ReadonlyMap<unknown, readonly string[]> => {
+  const rows = budgets.filter((b) => b.amountCap !== null || b.perOperationCap !== null || b.metric !== null)
+    .map((b) => ({ b, h: headroom(state, b.budgetId as string, at)!, matched: 0, without: 0, used: false, others: 0, names: new Set<string>() }));
+  let times: ReadonlyMap<string, number> | undefined; // read only for a budget with periods
+  const periodOf = (b: Rec, eventId: string): number | null => {
+    const period = b.period as Parameters<typeof periodIndex>[0];
+    if (period.kind === "NONE") return 0;
+    times ??= new Map(r.store.readAll().map((e) => [e.id, e.timestamp]));
+    return periodIndex(period, times.get(eventId)!);
+  };
+  if (rows.length > 0) for (const [intentId, admission] of state.intentAdmissions) {
+    const d = state.intentDeclarations.get(intentId)!.data as Rec, metric = String(d.metric ?? "amount");
+    for (const row of rows) {
+      const { b } = row, s = b.subjects as Subjects;
+      if (metric === b.metric) row.used = true;
+      if (admission.admissionEventPosition <= (b.declaredAtPosition as number)
+        || !([["actorIds", d.actorId], ["roleIds", d.roleId], ["actions", d.action], ["resources", d.resource]] as const).every(([key, value]) => s[key] === null || s[key]!.includes(value as string))) continue;
+      if (b.metric !== null && metric !== b.metric) { row.others++; row.names.add(metric); }
+      else if ((b.amountCap !== null || b.perOperationCap !== null) && periodOf(b, admission.admissionEventId) === row.h.periodIndex) { row.matched++; if (d.amount === undefined) row.without++; }
+    }
+  }
+  // Equal counts prove the same calls only while one side contains the other. After an update, or with roles (Core charges a role
+  // held, this match sees the one used) beside a start, an end or a close, differences could cancel out: then Core's totals speak.
+  const same = ({ b, h, matched }: (typeof rows)[number]): boolean => matched === h.usedCount && b.updatedAtPosition === null
+    && ((b.subjects as Subjects).roleIds === null || (b.notBefore === null && b.expiresAt === null && b.closedAtPosition === null));
+  return new Map(rows.map((row) => [row.b.budgetId, [
+    ...(same(row) && row.without !== 0 ? [`${plural(row.without, "call")} carried no amount: nothing was deducted for them`]
+      : row.h.usedAmount === "0" && (row.b.amountCap !== null || row.b.perOperationCap !== null) && row.h.usedCount !== 0 ? [`nothing was deducted for the ${plural(row.h.usedCount as number, "call")} counted`] : []),
+    ...(row.used || row.others === 0 ? [] : [`no admitted call has used the metric ${String(row.b.metric)}: ${plural(row.others, "call")} used ${[...row.names].sort().join(", ")}, and this budget does not count them`]),
+  ]]));
+};
+
 const budgetShow = command("budget show", "budget show [<id>]", "list the budgets (or one, with its headroom now or at --at)", [], [], async (p, g) => {
   if (p.positionals.length > 1) throw new UsageError(`unexpected argument "${p.positionals[1]}"`);
   const r = await openReader(g), state = format2(r, "budget show"), at = evaluationTime(g);
@@ -252,6 +301,8 @@ const budgetShow = command("budget show", "budget show [<id>]", "list the budget
   const budgets = [...state.budgets.values()].filter((b) => one === undefined || b.budgetId === one);
   if (one !== undefined && budgets.length === 0) throw new CliError("INVALID_INPUT", `the history has no budget ${one}`);
   const shown = budgets.map((b) => ({ budget: b, headroom: headroom(state, b.budgetId as string, at) }));
+  const notes = uncountedNotes(r, state, budgets, at);
+  if (g.json) for (const [budgetId, lines] of notes) readNotes.push(...lines.map((line) => `budget ${String(budgetId)}: ${line}`));
   return {
     json: { at, budgets: shown },
     render: (s, out) => {
@@ -261,8 +312,10 @@ const budgetShow = command("budget show", "budget show [<id>]", "list the budget
         out.add(`${String(b.status)}  ${String(b.budgetId)}  ${s.paint(capLine(b), "secondary")}`);
         out.add(`  ${s.paint(subjectLine(b), "secondary")}`);
         out.add(`  ${s.paint(periodLine(b), "secondary")}`);
+        if (one === undefined && b.status === "ACTIVE" && h?.active === false) out.add(`  applies ${g.at === undefined ? "now" : "at that time"}: no`);
         if (one !== undefined) headroomLines(s, out, h);
         else if (h !== null) out.add(`  ${s.paint(`remaining ${h.remainingAmount === null ? "—" : String(h.remainingAmount)} (amount) · ${h.remainingCount === null ? "—" : String(h.remainingCount)} (count)`, "secondary")}`);
+        for (const line of notes.get(b.budgetId) ?? []) out.add(`  ${s.strong(line)}`);
       }
       out.blank();
       out.add(s.paint("Headroom is a view of the recorded usage; it is not permission to spend.", "secondary"));
@@ -338,7 +391,7 @@ const checkpointCosign = command("checkpoint cosign", "checkpoint cosign [--posi
 ], async (p, g) => {
   positionals(p, []);
   refuseOwnerWriteHeapFor(g); // the owner's full open comes first here
-  const r = await openOwnerReader(g);
+  const r = await openOwnerReader({ ...g, upgradeOffer: false }); // never writes the history: the warning is shown, the upgrade is not offered
   format2(r, "checkpoint cosign");
   const keyPath = ownerKeyPathFor(r.path);
   if (!existsSync(keyPath)) throw withFields(new CliError("KEY_UNAVAILABLE", "no owner key file beside the history: checkpoint cosign signs with this history's owner key"), { keyPath });
@@ -402,14 +455,15 @@ const checkpointVerify = command("checkpoint verify", "checkpoint verify", "repl
     const ok = root === c.stateRoot && proj === c.projectionHead;
     return { position: c.position, checkpointId: c.checkpointId, covers: at, ok, stateRoot: c.stateRoot, recomputedStateRoot: root ?? null, projectionHead: c.projectionHead, recomputedProjectionHead: proj ?? null };
   });
-  const ok = results.every((x) => x.ok);
+  const ok = results.every((x) => x.ok), none = results.length === 0 ? "History replay passed. No checkpoints to compare." : undefined;
   return {
-    json: { ok, mode: "FULL_REPLAY", checkpoints: results },
+    json: { ok, mode: "FULL_REPLAY", checkpoints: results, ...(none === undefined ? {} : { note: none }), notCompared: NOT_COMPARED },
     render: (s, out) => {
-      out.add(`${ok ? "VERIFIED" : s.strong("FAILED")}  ${plural(results.length, "checkpoint")} against a full replay`);
+      out.add(none ?? `${ok ? "VERIFIED" : s.strong("FAILED")}  ${plural(results.length, "checkpoint")} against a full replay`);
       for (const x of results) out.add(`  ${x.ok ? s.strong("OK      ") : s.strong("MISMATCH")}  ${String(x.checkpointId)} at ${x.position} ${s.paint(`(covers position ${x.covers})`, "secondary")}`);
       out.blank();
-      out.add(s.paint("Each checkpoint's state root was recomputed from the records a full replay derives, never read from a cache.", "secondary"));
+      if (none === undefined) out.add(s.paint("Each checkpoint's state root was recomputed from the records a full replay derives, never read from a cache.", "secondary"));
+      out.add(s.paint(notComparedLine(r), "secondary"));
     },
     exit: ok ? 0 : 1,
   };
@@ -442,6 +496,7 @@ const counterpartyRegister = command("counterparty register", "counterparty regi
     return w.owner.registerCounterparty({ counterpartyId: counterpartyId!, keys, ...(flag(p, "allow-key-rebind") ? { allowKeyRebind: true } : {}) });
   };
   const uses = usesOf(p, [[REGISTER_REBIND, "allow-key-rebind"]]);
+  refuseUnpaired(p, uses, "--allow-key-rebind");
   if (uses.length === 0) return written(`counterparty ${counterpartyId}`, await write(g, register), { keyIds: keys.map((k) => k.keyId) });
   const done = await withOverrides(await historyOverrideContext(p, g, uses), (run) =>
     write(g, (w) => w.owner.withDisposition(run.sameAppend(REGISTER_REBIND), () => register(w))),
@@ -469,6 +524,7 @@ const counterpartyRotate = command("counterparty rotate", "counterparty rotate <
     return w.owner.rotateCounterparty({ counterpartyId: counterpartyId!, keys, ...(flag(p, "allow-key-rebind") ? { allowKeyRebind: true } : {}) });
   };
   const uses = usesOf(p, [[ROTATE_REBIND, "allow-key-rebind"]]);
+  refuseUnpaired(p, uses, "--allow-key-rebind");
   let recorded: string | undefined;
   let done: Awaited<ReturnType<typeof rotate>>;
   if (uses.length === 0) done = await write(g, rotate);
@@ -735,11 +791,13 @@ const exportVerify = command("export verify", "export verify <file> [--genesis-e
   const startRefused = report?.ok === true && !startSigned && !flag(p, "allow-unauthenticated-start");
   // The first owner keys are established only by a view that verified from a start the owner signed.
   const established = report?.ok === true && startSigned;
-  const late = established && expected?.ownerKeys !== undefined && found !== undefined ? mismatchesOf({ ownerKeys: expected.ownerKeys }, found) : [];
+  // With --allow-unauthenticated-start the keys the view carries confirm nothing, but keys that differ from the given ones still refuse it.
+  const carried = report?.ok === true && !startRefused && found !== undefined && found.ownerKeys.length > 0;
+  const late = (established || carried) && expected?.ownerKeys !== undefined && found !== undefined ? mismatchesOf({ ownerKeys: expected.ownerKeys }, found) : [];
   const mismatches = [...early, ...late];
-  const identity = identityView(expected, { historyId: statedId ?? null, ownerKeys: established && found !== undefined ? found.ownerKeys : null }, mismatches);
+  const identity = identityView(expected, { historyId: statedId ?? null, ownerKeys: established && found !== undefined ? found.ownerKeys : null }, mismatches, undefined, established ? laterOwnerKeys(expected, found, report.ownerKeyEpochs) : undefined);
   const ok = report?.ok === true && mismatches.length === 0 && !startRefused;
-  const start = report === undefined ? "" : `START_NOT_AUTHENTICATED: the view starts at position ${report.from.position} with no owner signature over its state there (a checkpoint at ${report.from.position + 1} or a head attestation of ${report.from.position}), so that state is consistent only with itself; export the view with --attestations, or pass --allow-unauthenticated-start to check the transition alone`;
+  const start = report === undefined ? "" : `START_NOT_AUTHENTICATED: the view starts at position ${report.from.position} with no owner signature over its state there (a checkpoint at ${report.from.position + 1} or a head attestation of ${report.from.position}), so that state is consistent only with itself; export the view again with --attestations and with --from 0 or a position that a checkpoint covers (irontrellis checkpoint list shows them), or pass --allow-unauthenticated-start to check the transition alone`;
   const failures = [...mismatches.map((m) => m.line), ...(startRefused ? [start] : []), ...(report?.failures ?? [])];
   const code = mismatches.length > 0 ? mismatches[0]!.code : startRefused ? "START_NOT_AUTHENTICATED" : undefined;
   void g;
@@ -780,8 +838,8 @@ const exportVerify = command("export verify", "export verify <file> [--genesis-e
       for (const n of report?.notes ?? []) out.add(`  ${s.paint("·", "secondary")} ${n}`);
       out.blank();
       out.add(s.paint(!ok ? "The view did not pass; treat what it states as unestablished."
-        : !startSigned ? `Only the transition was checked (--allow-unauthenticated-start): every hash and root was recomputed from what the view carries, but no owner signature covers its state at position ${report!.from.position}, so the view shows only what follows from that state. Anchor its root yourself.`
-        : "Every hash and root the view states was recomputed from what it carries. An end marked not authenticated is checked against the chain only, not against an owner signature.", "secondary"));
+        : !startSigned ? `Only the transition was checked (--allow-unauthenticated-start): every hash and root was recomputed from what the view carries, except the projection head at position ${report!.from.position}, which cannot be recomputed from it. No owner signature covers its state at position ${report!.from.position}, so the view shows only what follows from that state. Anchor its root yourself.`
+        : "Every hash and root the view states was recomputed from what it carries; for a start after the genesis, the projection head there was compared with the owner's signature instead. An end marked not authenticated is checked against the chain only, not against an owner signature.", "secondary"));
       out.add(s.paint(identityCaveat(identity), "secondary"));
     },
     exit: ok ? 0 : 1,

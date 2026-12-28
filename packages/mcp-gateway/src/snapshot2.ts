@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { canonicalEncode, isIdentifier, type HistoryHead, type ReplayState } from "@ramex-labs/irontrellis";
 import { dedicatedBuffer, stagingBuffer } from "@ramex-labs/irontrellis/internal-memory/gateway";
 import { GatewayError, check, codeOf, fieldsOf, withFields, withInner } from "./data.ts";
-import { checkPlannedFile, betweenPlanWalks, closeHeld, children, createChildDirectory, createChildFile, heldChunks, heldPath, inspectStat, openChildDirectory, openChildFile, openRoot, readHeldFile, segmentSafe, streamHeldFile, syncHeld, writeAllHeld, type Expected, type HeldDirectory, type OpenedFile } from "./anchored-walk.ts";
+import { checkPlannedFile, betweenPlanWalks, closeHeld, children, createChildDirectory, createChildFile, heldChunks, heldPath, inspectStat, lookFailed, openChildDirectory, openChildFile, openRoot, readHeldFile, segmentSafe, streamHeldFile, syncHeld, writeAllHeld, type Expected, type HeldDirectory, type OpenedFile } from "./anchored-walk.ts";
 import { parseGatewayConfig, storageBindingOf, type GatewayConfigFile } from "./config.ts";
 import { MAX_INDEX_BYTES, MAX_SEGMENT_BYTES, decodeSegment, parseIndex, parsePackedName, type DecodedItem } from "./pack-format.ts";
 import { captureAgreementListPeak, captureNamespaceListCensus, checkAgreement, defaultAllowance, loadNamespace, packedBound, type Namespace } from "./packed-namespace.ts";
@@ -31,6 +31,7 @@ import { BARRIER_RECORDS_PER_CALL, LEASE_NAMES, storageCensus, captureCensusList
 import { CensusDirectoryList, CensusFileList } from "./census-list.ts";
 import { comparePaths } from "./census-order.ts";
 import { parseStrictJson } from "./strict-json.ts";
+import { checkLooseCopy, type ListedRecord } from "./snapshot-records.ts";
 import { slotStorageIds, stateView, factsView, verifyItem, RequestMismatch } from "./verify-family.ts";
 
 export const SNAPSHOT2_VERSION = "irontrellis-private-snapshot/2";
@@ -185,6 +186,10 @@ function planSnapshotUsing(storage:string,historyId:string,admissions:number,slo
     const census = censusFrom(tree), censusPeak = captureCensusListPeak(census), lists = packCensusLists(census);
     // Every file is opened and checked now (one link, private, regular, within its cap), so an unsafe one refuses here.
     for (const f of lists.files) { const [dir, name] = parentAndName(f.path); checkPlannedFile(tree.dirAt(dir), name, RECORD_FILE_LIMIT); }
+    // The copy's bound on one manifest line, before anything is written. A path character takes at most 6 bytes in a line.
+    const long = (path: string): boolean => (path.length + 32) * 6 > LINE_MAX;
+    for (const d of lists.directories) if (long(d)) encodeLine({ path: `records/${d}`, directory: true });
+    for (const f of lists.files) if (long(f.path)) { const [dir, name] = parentAndName(f.path); encodeLine({ path: `records/${f.path}`, bytes: Number(inspectStat(tree.dirAt(dir), name).size), sha256: "0".repeat(64) }); }
     // 69e3565+1 (Astra-Sec 170951Z): the packed semantics are planned through the held packed/ directory that the copy then
     // reads from. Each packed file's identity is recorded at the plan; every read the loader makes is bound to it, and the
     // copy refuses WALK_CHANGED for any file that is not that same unchanged file (a restored swap is the CHOICES-05 residual).
@@ -232,10 +237,16 @@ function planSnapshotUsing(storage:string,historyId:string,admissions:number,slo
     const listing = namespace?.entries ?? [];
     if (listing.length > 0 && slot === null) throw unsupported("the case has packed records and no gateway.json whose storage binding is valid at this history's head (pass --config <gateway.json>)", "CONFIGURATION_REQUIRED");
     const finals = new Set<number>();
-    for(const entry of listing)if(entry.kind==='index')finals.add(entry.seq);
+    let segments = 0;
+    for(const entry of listing)if(entry.kind==='index')finals.add(entry.seq);else if(entry.kind==='segment')segments+=1;
     for (const e of listing) {
       if (e.kind === "pending" || e.kind === "temporary") throw unsupported(`packed/${e.name} is left from an interrupted pack. Run irontrellis-mcp-ops pack --config <gateway.json> (it finishes or rolls back the batch), then take the snapshot again`, "PACK_RECOVERY_NEEDED");
       if (e.kind === "segment" && !finals.has(e.seq)) throw unsupported(`packed/${e.name} has no final index (an interrupted pack). Run irontrellis-mcp-ops pack --config <gateway.json>, then take the snapshot again`, "PACK_RECOVERY_NEEDED");
+    }
+    // Every segment has its final index (above), so fewer segments than indexes means that a segment is gone: verify would refuse that copy.
+    if (segments < finals.size) {
+      const lost = listing.find((e) => e.kind === "index" && !listing.some((s) => s.kind === "segment" && s.seq === e.seq))!;
+      throw new GatewayError("PACK_TAMPERED", false, `packed/${lost.name} is there and its segment seg-${String(lost.seq).padStart(8, "0")}.jsonl is missing; verify would refuse this snapshot`, "SEGMENT_MISSING");
     }
     const allowance = namespace?.allowance ?? defaultAllowance(admissions), bound = snapshotBound(admissions, allowance);
     const packed = listing.map((e) => e.name);
@@ -548,6 +559,20 @@ export function captureVerifiedManifestListEntries(owner:unknown){
  const read=manifestListReaders.get(owner);if(read===undefined)throw invalid('manifest list owner unavailable','MEMORY_OWNER_UNAVAILABLE');
  return read();
 }
+/** The digest over the list's lines, as the first pass checked them. */
+const manifestDigests = new WeakMap<object, string>();
+/** The list's loose record files, read a second time: the same lines as in the first pass, or SNAPSHOT_MISMATCH at the end. */
+export function* listedRecords(root: HeldDirectory, verified: object): Generator<ListedRecord> {
+  const m = openChildFile(root, SNAPSHOT2_MANIFEST, MANIFEST_LIMIT), lines = createHash("sha256");
+  try {
+    for (const { bytes, value } of manifestLines(m)) {
+      if (exactKeys(value, ["files", "sha256OfLines"])) continue;
+      lines.update(bytes);
+      if (exactKeys(value, ["path", "bytes", "sha256"]) && (value.path as string).startsWith("records/") && !(value.path as string).startsWith("records/packed/")) yield value as ListedRecord;
+    }
+    if (lines.digest("hex") !== manifestDigests.get(verified)) throw new GatewayError("SNAPSHOT_MISMATCH", false, "the snapshot's list changed while its records were compared");
+  } finally { closeSync(m.fd); }
+}
 export type Verified2 = Readonly<{
   header: Readonly<{ head: HistoryHead; admissions: number; allowance: number; bound: number; slot: string | null }>;
   files: ReadonlyMap<string, number>; directories: ReadonlySet<string>; entries: number;
@@ -600,7 +625,7 @@ export function verifyManifest2(root: HeldDirectory, topFiles: Readonly<Record<s
     let d = held.get(path)?.handle;
     if (d === undefined) {
       const [parent, name] = parentAndName(path);
-      try { d = openChildDirectory(dirAt(parent), name); } catch (error) { throw withFields(invalid(`a listed directory is not a private directory that opens without a link (${codeOf(error) ?? "error"})`, "ENTRY_INVALID"), { path }); }
+      try { d = openChildDirectory(dirAt(parent), name); } catch (error) { if (lookFailed(error)) throw error; throw withFields(invalid(`a listed directory is not a private directory that opens without a link (${codeOf(error) ?? "error"})`, "ENTRY_INVALID"), { path }); }
       held.set(path, { handle: d, names: undefined });
     }
     return d;
@@ -655,7 +680,7 @@ export function verifyManifest2(root: HeldDirectory, topFiles: Readonly<Record<s
         try {
           opened = openChildFile(dirAt(dir), name, layout.cap, path === "history.jsonl" ? "history" : undefined);
         } catch (error) {
-          if (path === "history.jsonl" && codeOf(error) === "PRIVATE_FILE_TOO_LARGE") throw error;
+          if (lookFailed(error) || (path === "history.jsonl" && codeOf(error) === "PRIVATE_FILE_TOO_LARGE")) throw error;
           throw withFields(invalid(`a listed file is not a private regular file with one link within its cap (${codeOf(error) ?? "error"})`, "ENTRY_INVALID"), { path });
         }
         try {
@@ -674,7 +699,8 @@ export function verifyManifest2(root: HeldDirectory, topFiles: Readonly<Record<s
     } finally { closeSync(m.fd); }
     if (header === undefined) throw invalid("the manifest is empty", "HEADER_INVALID");
     if (trailer === undefined) throw invalid("the manifest has no trailer (truncated)", "TRAILER_MISSING");
-    if (trailer.files !== count || trailer.sha256OfLines !== lines.digest("hex")) throw invalid("the manifest trailer does not match its lines (edited, reordered or truncated)", "TRAILER_MISMATCH");
+    const sha256OfLines = lines.digest("hex");
+    if (trailer.files !== count || trailer.sha256OfLines !== sha256OfLines) throw invalid("the manifest trailer does not match its lines (edited, reordered or truncated)", "TRAILER_MISMATCH");
     // Every entry on disk is listed with its kind; nothing else (an empty directory, a link, a device) is accepted.
     const walk = (path: string): void => {
       for (const c of children(dirAt(path))) {
@@ -702,6 +728,7 @@ export function verifyManifest2(root: HeldDirectory, topFiles: Readonly<Record<s
     let released=false;
     const verified=Object.freeze({ header, files, directories, entries: count, expected, dirAt,
       release() { released=true; for (const [path, d] of held) if (path !== "") closeHeld(d.handle); held.clear(); held.set("", {handle:root,names:undefined}); } });
+    manifestDigests.set(verified, sha256OfLines);
     manifestListReaders.set(verified,()=>{
       if(released)throw invalid('manifest list owner released','MEMORY_OWNER_UNAVAILABLE');
       const counts={...frozen};
@@ -746,6 +773,9 @@ export function slotFromConfigBytes(bytes: Uint8Array, state: ReplayState, refus
  * Returns the allowance A the header must carry.
  */
 const packedListPeaks=new WeakMap<object,number>();
+/** The operation ids a packed verification found, for the comparison of the loose records. */
+const packedCallSets = new WeakMap<object, ReadonlySet<string>>();
+export const packedCallsOf = (result: object): ReadonlySet<string> => packedCallSets.get(result) ?? new Set();
 /** Private measured collection subtotal; agreement internals remain outside this census. */
 export function capturePackedVerificationListPeak(result:unknown):number{
  if(typeof result!=='object'||result===null)throw invalid('packed list result unavailable','MEMORY_OWNER_UNAVAILABLE');
@@ -755,10 +785,10 @@ type SnapshotFacts = ReturnType<typeof openCommonInspectHistoryFacts>;
 export function verifyPacked2(packed: HeldDirectory | undefined, expected: ReadonlyMap<string, Expected>, state: ReplayState, slot: string | null) {
  return verifyPackedUsing(packed,expected,state,undefined,slot);
 }
-export function verifyPackedFacts2(packed: HeldDirectory | undefined, expected: ReadonlyMap<string, Expected>, facts: SnapshotFacts, slot: string | null) {
- requireLiveInspectFacts(facts);return verifyPackedUsing(packed,expected,undefined,facts,slot);
+export function verifyPackedFacts2(packed: HeldDirectory | undefined, expected: ReadonlyMap<string, Expected>, facts: SnapshotFacts, slot: string | null, records?: HeldDirectory) {
+ requireLiveInspectFacts(facts);return verifyPackedUsing(packed,expected,undefined,facts,slot,records);
 }
-function verifyPackedUsing(packed: HeldDirectory | undefined, expected: ReadonlyMap<string, Expected>, state: ReplayState | undefined, facts: SnapshotFacts | undefined, slot: string | null): Readonly<{ allowance: number; indexes: number; operations: number }> {
+function verifyPackedUsing(packed: HeldDirectory | undefined, expected: ReadonlyMap<string, Expected>, state: ReplayState | undefined, facts: SnapshotFacts | undefined, slot: string | null, records?: HeldDirectory): Readonly<{ allowance: number; indexes: number; operations: number }> {
   const admissions = facts?.identity.admissions ?? state!.intentAdmissions.size, historyId = facts?.identity.historyId ?? state!.eventHistoryHashes[0] as string;
   if (packed === undefined) {const result=Object.freeze({ allowance: defaultAllowance(admissions), indexes: 0, operations: 0 });packedListPeaks.set(result,0);return result;}
   let peak=0,namespaceEntries=0;
@@ -797,7 +827,7 @@ function verifyPackedUsing(packed: HeldDirectory | undefined, expected: Readonly
     throw withFields(withInner(wrapped, error, "wrapping"), fieldsOf(error));
   }
   namespaceEntries=namespace.entries.length;
-  const result = verifyPackedEntries(namespace, read, state, facts, slot, historyId, count=>observe(listed.size+consumed.size+namespaceEntries+count));
+  const result = verifyPackedEntries(namespace, read, state, facts, slot, historyId, count=>observe(listed.size+consumed.size+namespaceEntries+count), records);
   sameAsListed(names(), "as held after the semantic pass");
   sameAsListed(consumed, "as read by the semantic pass");
   packedListPeaks.set(result,peak);
@@ -824,7 +854,7 @@ function readPackedItemView(facts: SnapshotFacts, item: DecodedItem) {
     throw error;
   }
 }
-function verifyPackedEntries(namespace: Namespace, read: (name: string, cap: number) => Buffer, state: ReplayState | undefined, facts: SnapshotFacts | undefined, slot: string | null, historyId: string, observe:(entries:number)=>void): Readonly<{ allowance: number; indexes: number; operations: number }> {
+function verifyPackedEntries(namespace: Namespace, read: (name: string, cap: number) => Buffer, state: ReplayState | undefined, facts: SnapshotFacts | undefined, slot: string | null, historyId: string, observe:(entries:number)=>void, records?: HeldDirectory): Readonly<{ allowance: number; indexes: number; operations: number }> {
   const entries = namespace.entries;
   if (entries.length === 0) return Object.freeze({ allowance: namespace.allowance, indexes: 0, operations: 0 });
   if (slot === null) throw invalid("the snapshot holds packed records but no gateway.json whose storage binding is valid at its head", "CONFIGURATION_REQUIRED");
@@ -861,8 +891,12 @@ function verifyPackedEntries(namespace: Namespace, read: (name: string, cap: num
       const selectedView = facts === undefined ? view! : readPackedItemView(facts, item);
       const verdict = verifyItem(selectedView, historyId, item);
       if (!verdict.ok) throw invalid(`packed item ${item.operationId} does not verify against this snapshot's history (${verdict.reason})`, verdict.reason);
+      // Packing leaves the loose files in place: a loose copy that differs from its packed one is refused.
+      if (records !== undefined) for (const file of item.files) checkLooseCopy(records, file.name, file.bytes);
     }    } finally { releaseItems(); }
   }
-  return Object.freeze({ allowance: namespace.allowance, indexes: finals.length, operations: seen.size });
+  const result = Object.freeze({ allowance: namespace.allowance, indexes: finals.length, operations: seen.size });
+  packedCallSets.set(result, seen);
+  return result;
 }
 export { openRoot as openSnapshotRoot, closeHeld as closeSnapshotRoot };

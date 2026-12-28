@@ -10,9 +10,9 @@ Every history is signed under the session-challenge profile `g3`, the engine's d
 
 ```
 pnpm --filter @ramex-labs/irontrellis build
-node conformance/run.mjs --suite v2-regenerated --adapter conformance/adapters/node.mjs
-node conformance/v2-regenerated/generate.mjs            # write vectors.json, MANIFEST.json, glossary.json, histories/
-node conformance/v2-regenerated/generate.mjs --check    # exit 1 when a fresh generation differs
+node scripts/with-test-seams.mjs conformance/run.mjs --suite v2-regenerated --adapter conformance/adapters/node.mjs
+node scripts/with-test-seams.mjs conformance/v2-regenerated/generate.mjs            # write vectors.json, MANIFEST.json, glossary.json, histories/
+node scripts/with-test-seams.mjs conformance/v2-regenerated/generate.mjs --check    # exit 1 when a fresh generation differs
 ```
 
 The generation is deterministic. It uses:

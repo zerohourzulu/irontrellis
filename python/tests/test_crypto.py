@@ -162,6 +162,18 @@ def test_ed25519_suite_over_content_hash(monkeypatch):
     assert not suite.verify(content_hash.replace("0x", "0x0")[:66], signature, public)
 
 
+@pytest.mark.parametrize("y", [1, ed25519.Q - 1], ids=["order-1", "order-2"])
+def test_ed25519_suite_refuses_a_small_order_key(y, monkeypatch):
+    """The TypeScript suite's pre-check (A-32.1; packages/core/test/ed25519-rejections.test.mjs), in every history format."""
+    monkeypatch.setattr(ed25519, "_FastPublicKey", None)
+    key = y.to_bytes(32, "little")
+    signature = ed25519._encode(ed25519._base_multiply(7)) + (7).to_bytes(32, "little")
+    hashes = [hashlib.sha256(bytes([i])).digest() for i in range(16)]
+    # The plain equation holds for such a key without any private key, so only the pre-check refuses it.
+    assert any(ed25519.verify(key, h, signature) for h in hashes)
+    assert not any(suite_for("ed25519").verify("0x" + h.hex(), "0x" + signature.hex(), "0x" + key.hex()) for h in hashes)
+
+
 def test_control_authorization_hash_is_canonical():
     domain = {"protocol": "irontrellis", "version": "1", "deploymentId": "d"}
     h = control_authorization_hash(domain, "e", "AGENT_CREATED", 5, None, "0x" + "0" * 64, "sha256")

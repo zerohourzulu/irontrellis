@@ -17,12 +17,6 @@ export function compareNames(a: string, b: string): -1 | 0 | 1 {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Pass 1's literal rule; no new root-entry-count or empty-name rule. */
-export function checkRootName(name: string): void {
-  if (typeof name !== 'string' || name.length > NAME_CODE_UNITS ||
-      name.includes('/') || name.startsWith('.')) fail('RECORD_NAME_INVALID');
-}
-
 export interface NameKind { readonly name: string; readonly kind: number; }
 export interface BorrowedNamePage {
   readonly length: number;

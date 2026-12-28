@@ -13,8 +13,10 @@ import { parseStrictJson } from "./strict-json.ts";
 /** `maxMessages` frames at most in any sliding window of `windowMs` (defaults 1,024 and 60,000); `now` is for tests. */
 export type GuardOptions = Readonly<{ maxFrameBytes?: number; maxMessages?: number; windowMs?: number; now?: () => number; frameTimeoutMs?: number; onRefused?: (reason: string) => void }>;
 
+/** Not the system's time: that can be set back, and the messages from before would then count for as long. */
+const steady = (): number => performance.now();
 /** At most `max` admissions in any window of `windowMs`: keeps the times of the last `max` admitted, oldest first. */
-export function rateWindow(max: number, windowMs: number, now: () => number = Date.now): () => boolean {
+export function rateWindow(max: number, windowMs: number, now: () => number = steady): () => boolean {
   const times: number[] = [];
   return () => {
     const t = now();
@@ -28,7 +30,7 @@ export function rateWindow(max: number, windowMs: number, now: () => number = Da
 export function guardedInput(source: Readable, options: GuardOptions = {}): Transform {
   const maxFrame = options.maxFrameBytes ?? 16384, maxMessages = options.maxMessages ?? 1024, deadline = options.frameTimeoutMs ?? 5000;
   const refused = options.onRefused ?? ((reason: string): void => { process.stderr.write(reason + "\n"); process.exit(2); });
-  const admit = rateWindow(maxMessages, options.windowMs ?? 60_000, options.now ?? Date.now);
+  const admit = rateWindow(maxMessages, options.windowMs ?? 60_000, options.now ?? steady);
   let pending = Buffer.alloc(0), timer: NodeJS.Timeout | undefined;
   const input = new Transform({
     transform(chunk: Buffer, _encoding, callback) {

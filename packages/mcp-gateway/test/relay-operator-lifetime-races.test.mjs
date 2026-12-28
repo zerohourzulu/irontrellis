@@ -1,6 +1,6 @@
 // Native AT-068/085 controls with real signed history and actual dispatch.
 // The offline report producer is synthetic; this is not VM/provider qualification.
-import test, { after } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
@@ -41,7 +41,7 @@ const call = 'handle = await openRelayOperator(';
 const attemptCheck = 'retained.state.attemptPresent';
 const loader = registerHooks({ load(url, context, nextLoad) {
   const result = nextLoad(url, context);
-  if (!/\/packages\/mcp-gateway\/dist\/operations\.js$/.test(url)) return result;
+  if (!/\/packages\/mcp-gateway\/dist\/operations-relay\.js$/.test(url)) return result;
   const source = typeof result.source === 'string' ? result.source : Buffer.from(result.source).toString();
   assert.equal(source.split(call).length, 2, 'observe the one real operator constructor call');
   assert.equal(source.split(attemptCheck).length, 2, 'observe the current retained-reader command attempt decision exactly once');

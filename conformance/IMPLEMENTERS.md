@@ -4,9 +4,14 @@ This page is for people who want to build their own checker for IronTrellis hist
 
 ## The rule
 
-Work from the Internet-Draft and the vectors only:
+Work from the published text and the vectors only:
 - **Draft:** draft-rampertab-audit-agent-authority-history (IETF AUDIT discussion, audit@ietf.org).
+- **For the format-2 suites, also:** the [format-2 specification](../docs/spec/SPEC-IRONTRELLIS-CORE-v2-EFFECTIVE-r5.2.md) with [Erratum 02](../docs/spec/SPEC-r5.2-ERRATUM-02.md), [Addendum 03](../docs/spec/SPEC-r5.2-ADDENDUM-03.md), [Erratum 04](../docs/spec/SPEC-r5.2-ERRATUM-04.md) and [Erratum 05](../docs/spec/SPEC-r5.2-ERRATUM-05.md); the [history format](../docs/HISTORY-FORMAT.md) with its reference pages: the [event tables](../docs/reference/history-events.md) that format 2 takes over, and [what version sets 2.1 to 2.4 add](../docs/reference/history-version-sets.md), with fields, rules, state records and worked examples; the [legacy semantics](../docs/legacy-semantics/README.md), parts 01 and 02 above all, for the conditions behind those tables; and the [adapter contract](legacy/ADAPTER.md).
 - **Vectors:** the suites in this folder. [README.md](README.md) lists each suite, its counts, and what it covers.
+
+The policy hashes of the adapter editions E1 to E6 stand in part 01 of the legacy semantics, those of E7 to E9 in Erratum 05.
+
+The text may still leave something out. If you miss something, put it in your log.
 
 Don't read the reference implementation first. If you need to, note where you did, so we know which part of the text wasn't enough.
 

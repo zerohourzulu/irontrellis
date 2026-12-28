@@ -16,7 +16,7 @@ Each layer of evidence below works the same way: it checks a stated scope, and i
 | Conformance suites, one per format | Exact expected fields and refusals, for named cases | Cases that aren't listed |
 | Unit, integration, crash and recovery, and installed-package tests | Particular implementations and boundaries, including the packed packages installed as a user would install them | Paths the tests don't take |
 | Fuzzing, with a TypeScript and Python differential | Malformed input on eight surfaces that read data IronTrellis didn't write itself (history files and events, canonical JSON, witness side files and HTTP, transparency data, command-line arguments). For legacy and format-1 input, the Python verifier gets the same inputs as the TypeScript engine, and any disagreement is a finding. | Inputs the fuzzer doesn't generate |
-| A separate format-2 checker | A second implementation, written by a separate AI agent from the specification alone and kept outside this repository, for its supported scope. Its evidence is advisory: `conformance/v2-owner-policy/compare-checker.mjs` compares the engine with the checker's pinned outputs. | Agreement on the whole format |
+| A separate format-2 checker | Claude used the specification and cited engine code, then corrected the checker after comparison. The checker is kept separately. Its evidence is advisory: `conformance/v2-owner-policy/compare-checker.mjs` compares the engine with the checker's pinned outputs. | Agreement on the whole format |
 | Lean | Selected mathematical models of the rules, against explicit assumptions and a list of claims | The shipped TypeScript: a theorem about a model isn't automatically a theorem about the code |
 
 ## Where things stand

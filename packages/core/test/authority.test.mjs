@@ -4,7 +4,7 @@
  * signatures, the raw path evaluation, the signed transition validators and a
  * benchmark. Run with: node --test --experimental-strip-types test/authority.test.mjs
  */
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import * as seamsLive from "#test-seams";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";

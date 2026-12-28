@@ -12,13 +12,12 @@
  *
  *   node --test scripts/refusal-render.test.mjs        (after pnpm -r build)
  *   REFUSAL_PATHS=<refusal-paths.json>   reuse a scan output instead of scanning again
- *   REFUSAL_RENDER_OUT=<file>            where the rows go (default: <tmpdir>/refusal-render-before.json)
+ *   REFUSAL_RENDER_OUT=<file>            where the rows go (default: a file in the test's own temporary folder, removed after the run)
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -66,6 +65,9 @@ const RECORDED_CODES = new Set(["WRITTEN_UNATTESTED", "COMMITTED_WITH_FINDING", 
 // COSIGN_TIMEOUT: a ceremony's deadline can pass after some of its steps committed ("1 of 2 steps committed", cli-cosign.test.mjs:404).
 // MR-190 item 3: the irontrellis command's WITNESS_UNAVAILABLE row is "possible" (a queued head statement may have been
 // written; no no-write proof covers every reason); see CLI_POSSIBLE below.
+// OUTCOME_UNKNOWN: on the operator's commands and the gateway's start the call may have been sent, so "nothing" would be wrong. The MCP
+// client is rendered in its before-dispatch form, where the call site proves "Nothing was dispatched." (see M3 below).
+const UNKNOWN_POSSIBLE = new Set(["ops", "gateway-start"]);
 const POSSIBLE_CODES = new Set(["WRITE_UNCONFIRMED", "COSIGN_TIMEOUT", "ANCHOR_RECORD_PENDING", "ANCHOR_DISCLOSURE_SUPERSEDE_FAILED", "DISPOSITION_LOG_BINDING_UNCERTAIN"]);
 // f22 steps 4-5 (MR-175): an unexpected (internal) error (the harness's internal rows, or any error the surface itself reports
 // as INTERNAL_ERROR / INTERNAL) may stop a command that writes after it wrote: "possible" on the
@@ -109,7 +111,7 @@ export function expectedEffect(spec, operation, view = {}) {
     && (WRITE_ERRNO.has(spec.code) || !M3_READ_ONLY.has(operation)))
     return { effect: "possible", sentence: "Some files may have been written; check " + (CHECK_WHERE[operation] ?? "the history with irontrellis status") + "." };
   if (view.surface === "evidence-tool" && view.code === "GATEWAY_UNAVAILABLE") return { effect: "possible", sentence: "The call may have been recorded; repeat the same operationId and arguments to learn its outcome." };
-  if (spec.mayHaveCommitted === true || (spec.code !== null && POSSIBLE_CODES.has(spec.code)) || (spec.code === "WITNESS_UNAVAILABLE" && view.surface === "cli") || MULTI_STEP.has(operation) || ((spec.kind === "internal" || view.code === "INTERNAL_ERROR" || view.code === "INTERNAL") && INTERNAL_POSSIBLE.has(operation)))
+  if (spec.mayHaveCommitted === true || (spec.code !== null && POSSIBLE_CODES.has(spec.code)) || (spec.code === "WITNESS_UNAVAILABLE" && view.surface === "cli") || (spec.code === "OUTCOME_UNKNOWN" && UNKNOWN_POSSIBLE.has(view.surface)) || MULTI_STEP.has(operation) || ((spec.kind === "internal" || view.code === "INTERNAL_ERROR" || view.code === "INTERNAL") && INTERNAL_POSSIBLE.has(operation)))
     return { effect: "possible", sentence: "Some files may have been written; check " + (CHECK_WHERE[operation] ?? "the history with irontrellis status") + "." };
   return { effect: "none", sentence: "Nothing was " + (NONE_VERB[operation] ?? "changed") + "." };
 }
@@ -365,7 +367,7 @@ async function loadSurfaces() {
         "else: e = StoreError('line 1: ' + c, c)",
         "print(json.dumps(error_report(e)))",
       ].join("\n");
-      const r = spawnSync("python3", ["-I", "-c", driver, join(ROOT, "python", "src"), JSON.stringify({ ...spec, path: CANARY_PATH + "history.jsonl", message: CANARY_MESSAGE + " at " + CANARY_PATH + "file" })], { encoding: "utf8" });
+      const r = spawnSync("python3", ["-I", "-B", "-c", driver, join(ROOT, "python", "src"), JSON.stringify({ ...spec, path: CANARY_PATH + "history.jsonl", message: CANARY_MESSAGE + " at " + CANARY_PATH + "file" })], { encoding: "utf8" });
       if (r.error !== undefined || r.status !== 0) return { exit: null, raw: r.stderr ?? "", obj: null, view: { code: null, text: "" }, threw: "python3: " + (r.error?.message ?? r.stderr).slice(0, 200) };
       const obj = JSON.parse(r.stdout);
       // The file a system error names is a named field ("file", MR-185): (e) judges the report without it.
@@ -424,7 +426,7 @@ const SURFACES = [
 
 async function tableSpecs() {
   const pythonCodes = (() => {
-    const r = spawnSync("python3", ["-I", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); from irontrellis.refusals import ROWS; print(json.dumps(sorted(ROWS)))", join(ROOT, "python", "src")], { encoding: "utf8" });
+    const r = spawnSync("python3", ["-I", "-B", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); from irontrellis.refusals import ROWS; print(json.dumps(sorted(ROWS)))", join(ROOT, "python", "src")], { encoding: "utf8" });
     if (r.status === 0) return JSON.parse(r.stdout).filter((c) => c !== "FILE_UNAVAILABLE" && c !== "INTERNAL_ERROR");
     // MR-212 (L12): without python3 the table's codes are read from its source, so each row it would render is still
     // attempted, and then listed by name as a skip (below), never dropped silently.
@@ -432,7 +434,7 @@ async function tableSpecs() {
     return [...body.matchAll(/^ {4}"([A-Z_]+)": \{/gm)].map((m) => m[1]).filter((c) => c !== "FILE_UNAVAILABLE" && c !== "INTERNAL_ERROR");
   })();
   const [messages, gateway, relay] = await Promise.all([import(distUrl("cli", "messages.js")), import(distUrl("mcp-gateway", "gateway.js")), import(distUrl("core", "outbox-relay.js")).catch(() => ({}))]);
-  const gatewaySrc = readFileSync(join(ROOT, "packages/mcp-gateway/src/gateway.ts"), "utf8");
+  const gatewaySrc = readFileSync(join(ROOT, "packages/mcp-gateway/src/gateway-public-error.ts"), "utf8");
   const safe = /const SAFE_CODES[^=]*= new Set\(\[([\s\S]*?)\]\)/.exec(gatewaySrc)?.[1].match(/"([A-Z_]+)"/g)?.map((x) => x.slice(1, -1)) ?? [];
   const relayCodes = relay.RELAY_CODES === undefined ? [] : [...new Set(Object.values(relay.RELAY_CODES).flatMap((t) => Object.keys(t)))];
   const core = [...new Set([...Object.keys(messages.CORE_MESSAGES ?? {}), ...Object.keys(gateway.CORE_REFUSALS ?? {})])];
@@ -505,7 +507,7 @@ test("f22 render harness (enforcing): every surface x code x reason x operation 
       expectedEffect: "none", expectedSentence: null, renderedEffect: null, renderedSentence: null, notes: ["literal keys: " + keys.join(",")] });
   }
   const summary = summarize(rows);
-  const out = process.env.REFUSAL_RENDER_OUT ?? join(tmpdir(), "refusal-render-before.json");
+  const out = process.env.REFUSAL_RENDER_OUT ?? join(f25Home, "refusal-render-before.json");
   writeFileSync(out, JSON.stringify({ generatedBy: "scripts/refusal-render.test.mjs", mode: "report", ms: Date.now() - started, scanCounts: scan.counts, tableCounts: tables.counts, specs: specs.length, skippedComputed, summary, rows }) + "\n");
   t.diagnostic("rows " + rows.length + " -> " + out);
   t.diagnostic("summary " + JSON.stringify(summary.total));
@@ -608,6 +610,10 @@ const directoryDeadlineSingle = (r) => directoryDeadline(r) && r.expectedEffect 
  * passes a-e. A row matches by surface, code, site file and the judgments it fails, never by line.
  */
 export const ACCEPTED_ROWS = Object.freeze([
+  { id: "account-input-operator-only", count: 6, fails: "b",
+    reason: "The host gets one input refusal. Only the local operator diagnostic identifies which read, decoding or event check failed.",
+    match: (r) => r.surface === "hook" && r.class === "AccountInputError" &&
+      ["INPUT_UNREADABLE", "INPUT_NOT_UTF8", "INPUT_NOT_JSON", "INPUT_NOT_OBJECT", "INVALID_EVENT", "MISSING_SESSION_ID"].includes(r.reason) },
   { id: "directory-deadline-rotation-text", count: 1, fails: "b",
     reason: "The CLI promotes the Core reason to the public code. The bracket names the requester's elapsed budget (MR-194) instead of repeating COSIGN_TIMEOUT.",
     match: (r) => r.surface === "cli:text" && r.operation === "owner rotate-key" && r.errorReason === "DEADLINE_PASSED" && directoryDeadline(r) },
@@ -640,7 +646,13 @@ export const ACCEPTED_ROWS = Object.freeze([
   // and COSIGN_NOT_ELIGIBLE (cli cosign.ts) no longer carries the signer's key id, so each lost its "degraded" variant (and cosign's two
   // sites now render alike): 47 rows fewer on all surfaces, two of them MCP rows this entry accepts. Row diff at 5b6fd136 vs batch 13
   // (line numbers dropped): no other row added or removed, 0 verdicts changed.
-  { id: "Q1-mcp-closed-subreason", count: 407, fails: "b",
+  // 407 -> 409: the owner's check of a co-signing deadline (COSIGN_DEADLINE_INVALID, core owner.ts) adds one row on each of the
+  // two surfaces; both show INVALID_INPUT with its next step. Row diff against 5be14ada: 54 rows added, none removed.
+  // 409 -> 408: the gateway's ordinary-named-replay.ts is gone (nothing called it). It was the gateway's last source of
+  // HISTORY_CONFLICT with COMPANION_CHANGED_DURING_RUN. Core still raises that refusal, and the gateway still passes Core's on.
+  // 408 -> 412: the new reason ROTATION_RECORD_UNKNOWN on READ_UNAVAILABLE (core rotation-pending.ts, thrown at four sites) adds two rows on
+  // each of the two surfaces (as thrown, degraded). It stays closed to the MCP client like every other Core subreason; its other 50 rows pass a-e.
+  { id: "Q1-mcp-closed-subreason", count: 412, fails: "b",
     reason: "Q1 (REVIEW-LAYER-01 §5): the MCP client is the agent; a code outside SAFE_CODES and every subreason outside CLIENT_ERROR_REASON stay closed to it (publicError, evidenceToolRefusal). The operator reads the subreason with irontrellis-mcp-ops inspect.",
     match: (r) => r.surface === "mcp" || r.surface === "evidence-tool" },
   { id: "loaded-lifetime-invariant", count: 150, fails: "b",
@@ -654,7 +666,7 @@ export const ACCEPTED_ROWS = Object.freeze([
     match: (r) => r.surface.startsWith("cli") && siteFile(r) === "packages/cli/src/overrides.ts" && r.code === "FAILED" },
   { id: "heap-refusal-one-text", count: 9, fails: "d",
     reason: "SPEC-HEAP-SELF-RAISE-05 R29: OWNER_WRITE_HEAP_TOO_SMALL is one text across the CLI, ops and the hook, never cut, and it states its own outcome (\"Nothing was written.\"): it is Core's computed heapRefusal() message, which the harness can only render as the computed-detail canary.",
-    match: (r) => (r.surface === "ops" || r.surface === "gateway-start") && r.code === "OWNER_WRITE_HEAP_TOO_SMALL" && siteFile(r) === "packages/mcp-gateway/src/operations.ts" },
+    match: (r) => (r.surface === "ops" || r.surface === "gateway-start") && r.code === "OWNER_WRITE_HEAP_TOO_SMALL" && siteFile(r) === "packages/mcp-gateway/src/operations-heap.ts" && r.sites === 1 },
   { id: "usage-after-target", count: 3, fails: "d",
     reason: "A USAGE refusal is raised while the command line is read, before any target exists (heap-b-ops AR-F1): the harness's \"snapshot after the target\" phase (INCOMPLETE) cannot happen for it.",
     match: (r) => r.surface === "ops" && r.operation === "snapshot-after-target" && r.code === "USAGE" },

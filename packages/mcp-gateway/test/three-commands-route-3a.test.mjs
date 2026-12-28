@@ -65,10 +65,10 @@ test('route, source scan: the older route is called only by two wrappers that no
   const sites=[];for(const [f,t] of files)for(const name of [...route,...wrappers])for(let i=calls(t,name);i>0;i--)sites.push(f+' | '+name);
   assert.deepEqual(sites.sort(),['history-facts-queries.ts | openInspectHistoryFacts','snapshot-verification-owner.ts | openOfflineSnapshotHistoryFacts'],'every call of the older route and of its wrappers in gateway src');
   const reach=closure(files,['operations.ts','inspect-owned.ts']);
-  for(const f of ['operations.ts','operations.facts.ts','inspect-owned.ts','held-core-facts.ts','snapshot-verification-owner.ts','snapshot2.ts'])assert.ok(reach.has(f),'closure includes '+f);
+  for(const f of ['operations.ts','operations-snapshot.ts','operations-inspect.ts','operations.facts.ts','inspect-owned.ts','held-core-facts.ts','snapshot-verification-owner.ts','snapshot2.ts'])assert.ok(reach.has(f),'closure includes '+f);
   const bad=[];for(const f of reach)if(f!=='history-facts-queries.ts'&&f!=='snapshot-verification-owner.ts')for(const name of [...route,...wrappers])if(calls(files.get(f),name))bad.push(f+' | '+name);
   assert.deepEqual(bad,[]);
-  for(const f of ['operations.ts','operations.facts.ts','snapshot-verification-owner.ts'])assert.ok(calls(files.get(f),'openCommonInspectHistoryFacts')>=1,f+' opens facts through openCommonInspectHistoryFacts');
+  for(const f of ['operations-snapshot.ts','operations.facts.ts','snapshot-verification-owner.ts'])assert.ok(calls(files.get(f),'openCommonInspectHistoryFacts')>=1,f+' opens facts through openCommonInspectHistoryFacts');
 });
 
 test('route, MR-145: a ledger made on the older route (a library default owner) has the stage-3A option (OPEN at its first sample, INELIGIBLE after close)',async()=>{

@@ -1,6 +1,6 @@
 // Observer UNIT controls only: the bridge below is labelled test scaffolding.
 // It is not a Core owner/LOCKED/QUERY attribution or a product E05 fixture.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';

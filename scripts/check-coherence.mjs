@@ -15,6 +15,7 @@
  *    wire versions that were never published);
  *  - a hard-coded count of format-1 conformance vectors (conformance/README.md has the generated table);
  *  - a page set over its word cap (WORD_CAPS below), counted in prose words;
+ *  - a comment in a shell block of a page, which breaks when pasted into zsh (shell-paste below);
  *  - a dependency version stated as pinned or tested in README.md, docs/ or a package README that differs from the
  *    one the repository declares (package.json, or the lockfile for a range; see dep-version below).
  *
@@ -636,7 +637,37 @@ function testOrphanSelfTest() {
   return JSON.stringify(found) === JSON.stringify(want) ? [] : [`test-orphan found ${JSON.stringify(found)}, expected ${JSON.stringify(want)}`];
 }
 
-const selfTestFailures = [...selfTest(), ...wordCapSelfTest(), ...testOrphanSelfTest(), ...depVersionSelfTest(), ...publishedReleasesSelfTest(), ...liveDepFailures];
+// ---- shell-paste: a reader pastes the shell blocks of a page. An interactive zsh, the Mac's default shell, takes no "#" as a
+// comment: the words behind it become arguments. A test that runs the blocks with sh or bash cannot see that.
+/** Not checked: the pages for the project's own developers. */
+const DEVELOPER_PAGES = /^(?:CHECKLIST\.md$|CONTRIBUTING\.md$|conformance\/|fuzz\/)/;
+function shellPasteFindings(file, text) {
+  if (!file.endsWith(".md") || DEVELOPER_PAGES.test(file)) return [];
+  const found = [];
+  let block, words = new Set(); // undefined outside a fence, else whether it is a shell block; the block's variables of several words
+  text.split(/\r?\n/).forEach((line, i) => {
+    const fence = /^\s*(?:`{3,}|~{3,})\s*(\w*)/.exec(line);
+    if (fence !== null) { block = block === undefined ? /^(?:sh|bash|zsh|shell)$/.test(fence[1]) : undefined; words = new Set(); return; }
+    if (block !== true) return;
+    const add = (match, why) => found.push({ file, line: i + 1, rule: "shell-paste", match, why, text: line.trim().slice(0, 200) });
+    if (/(?:^|\s)#(?:\s|$)/.test(line.replace(/'[^']*'|"[^"]*"/g, "''"))) add("#", "a comment in a shell block: zsh hands its words to the command (write it into the text around the block)");
+    const set = /^\s*(\w+)=(["']).*\s.*\2\s*$/.exec(line);
+    if (set !== null) words.add(set[1]);
+    for (const m of line.replace(/'[^']*'|"[^"]*"/g, "''").matchAll(/\$\{?(\w+)\}?/g)) if (words.has(m[1])) add(m[0], "a variable of several words, unquoted: zsh hands them over as one argument (write the words out)");
+  });
+  return found;
+}
+function shellPasteSelfTest() {
+  const failures = [], block = (line, lang = "sh") => `text\n\n\`\`\`${lang}\n${line}\n\`\`\`\n`;
+  for (const line of ["npm install -g x@next   # provides x", "# Review the preview.", "x check --input '{\"a\":1}' # DENY"]) if (shellPasteFindings(PROBE, block(line)).length !== 1) failures.push(`shell-paste does not flag: ${line}`);
+  for (const line of ["x --reason 'issue # 4'", "curl http://h/#part", "echo $#"]) if (shellPasteFindings(PROBE, block(line)).length !== 0) failures.push(`shell-paste flags: ${line}`);
+  const split = 'S="--a 1 --b 2"\nx y $S';
+  if (shellPasteFindings(PROBE, block(split)).length !== 1 || shellPasteFindings(PROBE, block(split.replace("$S", '"$S"'))).length !== 0) failures.push("shell-paste judges a variable of several words wrongly");
+  if (shellPasteFindings(PROBE, block("a = 1  # one", "python") + "# A heading\n").length !== 0) failures.push("shell-paste flags a line outside a shell block");
+  return failures;
+}
+
+const selfTestFailures = [...selfTest(), ...shellPasteSelfTest(), ...wordCapSelfTest(), ...testOrphanSelfTest(), ...depVersionSelfTest(), ...publishedReleasesSelfTest(), ...liveDepFailures];
 if (selfTestFailures.length > 0) {
   for (const failure of selfTestFailures) process.stderr.write(`check-coherence self-test: ${failure}\n`);
   process.exit(2);
@@ -650,7 +681,7 @@ const files = [...ROOT_FILES.filter((f) => { try { return statSync(join(ROOT, f)
   .filter(scanned)
   .sort();
 
-const findings = [...files.flatMap((file) => { const text = readFileSync(join(ROOT, file), "utf8"); return [...scanText(file, text), ...depVersionFindings(file, text, DEPS)]; }), ...wordCapFindings(), ...testOrphanFindings()];
+const findings = [...files.flatMap((file) => { const text = readFileSync(join(ROOT, file), "utf8"); return [...scanText(file, text), ...shellPasteFindings(file, text), ...depVersionFindings(file, text, DEPS)]; }), ...wordCapFindings(), ...testOrphanFindings()];
 
 if (json) {
   process.stdout.write(`${JSON.stringify({ ok: findings.length === 0, filesScanned: files.length, findings }, null, 2)}\n`);

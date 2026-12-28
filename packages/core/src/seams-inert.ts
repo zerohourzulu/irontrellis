@@ -13,7 +13,9 @@ import type { HistoryReadMetadata, HistoryReadOutcome } from "./history-read-obs
 /** The committed event a post-append seam is told about. */
 export type SeamCommitted = Readonly<{ eventId: string; position: number }>;
 /** The store's diagnostic counters (tests and benchmarks only). */
-export type StoreCounterName = "fullReplays" | "resumes" | "snapshotRebuilds" | "rootRecomputations" | "poolPrefixHashes" | "poolPrefixBytes" | "poolReloads" | "historyReads" | "packedItemIndexBuilds" | "packedItemIndexEvents" | "rotationBaseReplays";
+export type StoreCounterName = "fullReplays" | "resumes" | "snapshotRebuilds" | "rootRecomputations" | "poolPrefixHashes" | "poolPrefixBytes" | "poolReloads" | "historyReads" | "packedItemIndexBuilds" | "packedItemIndexEvents" | "rotationBaseReplays"
+  | "serialPrefixPasses" | "keptOpens" | "keptCompares" | "keptMatches" | "keptReadBytes" | "keptComparedBytes" | "keptSeeds" | "keptSeedBytes" | "keptPublished"
+  | "keptEmptied" | "keptGiveUps" | "keptStaged" | "keptCommits" | "keptCommitsVoid" | "keptBesideOwner" | "keptDenied";
 export const HISTORY_READS: Readonly<{
   beginEntry?: (metadata: HistoryReadMetadata) => unknown;
   settleEntry?: (token: unknown, outcome: HistoryReadOutcome) => void;

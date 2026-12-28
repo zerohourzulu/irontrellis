@@ -288,7 +288,7 @@ test("overlapping calls are explicitly BUSY; no second effect", async (t) => {
   const g = await f.open();
   const first = g.run("create_incident_ticket", title);
   await waitFor(() => f.count("tickets") === 1);
-  assert.equal((await g.run("create_incident_ticket", title)).status, "BUSY");
+  const second = await g.run("create_incident_ticket", title); assert.equal(second.status, "BUSY"); assert.match(second.nextStep, /Nothing was sent for this call\. Make it again when the other one has ended/);
   await first;
   assert.equal(f.count("tickets"), 1);
 });
@@ -417,8 +417,8 @@ test("a wrong signing key cannot impersonate the configured runtime", async (t) 
 test("report-write failure never returns an unretained response as durable evidence", async (t) => {
   const f = await fixture(t), g = await f.open();
   const op = operationIdentity(f.local.domain, f.config.operations[1].businessKey);
-  writeFileSync(join(f.config.storage, op.slice(4) + ".report.json"), "blocked", { mode: 0o600 });
-  const r = await g.run("create_incident_ticket", title);
+  const { setH2AwaitHook } = await import("../../core/test/support/seams-live.mjs"); setH2AwaitHook((name) => { if (name === "DISPATCH_START") writeFileSync(join(f.config.storage, op.slice(4) + ".report.json"), "blocked", { mode: 0o600 }); }); // put in the reply's place only once the call goes out: there before the run it would be a trace of an earlier sending, and nothing would be sent
+  const r = await g.run("create_incident_ticket", title).finally(() => setH2AwaitHook(undefined));
   assert.equal(r.status, "OUTCOME_UNKNOWN");
   assert.equal(r.upstreamResult, undefined);
   assert.equal((await g.run("create_incident_ticket", title)).status, "OUTCOME_UNKNOWN");
@@ -454,7 +454,7 @@ test("the CLI's setup command creates a connectable case and --help documents bo
   const made = spawnSync(process.execPath, [CLI, "setup", join(root, "case"), "--mode", "per-call"], { encoding: "utf8" });
   assert.equal(made.status, 0, made.stderr);
   const configFile = made.stdout.match(/MCP configuration: (.*)$/m)[1];
-  assert.equal(spawnSync(process.execPath, [CLI, "setup", join(root, "case")], { encoding: "utf8" }).status, 2);
+  assert.equal(spawnSync(process.execPath, [CLI, "setup", join(root, "case")], { encoding: "utf8" }).status, 2); assert.match(spawnSync(process.execPath, [CLI, "setup", join(root, "case")], { encoding: "utf8" }).stderr, /the folder already exists\. Name a new one: setup never writes into a folder that is there/);
   const { client } = await connectCli(t, configFile);
   assert.deepEqual((await client.listTools()).tools.map((x) => x.name), ["read_incident", "create_incident_ticket", "irontrellis_why"]);
   assert.equal((await client.callTool({ name: "read_incident", arguments: { document: "incident" } })).structuredContent.status, "FORWARDED");
@@ -848,7 +848,10 @@ const hookRuleCode = (f, action, resource, at) => {
 // The answer to a call of an agent without a current session, the same with or without a recording (publicError's form).
 const REFUSED_NOT_CURRENT = { status: "REFUSED", reason: "RUNTIME_NOT_CURRENT", mayHaveCommitted: false, detail: "the runtime admission is not current",
   // MR-173 (f22 step 3, G7): publicError adds the client's next step and the effect sentence (keys added, none renamed).
-  nextStep: "Start a new session, then make the call again.", outcome: "Nothing was dispatched." };
+  nextStep: "Ask the operator of this gateway; the steps are in docs/reference/REFUSALS.md under RUNTIME_NOT_CURRENT.", outcome: "Nothing was dispatched." };
+const REFUSED_PRIOR_NOT_CURRENT = { ...REFUSED_NOT_CURRENT, mayHaveCommitted: true,
+  nextStep: "Do not repeat this call. Ask the operator of this gateway to check what it did first.",
+  outcome: "This call may have been committed: do not repeat it before the operator of this gateway has checked the history." };
 const JOB_REQUESTS = { read_incident: ["read-document", "document:incident"], create_incident_ticket: ["create-ticket", "queue:incident"] };
 const clocked = (f, clock) => ({ ...f.local, now: () => Date.now() + clock.skew });
 const withStderr = async (work) => {
@@ -889,7 +892,7 @@ test("B6 item 7b, what the gateway records for a RUNTIME_NOT_CURRENT call (exact
     assert.deepEqual([refusalSpoolPathFor, refusalSideLogPathFor, renderedRequestLogPathFor].map((p) => existsSync(p(f.config.historyFile))), [false, false, false], `${label}: no spool, no side log (a job's resource renders nothing)`);
     assert.deepEqual(after.files, before.files, `${label}: no new file in the case directory (history side files, storage)`);
     assert.deepEqual(written, [], `${label}: no stderr line`);
-    for (const r of results) assert.deepEqual(r, REFUSED_NOT_CURRENT, `${label}: the answer, unchanged: ${JSON.stringify(r)}`);
+    for (const [i, r] of results.entries()) assert.deepEqual(r, i === 0 ? REFUSED_NOT_CURRENT : REFUSED_PRIOR_NOT_CURRENT, `${label}: the answer, unchanged: ${JSON.stringify(r)}`);
   }
 });
 
@@ -915,7 +918,7 @@ test("A-38.4 bound (exactly-once), the hook's mechanism: refused calls of a fenc
     const before = fencedFacts(f), started = Date.now(), answers = [];
     for (let i = 0; i < N; i += 1) answers.push(pattern === "alternating" && i % 2 === 1 ? await g.run("read_incident", { document: "incident" }) : await g.run("create_incident_ticket", { title: `flood ${i}` }));
     const elapsed = Date.now() - started, after = fencedFacts(f), added = after.events.slice(before.events.length);
-    answers.forEach((r, i) => assert.deepEqual(r, REFUSED_NOT_CURRENT, `${pattern} call ${i}`));
+    answers.forEach((r, i) => assert.deepEqual(r, pattern === "alternating" && i % 2 === 1 ? REFUSED_NOT_CURRENT : REFUSED_PRIOR_NOT_CURRENT, `${pattern} call ${i}`));
     assert.ok(after.bytes.subarray(0, before.bytes.length).equals(before.bytes), `${pattern}: appended only`);
     assert.deepEqual([...new Set(added.map((e) => e.type))], ["REQUEST_REFUSED"], `${pattern}: CONNECTOR refusals only, no other event`);
     for (const e of added) assert.deepEqual([e.data.refusalSource, e.data.runtimeSessionId, e.data.connector.connectorId, e.data.request.actorId], ["CONNECTOR", "gateway", "gateway", "worker"]);
@@ -965,7 +968,7 @@ test("A-38.4 recorder failures leave the answer unchanged (exactly-once): a conn
     const before = fencedFacts(f);
     const { value: r, written } = await withStderr(() => g.run("create_incident_ticket", { title: "after the fence" }));
     setH2AwaitHook(undefined);
-    assert.deepEqual(r, REFUSED_NOT_CURRENT, `${variant}: ${JSON.stringify(r)}`);
+    assert.deepEqual(r, REFUSED_PRIOR_NOT_CURRENT, `${variant}: ${JSON.stringify(r)}`);
     assert.deepEqual(written, [], `${variant}: no stderr line`);
     if (variant !== "signer late") assert.ok(fencedFacts(f).bytes.equals(before.bytes), `${variant}: nothing appended`);
   }

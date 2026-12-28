@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import * as core from '@ramex-labs/irontrellis/adapter';
 import {openConfiguredEventStore} from '@ramex-labs/irontrellis/adapter';
 import {record,requireCondition} from '@ramex-labs/irontrellis/adapter';
+import {confirmed} from './validation.mjs';
 
 /** Application-owned recovery. Neither method dispatches or re-prepares work. */
 export function createCooperativeRecovery({local,client,registry}) {
@@ -33,8 +34,8 @@ export function createCooperativeRecovery({local,client,registry}) {
   };
   return Object.freeze({
     close(){store.close();},
-    async lookup(input){const selected=select(input);return bind(await client.status(selected.identity.idempotencyKey),selected);},
+    async lookup(input){await confirmed(store);const selected=select(input);return bind(await client.status(selected.identity.idempotencyKey),selected);},
     // Coordinator privilege: expose this only to the application's operator.
-    async cancel(input){const selected=select(input);return bind(await client.cancel(selected.identity.idempotencyKey),selected);},
+    async cancel(input){await confirmed(store);const selected=select(input);return bind(await client.cancel(selected.identity.idempotencyKey),selected);},
   });
 }

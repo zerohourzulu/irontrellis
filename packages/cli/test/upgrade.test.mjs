@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -247,6 +247,41 @@ test("keyed opens outside the ordinary writer also warn, and a read or preview n
     assert.doesNotMatch(r.stderr, /Upgrade this history to 2\.4 first/);
     assert.deepEqual(readFileSync(history), before);
   }
+});
+
+test("signer test on a terminal warns about an old history, offers no upgrade and writes nothing", async t => {
+  const { history, dir } = await historyWithVersion(t, "2.2", { nextKey: true });
+  const files = () => Object.fromEntries(readdirSync(dir).sort().map(name => [name, readFileSync(join(dir, name), "utf8")]));
+  const before = files();
+  for (const key of ["current", "next"]) {
+    const r = runTerminal(["signer", "test", "--key", key, "--history", history], { input: "yes\n", encoding: "utf8", timeout: 15000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(recoveryWarning), r.stderr);
+    assert.match(r.stdout, /Nothing was written\./);
+    assert.doesNotMatch(r.stderr, /Upgrade this history to 2\.4 first/);
+    assert.deepEqual(files(), before);
+  }
+});
+
+test("checkpoint cosign on a terminal warns about an old history, offers no upgrade, and its pin is valid without one", async t => {
+  const { history, owner } = await historyWithVersion(t, "2.2");
+  await owner.createAgent({ id: "bea" }); await owner.checkpoint(); await owner.flush(); owner.close();
+  const resume = core.openHistoryStore(history, { trust: "CHECKPOINT_RESUME", witness: false }); resume.state(); resume.close(); // writes the snapshot
+  const before = [readFileSync(history), readFileSync(history + ".head")];
+  const cosign = ["checkpoint", "cosign", "--history", history, "--json"];
+  const r = runTerminal(cosign, { input: "yes\n", encoding: "utf8", timeout: 15000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.stderr.includes(recoveryWarning), r.stderr);
+  assert.doesNotMatch(r.stderr, /Upgrade this history to 2\.4 first/);
+  assert.deepEqual([readFileSync(history), readFileSync(history + ".head")], before, "neither the history nor .head is written");
+  // The pin is the one a run without a terminal signs, and it qualifies (its signature and roots verify) as a resume root.
+  const { keyId, position } = JSON.parse(r.stdout).cosigned, pins = readFileSync(history + ".reader-pins");
+  rmSync(history + ".reader-pins");
+  assert.equal(run(cosign).code, 0);
+  assert.deepEqual(readFileSync(history + ".reader-pins"), pins);
+  const reader = run(["checkpoint", "coverage", "--history", history, "--json"]).value.coverage.readers.find(k => k.keyId === keyId);
+  assert.deepEqual([reader.result, reader.qualifiedPositions], ["CHECKPOINT_RESUME", [position]]);
+  for (const args of [["checkpoint", "verify"], ["verify"]]) assert.equal(run([...args, "--history", history, "--json"]).code, 0);
 });
 
 test("explicit consent upgrades before creating a usable next-key commitment", async t => {

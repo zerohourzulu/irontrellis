@@ -186,6 +186,21 @@ export function entryBytesOfLine(line: RawLine, record: LogRecord): Uint8Array {
 const ENTRY_PREFIX = '{"entry":';
 
 /**
+ * After a failed append: cuts `written` bytes back to the `before` ones, if nobody else can have written the file since
+ * (`ownFile`: the lock is still held) and it holds exactly those bytes. When the cut fails or isn't made, the caller marks the
+ * witness failed, so nothing is appended behind a torn tail, and the next start cuts it.
+ */
+async function cutBack(handle: FileHandle, before: number, written: number, ownFile: () => boolean): Promise<void> {
+  try {
+    if (written === 0 || (await handle.stat()).size !== before + written || !ownFile()) return;
+    await handle.truncate(before);
+    await handle.sync();
+  } catch {
+    // see above
+  }
+}
+
+/**
  * The append side of `log.jsonl` plus random access to earlier lines. All
  * appends must be serialized by the caller (the witness holds one mutex).
  */
@@ -234,6 +249,9 @@ export class LogFile {
     try {
       // Non-blocking, checked with fstat on this handle: a FIFO swapped in since the scan is refused, not waited on.
       log.#append = await openRegularFileForAppend(path, 0o600);
+      // A process that died after a write and before its fsync leaves lines that read well but may not be on the disk. What is
+      // read here will be confirmed to clients, so it is made durable before the first answer; when that fails, there is no start.
+      await log.#append.sync();
       if (created) fsyncDir(dirname(path));
       log.#readFd ??= openRegularFileSync(path);
     } catch (error) {
@@ -251,6 +269,20 @@ export class LogFile {
     return this.#size;
   }
 
+  /**
+   * Where a page of whole lines from `start` ends (exclusive, at most `stop`): before it passes `maxBytes`, but never before
+   * its first line, so that following the pages reaches every line. Nothing is read.
+   */
+  pageEnd(start: number, stop: number, maxBytes: number): number {
+    let end = start, bytes = 0;
+    while (end < stop) {
+      bytes += this.#lengths[end] ?? 0;
+      if (bytes > maxBytes && end > start) break;
+      end += 1;
+    }
+    return end;
+  }
+
   /** Appends one line and fsyncs; on failure the file is cut back to its previous length (and the error rethrown). */
   async append(record: LogRecord): Promise<void> {
     return this.appendAll([record]);
@@ -258,9 +290,10 @@ export class LogFile {
 
   /**
    * Appends consecutive lines with one write and one fsync (the entries of one decision); on failure the file is cut back
-   * to its previous length (and the error rethrown). Nothing is acknowledged before every line is durable.
+   * to its previous length (and the error rethrown). Nothing is acknowledged before every line is durable. The cut needs
+   * `ownFile`, as in `CheckpointFile.append`.
    */
-  async appendAll(records: readonly LogRecord[]): Promise<void> {
+  async appendAll(records: readonly LogRecord[], ownFile: () => boolean = () => true): Promise<void> {
     if (this.#append === undefined) throw new Error("log is closed");
     const texts: string[] = [];
     for (const [n, record] of records.entries()) {
@@ -275,8 +308,8 @@ export class LogFile {
     const lines = texts.map((text) => UTF8.encode(text));
     const bytes = Buffer.concat(lines);
     const before = this.#size;
+    let written = 0;
     try {
-      let written = 0;
       while (written < bytes.length) {
         const { bytesWritten } = await this.#append.write(bytes, written, bytes.length - written);
         written += bytesWritten;
@@ -287,12 +320,7 @@ export class LogFile {
         this.#created = false;
       }
     } catch (error) {
-      try {
-        await this.#append.truncate(before);
-        await this.#append.sync();
-      } catch {
-        // the caller marks the witness failed; the torn tail is cut at the next start
-      }
+      await cutBack(this.#append, before, written, ownFile);
       throw error;
     }
     let offset = before;
@@ -361,38 +389,45 @@ export function readCheckpoints(path: string, warn: Warn, repair: boolean): Chec
 
 export class CheckpointFile {
   readonly #handle: FileHandle;
-  #created: boolean;
-  readonly #path: string;
+  /** The file's length after its last whole line. */
+  #size: number;
 
-  private constructor(path: string, handle: FileHandle, created: boolean) {
-    this.#path = path;
+  private constructor(handle: FileHandle, size: number) {
     this.#handle = handle;
-    this.#created = created;
+    this.#size = size;
   }
 
+  /** Opens (creating when missing) the file as `readCheckpoints` left it: whole lines only. It and its folder are fsynced first (see `LogFile.open`). */
   static async open(path: string): Promise<CheckpointFile> {
-    let created = false;
+    const handle = await openRegularFileForAppend(path, 0o600);
     try {
-      statSync(path);
+      await handle.sync();
+      fsyncDir(dirname(path));
+      return new CheckpointFile(handle, (await handle.stat()).size);
     } catch (error) {
-      if (errnoCode(error) !== "ENOENT") throw error;
-      created = true;
+      await handle.close();
+      throw error;
     }
-    return new CheckpointFile(path, await openRegularFileForAppend(path, 0o600), created);
   }
 
-  async append(record: CheckpointRecord): Promise<void> {
+  /**
+   * Appends one line and fsyncs. On failure (a full disk) the file is cut back to its previous length and the error rethrown: the
+   * checkpoint was not published. The cut needs `ownFile`: this witness still holds the data directory's lock.
+   */
+  async append(record: CheckpointRecord, ownFile: () => boolean): Promise<void> {
     const bytes = UTF8.encode(`${canonicalEncode(record)}\n`);
     let written = 0;
-    while (written < bytes.length) {
-      const { bytesWritten } = await this.#handle.write(bytes, written, bytes.length - written);
-      written += bytesWritten;
+    try {
+      while (written < bytes.length) {
+        const { bytesWritten } = await this.#handle.write(bytes, written, bytes.length - written);
+        written += bytesWritten;
+      }
+      await this.#handle.sync();
+    } catch (error) {
+      await cutBack(this.#handle, this.#size, written, ownFile);
+      throw error;
     }
-    await this.#handle.sync();
-    if (this.#created) {
-      fsyncDir(dirname(this.#path));
-      this.#created = false;
-    }
+    this.#size += bytes.length;
   }
 
   async close(): Promise<void> {
@@ -455,7 +490,7 @@ function inspectLock(path: string): LockView {
   }
 }
 
-/** Removes the stale lock `view` saw, race-free (renamed aside, deleted only if it is the very file judged stale), like the core store. */
+/** Removes the stale lock `view` saw (renamed aside, deleted only if it is the very file judged stale), like the core store. */
 function reclaimLock(path: string, view: LockView): boolean {
   const aside = `${path}.stale-${process.pid}-${Date.now()}`;
   try {
@@ -503,7 +538,7 @@ export function acquireServerLock(dataDir: string, options: Readonly<{ force?: b
         if (reclaimLock(path, view)) continue;
       }
       const holder = view.holder === undefined ? "" : ` (pid ${String(view.holder.pid)} on ${String(view.holder.hostname)})`;
-      throw new DataError(`another witness server holds the lock${holder}; if it is not running, restart with --force-unlock or remove ${path}`, LOCK_FILE);
+      throw new DataError(`${holder === "" ? "a witness server holds the lock, or one that ended left it (its holder cannot be read)" : `another witness server holds the lock${holder}`}: ${path}. Leave it intact. Check every host, container and automatic restart that uses this data directory. Only when none of them runs a witness server on it, follow docs/reference/witness-service.md, "Commands and signals" (--force-unlock)`, LOCK_FILE);
     }
     try {
       writeAllSync(fd, JSON.stringify({ pid: process.pid, hostname: hostname(), createdAt: Date.now() }));

@@ -18,6 +18,7 @@ import {
 import { interrupt } from "@langchain/langgraph";
 export type Call = GovernedCall;
 export interface ExecutionBackend<R> {
+  /** Advisory: the answer for this moment. It reserves nothing; ALLOW lets the shim go on to `record`, which must decide again. */
   decide(call: Call): Promise<Readonly<{ verdict: string }>>;
   record(call: Call, guards: Readonly<{ assertCurrent: Guard }>): Promise<R>;
 }
@@ -46,10 +47,50 @@ export class GovernanceBlocked extends Error {
   }
 }
 export class ResultWithheld extends Error {
-  constructor() {
-    super("Tool result withheld after dispatch; do not retry the effect");
+  constructor(options?: ErrorOptions) {
+    super("Tool result withheld after dispatch; do not retry the effect", options);
     this.name = "ResultWithheld";
   }
+}
+/**
+ * What the model is told when the tool call throws. The SDK's own text is "Please try again", also after the tool has run.
+ * Fixed texts only: nothing of any other error is passed on, because it can hold secrets.
+ */
+export function toolErrorText(error: unknown): string {
+  return error instanceof ResultWithheld || error instanceof GovernanceBlocked
+    ? error.message
+    : "The tool call ended with an error. It is not known whether the tool acted. Do not repeat the call until someone has checked.";
+}
+/**
+ * Once a tool has an errorFunction, the SDK writes String(error) into its trace, which by default leaves this machine. So for
+ * errors that are not the shim's only that answer is replaced; the error itself, its message, code and cause stay as they are.
+ */
+function withoutTraceText(error: unknown): unknown {
+  if (typeof error === "object" && error !== null && !(error instanceof ResultWithheld || error instanceof GovernanceBlocked))
+    Reflect.defineProperty(error, "toString", { value: () => "Error: details withheld from the trace; read the error's message", configurable: true });
+  return error;
+}
+/** After the effect: whatever goes wrong here must not read as "try again". The cause stays on the error for the operator. */
+async function afterEffect<R>(step: () => R | Promise<R>): Promise<R> {
+  try {
+    return await step();
+  } catch (cause) {
+    throw cause instanceof ResultWithheld ? cause : new ResultWithheld({ cause });
+  }
+}
+/**
+ * What the host may conclude from an error that `record` threw: that the call was not admitted only if the error itself says so. The two
+ * facts are added to the error; it stays the same error otherwise, and nothing is repeated.
+ */
+function withRecordFacts(error: unknown): unknown {
+  if (typeof error !== "object" || error === null || error instanceof ResultWithheld) return error;
+  const persisted = (error as { admissionMayHavePersisted?: unknown }).admissionMayHavePersisted !== false;
+  const notice = persisted
+    ? "It is not known whether this call was recorded or the tool acted. Look the call up before you repeat it."
+    : "This call was not admitted, and the tool did not run.";
+  for (const [name, value] of Object.entries({ admissionMayHavePersisted: persisted, notice }))
+    Reflect.defineProperty(error, name, { value, enumerable: true, configurable: true, writable: true });
+  return error;
 }
 async function run<R>(
   backend: ExecutionBackend<R>,
@@ -60,11 +101,23 @@ async function run<R>(
   const decision = await backend.decide(call);
   assertGuard(guard);
   if (decision.verdict !== "ALLOW") throw new GovernanceBlocked();
-  const result = await backend.record(call, { assertCurrent: guard });
-  assertGuard(guard);
-  return result;
+  let result: R;
+  try {
+    result = await backend.record(call, { assertCurrent: guard });
+  } catch (error) {
+    throw withRecordFacts(error);
+  }
+  return afterEffect(() => {
+    assertGuard(guard);
+    return result;
+  });
 }
-/** Spread these options into the real SDK tool(). Binders read authenticated runner context, never argument identity. */
+/**
+ * Spread these options into the real SDK tool(). Binders read authenticated runner context, never argument identity.
+ *
+ * The SDK handles a person's "no" without calling the shim, so the shim cannot remember it: the same saved run state answered
+ * "yes" later runs the tool if the agent's authority is current. Delete the saved state after each answer.
+ */
 export function openAIToolShim<R, I, C>(
   raw: Readonly<{
     backend: ExecutionBackend<R>;
@@ -85,6 +138,8 @@ export function openAIToolShim<R, I, C>(
     throw TypeError("OpenAI route required");
   return Object.freeze({
     needsApproval: true as const,
+    /** An `errorFunction` written after the spread replaces this one: return `toolErrorText(error)` from it. */
+    errorFunction: (_context: unknown, error: unknown): string => toolErrorText(error),
     inputGuardrails: [
       defineToolInputGuardrail<C>({
         name: "irontrellis_authority",
@@ -106,11 +161,16 @@ export function openAIToolShim<R, I, C>(
       context?: RunContext<C>,
       details?: Readonly<{ toolCall?: ToolInputGuardrailData<C>["toolCall"] }>,
     ): Promise<R> {
-      const call = captureCall(
-        options.executionCall(input, context, details),
-        options.route,
-      );
-      return run(options.backend, call, options.assertCurrent);
+      try {
+        const call = captureCall(
+          options.executionCall(input, context, details),
+          options.route,
+        );
+        return await run(options.backend, call, options.assertCurrent);
+      } catch (error) {
+        // Only the SDK passes the details of a tool call, and only the SDK writes a trace.
+        throw details?.toolCall === undefined ? error : withoutTraceText(error);
+      }
     },
   });
 }
@@ -150,7 +210,7 @@ export async function langGraphInterrupt<R>(
   }
   return run(options.backend, call, options.assertCurrent);
 }
-/** Withholding preserves the already incurred effect; failure to persist the observation also withholds. */
+/** Withholding preserves the already incurred effect; any error in here, a failed observation included, also withholds. */
 export async function releaseResult<R>(
   raw: Call,
   result: R,
@@ -161,21 +221,23 @@ export async function releaseResult<R>(
     observe: Observer;
   }>,
 ): Promise<R> {
-  const call = captureCall(raw, capture(options.route));
-  assertGuard(options.assertCurrent);
-  const released: unknown = options.release();
-  if (types.isPromise(released))
-    Promise.prototype.then.call(released, undefined, () => undefined);
-  if (released === true) {
+  return afterEffect(async () => {
+    const call = captureCall(raw, capture(options.route));
     assertGuard(options.assertCurrent);
-    return result;
-  }
-  await options.observe({
-    kind: "RESULT_WITHHELD",
-    call,
-    callHash: approvalHash(call),
-    externalOutcome: "NOT_PROVEN",
+    const released: unknown = options.release();
+    if (types.isPromise(released))
+      Promise.prototype.then.call(released, undefined, () => undefined);
+    if (released === true) {
+      assertGuard(options.assertCurrent);
+      return result;
+    }
+    await options.observe({
+      kind: "RESULT_WITHHELD",
+      call,
+      callHash: approvalHash(call),
+      externalOutcome: "NOT_PROVEN",
+    });
+    assertGuard(options.assertCurrent);
+    throw new ResultWithheld();
   });
-  assertGuard(options.assertCurrent);
-  throw new ResultWithheld();
 }

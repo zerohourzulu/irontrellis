@@ -429,3 +429,65 @@ test("the plan names its source and target relative to itself: a copy moved toge
   writeFileSync(join(moved, "t2.jsonl.migration-plan.json"), `${JSON.stringify(absolutePlan)}\n`);
   assert.equal(migrationStatus(join(moved, "t2.jsonl.migration-plan.json")).phase, "FENCED");
 });
+
+test("a migrated history in use: later owner and session records leave the status FENCED and verified; a target that is cut back or not this migration's is a problem", async (t) => {
+  const { openLocalOwner, openLocalRuntime } = core;
+  const dir = workspace(t), source = join(dir, "legacy.jsonl"), target = join(dir, "t2.jsonl"), worker = generateKeyPair("ed25519", "k:a");
+  const legacy = createLocalDomain({ format: LEGACY_FORMAT, [FORMAT1_TEST_TOOLING]: true });
+  const c = await createLocalOwner({ historyFile: source, domain: legacy, owner: "operations", controller: "operator", now: () => 100, format: LEGACY_FORMAT, [FORMAT1_TEST_TOOLING]: true });
+  await c.createAgent({ id: "a" });
+  c.close();
+  copyFileSync(source, join(dir, "same.jsonl")); copyFileSync(`${source}.head`, join(dir, "same.jsonl.head"));
+  const options = { source, target, now: () => 5000, signer: owner(), nextKey: false, migrationId: MIGRATION_ID };
+  const { plan, targetHead } = await migrateHistory(options);
+  const status = () => { const s = migrationStatus(plan); return [s.phase, s.verified, s.problems]; };
+  const done = ["FENCED", true, []];
+  assert.deepEqual(status(), done);
+  const written = readFileSync(target), pinned = readFileSync(`${target}.head`);
+  const at = targetHead.canonicalTime + 1000;
+  t.diagnostic(`the migrated head's time: ${targetHead.canonicalTime}`);
+  const local = { historyFile: target, domain: { protocol: "irontrellis", version: "2", deploymentId: legacy.deploymentId }, owner: "operations", controller: "operator", now: () => at };
+  const used = openLocalOwner({ ...local, signer: owner() });
+  await used.admitRuntime({ session: "s:a", agent: "a", epoch: 1, key: "k:a", scheme: worker.scheme, credential: worker.credential, expiresAt: at + 9000 });
+  assert.deepEqual(status(), done, "after an owner's record");
+  used.close();
+  const runtime = openLocalRuntime({ ...local, session: "s:a", signHash: signHashWith(worker) });
+  await runtime.recordRefusal({ refusalId: "refusal:1", request: { actorId: "a", action: "read", resource: "nowhere:1", claimedAt: at } });
+  runtime.close?.();
+  const pin = JSON.parse(readFileSync(`${target}.head`, "utf8"));
+  assert.ok(pin.position > pin.attestation.head.position, "a session's record moves the pin, not the owner's attestation");
+  assert.deepEqual(status(), done, "after a session's record");
+  // The same command again touches nothing; a fence that was lost is written again and names the head it found.
+  const inUse = readFileSync(target);
+  assert.equal((await migrateHistory(options)).phase, "FENCED");
+  rmSync(migratedMarkerPathFor(source));
+  assert.deepEqual(status(), ["PINNED", true, []], "without its fence");
+  assert.equal((await migrateHistory(options)).phase, "FENCED");
+  assert.deepEqual(readFileSync(target), inUse);
+  assert.ok(JSON.parse(readFileSync(migratedMarkerPathFor(source), "utf8")).targetHead.position > targetHead.position);
+  assert.deepEqual(status(), done, "with a fence written later");
+  // Cut back below its pin, but not below the migration: later records are gone.
+  const lines = inUse.toString().trimEnd().split("\n"), wanted = `the fence's target head is not the target's`;
+  writeFileSync(target, `${lines.slice(0, -1).join("\n")}\n`);
+  let [phase, verified, problems] = status();
+  assert.deepEqual([phase, verified], ["WRITTEN", false]);
+  assert.ok(problems.includes("the pin does not carry the owner's attestation of the target head"), problems.join("; "));
+  // Shorter than the plan's events.
+  writeFileSync(target, `${lines.slice(0, 1).join("\n")}\n`);
+  [phase, verified, problems] = status();
+  assert.deepEqual([phase, verified], ["PLANNED", false]);
+  assert.match(problems[0], /^the target does not open: .*migrated prefix incomplete/);
+  // Another migration of the same source, in use too: every check of the genesis passes; the plan's disposition record tells them apart.
+  const other = join(dir, "other.jsonl");
+  const { targetHead: otherHead } = await migrateHistory({ ...options, source: join(dir, "same.jsonl"), target: other, migrationId: `0x${"5e".repeat(32)}` });
+  const second = openLocalOwner({ ...local, historyFile: other, now: () => otherHead.canonicalTime + 1000, signer: owner() });
+  await second.createAgent({ id: "b" });
+  second.close();
+  for (const suffix of ["", ".head"]) copyFileSync(`${other}${suffix}`, `${target}${suffix}`);
+  [phase, verified, problems] = status();
+  assert.deepEqual([phase, verified], ["PLANNED", false]);
+  assert.equal(problems[0], "the events after the transcribed prefix are not the plan's disposition records");
+  // Back to what the migration wrote.
+  writeFileSync(target, written); writeFileSync(`${target}.head`, pinned);
+  assert.deepEqual(status(), ["PINNED", false, [wanted]], "the fence written later names a head that this file does not have");
+});

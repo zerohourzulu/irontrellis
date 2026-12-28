@@ -11,7 +11,8 @@
  *   - "none early" at the real 2,000 ms wait (was: listener, idle)      -> "the screen's read wait at the real two-second deadline"
  *   - a complete line met after a forward step of the wall clock gives no hand-back and exactly one WALL_CLIP
  *     (was: listener, stepped)                                          -> "a complete line that arrives after the wall deadline"
- * The two replay rows are unchanged.
+ * The two replay rows are unchanged by it. Since 23 December 2026 the stepped one judges each step by when it really came, and a
+ * third row makes one come late.
  *
  * Counts (environment): WALL_CLIP_EXPIRIES (default 40: a smoke; the pass condition is 1500 or more), WALL_CLIP_WAVE (listener
  * connections open at once, default 50), WALL_CLIP_STEP_MS (default 3000; at least 50).
@@ -66,6 +67,15 @@ function assertListenerClosed(r, wrote) {
   assert.deepEqual(r.json.stopLines, STOP_NOTHING, "the listener's stop text counts nothing and has no third line: " + JSON.stringify(r.json));
 }
 
+/** A stepped replay: EXPIRIES steps came in time and each counted exactly one WALL_CLIP; a step that came late counted none (the
+ * driver's header gives the rule). A step in between may count one or none, so the total can be above EXPIRIES by those. */
+function assertSteppedReplay(r) {
+  assert.deepEqual(r.json.wrong, [], "one WALL_CLIP for each step in time, none for a late one: " + JSON.stringify(r.json));
+  assert.equal(r.json.expiries, EXPIRIES, "enough steps came in time (else the machine was too slow to say anything): " + JSON.stringify(r.json));
+  assert.equal(r.json.steps, EXPIRIES + r.json.lateSteps + r.json.openSteps, "every attempt made its step and is accounted for: " + JSON.stringify(r.json));
+  assert.ok(r.json.wallClip >= EXPIRIES && r.json.wallClip <= EXPIRIES + r.json.openSteps, "one WALL_CLIP for each stepped expiry: " + JSON.stringify(r.json));
+}
+
 for (const mode of ["listener", "replay"]) {
   const opts = { ...(mode === "listener" ? POSIX : {}), timeout: BOUND_MS + 30_000 };
   if (mode === "listener") {
@@ -103,13 +113,40 @@ for (const mode of ["listener", "replay"]) {
     t.diagnostic("WALL-CLIP " + (r.json === undefined ? "no result" : JSON.stringify(r.json)));
     assert.ok(r.json !== undefined, "the driver printed its result: exit " + r.code + " " + r.signal + " " + r.stderr);
     assert.ok(r.json.steps > 0, "the clock step was made: " + JSON.stringify(r.json));
-    assert.equal(r.json.steps, mode === "replay" ? EXPIRIES : Math.ceil(EXPIRIES / WAVE), "one step for each " + (mode === "replay" ? "expiry" : "wave") + ": " + JSON.stringify(r.json));
-    assert.equal(r.json.expiries, EXPIRIES, "every expiry happened: " + JSON.stringify(r.json));
-    assert.ok(r.json.wallClip > 0, "a real step past the wall deadline was not counted: " + JSON.stringify(r.json));
-    assert.equal(r.json.wallClip, EXPIRIES, "one WALL_CLIP for each stepped expiry: " + JSON.stringify(r.json));
+    assertSteppedReplay(r);
     assert.equal(r.code, 0, r.stderr);
   });
 }
+
+// The rule for a late step, made to happen: the timer that steps the clock can fire after the deadline it should cut short (a busy
+// machine; GitHub, macOS, 23 December 2026: 39 WALL_CLIP for 40 steps). Then no disagreement is left to count.
+test("WALL_CLIP, replay, stepped, one step after its deadline: that one counts none, and " + EXPIRIES + " steps in time still count one each", { timeout: BOUND_MS + 30_000 }, async (t) => {
+  const r = await drive(["--mode", "replay", "--expiries", String(EXPIRIES), "--step-ms", String(STEP_MS), "--late-step", "1", "--expect", "nonzero"]);
+  t.diagnostic("WALL-CLIP " + (r.json === undefined ? "no result" : JSON.stringify(r.json)));
+  assert.ok(r.json !== undefined, "the driver printed its result: exit " + r.code + " " + r.signal + " " + r.stderr);
+  assert.ok(r.json.lateSteps >= 1, "guard: the first step came after its deadline: " + JSON.stringify(r.json));
+  assertSteppedReplay(r);
+  assert.equal(r.code, 0, r.stderr);
+});
+
+// The one-millisecond tolerance of the count, with both clocks fixed (the rows above meet it only by chance, in runs of many
+// expiries: Date.now() gives whole milliseconds, so the wall deadline can pass up to a millisecond before the monotonic one).
+test("WALL_CLIP, the count's one-millisecond tolerance with fixed clock readings: a disagreement of more than one whole millisecond is counted, a rounding difference and a pause between the two readings are not", async (t) => {
+  const { remainingScreenMs } = await import("../dist/guard-handback.js");
+  const read = (wall, ...mono) => {
+    let clips = 0;
+    const last = mono.at(-1);
+    const now = [t.mock.method(performance, "now", () => mono.shift() ?? last), t.mock.method(Date, "now", () => wall)];
+    try { return [remainingScreenMs({ mono: 1000.5, wall: 5000, onWallClip: () => { clips += 1; } }), clips]; }
+    finally { for (const m of now) m.mock.restore(); }
+  };
+  assert.deepEqual(read(4990, 980.5), [10, 0], "time left on both clocks: the smaller");
+  assert.deepEqual(read(5000, 980.5), [0, 1], "20 ms left on the monotonic clock when the wall deadline passed: counted once");
+  assert.deepEqual(read(5000, 998.9), [0, 1], "two whole milliseconds apart: counted");
+  assert.deepEqual(read(5000, 999.1), [0, 0], "one whole millisecond apart: a rounding difference, not counted");
+  assert.deepEqual(read(5000, 998.9, 1000.2), [0, 0], "a pause between the two readings: the second one decides");
+  assert.deepEqual(read(5000, 1000.5), [0, 0], "both deadlines passed: not counted");
+});
 
 // MR-578 addendum (a), in process (no listener, no socket). What the listener's idle row showed before MR-578 and the 25 ms
 // replay does not: at the REAL wait, GUARD_WAIT_MS (2,000 ms), the screen's read wait (the wake loop over

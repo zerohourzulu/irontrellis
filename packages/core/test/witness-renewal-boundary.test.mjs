@@ -1,4 +1,4 @@
-import {EngineError} from '../src/errors.ts';
+import "../../../scripts/test-runner-only.mjs"; import {EngineError} from '../src/errors.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {renewWitnessRead,isWitnessRenewalFailure,retainWitnessOutcome,priorWitnessOutcome} from '../src/witness-renewal.ts';

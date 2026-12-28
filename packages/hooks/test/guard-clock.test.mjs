@@ -1,5 +1,5 @@
 // Ordinary route and elapsed checks. This file never launches a real hook.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import test from "node:test";
 import { nodeClientEntry } from "../dist/guard-clock.js";
 import { GUARD_EVENTS, SESSION_WAITS, frontIsOn, frontLimitMs } from "../bin/guard-events.mjs";

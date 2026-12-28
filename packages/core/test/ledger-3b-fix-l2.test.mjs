@@ -6,7 +6,7 @@
 //         current scope's own view, and the outer scope itself, are unaffected.
 //  LIVE   control: the current slot's view shown again by a nested scope is accepted.
 // Red on the parent (L1 commit): the nested scope accepts the old view and its operation reads the new slot's bytes.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 

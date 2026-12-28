@@ -24,6 +24,11 @@ export type Action = Readonly<{
 }>;
 /** `at` defaults to the host clock on an owner handle and to the head time for a bare `observeHistory`; `expectHead` pins the observation. */
 export type ObservationOptions = Readonly<{ at?: number; expectHead?: HistoryHead }>;
+/**
+ * An answer about the captured history at `head` and `evaluationTime`, never a permission to act later: it reserves nothing,
+ * and it looks at grants, prohibitions and budgets, not at the runtime session or the role tenure. Before acting, ask again
+ * with the current history and time, or use a recording path (`openLocalExecution(...).run`), which decides again itself.
+ */
 export type Decision = Readonly<{
   scope: "CAPTURED_HISTORY_ONLY";
   executionCapability: false;
@@ -123,7 +128,10 @@ function observeStateOwned(state: ReplayState, options: ObservationOptions = {},
   }));
 }
 
-/** A frozen observation of a caller-supplied history (no file, no owner handle). Default time is the head time. */
+/**
+ * A frozen observation of a caller-supplied history (no file, no owner handle). Default time is the head time: a grant that has
+ * run out since the last event still answers ALLOW there. Give `at` to ask about now.
+ */
 export function observeHistory(input: readonly CanonicalEvent[] | unknown, options: ObservationOptions = {}): Observation {
   const o = record(options, [], ["at", "expectHead"]);
   return observeState(replayHistory(input), o as ObservationOptions);

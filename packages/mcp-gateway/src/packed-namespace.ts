@@ -33,7 +33,11 @@ export type Namespace = Readonly<{ entries: readonly NamespaceEntry[]; allowance
 export type NamespaceSource = Readonly<{ entries: Iterable<NamespaceEntry>; allowance: number; highWater: HighWater | null }>;
 export type NamespaceIdentity = Readonly<{ historyId: string; slot: string | null }>;
 
-const HIGH_WATER = "high-water.json";
+const HIGH_WATER = "high-water.json", NOT_A_PACKED_NAME = " is not a name packing writes";
+/** The name in packed/ that the loader refused because packing writes no such name; undefined for every other refusal. A record's own
+ * file with a wrong mode or size is another refusal with the same code: nobody may be told to move that one away. */
+export const strayNameOf = (error: unknown): string | undefined => error instanceof GatewayError && error.detail?.startsWith("packed/") === true && error.detail.endsWith(NOT_A_PACKED_NAME)
+  ? error.detail.slice("packed/".length, -NOT_A_PACKED_NAME.length) : undefined;
 /** §14: the names packed/ may hold in all, after recovery. */
 export const packedBound = (allowance: number): number => (allowance >= MAX_SEGMENTS ? 18 * allowance + 2 : 18 * (allowance + 1) + 2);
 export const defaultAllowance = (admissions: number): number => Math.min(Math.max(0, admissions), MAX_SEGMENTS);
@@ -96,7 +100,7 @@ export function loadNamespace(dir: string, admissions: number, identity: Namespa
   try {
     for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
       const parsed = parsePackedName(entry.name);
-      if (parsed === undefined) throw new GatewayError("PACK_UNKNOWN_ENTRY", false, `packed/${entry.name.slice(0, 80)} is not a name packing writes`);
+      if (parsed === undefined) throw new GatewayError("PACK_UNKNOWN_ENTRY", false, `packed/${entry.name.slice(0, 80)}${NOT_A_PACKED_NAME}`);
       if (++total > packedBound(allowance)) throw tooLarge("TOTAL", `packed/ holds more than ${packedBound(allowance)} names`);
       const seq = seqOf(parsed);
       if (seq > maxSeq()) throw tooLarge(parsed.kind.toUpperCase().replace("-", "_"), `packed/${entry.name} carries sequence number ${seq}; at most ${maxSeq()} is allowed`);
@@ -132,10 +136,10 @@ export function loadNamespace(dir: string, admissions: number, identity: Namespa
     if (highest > allowance || highest < allowance - 1) throw tampered("PACK_INDEX_MISSING", `packed/ holds final indexes up to ${highest}; its high-water record says ${allowance}`, HIGH_WATER);
   } else if (highest > allowance) {
     // r3 §3.10 and its table (Astra-Review IMPL-03): no record, and a dense run 1..n above what this history accounts for is
-    // HIGH_WATER_MISSING, naming n and the two remedies; a run with a gap is PACK_INDEX_MISSING (below), never this.
+    // HIGH_WATER_MISSING, naming n and the remedy; a run with a gap is PACK_INDEX_MISSING (below), never this.
     let dense = true;
     for (let s = 1; s <= highest; s += 1) if (!finals.has(s)) dense = false;
-    if (dense) throw tooLarge("HIGH_WATER_MISSING", `packed/ holds ${highest} index files, numbered 1 to ${highest}, and no high-water record; this history accounts for ${allowance}. Nothing was read, deleted or changed. Put packed/high-water.json back from your last snapshot. If there is none and the ${highest} index files are yours, the owner states that number: \`irontrellis-mcp-ops recover-storage --config <gateway.json> --accept-segments ${highest}\`.`);
+    if (dense) throw tooLarge("HIGH_WATER_MISSING", `packed/ holds ${highest} index files, numbered 1 to ${highest}, and no high-water record; this history accounts for ${allowance}. Nothing was read, deleted or changed. Put back the history and the record directory that belong together, from the same backup.`);
   }
   // The same shape as Astra-Review A5: the maximum above is one pass over the final indexes, this density scan another.
   closeBudgetCheckpoint("namespace.dense.scan");

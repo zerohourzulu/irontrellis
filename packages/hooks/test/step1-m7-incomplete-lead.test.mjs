@@ -5,7 +5,7 @@
  * hook's origins complete and the trial's own) stays an independent miss. The seven cases of RC33-VERDICT-RULE-CHECK-01.md;
  * Linux, deadline 2,400 ms, Core and the hook required, stages session-wait and admission.
  */
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { judgeTrial } from "./support/step1-m7-verdict.mjs";
 

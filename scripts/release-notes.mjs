@@ -27,6 +27,22 @@ export function releaseNotes(changelog, version) {
   return body + "\n";
 }
 
+const DEADLINE_HEADING = "### When a tool check takes too long";
+const DEADLINE_HEADER = "| Host | Host version | System | Installation | Tool events | Hook target | Host timeout |";
+
+/**
+ * The entry whose deadline table is the current one: this release's, if it has the heading or the table, else the
+ * 1.0.0-rc.4 entry, to which the known issues link. So a release without a table of its own is still checked.
+ */
+export function deadlineEntry(changelog, body) {
+  if (body.split("\n").some((line) => [DEADLINE_HEADING, DEADLINE_HEADER].includes(line.trim()))) return body;
+  const lines = changelog.split(/\r?\n/);
+  const first = lines.findIndex((line) => line.startsWith("## [1.0.0-rc.4]"));
+  if (first < 0) throw new Error("CHANGELOG.md has no entry with the Hooks deadline table");
+  const next = lines.findIndex((line, i) => i > first && line.startsWith("## ["));
+  return lines.slice(first + 1, next < 0 ? undefined : next).join("\n");
+}
+
 // Check the deadline table against the same source shipped with Hooks.
 // The release owner still matches each named host version to its real-host results.
 export function checkDeadlineTable(body, source, events) {
@@ -36,11 +52,11 @@ export function checkDeadlineTable(body, source, events) {
   const { FRONT_COMBINATIONS, GUARD_EVENTS, HOOK_TIMEOUTS, frontLimitMs, WORKERS_PER_ROUTE } = events;
   const pending = new Set(FRONT_COMBINATIONS);
   if (pending.size !== FRONT_COMBINATIONS.length) throw new Error("Duplicate Hooks route in FRONT_COMBINATIONS");
-  const heading = "### When a tool check takes too long";
+  const heading = DEADLINE_HEADING;
   const counts = [...body.matchAll(/\ball (\d+) places for the same host/g)];
   if (counts.some((m) => m[1] !== String(WORKERS_PER_ROUTE))) throw new Error("Check the worker count in CHANGELOG.md");
 
-  const header = "| Host | Host version | System | Installation | Tool events | Hook target | Host timeout |";
+  const header = DEADLINE_HEADER;
   const lines = body.split("\n").map((line) => line.trim());
   const start = lines.indexOf(header);
   if (start < 0 && pending.size === 0) return;
@@ -92,11 +108,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const { version } = JSON.parse(read("packages/core/package.json"));
     const witness = JSON.parse(read("packages/witness/package.json"));
     if (!version || version !== witness.version) throw new Error("Core and witness need the same release version");
-    const body = releaseNotes(read("CHANGELOG.md"), version);
-    if (version === "1.0.0-rc.4") {
-      const source = read("packages/hooks/bin/guard-events.mjs");
-      checkDeadlineTable(body, source, await import("../packages/hooks/bin/guard-events.mjs"));
-    }
+    const changelog = read("CHANGELOG.md");
+    const body = releaseNotes(changelog, version);
+    const source = read("packages/hooks/bin/guard-events.mjs");
+    checkDeadlineTable(deadlineEntry(changelog, body), source, await import("../packages/hooks/bin/guard-events.mjs"));
     if (mode === "--print") process.stdout.write(body);
   } catch (error) {
     console.error(error.message);

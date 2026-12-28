@@ -3,9 +3,9 @@
 // the node and launcher pass hookPathRefusal, the hooks package's check (the two copies agree); a UNC path, a path outside
 // the account's own profile, a junction or symbolic link, or a shell character is listed as unrecognized with its own
 // code. On a POSIX host the win32 branch runs with process.platform reporting "win32"; the POSIX contrast is as before F-C.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as doctor from "../dist/doctor.js";
@@ -79,7 +79,9 @@ test("F-C win32 doctor: UNC, a launcher outside the profile, a link and a shell 
 test("F-C, MR-448: doctor's copy of the hook-entry rule is the hooks package's text, byte for byte, and gives the same answers on win32 and here", async (t) => {
   const between = (text) => { const a = text.indexOf("// >>> the hook-entry rule"), b = text.indexOf("// <<< the hook-entry rule"); assert.ok(a >= 0 && b > a, "markers"); return text.slice(a, b); };
   const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
-  assert.equal(between(read("../src/doctor.ts")), between(read("../../hooks/src/protect.ts")), "doctor.ts holds protect.ts's hook-entry rule as it is");
+  const hooksSrc = new URL("../../hooks/src/", import.meta.url), holders = readdirSync(hooksSrc).filter((f) => f.endsWith(".ts") && readFileSync(new URL(f, hooksSrc), "utf8").includes("// >>> the hook-entry rule"));
+  assert.equal(holders.length, 1, "one file of the hooks package holds the rule: " + holders);
+  assert.equal(between(read("../src/doctor.ts")), between(read("../../hooks/src/" + holders[0])), "doctor.ts holds the hooks package's hook-entry rule as it is");
   const p = profileTree(t), linked = join(p.profile, "linked");
   symlinkSync(join(p.profile, "nodejs"), linked, POSIX ? "dir" : "junction");
   const id = (x) => ({ dev: 1n, ino: BigInt(x.length), size: 100n });

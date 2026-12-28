@@ -23,7 +23,7 @@
  * fsync. Over the entry bound it evicts deterministically (lowest position first, then keyId) and reports what it
  * evicted. A conflicting replacement for an existing tuple is refused (READER_PIN_CONFLICT), never overwritten.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import { closeSync, constants, fstatSync, fsyncSync, openSync, readSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import { canonicalEncode, isContentHash, isU53 } from "./canonical.ts";
@@ -191,7 +191,7 @@ export function addReaderPin(path: string, historyId: ContentHash, pin: ReaderPi
   return Object.freeze({ written: next.length, evicted: Object.freeze(evicted), replacedUnusable: current.status === "UNUSABLE", unchanged: false });
 }
 
-let temporaryCounter = 0;
+let temporaryCounter = randomInt(2 ** 40); // random, as in store.ts: never the name a killed process with this pid left
 const writeCacheAtomically = (path: string, text: string, fsync: boolean): void => {
   const temporary = `${path}.tmp-${process.pid}-${(temporaryCounter += 1)}`;
   const fd = openNewFileAtName(temporary, 0o600, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0)); // MR-483: Windows has no O_NOFOLLOW

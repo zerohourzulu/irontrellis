@@ -1,5 +1,5 @@
 // Addendum 08, offline only. No transport, host I/O or persistent recording.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { GuardClient } from "../dist/guard-client.js";
 import { GuardReceipt } from "../dist/guard-receipt.js";

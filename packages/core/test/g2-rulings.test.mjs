@@ -68,6 +68,17 @@ test("A-23 / A-56.3: refusals coalesce against the actor's latest refusal record
   assert.deepEqual([...core.REFUSAL_NOT_RECORDED_REASONS], ["COALESCED", "RATE_LIMITED", "SPOOLED", "RECORD_DEADLINE", "NOT_REPRODUCED_AT_DRAIN", "SESSION_TIME_HORIZON"]);
 });
 
+test("A-23.1: the handle that recorded a refusal records the same one again once it is older than coalesceMs, like a fresh handle, and not before", async (t) => {
+  const f = await setup(t);
+  assert.equal(typeof (await f.runtime.recordRefusal({ request: refused(1) })).eventId, "string");
+  f.now(100 + 59_999);
+  assert.deepEqual(await f.runtime.recordRefusal({ request: refused(1) }), { recorded: false, reason: "COALESCED" });
+  f.now(100 + 60_000);
+  assert.equal(typeof (await f.runtime.recordRefusal({ request: refused(1) })).eventId, "string", "the same handle, a minute later");
+  assert.deepEqual(await f.runtime.recordRefusal({ request: refused(1) }), { recorded: false, reason: "COALESCED" }, "the new record coalesces in its turn");
+  assert.equal(f.owner.exportHistory().filter((e) => e.type === "REQUEST_REFUSED").length, 2);
+});
+
 test("A-11 / A-56.3: run() returns the decision with refusalRecorded and, when not recorded, the reason (never an exception)", async (t) => {
   const f = await setup(t, { refusalPolicy: { maxPerMinute: 1 } });
   const denied = await f.runtime.run(f.op("op:1", { resource: "elsewhere:1" }));

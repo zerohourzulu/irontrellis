@@ -42,7 +42,7 @@ irontrellis anchor verify --log-key <file|key> [--log-origin <origin>] … [--pu
 
 **Witnesses.** Witnesses cosign a log's later checkpoints, not the one returned with an entry. With witnesses to look for, `anchor` reads the log's latest checkpoint (`GET <log URL>/api/v2/checkpoint`) and checks it under the pinned log key. It proves from the tiles that this checkpoint extends the entry's tree, and keeps it in the receipt with the witnesses whose C2SP `cosignature/v1` cosignatures verify. A latest checkpoint that does not extend the entry's tree refuses the anchor (`REKOR_CONSISTENCY_INVALID`). One that cannot be read, or does not cover the entry yet, is noted in the receipt. `--witness <name>+<keyID>+<key>` names a witness; repeat it for each one. With `--log sigstore` or `sigstore-staging`, the default is four witnesses whose cosignatures were on the production checkpoint of 04 November 2026: IPng `krabbel.ct.ipng.ch`, Mullvad `witness.stagemole.eu`, TrustFabric `staging.witness.transparency.goog/ring-any-bells` and Geomys `witness.navigli.sunlight.geomys.org`. Each key comes from its operator's own published source. Every one is a staging or test witness by its operator's account, and Sigstore publishes no witness set or threshold yet. So the witness set is the verifier's choice, and the threshold is too. `anchor verify` says "cosigned by N of the configured witnesses" and requires none by default. A `cosignature/v1` cosignature signs the witness's time with the checkpoint, so each verified witness's time is shown as that witness's time over that checkpoint (its own clock, not the TSA's). `--witness-threshold <n>` fails an anchor with fewer cosigners (`REKOR_WITNESS_THRESHOLD`).
 
-**Time.** Rekor v2 signs no time, so a Rekor anchor alone shows none. With `--log sigstore` or `sigstore-staging`, `anchor` asks that environment's RFC 3161 timestamp authority (TSA) for two times. That authority is `timestamp.sigstore.dev` (or `timestamp.sigstage.dev`), from the pinned signing config. Its certificate chain comes from the pinned trusted root: P-384, limited to time-stamping, valid to 2035. `--tsa-url <url> --tsa-chain <file>` names another authority. Each request sends the TSA a SHA-256 digest and a fresh random nonce, nothing else:
+**Time.** Rekor v2 signs no time, so a Rekor anchor alone shows none. With `--log sigstore` or `sigstore-staging`, `anchor` asks that environment's RFC 3161 timestamp authority (TSA) for two times. That authority is `timestamp.sigstore.dev` (or `timestamp.sigstage.dev`), from the pinned signing config. Its certificate chain comes from the pinned trusted root: P-384, limited to time-stamping. The production certificates expire in April 2035, the two staging chains in June 2027 and March 2035. `--tsa-url <url> --tsa-chain <file>` names another authority. Each request sends the TSA a SHA-256 digest and a fresh random nonce, nothing else:
 
 - the first is over the digest the entry logs (SHA-256 of the attestation's canonical bytes). Its time, T1, shows the attestation existed by then. It does not show when the log included the entry: a token over the same attestation could have been obtained before the entry existed.
 - the second is asked once the inclusion proof has verified. It is over SHA-256 of the exact signed checkpoint the proof verified against, and the receipt keeps that checkpoint with it. Its time, T2, shows the log contained the entry by then.
@@ -51,7 +51,7 @@ The output says `attestation existed by: <T1> (TSA's time)` and `log contained t
 
 Each token is verified before it is kept, to the pinned chain under the supported profile: exactly that chain, every link checked, CA rules (and path length limits) on every certificate above the leaf, a critical time-stamping-only key usage on the leaf, every certificate valid at `genTime` (kept exactly as signed, never rounded), a leaf key the signature algorithm accepts (ECDSA with SHA-256 or SHA-384 on a P-256 or P-384 key, the digest being the one the algorithm names; Ed25519 with an Ed25519 key; nothing else), and one ESS signing-certificate binding naming the leaf.
 
-If the authority cannot be reached, or an answer does not verify, the receipt notes it and holds no time for that request; a missing T2 is said, never inferred. A refused token is kept in the receipt as evidence only (`rejectedToken`, with the nonce sent), so the refusal can be checked again offline; it never counts as a timestamp. The receipt fields are `attestationTimestamp` and `checkpointTimestamp`.
+If the authority cannot be reached, or an answer does not verify, the receipt notes it and holds no time for that request; a missing T2 is said, never inferred. A refused token is kept in the receipt as evidence only (`rejectedToken`, with the nonce sent), so the refusal can be checked again offline; it never counts as a timestamp. An answer that is too large may leave only the reason. The receipt fields are `attestationTimestamp` and `checkpointTimestamp`.
 
 `anchor verify` checks both offline against the pinned chains: those of the named Sigstore environments, or `--tsa-chain <file>` (a PEM file, leaf first). It refuses a checkpoint token kept with another checkpoint than the inclusion one (`REKOR_CHECKPOINT_TIMESTAMP_NOT_INCLUSION`), over another digest (`REKOR_CHECKPOINT_TIMESTAMP_INVALID`), or over the attestation (`REKOR_CHECKPOINT_TIMESTAMP_WRONG_SUBJECT`). `--require-timestamp` fails an anchor unless both verify.
 
@@ -66,7 +66,7 @@ If the authority cannot be reached, or an answer does not verify, the receipt no
 - After an accepted rollback, move the old anchor log aside and keep it: the next `anchor` starts a fresh log of the same name, and the anchors recorded before the rollback name the old one. Pass the archived log with `--anchors-file <path>` whenever you verify, under any file name; it counts only on the exact entry, never on its file name.
 - If the archived log is lost, `--accept-missing-anchor-entries` counts entries that are truly missing as not checked on that run only. It is your explicit choice, nothing is stored, and `--require-anchor` still fails them. It never covers an unreadable or invalid log, a different entry, rollback evidence or a Rekor receipt.
 - A Rekor anchor counts as its receipt check says; a custom anchor's receipt is not read, so it counts as not checked.
-- `--require-anchor` fails `verify` (`ANCHOR_REQUIRED`) unless there is at least one anchor and every anchor is verified. `--require-timestamp` fails it (`REKOR_TIMESTAMP_REQUIRED`) unless every Rekor anchor has both timestamps verified.
+- `--require-anchor` fails `verify` (`ANCHOR_REQUIRED`) unless there is at least one anchor and every anchor is verified. It counts only the anchors in the file it checks and doesn't ask the log for later ones: an older copy passes with its older anchors. `--require-timestamp` fails it (`REKOR_TIMESTAMP_REQUIRED`) unless every Rekor anchor has both timestamps verified.
 
 ## Finish recording an accepted entry
 
@@ -81,6 +81,8 @@ irontrellis anchor --complete <attempt> --history <history>
 For a multi-owner policy, also give `--cosign-dir` and have the owners verify the current head before signing. Completion checks the original owner's seal, the pinned Rekor key, the anchored prefix and the original intent lines. It signs under the current policy and records the receipt and dispositions together. Repeating completion after success returns the existing anchor. Both operations use the saved evidence and contact neither Rekor nor the timestamp authority (TSA).
 
 If transport started and no verified receipt was saved, delivery is uncertain. Keep the original intent open while investigating the log. Use `anchor --complete` with a retained receipt or verified archived entry. If the receipt is unavailable and you choose to give up recovery, use `anchor --abandon` with the attempt ID and your reason. The disposition preview and the disposition record both list unresolved anchor intents and skip them, and process the other eligible intents.
+
+With `--json`, the error of an `anchor` command that leaves an attempt open can give the next steps in `error.context.recoveryAdvice`. It is text of several lines, with each command on its own line. Replace `<file>` or `<why>` before you run one.
 
 If the log accepted the submission and its reply was lost, keep the original intent open.
 
@@ -127,8 +129,10 @@ The live tests run when these are set (otherwise they are skipped):
 
 ```
 REKOR_LOCAL_URL=http://127.0.0.1:3003 REKOR_LOCAL_LOG_PUB=<rekor-tiles>/log-pub.pem REKOR_LOCAL_ORIGIN=rekor-local.irontrellis.test \
-  pnpm --filter @ramex-labs/irontrellis test        # packages/core/test/rekor-v2-live.test.mjs; also packages/cli/test/rekor.test.mjs
+  pnpm --filter @ramex-labs/irontrellis test
 ```
+
+This runs `packages/core/test/rekor-v2-live.test.mjs`; `packages/cli/test/rekor.test.mjs` has live tests too.
 
 `packages/core/test/fixtures/record-rekor-v2.mjs` re-records the offline fixtures (`rekor-v2-local.json`) from two local servers, one with an Ed25519 key and one with an ECDSA P-256 key. The offline tests use those fixtures and an in-process log (`test/helpers/fake-rekor.mjs`).
 

@@ -204,3 +204,8 @@ for (const format of [LEGACY_FORMAT, TRELLIS_FORMAT]) {
     await assert.rejects(openLocalSimulation({ ...options, additionalPolicy: { ...policy("ALLOW"), record: () => { throw new Error("sink down"); } } }).run({ ...op, id: "other" }), code("POLICY_EVIDENCE_UNAVAILABLE"));
   });
 }
+
+test("an owner without a clock is refused with the name of the setting", async () => {
+  const { now: _gone, ...rest } = { historyFile: join(tmpdir(), "never-made.jsonl"), domain: createLocalDomain(), owner: "operations", controller: "operator", now: Date.now };
+  await assert.rejects(async () => createLocalOwner(rest), (e) => e.code === "INVALID_INPUT" && /^now must be a function that returns the time/.test(e.message));
+});

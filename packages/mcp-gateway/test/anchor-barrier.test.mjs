@@ -10,14 +10,16 @@ import { dirname, join } from 'node:path';
 import { canonicalEncode, eventHash, historyIdOfGenesis, openHistoryStore, hashCanonical, PRODUCTION_ANCHORING_PROFILE, TEST_ANCHORING_PROFILE, TEST_PROFILE_LABEL, TEST_TRUSTED_NODE_BARRIER_LABEL } from '@ramex-labs/irontrellis';
 import { setup } from './fixtures.mjs';
 import { createGateway, operationIdentity } from '../dist/gateway.js';
-import { deriveNamespace, encodeTrustRoot, encodeAnchorVerifyReport } from '../dist/anchor-profile/index.js';
+import { deriveNamespace, encodeTrustRoot, encodeAnchorVerifyReport, decodeCanonicalAnchorVerifyReport, ReportCodecError } from '../dist/anchor-profile/index.js';
 import { dispatchPaths, appendBarrier, readBarrierChain, liveAttempt } from '../dist/dispatch-files.js';
 import { createStopping, stoppingPath } from '../dist/stopping-files.js';
 import { openAnchorBarrier, openAnchorBarrierFromIdentity } from '../dist/anchor-barrier.js';
+import * as gatewayPackage from '../dist/index.js';
 import { acquireHostLease, reconcileFencedAdmission, recoverAttemptStorage } from '../dist/operations.js';
 import { readGatewayConfig } from '../dist/config.js';
 import { tracked } from "./support/tmp.mjs";
 import { onlyRecoveryAppended } from "./support/storage.mjs";
+import { leavingUpstream } from "./support/leaving.mjs";
 const WIN_SKIP_SYMLINK = process.platform === "win32" && "creates a symbolic link; on Windows that needs administrator rights or developer mode";
 const WIN_SKIP_DIRSYNC = process.platform === "win32" && "injects a failing directory fsync; Windows has none (the product skips it there)";
 // f21 round 3: Windows has no signals; a process killed there ends with no signal and a non-zero status.
@@ -162,11 +164,11 @@ test('B2 shared index: a later open does not clear an earlier active open\'s ref
   assert.notEqual(before.status,'RESPONSE_RETAINED',JSON.stringify(before));assert.equal(f.count(),0);
   f.persist(); // a qualifying report: without the refusal the next run would dispatch
   const answer=await first.run('create_incident_ticket',title);
-  assert.equal(answer.status,'NOT_DISPATCHED',JSON.stringify(answer));assert.equal(answer.reason,'ADMISSION_MISMATCH');
+  assert.equal(answer.status,'OUTCOME_UNKNOWN',JSON.stringify(answer));assert.equal(answer.reason,'ADMISSION_MISMATCH');
   assert.equal(f.count(),0,'zero upstream calls');assert.equal(existsSync(f.paths.attempt),false,'no attempt file');
   await first.close();await second.close();
-  const fresh=await f.open();
-  const delivered=await fresh.run('create_incident_ticket',title);
+  const fresh=await f.open(); // the refused open admitted nothing, so the job is admitted here and waits for its own report
+  assert.equal((await fresh.run('create_incident_ticket',title)).status,'DELAYED');f.persist();const delivered=await fresh.run('create_incident_ticket',title);
   assert.equal(delivered.status,'RESPONSE_RETAINED',JSON.stringify(delivered));assert.equal(f.count(),1,'the refusal ended with the last open');
 });
 
@@ -235,12 +237,22 @@ test('changed original arguments on an undispatched admission are ADMISSION_MISM
   const answer=await g.run('create_incident_ticket',{title:'changed'});assert.equal(answer.status,'NOT_DISPATCHED');assert.equal(answer.reason,'ADMISSION_MISMATCH');assert.equal(f.count(),0);assert.deepEqual(readFileSync(f.local.historyFile),before);
 });
 
-for(const priorCount of [1,2])test(`barrier-only crash resumes with sequence ${priorCount} and preserves every earlier byte`,async t=>{
+// The owner looked at the provider: they permit one more send, or state that it shows no such call. Without one of the two the command
+// changes nothing when the call may have been sent (attempt-gone.test.mjs).
+const LOOKED={allowPossibleSecondSend:true},NO_CALL={providerShowsNoCall:true};
+function needsPermit(f,answer){assert.equal(answer.status,'OUTCOME_UNKNOWN',JSON.stringify(answer));assert.equal(answer.reason,'RECOVERY_PERMIT_REQUIRED',JSON.stringify(answer));assert.equal(answer.mayHaveCommitted,true);assert.equal(f.count(),0);}
+async function sentOnlyWithThePermit(f,gateway){
+  needsPermit(f,await gateway.run('create_incident_ticket',title));
+  assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'RECOVERY_PERMIT_ISSUED');
+  const sent=await gateway.run('create_incident_ticket',title);assert.equal(sent.status,'RESPONSE_RETAINED',JSON.stringify(sent));
+}
+for(const priorCount of [1,2])test(`barrier-only crash: nothing is sent without the owner; with their permit it resumes with sequence ${priorCount} and preserves every earlier byte`,async t=>{
   const f=await fixture(t),g=await f.open();await g.run('create_incident_ticket',title);const r=f.persist();
   const context=f.context();const evidence={statementDigest:r.claimedReport.statement.digest,statementHead:r.claimedReport.statement.head,profileId:r.claimedReport.profileId,chainId:r.claimedReport.chainId,label:r.claimedReport.finality.label,mode:r.claimedReport.finality.mode,reportDigest:r.reportDigest};
   // Synthetic crash snapshot has the durable barrier and no durable start. Actual append helper is used under the real writer lock.
   const store=openHistoryStore(f.local.historyFile);for(let n=0;n<priorCount;n++)store.withExclusiveWriter(()=>appendBarrier(f.config.storage,{...context,resumed:n>0},evidence, undefined, liveAttempt(f.config.storage)));
-  const old=Array.from({length:priorCount},(_,n)=>readFileSync(n===0?f.paths.barrier:f.paths.barrier.replace(/barrier-0\.json$/,`barrier-${n}.json`)));await g.close();const second=await f.open();await second.run('create_incident_ticket',title);
+  const old=Array.from({length:priorCount},(_,n)=>readFileSync(n===0?f.paths.barrier:f.paths.barrier.replace(/barrier-0\.json$/,`barrier-${n}.json`)));await g.close();const second=await f.open();
+  await sentOnlyWithThePermit(f,second);
   assert.equal(f.count(),1);for(let n=0;n<priorCount;n++)assert.deepEqual(readFileSync(n===0?f.paths.barrier:f.paths.barrier.replace(/barrier-0\.json$/,`barrier-${n}.json`)),old[n]);
   const records=readBarrierChain(f.config.storage,context);assert.equal(records.length,priorCount+1);assert.equal(records[priorCount].resumed,true);assert.equal(records[priorCount].previousBarrierDigest,hashCanonical(records[priorCount-1],'sha256'));
   await second.run('create_incident_ticket',title);assert.equal(readBarrierChain(f.config.storage,context).length,priorCount+1);assert.equal(f.count(),1);
@@ -249,7 +261,7 @@ for(const priorCount of [1,2])test(`barrier-only crash resumes with sequence ${p
 test('broken barrier chain is ADMISSION_MISMATCH and never becomes a start record',async t=>{
   const f=await fixture(t),g=await f.open();await g.run('create_incident_ticket',title);f.persist();mkdirSync(dirname(f.paths.barrier),{recursive:true,mode:0o700});writeFileSync(f.paths.barrier,'{"broken":true}',{mode:0o600});
   const before=readFileSync(f.local.historyFile),answer=await g.run('create_incident_ticket',title);
-  assert.equal(answer.status,'NOT_DISPATCHED');assert.equal(answer.reason,'ADMISSION_MISMATCH');assert.equal(f.count(),0);assert.deepEqual(readFileSync(f.local.historyFile),before);
+  assert.equal(answer.status,'OUTCOME_UNKNOWN');assert.equal(answer.reason,'ADMISSION_MISMATCH');assert.equal(f.count(),0);assert.deepEqual(readFileSync(f.local.historyFile),before);
 });
 
 test('profile rejects Shadownet before any instance-read callback',async t=>{
@@ -327,8 +339,8 @@ test('A-168.4: status() lists the whole barrier chain; before the attempt no rec
   const evidence={statementDigest:r.claimedReport.statement.digest,statementHead:r.claimedReport.statement.head,profileId:r.claimedReport.profileId,chainId:r.claimedReport.chainId,label:r.claimedReport.finality.label,mode:r.claimedReport.finality.mode,reportDigest:r.reportDigest};
   store.withExclusiveWriter(()=>appendBarrier(f.config.storage,{...context,resumed:false},evidence, undefined, liveAttempt(f.config.storage))); // a barrier-only crash
   const before=g.status('create_incident_ticket');
-  assert.equal(before.status,'NOT_DISPATCHED');assert.equal(before.barrierChain.length,1);assert.equal(before.barrierChain[0].reliedOn,false);assert.equal(before.reliedOnBarrierDigest,null);
-  await g.close();const resumed=await f.open();assert.equal((await resumed.run('create_incident_ticket',title)).status,'RESPONSE_RETAINED');
+  assert.equal(before.status,'OUTCOME_UNKNOWN');assert.equal(before.barrierChain.length,1);assert.equal(before.barrierChain[0].reliedOn,false);assert.equal(before.reliedOnBarrierDigest,null);
+  await g.close();const resumed=await f.open();await sentOnlyWithThePermit(f,resumed);
   const after=resumed.status('create_incident_ticket'),chain=readBarrierChain(f.config.storage,context);
   assert.equal(after.status,'RESPONSE_RETAINED');
   assert.deepEqual(after.barrierChain.map(b=>[b.barrierSeq,b.resumed,b.reliedOn,b.digest]),chain.map((b,i)=>[i,i>0,i===chain.length-1,hashCanonical(b,'sha256')]));
@@ -359,7 +371,7 @@ test('J77-10: a barrier record must name the open trust root\'s pair; a TEST-pai
   assert.throws(()=>readBarrierChain(f.config.storage,context,production),e=>e.code==='ADMISSION_MISMATCH');
   assert.deepEqual([g.status('create_incident_ticket').barrierChain,g.status('create_incident_ticket').barrierChainStatus],[null,'ADMISSION_MISMATCH']);
   const result=await g.run('create_incident_ticket',title);
-  assert.equal(result.status,'NOT_DISPATCHED',JSON.stringify(result));assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
+  assert.equal(result.status,'OUTCOME_UNKNOWN',JSON.stringify(result));assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
 });
 
 test('step 5b review (defence in depth): a barrier record must also carry the open barrier mode; a CONSENSUS_VERIFIED record planted under the trusted-node barrier is listed as ADMISSION_MISMATCH and never relied on',async t=>{
@@ -371,7 +383,7 @@ test('step 5b review (defence in depth): a barrier record must also carry the op
   store.withExclusiveWriter(()=>appendBarrier(f.config.storage,context,evidence, undefined, liveAttempt(f.config.storage))); // valid on its own: a CONSENSUS_VERIFIED record for the TEST pair
   assert.deepEqual([g.status('create_incident_ticket').barrierChain,g.status('create_incident_ticket').barrierChainStatus],[null,'ADMISSION_MISMATCH']);
   const result=await g.run('create_incident_ticket',title);
-  assert.equal(result.status,'NOT_DISPATCHED',JSON.stringify(result));assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
+  assert.equal(result.status,'OUTCOME_UNKNOWN',JSON.stringify(result));assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
 });
 
 test('A-195.1: under a TEST profile with testBarrierMode TRUSTED_NODE, an L1_FINAL trusted-node report is ELIGIBLE (no independent L1 node needed); the barrier record says TRUSTED_NODE',async t=>{
@@ -431,7 +443,7 @@ test('owner reconciliation closes a fenced undispatched admission and removes it
   assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
   await f.owner.advanceEpoch({agent:'worker',from:1,to:2});
   const request={configFile:f.configFile,operationId:f.operationId};
-  const result=await reconcileFencedAdmission(request);
+  const result=await reconcileFencedAdmission({...request,...NO_CALL});
   assert.equal(result.status,'NOT_DISPATCHED_AUTHORITY_LAPSED');assert.equal(result.externalOutcome,'NOT_PROVEN');
   assert.equal(result.markerCleanup,'REMOVED');assert.equal(f.state().admissionLapses.has(f.operationId),true);
   assert.equal(existsSync(f.paths.attempt),false);assert.equal(existsSync(stoppingPath(f.config.storage,f.operationId)),false);assert.equal(f.count(),0);
@@ -469,7 +481,7 @@ test('current session with a missing configured key and revoked authority closes
   const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();
   assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
   await f.owner.revoke('write');rmSync(f.config.keyFile);
-  const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});
+  const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...NO_CALL});
   assert.equal(result.status,'NOT_DISPATCHED_AUTHORITY_LAPSED');assert.equal(result.externalOutcome,'NOT_PROVEN');
   assert.ok(f.state().admissionLapses.get(f.operationId).lapses.some(x=>x.cause==='REVOKED'));
   assert.equal(existsSync(f.paths.attempt),false);assert.equal(f.count(),0);
@@ -500,7 +512,7 @@ test('credential fallback retains the stop when the key returns before append', 
   const original=fs.lstatSync;let checks=0;
   fs.lstatSync=function(path,...args){if(String(path)===f.config.keyFile&&++checks===2)writeFileSync(path,key,{mode:0o600,flag:'wx'});return original(path,...args);};
   syncBuiltinESMExports();
-  try { await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId}),
+  try { await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...NO_CALL}),
       e=>e.code==='TRANSITION_REJECTED' && e.detail?.reason==='HOST_PRECONDITION_REFUSED' && e.detail?.hostCode==='KEY_UNAVAILABLE'); }
   finally { fs.lstatSync=original;syncBuiltinESMExports(); }
   assert.equal(checks,2);assert.equal(f.state().admissionLapses.has(f.operationId),false);
@@ -518,7 +530,7 @@ test('an attempt appearing at the second owner guard does not trigger credential
   };
   syncBuiltinESMExports();
   try {
-    await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId}),
+    await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...NO_CALL}),
       e=>e.code==='TRANSITION_REJECTED' && e.detail?.reason==='HOST_PRECONDITION_REFUSED' && e.detail?.hostCode==='DISPATCH_STARTED');
   } finally { fs.lstatSync=original;syncBuiltinESMExports(); }
   assert.equal(checks,4);assert.deepEqual(readFileSync(f.local.historyFile),before);
@@ -530,8 +542,8 @@ test('owner reconciliation refuses an existing attempt and leaves history intact
   assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
   await f.owner.advanceEpoch({agent:'worker',from:1,to:2});
   writeFileSync(f.paths.attempt,'{}',{mode:0o600});const before=readFileSync(f.local.historyFile);
-  await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId}),e=>e.code==='DISPATCH_STARTED' && /may have reached the provider/.test(e.detail) && /inspect --config <gateway.json>/.test(e.detail) && /original arguments/.test(e.detail) && /resolve any uncertainty with the provider/.test(e.detail));
-  const cli=fileURLToPath(new URL('../dist/ops-cli.js',import.meta.url));const child=spawnSync(process.execPath,[cli,'reconcile-fenced','--config',f.configFile,'--operation',f.operationId],{encoding:'utf8'});assert.equal(child.status,2,child.stderr);const error=JSON.parse(child.stderr.trim());assert.equal(error.reason,'DISPATCH_STARTED');assert.match(error.detail,/inspect --config <gateway.json>/);assert.match(error.detail,/resolve any uncertainty with the provider/);
+  await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId}),e=>e.code==='DISPATCH_STARTED' && /may have reached the provider/.test(e.detail) && /cannot be closed as not dispatched/.test(e.detail) && /irontrellis_status/.test(e.detail) && /inspection permission/.test(e.detail) && /check with the provider before doing the work another way/.test(e.detail));
+  const cli=fileURLToPath(new URL('../dist/ops-cli.js',import.meta.url));const child=spawnSync(process.execPath,[cli,'reconcile-fenced','--config',f.configFile,'--operation',f.operationId],{encoding:'utf8'});assert.equal(child.status,2,child.stderr);assert.match(child.stderr,/"reason":"DISPATCH_STARTED"/);const error=JSON.parse(child.stderr.trim());assert.equal(error.reason,'DISPATCH_STARTED');assert.match(error.detail,/may have reached the provider/);assert.match(error.detail,/cannot be closed as not dispatched/);assert.match(error.detail,/irontrellis_status/);assert.match(error.detail,/inspection permission/);assert.match(error.detail,/check with the provider before doing the work another way/);
   assert.deepEqual(readFileSync(f.local.historyFile),before);assert.equal(f.count(),0);
 });
 
@@ -556,7 +568,7 @@ test('owner reconciliation reports pending cleanup when its directory sync fails
   fs.unlinkSync=function(path,...args){const result=originalUnlink(path,...args);if(String(path)===marker)removed=true;return result;};
   fs.fsyncSync=function(fd){if(removed&&!fired){fired=true;throw Object.assign(new Error('synthetic cleanup sync failure'),{code:'EIO'});}return originalSync(fd);};
   syncBuiltinESMExports();let result;
-  try { result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId}); }
+  try { result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...NO_CALL}); }
   finally { fs.unlinkSync=originalUnlink;fs.fsyncSync=originalSync;syncBuiltinESMExports(); }
   assert.equal(fired,true);assert.equal(result.status,'NOT_DISPATCHED_AUTHORITY_LAPSED');assert.equal(result.markerCleanup,'PENDING');
   assert.equal(f.state().admissionLapses.has(f.operationId),true);assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
@@ -689,9 +701,12 @@ for(const kind of ['barrier','attempt','report'])for(const phase of ['before-cre
     else if(kind==='attempt'&&phase!=='before-create'){
       assert.equal(result.status,'OUTCOME_UNKNOWN');assert.equal(again.status,'OUTCOME_UNKNOWN');assert.equal(f.count(),0,'durable start is reconcile-only even when empty');
     }else if(kind==='barrier'&&['after-create','before-write'].includes(phase)){
-      assert.equal(again.status,'NOT_DISPATCHED');assert.equal(again.reason,'ADMISSION_MISMATCH');assert.equal(f.count(),0,'broken chain cannot be skipped');
+      assert.equal(again.status,'OUTCOME_UNKNOWN');assert.equal(again.reason,'ADMISSION_MISMATCH');assert.equal(f.count(),0,'broken chain cannot be skipped');
+    }else if(kind==='barrier'&&phase==='before-create'){
+      assert.equal(again.status,'RESPONSE_RETAINED');assert.equal(f.count(),1,'no barrier record and no durable start: exactly one resumption');
     }else{
-      assert.equal(again.status,'RESPONSE_RETAINED');assert.equal(f.count(),1,'absence of durable start permits exactly one resumption');
+      needsPermit(f,again);assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'RECOVERY_PERMIT_ISSUED');
+      assert.equal((await next.run('create_incident_ticket',title)).status,'RESPONSE_RETAINED');assert.equal(f.count(),1,'a barrier record without a durable start: exactly one resumption, with the permit of the owner');
     }
   });
 }
@@ -779,7 +794,7 @@ for (const disposition of ['allow','fenced']) test(`ambiguous local stop recover
   assert.match(stopped.notice,/accounting or authority identity could not be established/);assert.match(stopped.notice,/admission stays open/);
   assert.match(stopped.notice,/reconcile-fenced/);assert.match(g.status('create_incident_ticket').notice,/admission stays open/);assert.equal(f.count(),0);
   if(disposition==='fenced') await f.owner.advanceEpoch({agent:'worker',from:1,to:2});
-  const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});
+  const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...(disposition==='allow'?LOOKED:NO_CALL)});
   assert.equal(result.status,disposition==='allow'?'AMBIGUOUS_STOP_CLEARED':'NOT_DISPATCHED_AUTHORITY_LAPSED',JSON.stringify(result));
   assert.equal(existsSync(marker),false);assert.equal(existsSync(f.paths.attempt),false);assert.equal(f.count(),0);
   if(disposition==='allow') {assert.equal((await g.run('create_incident_ticket',title)).status,'RESPONSE_RETAINED');assert.equal(f.count(),1);}
@@ -810,7 +825,7 @@ test('process death after ambiguous-stop fsync blocks restart until reviewed all
  const child=spawnSync(process.execPath,[worker],{input:JSON.stringify({historyFile:f.local.historyFile,storage:f.config.storage,record}),encoding:'utf8'});
  killedBySignal(child, child.stderr);const original=readFileSync(marker);f.persist();await g.close();
  const restarted=await f.open(),stop=await restarted.run('create_incident_ticket',title);assert.equal(stop.status,'STOPPED');assert.match(stop.notice,/admission stays open/);assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);assert.deepEqual(readFileSync(marker),original);
- const recovery=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});assert.equal(recovery.status,'AMBIGUOUS_STOP_CLEARED');assert.equal(f.count(),0);
+ const recovery=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED});assert.equal(recovery.status,'AMBIGUOUS_STOP_CLEARED');assert.equal(f.count(),0);
  const result=await restarted.run('create_incident_ticket',title);assert.equal(result.status,'RESPONSE_RETAINED');assert.equal(f.count(),1);
 });
 
@@ -818,7 +833,7 @@ test('ambiguous stop with revoked authority and available session key can be rec
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- await f.owner.revoke('write');const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});
+ await f.owner.revoke('write');const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...NO_CALL});
  assert.equal(result.status,'NOT_DISPATCHED_AUTHORITY_LAPSED');assert.equal(f.state().admissionLapses.has(f.operationId),true);assert.equal(existsSync(marker),false);assert.equal(f.count(),0);
 });
 
@@ -826,7 +841,7 @@ test('ambiguous stop can resume on an unanchored gateway after allow',async t=>{
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});assert.equal(result.status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED});assert.equal(result.status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  const unanchored=await f.open({anchoring:undefined});const answer=await unanchored.run('create_incident_ticket',title);
  assert.equal(answer.status,'RESPONSE_RETAINED',JSON.stringify(answer));assert.equal(f.count(),1);
  const repeat=await unanchored.run('create_incident_ticket',title);assert.equal(repeat.status,'RECONCILIATION_ONLY',JSON.stringify(repeat));assert.equal(f.count(),1);
@@ -836,7 +851,7 @@ for (const condition of ['stale-head','expired','consumed']) test(`recovery perm
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  const unanchored=await f.open({anchoring:undefined});
  if(condition==='stale-head')await f.owner.createRole({id:'permit-stale-role'});
  if(condition==='expired'){
@@ -845,7 +860,7 @@ for (const condition of ['stale-head','expired','consumed']) test(`recovery perm
  if(condition==='consumed'){
    const stem=f.operationId.split(':')[1],file=join(f.config.storage,stem+'.recovery-permit.json'),used=join(f.config.storage,stem+'.recovery-used.json');fs.renameSync(file,used);
  }
- const answer=await unanchored.run('create_incident_ticket',title);assert.equal(answer.status,'NOT_DISPATCHED',JSON.stringify(answer));assert.equal(answer.reason,'RECOVERY_PERMIT_INVALID');assert.match(answer.notice,/reconcile-fenced/);assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
+ const answer=await unanchored.run('create_incident_ticket',title);assert.equal(answer.status,'OUTCOME_UNKNOWN',JSON.stringify(answer));assert.equal(answer.reason,'RECOVERY_PERMIT_INVALID');assert.match(answer.notice,condition==='consumed'?/No second permit is given/:/reconcile-fenced/);assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
 });
 
 test('recovery interruption after permit creation leaves stop and can be retried',async t=>{
@@ -853,17 +868,17 @@ test('recovery interruption after permit creation leaves stop and can be retried
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
  const unlink=fs.unlinkSync;let fired=false;fs.unlinkSync=function(path,...args){if(!fired&&String(path)===marker){fired=true;throw Object.assign(new Error('synthetic interrupted cleanup'),{code:'EIO'});}return unlink.call(this,path,...args);};syncBuiltinESMExports();
- try {await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId}),e=>e.code==='EIO');}finally{fs.unlinkSync=unlink;syncBuiltinESMExports();}
+ try {await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED}),e=>e.code==='EIO');}finally{fs.unlinkSync=unlink;syncBuiltinESMExports();}
  assert.equal(fired,true);assert.equal(existsSync(marker),true);const stem=f.operationId.split(':')[1];assert.equal(existsSync(join(f.config.storage,stem+'.recovery-permit.json')),true);
  assert.equal((await g.run('create_incident_ticket',title)).status,'STOPPED');assert.equal(f.count(),0);
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');
 });
 
 test('a recovered storage generation cannot use an earlier recovery permit',async t=>{
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  await recoverAttemptStorage(f.configFile,{new:true});const unanchored=await f.open({anchoring:undefined});const answer=await unanchored.run('create_incident_ticket',title);
  assert.equal(answer.status,'OUTCOME_UNKNOWN',JSON.stringify(answer));assert.equal(answer.reason,'STORAGE_RECOVERED');assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
 });
@@ -872,11 +887,11 @@ for(const stage of ['after-attempt','after-link','after-consumption']) test(`pro
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  const worker=fileURLToPath(new URL('./recovery-permit-crash-worker.mjs',import.meta.url));const child=spawnSync(process.execPath,[worker],{input:JSON.stringify({historyFile:f.local.historyFile,storage:f.config.storage,operationId:f.operationId,stage}),encoding:'utf8'});killedBySignal(child, child.stderr);
  const unanchored=await f.open({anchoring:undefined}),answer=await unanchored.run('create_incident_ticket',title);assert.ok(['OUTCOME_UNKNOWN','RECONCILIATION_ONLY'].includes(answer.status),JSON.stringify(answer));assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),true);
- assert.match(answer.notice,/may have reached the provider/);assert.match(answer.notice,/inspect --config <gateway.json>/);assert.match(answer.notice,/original arguments/);assert.match(answer.notice,/resolve any uncertainty with the provider/);
- const status=unanchored.status('create_incident_ticket');assert.notEqual(status.status,'NOT_DISPATCHED');assert.match(status.notice,/inspect --config <gateway.json>/);assert.match(status.notice,/original arguments/);
+ assert.match(answer.notice,/may have reached the provider/);assert.match(answer.notice,/cannot be closed as not dispatched/);assert.match(answer.notice,/irontrellis_status/);assert.match(answer.notice,/inspection permission/);assert.match(answer.notice,/check with the provider before doing the work another way/);
+ const status=unanchored.status('create_incident_ticket');assert.notEqual(status.status,'NOT_DISPATCHED');assert.match(status.notice,/may have reached the provider/);assert.match(status.notice,/cannot be closed as not dispatched/);assert.match(status.notice,/irontrellis_status/);assert.match(status.notice,/inspection permission/);assert.match(status.notice,/check with the provider before doing the work another way/);
 });
 
 test('process death between permit creation and stop removal leaves the operation stopped',async t=>{
@@ -886,7 +901,7 @@ test('process death between permit creation and stop removal leaves the operatio
  const worker=fileURLToPath(new URL('./recovery-stop-crash-worker.mjs',import.meta.url)),child=spawnSync(process.execPath,[worker],{input:JSON.stringify({configFile:f.configFile,operationId:f.operationId,marker}),encoding:'utf8'});
  killedBySignal(child, child.stderr);assert.equal(existsSync(marker),true);assert.equal(existsSync(join(f.config.storage,f.operationId.split(':')[1]+'.recovery-permit.json')),true);
  f.persist();const blocked=await g.run('create_incident_ticket',title);assert.equal(blocked.status,'STOPPED');assert.equal(f.count(),0);
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');
 });
 
 // The stack is captured with a 50-frame limit: since the writer-lock series (int-fixes-rc3-01) the V1 inspection runs under
@@ -903,18 +918,18 @@ test('missing recovery permit never resumes and names the reconcile command',asy
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  rmSync(join(f.config.storage,f.operationId.split(':')[1]+'.recovery-permit.json'));const unanchored=await f.open({anchoring:undefined});
- const answer=await unanchored.run('create_incident_ticket',title);assert.equal(answer.status,'NOT_DISPATCHED',JSON.stringify(answer));assert.equal(answer.reason,'RECOVERY_PERMIT_REQUIRED');assert.equal(answer.dispatchPerformed,false);assert.equal(answer.mayHaveCommitted,true);assert.equal(answer.externalOutcome,'NOT_PROVEN');assert.match(answer.notice,/earlier external outcome is not proven/);assert.match(answer.notice,/reconcile-fenced/);assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
+ const answer=await unanchored.run('create_incident_ticket',title);assert.equal(answer.status,'OUTCOME_UNKNOWN',JSON.stringify(answer));assert.equal(answer.reason,'RECOVERY_PERMIT_REQUIRED');assert.equal(answer.dispatchPerformed,undefined);assert.equal(answer.mayHaveCommitted,true);assert.equal(answer.externalOutcome,'NOT_PROVEN');assert.match(answer.notice,/earlier external outcome is not proven/);assert.match(answer.notice,/reconcile-fenced/);assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
 });
 
 test('owner can refresh an expired unconsumed recovery permit after a new check',async t=>{
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  const file=join(f.config.storage,f.operationId.split(':')[1]+'.recovery-permit.json'),p=JSON.parse(readFileSync(file,'utf8'));p.expiresAt=1;writeFileSync(file,JSON.stringify(p),{mode:0o600});
- const command=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});assert.equal(command.status,'RECOVERY_PERMIT_RENEWED');
+ const command=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED});assert.equal(command.status,'RECOVERY_PERMIT_RENEWED');
  const u=await f.open({anchoring:undefined}),answer=await u.run('create_incident_ticket',title);assert.equal(answer.status,'RESPONSE_RETAINED',JSON.stringify(answer));assert.equal(f.count(),1);
 });
 
@@ -922,9 +937,9 @@ test('owner may refresh a stale-head unused permit only after current allow is r
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();await f.owner.createRole({id:'changed-head-before-recovery'});
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();await f.owner.createRole({id:'changed-head-before-recovery'});
  const unanchored=await f.open({anchoring:undefined});assert.equal((await unanchored.run('create_incident_ticket',title)).reason,'RECOVERY_PERMIT_INVALID');assert.equal(f.count(),0);
- const renewed=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});assert.equal(renewed.status,'RECOVERY_PERMIT_RENEWED');
+ const renewed=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED});assert.equal(renewed.status,'RECOVERY_PERMIT_RENEWED');
  assert.equal((await unanchored.run('create_incident_ticket',title)).status,'RESPONSE_RETAINED');assert.equal(f.count(),1);
 });
 
@@ -932,7 +947,7 @@ for(const stage of ['before-rename','after-rename']) test(`permit renewal surviv
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  const file=join(f.config.storage,f.operationId.split(':')[1]+'.recovery-permit.json'),p=JSON.parse(readFileSync(file,'utf8'));p.expiresAt=1;writeFileSync(file,JSON.stringify(p),{mode:0o600});
  const worker=fileURLToPath(new URL('./recovery-renewal-crash-worker.mjs',import.meta.url));const child=spawnSync(process.execPath,[worker],{input:JSON.stringify({configFile:f.configFile,operationId:f.operationId,stage}),encoding:'utf8'});
  killedBySignal(child, child.stderr);assert.equal(existsSync(file),true);assert.equal(f.count(),0);
@@ -943,7 +958,7 @@ for(const stage of ['before-rename','after-rename']) test(`permit renewal surviv
  const linkedSource=join(f.config.storage,'unrelated-hardlink-source'),linked=join(f.config.storage,'.recovery-permit-33333333-3333-4333-8333-333333333333.tmp');writeFileSync(linkedSource,'keep',{mode:0o600,flag:'wx'});fs.linkSync(linkedSource,linked);
  const publicFile=join(f.config.storage,'.recovery-permit-44444444-4444-4444-8444-444444444444.tmp');writeFileSync(publicFile,'keep',{mode:0o600,flag:'wx'});fs.chmodSync(publicFile,0o644);
  const unrelated=join(f.config.storage,'.recovery-permit-not-a-uuid.tmp');writeFileSync(unrelated,'keep',{mode:0o600,flag:'wx'});
- const recovered=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});assert.equal(recovered.status,'RECOVERY_PERMIT_RENEWED');
+ const recovered=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED});assert.equal(recovered.status,'RECOVERY_PERMIT_RENEWED');
  assert.equal(existsSync(partial),false);for(const n of orphanedBefore)assert.equal(existsSync(join(f.config.storage,n)),false);
  assert.equal(fs.lstatSync(unsafe).isSymbolicLink(),true);assert.equal(readFileSync(linked,'utf8'),'keep');assert.equal(readFileSync(publicFile,'utf8'),'keep');assert.equal(readFileSync(unrelated,'utf8'),'keep');
  const unanchored=await f.open({anchoring:undefined});assert.equal((await unanchored.run('create_incident_ticket',title)).status,'RESPONSE_RETAINED');assert.equal(f.count(),1);
@@ -953,7 +968,7 @@ test('unanchored recovery cannot resume an admission with different arguments',a
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  const unanchored=await f.open({anchoring:undefined}),answer=await unanchored.run('create_incident_ticket',{title:'Different incident'});
  assert.notEqual(answer.status,'RESPONSE_RETAINED',JSON.stringify(answer));assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
 });
@@ -962,9 +977,9 @@ test('reconciliation after a permit and authority lapse removes the unused permi
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');
  const file=join(f.config.storage,f.operationId.split(':')[1]+'.recovery-permit.json');assert.equal(existsSync(file),true);
- await f.owner.revoke('write');const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId});
+ await f.owner.revoke('write');const result=await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...NO_CALL});
  assert.equal(result.status,'NOT_DISPATCHED_AUTHORITY_LAPSED',JSON.stringify(result));assert.equal(result.markerCleanup,'REMOVED');assert.equal(existsSync(file),false);assert.equal(f.count(),0);
 });
 
@@ -972,20 +987,20 @@ test('renewal cleanup sync failure refuses safely and a later recheck succeeds',
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  const permit=join(f.config.storage,f.operationId.split(':')[1]+'.recovery-permit.json'),p=JSON.parse(readFileSync(permit,'utf8'));p.expiresAt=1;writeFileSync(permit,JSON.stringify(p),{mode:0o600});
  const orphan=join(f.config.storage,'.recovery-permit-55555555-5555-4555-8555-555555555555.tmp');writeFileSync(orphan,'',{mode:0o600,flag:'wx'});
  const original=fs.fsyncSync;let fired=false;fs.fsyncSync=function(fd){if(!fired&&!existsSync(orphan)&&fs.fstatSync(fd).isDirectory()){fired=true;throw Object.assign(new Error('synthetic sync failure'),{code:'EIO'});}return original.call(this,fd);};syncBuiltinESMExports();
- try{await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId}),e=>e.code==='EIO');}finally{fs.fsyncSync=original;syncBuiltinESMExports();}
+ try{await assert.rejects(reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED}),e=>e.code==='EIO');}finally{fs.fsyncSync=original;syncBuiltinESMExports();}
  assert.equal(fired,true);assert.equal(existsSync(permit),true);assert.equal(JSON.parse(readFileSync(permit,'utf8')).expiresAt,1);assert.equal(f.count(),0);
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'RECOVERY_PERMIT_RENEWED');assert.equal(f.count(),0);
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'RECOVERY_PERMIT_RENEWED');assert.equal(f.count(),0);
 });
 
 test('missing recovery permit never hides a different-arguments refusal',async t=>{
  const f=await fixture(t,{versionSet:'2.4'}),g=await f.open();assert.equal((await g.run('create_incident_ticket',title)).status,'DELAYED');
  const s=f.state(),a=s.intentAdmissions.get(f.operationId),marker=stoppingPath(f.config.storage,f.operationId);
  writeFileSync(marker,JSON.stringify({version:'irontrellis-mcp-ambiguous/1',operationId:f.operationId,historyId:historyIdOfGenesis(s.events[0]),admissionEventId:a.admissionEventId,admissionHead:a.admissionHead,reason:'ACCOUNTING_OR_AUTHORITY_UNAVAILABLE'}),{mode:0o600,flag:'wx'});
- assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
+ assert.equal((await reconcileFencedAdmission({configFile:f.configFile,operationId:f.operationId,...LOOKED})).status,'AMBIGUOUS_STOP_CLEARED');await g.close();
  rmSync(join(f.config.storage,f.operationId.split(':')[1]+'.recovery-permit.json'));const u=await f.open({anchoring:undefined}),answer=await u.run('create_incident_ticket',{title:'Different incident'});
  assert.notEqual(answer.reason,'RECOVERY_PERMIT_REQUIRED',JSON.stringify(answer));assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);
 });
@@ -1064,7 +1079,7 @@ async function wrongHistoryWithReachableSweep(t,disabled,install){
  // `install` (the pollution test) offers the replacement some other way than as the seam's own property.
  if(install)install(handler,RECONCILE_STORAGE_TEST_SEAMS);else RECONCILE_STORAGE_TEST_SEAMS.storageGeneration=handler;
  t.after(()=>{delete RECONCILE_STORAGE_TEST_SEAMS.storageGeneration;});
- let outcome;try{outcome=await reconcileFencedAdmission({configFile:b.configFile,operationId:b.operationId});}catch(e){outcome=e;}
+ let outcome;try{outcome=await reconcileFencedAdmission({configFile:b.configFile,operationId:b.operationId,...LOOKED});}catch(e){outcome=e;}
  delete RECONCILE_STORAGE_TEST_SEAMS.storageGeneration;
  const kept=()=>{
   assert.deepEqual(existsSync(tmp)?readFileSync(tmp):null,bytes,`A's unfinished permit temp was not swept (outcome: ${outcome?.code??outcome?.status})`);
@@ -1213,4 +1228,167 @@ test('rc3-integ-01: the normal shared 2.4 open still converts a legacy root barr
   const opened = await f.open(storage); await opened.close();
   assert.equal(existsSync(legacy), false, 'moved out of the root');
   assert.deepEqual(readFileSync(f.paths.barrier), bytes, 'the same record, now in its folder');
+});
+
+// With anchoring on, a job can be admitted and wait for its anchor, so "never sent" is an ordinary state. A repeat that is refused before the
+// earlier attempt is looked at must not say that nothing was sent; only for an ended session may the answer say so, and only when the
+// attempt record proves it. An attempt that is damaged, or that cannot be looked at, is no such proof.
+for(const earlier of ['never sent','sent','sent, attempt file damaged','sent, attempt file cannot be looked at'])test(`anchored: a refused repeat after an earlier attempt (${earlier})`,async t=>{
+  const f=await fixture(t),g=await f.open(),job='create_incident_ticket',sent=earlier==='never sent'?0:1;
+  assert.equal((await g.run(job,title)).status,'DELAYED');
+  if(sent===1){f.persist();assert.equal((await g.run(job,title)).status,'RESPONSE_RETAINED');}
+  assert.deepEqual([f.count(),existsSync(f.paths.attempt)],[sent,sent===1]);
+  if(earlier==='sent, attempt file damaged')writeFileSync(f.paths.attempt,'{',{mode:0o600});
+  const lstat=fs.lstatSync;let asked=0;
+  if(earlier==='sent, attempt file cannot be looked at'){
+    fs.lstatSync=function(path,...rest){if(String(path)===f.paths.attempt){asked++;throw Object.assign(new Error('injected storage failure'),{code:'EIO'});}return lstat(path,...rest);};
+    syncBuiltinESMExports();t.after(()=>{fs.lstatSync=lstat;syncBuiltinESMExports();});
+  }
+  const careful=(answer,reason)=>{
+    const text=JSON.stringify(answer);
+    assert.deepEqual([answer.status,answer.reason,answer.mayHaveCommitted],['REFUSED',reason,true],text);
+    assert.match(answer.nextStep,/^Do not repeat this call\. .*operator/,text);
+    assert.doesNotMatch(text,/nothing was (sent|dispatched)|NOT_DISPATCHED|"dispatchPerformed":false/i);
+  };
+  careful(await g.run(job,{heading:'x'}),'INVALID_ARGUMENTS');
+  await f.owner.revoke('inspect');
+  careful(await g.run(job,title),'INSPECTION_DENIED');careful(g.why(job),'INSPECTION_DENIED');careful(g.status(job),'INSPECTION_DENIED');
+  await f.owner.advanceEpoch({agent:'worker',from:1,to:2});
+  const ended=await g.run(job,title);
+  if(earlier==='never sent')assert.deepEqual([ended.status,ended.reason,ended.dispatchPerformed],['NOT_DISPATCHED','ACCESS_NOT_CURRENT',false],JSON.stringify(ended));
+  else careful(ended,'RUNTIME_NOT_CURRENT');
+  if(earlier==='sent, attempt file cannot be looked at')assert.ok(asked>0,'the injected failure was met');
+  assert.equal(f.count(),sent,'no call went out');
+});
+
+// The server can end while the call waits for its report. The gateway knows that before it writes the barrier record and the file of the attempt:
+// the job was not sent, and a later run sends it once.
+test('anchored: the server ends during the wait for the report: no barrier record, no attempt, and the next run sends once',async t=>{
+  const f=await fixture(t,{waitMs:B2_WAIT_MS}),server=leavingUpstream(f.dir,f.config.upstreams,'tickets'),g=await f.open({upstreams:server.upstreams});
+  server.leave();
+  const pending=g.run('create_incident_ticket',title);
+  await waitFor(()=>f.state().intentAdmissions.size===1);await server.ended();f.persist();
+  const answer=await pending;
+  assert.deepEqual([answer.status,answer.reason,answer.dispatchPerformed],['NOT_DISPATCHED','UPSTREAM_UNAVAILABLE',false],JSON.stringify(answer));
+  assert.deepEqual([f.count(),existsSync(f.paths.barrier),existsSync(f.paths.attempt)],[0,false,false]);
+  assert.equal(g.status('create_incident_ticket').status,'NOT_DISPATCHED');
+  server.stay();
+  const next=await g.run('create_incident_ticket',title);assert.equal(next.status,'RESPONSE_RETAINED',JSON.stringify(next));assert.equal(f.count(),1);
+  assert.equal((await g.run('create_incident_ticket',title)).status,'RECONCILIATION_ONLY');assert.equal(f.count(),1);
+});
+
+// ---------------------------------------------------------------- more than 4,096 reports: no new dispatch, everything else goes on
+const archiveAnchorReports=(f,keep)=>gatewayPackage.archiveAnchorReports({reportDirectory:f.anchoring.reportDirectory,state:f.state(),...(keep===undefined?{}:{keep})});
+/** `count` old final reports of other statements, at position 0, from one L1 block earlier. */
+function fill(f,count,from=0){
+  const r=f.report();for(let i=from;i<from+count;i++)f.persist({...r,nodes:{...r.nodes,l1:{...r.nodes.l1,headLevel:101}},finality:{...r.finality,l1Level:99},statement:{...r.statement,digest:'0x'+(i+16).toString(16).padStart(64,'0'),head:{...r.statement.head,position:0}}});
+}
+const MARK='0'.repeat(64)+'.json';
+const reportFiles=(f,...sub)=>readdirSync(join(f.anchoring.reportDirectory,...sub)).filter(name=>/^[0-9a-f]{64}\.json$/.test(name)&&name!==MARK).sort();
+const TICKET='create_incident_ticket';
+
+test('with 3,841 reports nothing is admitted, with 4,097 nothing is sent, status answers, and after archiveAnchorReports the same gateway sends once',async t=>{
+  const f=await fixture(t),g=await f.open();fill(f,4097);
+  const history=readFileSync(f.local.historyFile),refused=await g.run(TICKET,title);
+  assert.deepEqual([refused.status,refused.mayHaveCommitted,refused.errorReason],['REFUSED',false,'ANCHOR_REPORTS_FULL'],JSON.stringify(refused));assert.match(refused.remedy,/Ask the operator to archive finished anchor reports/);assert.doesNotMatch(JSON.stringify(refused),/archiveAnchorReports/);
+  assert.deepEqual(readFileSync(f.local.historyFile),history);assert.equal(f.state().intentAdmissions.size,0);assert.equal(readdirSync(f.config.storage).some(name=>name.includes('.request-')),false);
+  assert.equal(g.status(TICKET).status,'NOT_STARTED');
+  await g.close();const removeTo=count=>{for(const name of reportFiles(f).slice(count))rmSync(join(f.anchoring.reportDirectory,name));};
+  // 3,841: still no new call. 3,840: the call is admitted and waits; the last 256 places are kept for the reports of the calls that wait.
+  removeTo(3841);const near=await f.open();assert.equal((await near.run(TICKET,title)).errorReason,'ANCHOR_REPORTS_FULL');assert.equal(f.state().intentAdmissions.size,0);await near.close();
+  removeTo(3840);const second=await f.open();assert.equal((await second.run(TICKET,title)).status,'DELAYED');
+  // The limit itself is unchanged: with 4,097 nothing is sent, also not the call that waits, and its report is there.
+  fill(f,256,6000);f.persist();
+  const full=await second.run(TICKET,title);assert.deepEqual([full.status,full.reason,full.dispatchPerformed],['NOT_DISPATCHED','STORAGE_UNAVAILABLE',false],JSON.stringify(full));assert.equal(f.count(),0);
+  assert.equal(second.status(TICKET).status,'NOT_DISPATCHED');
+  assert.deepEqual(archiveAnchorReports(f,1),{archived:4096,remaining:1});assert.equal(reportFiles(f,'archive').length,4096);
+  assert.equal((await second.run(TICKET,title)).status,'RESPONSE_RETAINED');assert.equal(f.count(),1);
+  // The sent call stays sent, with its report archived, the directory full again and a new process.
+  const later=f.report();f.persist({...later,nodes:{...later.nodes,l1:{...later.nodes.l1,headLevel:103}},statement:{...later.statement,digest:h('7'),head:{...later.statement.head,position:later.statement.head.position+1}}});
+  assert.equal(archiveAnchorReports(f,1).archived,1);fill(f,4096,5000);
+  for(const each of [second,undefined]){
+    if(each===undefined)await second.close();const current=each??await f.open();
+    assert.equal(current.status(TICKET).status,'RESPONSE_RETAINED');assert.equal((await current.run(TICKET,title)).status,'RECONCILIATION_ONLY');assert.equal(f.count(),1);
+  }
+});
+
+test('archiveAnchorReports never moves a report that a waiting call may use; when the open calls are unknown, or too few reports qualify, nothing moves',async t=>{
+  const f=await fixture(t),g=await f.open();fill(f,2);assert.equal((await g.run(TICKET,title)).status,'DELAYED');
+  const r=f.report(),at=(digest,position,headLevel)=>({...r,nodes:{...r.nodes,l1:{...r.nodes.l1,headLevel}},finality:{...r.finality,l1Level:headLevel-2},statement:{...r.statement,digest,head:{...r.statement.head,position}}});
+  f.persist(at(h('8'),r.statement.head.position,101));f.persist(at(h('9'),r.statement.head.position+50,103)); // the only one that can release this call, and a newer one of a head that this history doesn't have
+  const all=reportFiles(f);
+  for(const state of [undefined,{},{...f.state(),events:[]},(await fixture(t)).state()])assert.throws(()=>gatewayPackage.archiveAnchorReports({reportDirectory:f.anchoring.reportDirectory,state,keep:1}),e=>e.code==='INVALID_INPUT');
+  assert.equal(existsSync(join(f.anchoring.reportDirectory,MARK)),false);assert.deepEqual(archiveAnchorReports(f,5),{archived:0,remaining:4});assert.deepEqual(archiveAnchorReports(f,3),{archived:0,remaining:4});assert.deepEqual(reportFiles(f),all); // 5: too few; 3: a tie at position 0
+  assert.deepEqual(archiveAnchorReports(f,1),{archived:2,remaining:2});
+  assert.equal((await g.run(TICKET,title)).status,'RESPONSE_RETAINED');assert.equal(f.count(),1);
+  assert.deepEqual(archiveAnchorReports(f,1),{archived:1,remaining:1}); // the call is sent and recorded: its report is no longer needed
+});
+
+test('two block times for one statement contradict wherever a report without a block time lies in the order of the names',async t=>{
+  for(const place of ['first','last']){
+    const f=await fixture(t),g=await f.open();assert.equal((await g.run(TICKET,title)).status,'DELAYED');const r=f.report(),time=r.finality.l1BlockTime;
+    const timed=[time,time+1].map(l1BlockTime=>({...r,finality:{...r.finality,l1BlockTime}})),digest=value=>encodeAnchorVerifyReport(canonicalEncode(value)).reportDigest,others=timed.map(digest);
+    let without,observedAt=0;do without={...r,observedAt:observedAt++,finality:{...r.finality,mode:'TRUSTED_NODE',l1BlockTime:null}};while(!others.every(other=>place==='first'?digest(without)<other:digest(without)>other));
+    f.persist(without);for(const value of timed)f.persist(value);
+    const answer=await g.run(TICKET,title);assert.deepEqual([answer.status,f.count()],['DELAYED',0],place+JSON.stringify(answer));
+  }
+});
+
+test('a call admitted after the operator replayed the history has a later admission than that history: its report stays, and it is sent',async t=>{
+  const f=await fixture(t),g=await f.open(),before=f.state();fill(f,2);assert.equal((await g.run(TICKET,title)).status,'DELAYED');
+  assert.ok(f.context().admissionHead.position>before.head.position);
+  const r=f.report(),at=(digest,position,headLevel)=>f.persist({...r,nodes:{...r.nodes,l1:{...r.nodes.l1,headLevel}},finality:{...r.finality,l1Level:headLevel-2},statement:{...r.statement,digest,head:{...r.statement.head,position}}});
+  at(h('8'),f.context().admissionHead.position,101);at(h('9'),r.statement.head.position+50,103);
+  assert.deepEqual(gatewayPackage.archiveAnchorReports({reportDirectory:f.anchoring.reportDirectory,state:before,keep:1}),{archived:2,remaining:2});
+  assert.equal((await g.run(TICKET,title)).status,'RESPONSE_RETAINED');assert.equal(f.count(),1);
+});
+
+test('archiveAnchorReports leaves every report that speaks against a release in the main folder, where an earlier release sees it',async t=>{
+  const f=await fixture(t);await f.open();const r=f.report();
+  const old=(digest,patch={},headLevel=101)=>f.persist({...r,...patch,nodes:{...r.nodes,...patch.nodes,l1:{...r.nodes.l1,headLevel}},finality:{...r.finality,...patch.finality,l1Level:headLevel-2},statement:{...r.statement,digest,head:{...r.statement.head,position:0}}}).reportDigest.slice(2)+'.json';
+  const stay=[old(h('a')),old(h('a'),{finality:{...r.finality,l1BlockTime:r.finality.l1BlockTime+1}}),old(h('b'),{continuity:{previousReportDigest:null,contradiction:true}}),
+    old(h('c'),{nodes:{evm:{...r.nodes.evm,operator:'another-operator'}}}),old(h('d'),{},104),f.persist().reportDigest.slice(2)+'.json'];
+  const plain=[old(h('e')),old(h('f'))];
+  // An earlier release reads every such name as a report. The mark isn't one, so that release refuses; it is there before the first report moves.
+  const mark=join(f.anchoring.reportDirectory,MARK),realRename=fs.renameSync;assert.equal(existsSync(mark),false);
+  fs.renameSync=()=>{throw Object.assign(new Error('stopped'),{code:'EIO'});};syncBuiltinESMExports();
+  try{assert.throws(()=>archiveAnchorReports(f,1),e=>e.code==='EIO');}finally{fs.renameSync=realRename;syncBuiltinESMExports();}
+  assert.equal(existsSync(mark),true);assert.equal(reportFiles(f).length,8);assert.throws(()=>decodeCanonicalAnchorVerifyReport(readFileSync(mark)),ReportCodecError);
+  assert.deepEqual(archiveAnchorReports(f,1),{archived:2,remaining:6});assert.deepEqual(reportFiles(f),stay.sort());assert.deepEqual(reportFiles(f,'archive'),plain.sort());
+  // A later report that disagrees with an archived one stays, too; one that agrees with nothing against it moves.
+  const disagrees=old(h('e'),{finality:{...r.finality,l1BlockTime:r.finality.l1BlockTime+1}});old('0x'+'12'.repeat(32));
+  assert.deepEqual(archiveAnchorReports(f,1),{archived:1,remaining:7});assert.deepEqual(reportFiles(f),[...stay,disagrees].sort());
+});
+
+test('an archived report still counts against a later one of the same statement',async t=>{
+  for(const contradicted of [true,false]){
+    const f=await fixture(t),g=await f.open();fill(f,1);const r=f.report();f.persist({...r,statement:{...r.statement,digest:h('9')}});
+    const first='0x'+reportFiles(f).find(name=>JSON.parse(readFileSync(join(f.anchoring.reportDirectory,name))).statement.head.position===0).slice(0,-5);
+    assert.deepEqual(archiveAnchorReports(f,1),{archived:1,remaining:1});
+    assert.equal((await g.run(TICKET,title)).status,'DELAYED');const now=f.report();
+    f.persist({...now,statement:{...now.statement,digest:contradicted?'0x'+(16).toString(16).padStart(64,'0'):h('8')},finality:{...now.finality,l1BlockTime:now.finality.l1BlockTime+1},continuity:{previousReportDigest:first,contradiction:false}});
+    if(contradicted){assert.equal((await g.run(TICKET,title)).status,'DELAYED');await g.close();} // the running gateway, then a new one
+    const next=contradicted?await f.open():g,answer=await next.run(TICKET,title);assert.equal(answer.status,contradicted?'DELAYED':'RESPONSE_RETAINED',JSON.stringify(answer));
+    assert.equal(f.count(),contradicted?0:1);
+  }
+});
+
+test('archiveAnchorReports: a stop half-way changes no answer and a repeat moves the rest; a report lost from the archive is an incident',async t=>{
+  const f=await fixture(t),g=await f.open(),directory=f.anchoring.reportDirectory;assert.equal((await g.run(TICKET,title)).status,'DELAYED');
+  fill(f,5);f.persist();const names=reportFiles(f),old=names.filter(name=>JSON.parse(readFileSync(join(directory,name))).statement.head.position===0);
+  assert.equal(g.status(TICKET).status,'NOT_DISPATCHED');
+  mkdirSync(join(directory,'archive'),{mode:0o700});for(const name of old.slice(0,2))renameSync(join(directory,name),join(directory,'archive',name)); // as a stop after two moves leaves it
+  assert.equal(g.status(TICKET).status,'NOT_DISPATCHED');
+  assert.deepEqual(archiveAnchorReports(f,1),{archived:3,remaining:1});assert.deepEqual([...reportFiles(f),...reportFiles(f,'archive')].sort(),names.sort());
+  assert.deepEqual(archiveAnchorReports(f,1),{archived:0,remaining:1});assert.deepEqual(archiveAnchorReports(f),{archived:0,remaining:1});
+  assert.equal(g.status(TICKET).status,'NOT_DISPATCHED');const lost=join(directory,'archive',old[0]),bytes=readFileSync(lost);rmSync(lost);
+  const refused=await g.run(TICKET,title);assert.equal(refused.status,'NOT_DISPATCHED');assert.equal(refused.reason,'STORAGE_UNAVAILABLE');assert.equal(f.count(),0);
+  writeFileSync(lost,bytes,{mode:0o600});assert.equal((await g.run(TICKET,title)).status,'RESPONSE_RETAINED');assert.equal(f.count(),1);
+});
+
+test('archiveAnchorReports refuses a directory without its trust root, a wrong keep and a malformed report, and moves nothing',async t=>{
+  const f=await fixture(t),directory=f.anchoring.reportDirectory;assert.throws(()=>archiveAnchorReports(f),e=>e.code==='TRUST_ROOT_INVALID');
+  await f.open();fill(f,3);f.persist();for(const keep of [0,4097,1.5,'1'])assert.throws(()=>archiveAnchorReports(f,keep),e=>e.code==='INVALID_INPUT');
+  writeFileSync(join(directory,'f'.repeat(64)+'.json'),'{',{mode:0o600});assert.throws(()=>archiveAnchorReports(f,1),e=>e.code==='STORAGE_UNAVAILABLE');
+  assert.equal(reportFiles(f).length,5);assert.equal(existsSync(join(directory,'archive')),false);
 });

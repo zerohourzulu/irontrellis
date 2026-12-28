@@ -28,6 +28,17 @@ export function bindObservedTransaction(input:unknown,expected:LegacyTransaction
   serializeTransaction(expected,{v:BigInt(o.v as string),r:o.r as Hex,s:o.s as Hex})===raw;
  return match?"MATCH":"CONFLICT";
 }
+/** Another kind of transaction than the outbox signs: a typed one or a contract creation. Its bytes are not rebuilt, so only what the
+ * node reports is known: its hash, the sender, the nonce and the block. Null for our kind, which observedLegacy reads in full. */
+export function observedOtherKind(input:unknown,p:SelectedProfile):Readonly<{nonce:number;transactionHash:Hex;to:string|null;data:Hex;blockNumber:number;blockHash:Hex}>|null {
+ need(input!==null&&typeof input==="object"&&!types.isProxy(input),"READ_OBSERVATION_INCOMPLETE");
+ const known=["hash","from","nonce","to","input","blockHash","blockNumber"],o=fields(input,known,Reflect.ownKeys(input).filter((k):k is string=>typeof k==="string"&&!known.includes(k)));
+ if(o.to!==null&&(!Object.hasOwn(o,"type")||o.type==="0x0"))return null;
+ need((!Object.hasOwn(o,"type")||quantity(o.type))&&hash(o.hash)&&hash(o.blockHash)&&quantity(o.blockNumber)&&quantity(o.nonce)&&typeof o.from==="string"&&o.from.toLowerCase()===p.publisher&&
+  (o.to===null||(typeof o.to==="string"&&/^0x[0-9a-f]{40}$/i.test(o.to)))&&typeof o.input==="string"&&/^0x(?:[0-9a-f]{2})*$/.test(o.input),"READ_OBSERVATION_INCOMPLETE");
+ const nonce=Number(BigInt(o.nonce as string)),blockNumber=Number(BigInt(o.blockNumber as string));need(Number.isSafeInteger(nonce)&&Number.isSafeInteger(blockNumber),"READ_OBSERVATION_INCOMPLETE");
+ return {nonce,transactionHash:o.hash as Hex,to:o.to===null?null:(o.to as string).toLowerCase(),data:o.input as Hex,blockNumber,blockHash:o.blockHash as Hex};
+}
 export function observedLegacy(input:unknown,p:SelectedProfile):Readonly<{transaction:LegacyTransaction;raw:Hex;transactionHash:Hex;blockNumber:number;blockHash:Hex}> {
  need(input!==null&&typeof input==="object"&&!types.isProxy(input),"READ_OBSERVATION_INCOMPLETE");
  const keys=Reflect.ownKeys(input);

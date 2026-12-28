@@ -3,7 +3,7 @@
 // the opened object before a byte is written. Here: a source record the recovery journal retains.
 // Native on every platform: POSIX refuses the link by O_EXCL itself (a control, green at the base too); on Windows the base wrote the
 // bytes through the link (red there). An account that cannot make a symbolic link (a Windows standard user) skips, by name.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,6 +1,6 @@
 // Narrow native supplements for AT-028 phases and AT-111(g) actual submit facts.
 // Loader observations preserve the real callbacks/confirm and add no product seam.
-import test, { after } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';

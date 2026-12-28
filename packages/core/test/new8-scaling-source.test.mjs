@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FORMAT2_3_VERSIONS } from '../src/events.ts';
 import { admissionLapseFailure, createReplayState, dispatchEffectCount, indexDispatchEffect, indexLatestRefusal, indexedLatestRefusal, indexOverrideCoverage, overrideEventCovered, receiptByDigest, recordCounterpartyEnvelope, counterpartyEnvelopeAmount, indexObservation, observationEarliestOf, observationPositionOf, observationIndexOf } from '../src/state.ts';

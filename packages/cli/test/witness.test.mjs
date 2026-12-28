@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { killTree, runBounded, spawnBounded } from "./support/bounded-child.mjs";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,7 +88,8 @@ test("witness add / status / sync / remove, and verify asking the witness", asyn
   assert.equal(added.value.submitted, true);
   assert.ok(added.value.eventId);
   const human = await run(["witness", "add", w.url, "--verifier-key", w.verifierKey, "--help"], env);
-  assert.match(human.stdout, /--verifier-key <key>/);
+  assert.deepEqual([human.code, human.stdout], [2, ""]);
+  assert.match(human.stderr, /--verifier-key <key>/); assert.match(human.stderr, /\nnothing was done: /);
 
   ok(await run(["agent", "create", "agent:a"], env));
   const status = await json(["witness", "status"], env);
@@ -164,6 +165,42 @@ test("the rc.1 residual attack through the CLI: verify, readers with --require-o
   const status = await json(["witness", "status"], env);
   assert.equal(status.code, 1);
   assert.equal(status.value.remoteStatus, "ROLLBACK");
+});
+
+test("witness status: headline, exit code and JSON for each answer; an older copy, a second log or a false receipt is never called WITNESSED", async (t) => {
+  const w = await startFakeWitness({ name: "cli-headline" });
+  t.after(() => w.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const history = join(dir, "history.jsonl");
+  const env = { IRONTRELLIS_HISTORY: history };
+  ok(await run(["init", "--owner", "ops"], env));
+  ok(await run(["witness", "add", w.url, "--verifier-key", w.verifierKey, "--mode", "sync"], env));
+  const old = snapshot(history);
+  ok(await run(["agent", "create", "agent:a"], env));
+  const expect = async (args, word, code, remoteStatus) => {
+    const text = await run(["witness", "status", ...args], env), value = await json(["witness", "status", ...args], env);
+    assert.equal(/^([A-Z_]+) {2}\S.*history\.jsonl$/m.exec(text.stdout)?.[1], word, text.stdout);
+    assert.deepEqual([text.code, value.code, value.value.ok, value.value.remoteStatus], [code, code, code === 0, remoteStatus], value.stdout);
+  };
+  await expect([], "WITNESSED", 0, "OK");
+  await expect(["--no-remote"], "WITNESSES_NOT_ASKED", 0, null);
+  // Too few answers fail, as in verify (the Coordinator's order of 25 December 2026; this was exit 0).
+  w.down = true;
+  await expect([], "REMOTE_WITNESS_UNREACHABLE", 1, "UNREACHABLE");
+  assert.equal((await run(["verify"], env)).code, 1);
+  w.down = false;
+  w.state.tamper = "entry";
+  await expect([], "REMOTE_WITNESS_INVALID", 1, "INVALID");
+  w.state.tamper = undefined;
+  const current = snapshot(history);
+  restore(history, old);
+  await expect([], "REMOTE_WITNESS_ROLLBACK", 1, "ROLLBACK");
+  await expect(["--no-remote"], "WITNESSES_NOT_ASKED", 0, null);
+  restore(history, current);
+  await expect([], "WITNESSED", 0, "OK");
+  w.splitView();
+  await expect([], "WITNESS_SPLIT_VIEW", 1, "SPLIT_VIEW"); // this process's own alarm names it
 });
 
 test("a recorded equivocation (§9.1) is a warning in verify and witness status, not a failure: the owner key signed a conflicting head", async (t) => {
@@ -262,6 +299,41 @@ for (const override of [["--no-next-key"], ["--reuse-existing-key"]]) {
   });
 }
 
+test("init --witness with one witness warns that losing it can lock the history; without requireOnOpen it does not", async (t) => {
+  const w = await startFakeWitness({ name: "cli-one-witness", seed: 52 });
+  t.after(() => w.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-one-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const init = (name, more = []) => json(["init", "--owner", "ops", ...more], { IRONTRELLIS_HISTORY: join(dir, name) });
+  const witness = ["--witness", w.url, "--verifier-key", w.verifierKey];
+  const warned = await init("one.jsonl", witness);
+  ok(warned);
+  assert.match(warned.stderr, /WARNING  This history has one witness\. .*not even to stop an agent; if it is gone for good, the history can stay locked\./);
+  assert.match(warned.stderr, /irontrellis witness add <url> --verifier-key <key> --quorum 2\), or create the history with --no-require-on-open\./);
+  for (const [name, more] of [["lax.jsonl", [...witness, "--no-require-on-open", "--reason", "an outage must not stop the owner"]], ["none.jsonl", []]]) {
+    const quiet = await init(name, more);
+    ok(quiet);
+    assert.doesNotMatch(quiet.stderr, /one witness/, name);
+  }
+});
+
+test("checkpoint verify: a newer copy is not compared, also when the witnesses are asked at the open; the answer then says that theirs can be a cached one", async (t) => {
+  const w = await startFakeWitness({ name: "cli-not-compared", seed: 57 });
+  t.after(() => w.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  for (const [name, more, cached] of [["asked", [], " A required witness check can use a cached answer. This result does not rule out a newer copy."], ["not-asked", ["--no-require-on-open", "--reason", "an outage must not stop the owner"], ""]]) {
+    const env = { IRONTRELLIS_HISTORY: join(dir, `${name}.jsonl`) };
+    ok(await run(["init", "--owner", "ops", "--witness", w.url, "--verifier-key", w.verifierKey, "--mode", "sync", ...more], env));
+    const checked = await json(["checkpoint", "verify"], env);
+    ok(checked);
+    const list = ["the published history id", "the published first owner keys", "a newer copy"];
+    assert.deepEqual(checked.value.notCompared, list, name);
+    const human = await run(["checkpoint", "verify"], env);
+    assert.ok(human.stdout.trimEnd().endsWith(`\nNot compared with: ${list.join(", ")}.${cached}`), human.stdout);
+  }
+});
+
 test("owner rotate-key with a witness down: the output says to keep the retired key until every witness has recorded the rotation (never to destroy it); witness status shows the rotation pending, then recorded", async (t) => {
   const w = await startFakeWitness({ name: "cli-rotation-witness", seed: 51 });
   t.after(() => w.close());
@@ -292,14 +364,36 @@ test("owner rotate-key with a witness down: the output says to keep the retired 
   const text = await run(["witness", "status"], env);
   assert.match(text.stdout, /rotations\s+PENDING: 1 of 1 not recorded yet: until it records them this witness still accepts heads signed by the retired key \(a leaked key can still fork it\); run irontrellis witness sync\. The retired key file\(s\) are still needed/);
   assert.match(text.stdout, /signed minimum\s+quorum 1 of the 1 bound witness/);
+  assert.match(text.stdout, /in the history · ROTATION INCOMPLETE: rotation confirmation pending/);
+  assert.doesNotMatch(text.stdout, /each recorded by every witness/, "not in the same report");
   assert.match(text.stdout, /Keep each retired owner key file/);
   ok(await run(["witness", "sync"], env));
   const recorded = await json(["witness", "status"], env);
   ok(recorded);
   assert.equal(recorded.value.witnesses[0].pendingRotations, 0);
-  assert.match((await run(["witness", "status"], env)).stdout, /rotations\s+recorded \(every owner key rotation\)/);
+  assert.match((await run(["witness", "status"], env)).stdout, /rotations\s+recorded \(every key, commitment-only and policy rotation\)/);
   const offline = await json(["witness", "status", "--no-remote"], env);
   assert.equal(offline.value.witnesses[0].pendingRotations, null, "not asked: unknown");
+});
+
+test("owner commit-next-key --emergency with a witness down: the text says that the witness does not have it yet and names the bundle; without a bound witness it says neither", async (t) => {
+  const w = await startFakeWitness({ name: "cli-commitment-witness", seed: 52 });
+  t.after(() => w.close());
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const bare = ["--owner", "ops", "--no-next-key", "--reason", "test: the commitment comes later"];
+  const env = { IRONTRELLIS_HISTORY: join(dir, "history.jsonl") }, alone = { IRONTRELLIS_HISTORY: join(dir, "alone.jsonl") };
+  ok(await run(["init", ...bare, "--witness", w.url, "--verifier-key", w.verifierKey, "--mode", "sync"], env));
+  ok(await run(["init", ...bare], alone));
+  w.down = true;
+  const commit = ["owner", "commit-next-key", "--emergency", "--reason", "the witness is down"];
+  const done = await run(commit, env);
+  ok(done);
+  assert.match(done.stdout, /COMMITMENT INCOMPLETE: a bound witness has not recorded this commitment yet\. The bundle above hands it over offline\. When the witness answers, deliver it with irontrellis witness sync\n/);
+  assert.match(done.stdout, /bundle\s+.*key-event-\d+\.bundle\.json/);
+  const none = await run(commit, alone);
+  ok(none);
+  assert.doesNotMatch(none.stdout, /INCOMPLETE/);
 });
 
 // The 31 Oct 2026 security review (verify --accept-rollback): verify re-pinned at open without the witness guard repin
@@ -326,8 +420,44 @@ test("verify --accept-rollback and repin --accept-rollback both refuse a copy wh
   assert.notEqual(verified.code, 0, `verify refused: ${JSON.stringify(verified.value)}`);
   assert.equal(verified.value.error.code, repinned.value.error.code, "the same refusal from both commands");
   assert.deepEqual(readFileSync(`${history}.head`), pinBefore, "nothing was re-pinned");
+  assert.match((await run(["verify", "--accept-rollback", "--reason", "test: accept the older copy (text)"], env)).stdout, /--accept-rollback: nothing was re-pinned/);
   assert.equal(w.state.statements.length, statements, "no statement for the rolled-back copy");
 });
+
+// An async witness that is away for the check before a write and back for the submission after it: what it then shows comes
+// after the append, so the answer is the committed outcome, never "nothing was changed".
+for (const [finding, args] of [["ROLLBACK_DETECTED", ["agent", "create", "late"]], ["WITNESS_SPLIT_VIEW", ["budget", "declare", "late", "--count-cap", "5"]]]) {
+  test(`${finding} found by the submission after a recorded write (${args.slice(0, 2).join(" ")}) is COMMITTED_WITH_FINDING, exit 4, with the event's id`, async (t) => {
+    const w = await startFakeWitness({ name: "cli-late-evidence" });
+    t.after(() => w.close());
+    const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-witness-")));
+    t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+    const own = join(dir, "own"), history = join(own, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+    mkdirSync(own, { mode: 0o700 });
+    ok(await run(["init", "--owner", "ops"], env));
+    ok(await run(["witness", "add", w.url, "--verifier-key", w.verifierKey, "--mode", "async"], env));
+    if (finding === "ROLLBACK_DETECTED") {
+      // Another copy of the same history writes first.
+      cpSync(own, join(dir, "copy"), { recursive: true });
+      ok(await run(["agent", "create", "elsewhere"], { IRONTRELLIS_HISTORY: join(dir, "copy", "h.jsonl") }));
+    } else w.splitView();
+    const recorded = () => readFileSync(history, "utf8").trimEnd().split("\n").length;
+    const before = recorded();
+    Object.defineProperty(w.state, "down", { configurable: true, get: () => recorded() === before });
+    const late = await json(args, env);
+    assert.equal(recorded(), before + 1, "the event is in the history");
+    assert.equal(late.code, 4, late.stdout + late.stderr);
+    assert.equal(late.value.error.code, "COMMITTED_WITH_FINDING");
+    assert.equal(late.value.error.context.finding.code, finding);
+    assert.ok(readFileSync(history, "utf8").trimEnd().split("\n").at(-1).includes(late.value.error.context.eventId), "the id is the recorded event's");
+    assert.doesNotMatch(late.stdout + late.stderr, /[Nn]othing was (changed|written)/);
+    // Contrast: the next write meets the evidence before its append, and is refused with nothing recorded.
+    const next = await json(["agent", "create", "after"], env);
+    assert.equal(next.code, 1, next.stdout + next.stderr);
+    assert.equal(next.value.error.code, finding);
+    assert.equal(recorded(), before + 1);
+  });
+}
 
 // ---------------------------------------------------------------- witness add on a pre-rotated history, token-gated witness
 // Imports for the tests below (hoisted; kept here so the line numbers above stay as cited elsewhere).

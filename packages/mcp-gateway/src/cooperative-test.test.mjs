@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync,readdirSync} from 'node:fs';
+import {mkdirSync,readdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setup} from '../../remote-tools/test/helpers.mjs';
 import {lossyRelay} from './cooperative-test-relay.mjs';
@@ -211,4 +211,40 @@ test('MR-351 row 66: task and cooperative files are named by their id with each 
  if(win)assert.deepEqual(names.filter(n=>n.includes(':')||n==='irontrellis-task'||n==='mcp'),[],'no colon name, and no file whose alternate data stream a colon would name');
  const next=createTaskManager({gateway:g,config:f.config,binding,now:()=>101});
  assert.equal((await next.get(started.taskId,()=>{})).status,'completed','the files are found again by the same names after a restart');await next.close();
+});
+test('a checkpoint transfer that broke off does not block the next cooperative job',async t=>{
+ const f=await fixture(t),g=await f.open({operations:[f.config.operations[0],{...f.config.operations[0],name:'next',businessKey:'synthetic:2'}]});f.relay.behavior.dropBefore='checkpoint-chunk';
+ assert.equal((await g.run('job',args)).status,'OUTCOME_UNKNOWN');f.relay.behavior.dropBefore=undefined;
+ assert.equal((await g.run('next',args)).serviceState,'APPLIED');assert.equal(f.destination.inspect().effects.length,1);
+});
+test('a checkpoint transfer stopped by a revocation is withdrawn by the next allowed cooperative job',async t=>{
+ const f=await fixture(t),g=await f.open({operations:[f.config.operations[0],{...f.config.operations[0],name:'next',businessKey:'synthetic:2'}]});let active=true;const seen=[];
+ f.relay.behavior.before=operation=>seen.push(operation);f.relay.behavior.after=operation=>{if(operation==='checkpoint-begin')active=false};
+ assert.equal((await g.run('job',args,{assertCurrent(){if(!active)throw Object.assign(Error('ACCESS_NOT_CURRENT'),{code:'ACCESS_NOT_CURRENT'})}})).status,'REFUSED');assert.deepEqual(seen,['checkpoint-begin']);
+ f.relay.behavior.after=undefined;assert.equal((await g.run('next',args)).serviceState,'APPLIED');assert.deepEqual(seen.slice(1,3),['checkpoint-abort','checkpoint-begin']);
+});
+
+// The storage folder is shared by all jobs of a gateway: other files must not end a job, and too many of its own end it before anything is sent.
+const fillStorage=(f,count,name)=>{for(let i=0;i<count;i++)writeFileSync(join(f.config.storage,name(i)),'{}',{mode:0o600});};
+const reportName=(id,kind,i)=>(process.platform==='win32'?id.replaceAll(':','_'):id)+'.'+kind+'.'+i.toString(16).padStart(64,'0')+'.json';
+test('with 4,096 other files in the storage folder a cooperative job runs, and its status, recovery and cancellation answer',async t=>{
+ const f=await fixture(t),g=await f.open();fillStorage(f,4096,i=>'other-'+i+'.request.json');
+ const first=await g.run('job',args);assert.equal(first.status,'RESPONSE_RETAINED',JSON.stringify(first));assert.equal(first.serviceState,'APPLIED');
+ assert.equal(g.status('job').status,'RESPONSE_RETAINED');assert.equal((await g.recover('job')).status,'RECOVERED');assert.equal((await g.run('job',args)).status,'RECONCILIATION_ONLY');
+ await f.owner.grant({id:'cancel',to:'bea',actions:['cancel-operation'],resources:[f.operationId],expiresAt:500});assert.equal((await g.cancel('job')).serviceState,'TOO_LATE');
+ assert.equal(f.destination.inspect().effects.length,1);
+});
+test('a cooperative job with 17 report files of its own, or with 16, is refused before anything is admitted or sent',async t=>{
+ for(const count of [17,16]){
+  const f=await fixture(t),g=await f.open();fillStorage(f,count,i=>reportName(f.operationId,'status',i));
+  const refused=await g.run('job',args);assert.equal(refused.status,'REFUSED',JSON.stringify(refused));assert.equal(refused.outcome,'Nothing was dispatched.');
+  assert.equal(f.destination.inspect().effects.length,0);assert.deepEqual([f.relay.counts.prepare,f.relay.counts.commit],[0,0]);assert.equal(f.store.state().intentAdmissions.size,0);
+ }
+ const f=await fixture(t),g=await f.open();await g.run('job',args);await f.owner.grant({id:'cancel',to:'bea',actions:['cancel-operation'],resources:[f.operationId],expiresAt:500});
+ fillStorage(f,16,i=>reportName(f.operationId,'cancel',i));const refused=await g.cancel('job');assert.equal(refused.cancellationRequestSent,undefined,JSON.stringify(refused));assert.equal(refused.status,'REFUSED');
+ assert.equal(f.store.state().intentAdmissions.has(cancellationIdentity(f.local.domain,'synthetic:1')),false);assert.equal(g.status('job').status,'RESPONSE_RETAINED');
+});
+test('files of a job whose name only begins like this one do not count for it',async t=>{
+ const f=await fixture(t),g=await f.open();fillStorage(f,20,i=>reportName(f.operationId+'0','status',i));fillStorage(f,20,i=>reportName(f.operationId,'status-old',i));
+ assert.equal((await g.run('job',args)).status,'RESPONSE_RETAINED');assert.equal(g.status('job').status,'RESPONSE_RETAINED');assert.equal(f.destination.inspect().effects.length,1);
 });

@@ -12,7 +12,7 @@
 //                 instance using the parent's default hash (createHash, 8 bytes) supplied explicitly; the digest is printed so a
 //                 run on the parent can be compared.
 // Red on the parent (00e8cea0): (b) counts one createHash call per operation.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire,syncBuiltinESMExports} from 'node:module';

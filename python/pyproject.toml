@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=68"]
+# The first setuptools releases with this licence form are 77.x (setup.py refuses older ones).
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,14 +8,14 @@ name = "irontrellis"
 version = "1.0.0rc1"
 description = "IronTrellis verifier and evaluator: replay, verify and query captured authority histories for AI agents. Agents change. The structure holds."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Ramex Labs" }]
 keywords = ["ai-agents", "authorization", "delegation", "succession", "audit", "event-sourcing", "verifier"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",

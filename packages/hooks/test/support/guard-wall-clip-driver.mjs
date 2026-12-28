@@ -27,10 +27,18 @@
 //   replay              daemon.ts's wake loop replayed against ColdGuard.remainingForRead (dist/guard-handback.js) with a short
 //                       deadline (--deadline-ms, default 25), one guard per expiry: many timer wakes at the sub-millisecond edge
 //                       where the count once came without a step (FABLE-REVIEW-GUARD-A20-01 finding 6). Stepped: half-way through
-//                       each deadline the wall clock moves forward and the loop is woken (one WALL_CLIP each).
+//                       each deadline the wall clock moves forward and the loop is woken. The step is a timer and can come late, so
+//                       each one is judged by the monotonic clock, read just before the step and just after the woken loop's own
+//                       reading (the product counts when the deadline is more than one whole millisecond away):
+//                         inTime  still so at the later reading: exactly one WALL_CLIP
+//                         late    no longer so at the earlier reading: none, the time was up on both clocks
+//                         open    in between: none or one
+//                       Any other count is in `wrong`. The run goes on until --expiries steps came in time (`expiries`), at most
+//                       three times as many attempts (`steps`).
 // Options: --mode listener|replay|wait|late-line  --expiries N (default 40)  --step-ms S (default 0: no step; at least 50)
 //   --wave K (default 50: listener connections, or replayed waits, open at once)  --deadline-ms X (replay)
 //   --close-ms C (listener)  --expect zero|nonzero
+//   --late-step N (replay, stepped: the N-th attempt's step comes 5 ms after its deadline; the rule's own check)
 // Output: one JSON line {mode, expiries, requested, wallClip, stepMs, steps, node, platform, elapsedMs, ...}; exit 0 when the run
 // completed and --expect (if given) holds, 1 otherwise, 2 for a usage error. The clock is injected (Date.now); nothing is slept in
 // place of it and no thread is blocked.
@@ -43,7 +51,7 @@ const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf("--" + name); return i < 0 ? fallback : args[i + 1]; };
 const whole = (name, fallback, min) => { const n = Number(opt(name, fallback)); if (!Number.isSafeInteger(n) || n < min) { console.error("--" + name + " must be a whole number of at least " + min); process.exit(2); } return n; };
 const mode = opt("mode", "listener"), expect = opt("expect", "none");
-const requested = whole("expiries", 40, 1), stepMs = whole("step-ms", 0, 0), wave = whole("wave", 50, 1), deadlineMs = whole("deadline-ms", 25, 5), closeMs = whole("close-ms", 1000, 1);
+const requested = whole("expiries", 40, 1), stepMs = whole("step-ms", 0, 0), wave = whole("wave", 50, 1), deadlineMs = whole("deadline-ms", 25, 5), closeMs = whole("close-ms", 1000, 1), lateStep = whole("late-step", 0, 0);
 if (!["listener", "replay", "wait", "late-line"].includes(mode) || !["zero", "nonzero", "none"].includes(expect) || (stepMs !== 0 && stepMs < 50)) { console.error("usage: guard-wall-clip-driver.mjs [--mode listener|replay|wait|late-line] [--expiries N] [--step-ms 0|>=50] [--wave K] [--deadline-ms X] [--expect zero|nonzero]"); process.exit(2); }
 
 // The injected wall clock: the real one plus an offset that only ever moves when this driver steps it.
@@ -59,24 +67,33 @@ const extra = {};
 
 if (mode === "replay") {
   const { ColdGuard } = await import("../../dist/guard-handback.js");
-  let guardsWithClip = 0;
-  for (let i = 0; i < requested; i += 1) {
+  let guardsWithClip = 0, attempts = 0, late = 0, open = 0;
+  const wrong = [];
+  // The product's own condition for counting (guard-handback.ts remainingScreenMs), at a moment of the monotonic clock.
+  const counts = (end, at) => Math.floor(end.mono) - Math.floor(at) > 1;
+  while (expiries < requested && attempts < (stepMs > 0 ? 3 * requested : requested)) {
+    attempts += 1;
     const guard = new ColdGuard("wall-clip-driver", () => undefined);
     await sleep(Math.random() * 3); // a different phase against the millisecond each time
     const end = { mono: performance.now() + deadlineMs, wall: Date.now() + deadlineMs };
-    await new Promise((done) => {
-      let timer;
+    let before, after;
+    await new Promise((resolve) => {
+      let timer, waiting = stepMs > 0 ? 2 : 1; // the end of the wait, and the step (which may come after it)
+      const ended = new Set(), done = (what) => { if (!ended.has(what)) { ended.add(what); waiting -= 1; if (waiting === 0) resolve(); } };
       // daemon.ts serveCold wake(): the remaining time, then a timer for its ceiling
-      const wake = () => { clearTimeout(timer); const left = guard.remainingForRead(end); if (!(left > 0)) return done(); timer = setTimeout(wake, Math.ceil(left)); };
+      const wake = () => { clearTimeout(timer); const left = guard.remainingForRead(end); if (!(left > 0)) return done("wait"); timer = setTimeout(wake, Math.ceil(left)); };
       wake();
-      if (stepMs > 0) setTimeout(() => { stepWall(); wake(); }, Math.floor(deadlineMs / 2));
+      if (stepMs > 0) setTimeout(() => { before = performance.now(); stepWall(); wake(); after = performance.now(); done("step"); }, attempts === lateStep ? deadlineMs + 5 : Math.floor(deadlineMs / 2));
     });
-    expiries += 1;
     const n = clipsIn(guard.shutdown());
     wallClip += n;
     if (n > 0) guardsWithClip += 1;
+    if (stepMs === 0) { expiries += 1; continue; }
+    const kind = counts(end, after) ? "inTime" : counts(end, before) ? "open" : "late";
+    if (kind === "inTime") expiries += 1; else if (kind === "late") late += 1; else open += 1;
+    if (kind === "inTime" ? n !== 1 : kind === "late" ? n !== 0 : n > 1) wrong.push({ attempt: attempts, kind, wallClip: n, leftAtStepMs: Math.round((end.mono - before) * 1000) / 1000 });
   }
-  Object.assign(extra, { deadlineMs, guardsWithClip });
+  Object.assign(extra, { deadlineMs, guardsWithClip, ...(stepMs > 0 ? { lateSteps: late, openSteps: open, wrong } : {}) });
 } else if (mode === "wait") {
   const { ColdGuard } = await import("../../dist/guard-handback.js");
   const { GUARD_WAIT_MS } = await import("../../dist/guard-limits.js");
@@ -181,7 +198,7 @@ if (mode === "replay") {
   }
 }
 const result = { mode, requested, expiries, wallClip, stepMs, steps, ...extra, node: process.version, platform: process.platform, elapsedMs: Math.round(performance.now() - t0) };
-const complete = expiries === requested && (extra.clientErrors ?? 0) === 0 && (extra.early ?? 0) === 0 && (extra.late ?? 0) === 0;
+const complete = expiries === requested && (extra.clientErrors ?? 0) === 0 && (extra.early ?? 0) === 0 && (extra.late ?? 0) === 0 && (extra.wrong?.length ?? 0) === 0;
 const holds = expect === "none" || (expect === "zero" ? wallClip === 0 : wallClip > 0);
 console.log(JSON.stringify({ ...result, complete, expect, ok: complete && holds }));
 process.exit(complete && holds ? 0 : 1);

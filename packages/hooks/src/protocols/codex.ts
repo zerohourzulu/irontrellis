@@ -89,7 +89,7 @@ export const codex: Protocol = Object.freeze({
   replySessionEnd: (summary: string): Reply => ({ stdout: "", stderr: summary, exitCode: 0 }),
   replyIgnored: (): Reply => ({ stdout: "", stderr: "", exitCode: 0 }),
   // failOpen: exit 0 with no decision, so Codex's own permissions decide, and the warning on stderr. Not exit 1: the installed
-  // wrapper (protect.ts hostHookWrapper) turns every PreToolUse exit other than 0 and 2 into a refusal, which is what keeps a
+  // wrapper (hook-wrappers.ts hostHookWrapper) turns every PreToolUse exit other than 0 and 2 into a refusal, which is what keeps a
   // crash from letting a call through; a deliberate failOpen is told apart by exiting 0 (Astra's review of the KI 60 port).
   replyFailOpen: (message: string): Reply => ({ stdout: "", stderr: `IronTrellis could not check this call; Codex's own permissions decide ("failOpen": true): ${message}`, exitCode: 0 }),
   replyError: (message: string, blocking: boolean): Reply => ({ stdout: "", stderr: message, exitCode: blocking ? 2 : 1 }),
@@ -105,7 +105,7 @@ export const codex: Protocol = Object.freeze({
   defaultPolicy: () => ({
     sideEffecting: [
       { tool: "Bash", action: "run-shell", resource: "repo:${project}" },
-      // MR-478: every shell-capable name Codex may report (protect.ts SHELL_TOOLS) is a run-shell, never unmapped.
+      // MR-478: every shell-capable name Codex may report (shell-words.ts SHELL_TOOLS) is a run-shell, never unmapped.
       { tool: "shell", action: "run-shell", resource: "repo:${project}" },
       { tool: "local_shell", action: "run-shell", resource: "repo:${project}" },
       { tool: "exec_command", action: "run-shell", resource: "repo:${project}" },

@@ -8,3 +8,15 @@ export class HookError extends Error {
     this.code = code;
   }
 }
+
+/** Only the local operator record uses this detail. Keep the host's single message and code. */
+type AccountInputReason = "INPUT_UNREADABLE" | "INPUT_NOT_UTF8" | "INPUT_NOT_JSON" | "INPUT_NOT_OBJECT"
+  | "MISSING_SESSION_ID" | "INVALID_EVENT";
+
+export class AccountInputError extends HookError {
+  readonly operatorReason: AccountInputReason;
+  constructor(reason: AccountInputReason) {
+    super("The hook input could not be read.", "HOOK_INPUT_INVALID");
+    this.operatorReason = reason;
+  }
+}

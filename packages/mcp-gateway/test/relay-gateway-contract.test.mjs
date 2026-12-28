@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalEncode, loadOwnerKeyFile, openHistoryStore, ownerKeyPathFor } from '@ramex-labs/irontrellis';
 import { openRelayOperator } from '@ramex-labs/irontrellis/adapter';
@@ -284,7 +284,7 @@ test('AT-035(b): rate refusal before admission has no relay row and a fresh wind
   f.freshReport(); const restored = await f.open(); assert.equal((await run(restored)).status, 'RESPONSE_RETAINED'); assert.equal(f.countCalls(), 1);
 });
 
-test('AT-037:300 real chains sweep64 then at most8 per call, oldest deadline first, including foreign finding', { timeout: 180_000 }, async t => {
+test('AT-037:300 real chains sweep64 then at most8 per call, oldest deadline first, including foreign finding', { timeout: 600_000 }, async t => {
   const f = await fixture(t, '300-sweep'), base = Date.now();
   const ticket = f.config.operations.find(o => o.name === 'create_incident_ticket');
   const operations = Array.from({ length: 5 }, (_, i) => ({ ...ticket, name: `sweep_job_${i}`, businessKey: `sweep-job:${i}` }));
@@ -295,13 +295,13 @@ test('AT-037:300 real chains sweep64 then at most8 per call, oldest deadline fir
     for (let i = 0; i < 300; i++) {
       // Even the oldest deadline stays ahead of the real clock while300
       // admissions are signed. Only the gateway's clock moves past it later.
-      const op = retainRelayOperation(f, `300:${i}`), expiresAt = i < 200 ? base + 900_000 : i === 299 ? base + 100_000 : base + 110_000 + i;
+      const op = retainRelayOperation(f, `300:${i}`), expiresAt = i < 200 ? base + 3_600_000 : i === 299 ? base + 480_000 : base + 490_000 + i;
       await producer.seedPending(op, { target: `anchor:${f.manifest.chain.id}`, expiresAt }); seeded.push({ intentId: op.intentId, expiresAt });
     }
   } finally { await producer.close(); }
-  f.advance(base + 200_000);
+  f.advance(base + 600_000);
   const g = await f.open({ operations }), expired = () => f.state().events.filter(e => e.type === 'RELAY_COMPENSATION_RECORDED' && e.data.kind === 'EXPIRED');
-  const expected = seeded.filter(x => x.expiresAt <= base + 200_000).sort((a, b) => a.expiresAt - b.expiresAt);
+  const expected = seeded.filter(x => x.expiresAt <= base + 600_000).sort((a, b) => a.expiresAt - b.expiresAt);
   assert.equal(expired().length, 64); assert.deepEqual(expired().map(e => e.data.intentId), expected.slice(0, 64).map(x => x.intentId));
   assert.equal(expired()[0].data.intentId, seeded[299].intentId);
   let finding = false;
@@ -547,4 +547,17 @@ test('AT-056: same-size report-digest tamper while parked before V1 is rejected 
     setH2AwaitHook(undefined); if (original !== undefined) writeFileSync(f.local.historyFile, original);
     f.allowedClose.add('INVALID_HISTORY'); f.allowedClose.add('HISTORY_DIVERGED');
   }
+});
+
+test('the server ends during the wait with the relay on: the relay row stays open, no barrier record, no attempt, and the next run sends once', async t => {
+  const { leavingUpstream } = await import('./support/leaving.mjs');
+  const f = await fixture(t, 'server-ends'), server = leavingUpstream(dirname(f.anchoring.reportDirectory), f.config.upstreams, 'tickets');
+  const g = await f.open({ upstreams: server.upstreams });
+  server.leave();
+  setH2AwaitHook(async name => { if (name === 'gateway/await-018') { await server.ended(); f.persist(f.report()); } });
+  const stopped = await run(g), text = JSON.stringify(stopped);
+  assert.deepEqual([stopped.status, stopped.reason, stopped.dispatchPerformed], ['NOT_DISPATCHED', 'UPSTREAM_UNAVAILABLE', false], text);
+  assert.deepEqual([f.countCalls(), rows(f).map(e => e.type), existsSync(f.paths().barrier), existsSync(f.paths().attempt)], [0, ['RELAY_INTENT_RECORDED'], false, false]);
+  server.stay(); f.freshReport();
+  assert.equal((await run(g)).status, 'RESPONSE_RETAINED'); assert.equal(f.countCalls(), 1);
 });

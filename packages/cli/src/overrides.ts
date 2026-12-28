@@ -13,8 +13,9 @@
  *   5. one outcome per intent: done, failed or not-applied. If the outcome cannot be written, the command's result
  *      stands and the intent stays open for later review.
  */
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import {
   requireBoundWitnessForLoss, appendIntent, appendOutcome, checkReason, dispositionLogPathFor, pendingRotationPathFor, readPendingRotation, noticeForPath, noticeSha256, OVERRIDE_HISTORY_PATHS, readDispositionLog, recordedArgs,
   type DispositionHistoryRef, type DispositionKeyRole, type OutcomeResult, type OverrideNotice, type RecordedArg, type SameAppendDisposition, type Signer,
@@ -104,7 +105,7 @@ export type OverrideRun = Readonly<{
   sameAppend(path: string): SameAppendDisposition;
   /** Every history-writing path's disposition, in the order used (one record each, in the same append). */
   sameAppendAll(): readonly SameAppendDisposition[];
-  /** Writes one outcome per intent. Never throws: a failure is returned as a warning to print. */
+  /** Writes one outcome per intent that has none from this run yet. Never throws: a failure is returned as a warning to print. */
   finish(result: OutcomeResult, details?: Readonly<Record<string, unknown>>): string | undefined;
   /** Whether any path was recorded only in the log (the "not yet in the signed history" reminder applies). */
   logOnly: boolean;
@@ -287,18 +288,17 @@ function writeLogBinding(historyPath: string, home: string, historyId: string | 
     }
   }
   path = existing ?? beside;
-  let fd: number;
+  let fd: number, tmp: string;
   try {
     bindingStep("binding-create");
     // A new file only: never opens a FIFO planted there; MR-483 item 4: nor writes through a link there (Windows CREATE_NEW).
-    fd = openNewFileAtName(`${path}.${process.pid}.tmp`);
+    ({ fd, tmp } = openRecordTemporary(path));
   } catch (error) {
     const code = (error as { code?: unknown }).code;
     if (existing !== undefined || perUser === undefined || !(code === "EACCES" || code === "EPERM" || code === "EROFS")) throw failed(error);
     path = perUser;
-    try { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); fd = openNewFileAtName(`${path}.${process.pid}.tmp`); } catch (again) { throw failed(again); }
+    try { mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); ({ fd, tmp } = openRecordTemporary(path)); } catch (again) { throw failed(again); }
   }
-  const tmp = `${path}.${process.pid}.tmp`;
   try {
     try { bindingStep("binding-write"); writeAllSync(fd, body, bindingWrite); bindingStep("binding-fsync"); fsyncSync(fd); } finally { closeSync(fd); }
     bindingStep("binding-rename");
@@ -313,6 +313,19 @@ function writeLogBinding(historyPath: string, home: string, historyId: string | 
     syncDirectorySync(dirname(path));
   } catch (error) {
     throw withFields(new CliError("DISPOSITION_LOG_BINDING_UNCERTAIN", `the record of this history's disposition log was replaced by the new one, but its folder could not be synced (${String((error as { code?: unknown } | null)?.code ?? "error")}): after a crash the earlier record may come back. Inspect the record (binding) and keep a copy of it before relying on it`, { binding: path, log }), { binding: path, log });
+  }
+}
+
+/**
+ * A new temporary file for the record at `path`. A command killed before its rename leaves one, and a later command can have the
+ * same process number (in a container it is always the same): a plain file left there is kept and another name is taken.
+ */
+function openRecordTemporary(path: string): Readonly<{ fd: number; tmp: string }> {
+  const tmp = `${path}.${process.pid}.tmp`;
+  try { return { fd: openNewFileAtName(tmp), tmp }; } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== "EEXIST" || !lstatSync(tmp).isFile()) throw error;
+    const other = `${path}.${process.pid}-${randomBytes(6).toString("hex")}.tmp`;
+    return { fd: openNewFileAtName(other), tmp: other };
   }
 }
 
@@ -434,6 +447,7 @@ export function chooseOverrideLog(o: Pick<BeginOptions, "historyPath" | "history
     return pick(chosen, use === "write" && (bound?.log !== chosen || finalize)
       ? () => writeLogBinding(historyPath, home, historyId, chosen, bound === undefined ? [] : finalize ? bound.previous : [...bound.previous, bound.log]) : none);
   }
+  if (bound !== undefined && use === "write" && bound.pending !== true) refuseLogOfAnotherFolder(historyPath, historyId, bound.log);
   if (bound !== undefined) return pick(bound.log, use === "write" && bound.pending === true ? () => writeLogBinding(historyPath, home, historyId, bound.log, bound.previous) : none);
   // MR-477: for a write, a candidate log that cannot be read is examined strictly (logPresent): one that cannot be examined
   // refuses, named, before any record names a log; a read keeps the lenient look.
@@ -444,6 +458,28 @@ export function chooseOverrideLog(o: Pick<BeginOptions, "historyPath" | "history
   }
   const chosen = holding[0]?.log ?? resolve(fallback());
   return pick(chosen, use === "write" ? () => writeLogBinding(historyPath, home, historyId, chosen, []) : none);
+}
+
+/**
+ * The record names its log by full path. After the history's folder was moved or copied, the record that came along still names
+ * the log in the old folder: a moved history finds no log there, and a copy would write into the original's log. Both refuse,
+ * with the way out. Only the default name of this history in another folder is judged: a log chosen on purpose is used as before,
+ * unless the history itself (the same id, another file) still lies beside it.
+ */
+function refuseLogOfAnotherFolder(historyPath: string, historyId: string, log: string): void {
+  const SUFFIX = ".dispositions.jsonl", here = canonicalPath(historyPath), there = canonicalPath(log);
+  if (dirname(there) === dirname(here) || basename(there) !== `${basename(here)}${SUFFIX}`) return;
+  const original = there.slice(0, -SUFFIX.length), found = historyAt(original);
+  const copied = found.kind === "readable" && found.id === historyId && !sameFileAt(original, here);
+  if (!copied && logPresent(log)) return;
+  const beside = `${historyPath}${SUFFIX}`;
+  throw withFields(new CliError("DISPOSITION_LOG_UNAVAILABLE",
+    `the record of this history's disposition log names a log in another folder, ${log}, ${copied ? "where a history with the same id still lies: this file is a copy, and its overrides must not go into the original's log" : "and there is none: the history was moved here, or restored in another place"}. Name the log for this place once, with --disposition-log ${shellWord(beside)}. Nothing was done`, { log }), { log });
+}
+/** Whether two names are one file (a folder reached by two paths). */
+function sameFileAt(a: string, b: string): boolean {
+  const one = statSync(a, { bigint: true }), two = statSync(b, { bigint: true });
+  return one.dev === two.dev && one.ino === two.ino;
 }
 
 /**
@@ -508,7 +544,7 @@ export function beginOverrides(o: BeginOptions): OverrideRun {
         `the override's intent could not be written to the disposition log (${error instanceof CliError ? error.message : typeof code === "string" ? code : "error"}); nothing was done${error instanceof CliError ? "" : strayNote(stray)}`, { logPath, ...(stray === undefined ? {} : { strayTarget: stray }) }), { logPath, ...(stray === undefined ? {} : { strayTarget: stray }) });
     }
   }
-  const effects: string[] = [];
+  const effects: string[] = [], closed = new Set<string>();
   return Object.freeze({
     logPath,
     reason: o.reason,
@@ -527,7 +563,8 @@ export function beginOverrides(o: BeginOptions): OverrideRun {
     finish(result: OutcomeResult, details: Readonly<Record<string, unknown>> = {}): string | undefined {
       const failed: string[] = [];
       for (const i of intents) {
-        try { appendOutcome(logPath, i.intentId, result, details, options); } catch (error) { failed.push(`${i.intentId} (${error instanceof Error ? error.message : String(error)})`); }
+        if (closed.has(i.intentId)) continue; // closed by the command itself, before it recorded the line
+        try { appendOutcome(logPath, i.intentId, result, details, options); closed.add(i.intentId); } catch (error) { failed.push(`${i.intentId} (${error instanceof Error ? error.message : String(error)})`); }
       }
       return failed.length === 0 ? undefined
         : `the outcome could not be written to the disposition log ${logPath} for ${failed.join("; ")}; the intent stays open. ${openIntentAdvice(logPath, o.historyPath)}`;
@@ -686,9 +723,6 @@ function finalizeNewHistoryBinding(ctx: OverrideContext, logPath: string): Final
   }
 }
 
-/** The options every override command takes: the comment and the log location. */
-export const OVERRIDE_OPTION_NAMES = ["reason", "disposition-log"] as const;
-
 /**
  * The command's arguments as the log records them: flags by name; values only for options named in `safe` (paths,
  * ids), others as a hash prefix; the comment itself is never repeated in `args` (it is the line's `reason`).
@@ -795,6 +829,11 @@ export async function historyOverrideContext(p: Parsed, g: Global, uses: readonl
 /** The override paths among `[path, flag]` pairs whose flag is set. */
 export const usesOf = (p: Parsed, pairs: readonly (readonly [path: string, option: string])[], readOnly = false): readonly OverrideUse[] =>
   pairs.filter(([, option]) => flag(p, option)).map(([path]) => Object.freeze({ path, readOnly }));
+
+/** A comment or a log given without the override it belongs to would be dropped without a word. */
+export function refuseUnpaired(p: Parsed, uses: readonly OverrideUse[], goesWith: string): void {
+  if (uses.length === 0) for (const name of ["reason", "disposition-log"]) if (str(p, name) !== undefined) throw new UsageError(`--${name} goes with ${goesWith}.`);
+}
 
 /**
  * The context of an override on a history this command CREATES (init): no history exists yet, so the log line names

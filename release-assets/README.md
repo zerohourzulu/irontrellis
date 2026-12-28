@@ -34,8 +34,9 @@ The files arrive in two stages.
   guest-source archive. The manifest records their sizes and SHA-256 hashes. These later files are outside `SHA512SUMS`.
 
 To check a release:
-1. Check the npm packages' provenance (`npm audit signatures`). It ties each package to this repository, the release
-   workflow and the release's commit.
+1. Check the npm packages' signatures (`npm audit signatures`). The command checks that the registry's signatures and
+   the provenance statements it finds are valid, and prints how many packages have them. It names no repository, workflow or
+   commit, and compares none with this release. Compare those yourself in the provenance shown on the version's npm page.
 2. Download every file of the release into one empty folder.
 3. In a clone of the release tag, check them all:
 

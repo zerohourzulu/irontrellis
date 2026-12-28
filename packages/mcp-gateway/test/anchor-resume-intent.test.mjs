@@ -90,9 +90,9 @@ test('RETURN(a): accepted effect closes delayed intent; restarted gateway refuse
   const history=readFileSync(f.local.historyFile),stored=readdirSync(f.storage).sort();
   const storedBytes=stored.map(name=>readFileSync(join(f.storage,name)));
   const result=await resumed.run('create_incident_ticket',args);
-  assert.equal(result.status,'NOT_DISPATCHED',JSON.stringify(result));assert.equal(result.reason,'INTENT_NOT_OPEN');assert.equal(result.dispatchPerformed,false);
+  assert.equal(result.status,'OUTCOME_UNKNOWN',JSON.stringify(result));assert.equal(result.reason,'INTENT_NOT_OPEN');assert.equal(result.dispatchPerformed,undefined);
   await resumed.close();const again=await f.open(),repeat=await again.run('create_incident_ticket',args);
-  assert.equal(repeat.status,'NOT_DISPATCHED');assert.equal(repeat.reason,'INTENT_NOT_OPEN');assert.equal(repeat.dispatchPerformed,false);
+  assert.equal(repeat.status,'OUTCOME_UNKNOWN');assert.equal(repeat.reason,'INTENT_NOT_OPEN');assert.equal(repeat.dispatchPerformed,undefined);
   assert.equal(f.count(),0);assert.equal(existsSync(f.paths.attempt),false);assert.equal(existsSync(f.paths.barrier),false);
   assert.deepEqual(readFileSync(f.local.historyFile),history);
   assert.deepEqual(stored.map(name=>readFileSync(join(f.storage,name))),storedBytes);

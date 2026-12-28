@@ -2,7 +2,7 @@
 // signer's tree kill may still be waiting on taskkill /T when the process is about to exit; process.exit would end taskkill with
 // it (libuv's kill-on-close job), and a detached grandchild of the signer would survive. The exit waits for the kill (at most
 // its 2,000 ms bound), so the grandchild is gone when the process has exited.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

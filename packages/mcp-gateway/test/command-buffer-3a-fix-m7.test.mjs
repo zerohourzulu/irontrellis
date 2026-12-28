@@ -3,7 +3,7 @@
 // (registerDynamic): its provider is walked at every capture (three samples after the connection, three walks), as at
 // aa004ae. The option-off rows use only APIs present at aa004ae and pass there unchanged. The stage-3A connection keeps
 // the counted provider (last row).
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../../core/dist/owner-memory-ledger.js';
 import * as staging from '../../core/dist/staging-buffer.js';

@@ -4,7 +4,11 @@ Format-1 control events are signed by owner keys; a long history verifies one
 signature per control event, so the pure-Python path uses precomputed tables
 (fixed-base windows for B, a 4-bit window for the public key) to keep a verify
 around a couple of milliseconds. When the optional ``cryptography`` extra is
-installed its OpenSSL-backed verifier is used instead, with identical results.
+installed its OpenSSL-backed verifier is used instead, with identical results,
+once it has answered a known signature and a changed copy of it correctly in this
+process. A library that fails this check is not used. If it passes and raises an
+unexpected exception later, the built-in verifier decides about that signature.
+The check runs once: it cannot vouch for every later answer of the library.
 
 Signing is implemented for the test suite (round trips and the conformance
 generator do not depend on it).
@@ -12,13 +16,19 @@ generator do not depend on it).
 from __future__ import annotations
 
 import hashlib
+import sys
 
+_fast_works: bool | None = None  # None: not tried yet in this process
+_fast_broken = False
 try:  # optional accelerator
     from cryptography.exceptions import InvalidSignature as _InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey as _FastPublicKey
-except Exception:  # pragma: no cover - the extra is optional
+except (KeyboardInterrupt, SystemExit):
+    raise
+except BaseException as error:  # the extra is optional; a broken one can raise its Rust part's PanicException, a BaseException
     _FastPublicKey = None
     _InvalidSignature = Exception
+    _fast_broken = getattr(error, "name", None) != "cryptography"
 
 Q = (1 << 255) - 19
 L = (1 << 252) + 27742317777372353535851937790883648493
@@ -148,17 +158,42 @@ def _verify_pure(public_key: bytes, message: bytes, signature: bytes) -> bool:
     return _encode(left) == _encode(right)
 
 
+def _verify_fast(public_key: bytes, message: bytes, signature: bytes) -> bool | None:
+    """The library's answer; None when it gives none: only InvalidSignature means that the signature is invalid."""
+    try:
+        _FastPublicKey.from_public_bytes(public_key).verify(signature, message)
+        return True
+    except _InvalidSignature:
+        return False
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:  # as at the import above
+        return None
+
+
+# RFC 8032 §7.1, test 1: a signature of the empty message.
+_TEST_KEY = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+_TEST_SIGNATURE = bytes.fromhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+
+
+def _fast_path_works() -> bool:
+    """Whether the library decides: it is installed and, tried once per process, accepts ``_TEST_SIGNATURE`` and refuses a changed one."""
+    global _fast_works
+    if _fast_works is None and (_FastPublicKey is not None or _fast_broken):
+        changed = _TEST_SIGNATURE[:32] + bytes([_TEST_SIGNATURE[32] ^ 1]) + _TEST_SIGNATURE[33:]
+        _fast_works = _verify_fast(_TEST_KEY, b"", _TEST_SIGNATURE) is True and _verify_fast(_TEST_KEY, b"", changed) is False
+        if not _fast_works:
+            try:
+                sys.stderr.write("irontrellis: the installed cryptography package does not work here; signatures are checked with the built-in verifier (slower, same result)\n")
+            except Exception:  # no standard error: the note is lost, the result stays
+                pass
+    return bool(_fast_works) and _FastPublicKey is not None
+
+
 def verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
-    """True iff ``signature`` is a valid Ed25519 signature of ``message`` under ``public_key``. Never raises."""
-    if _FastPublicKey is not None:
-        try:
-            _FastPublicKey.from_public_bytes(public_key).verify(signature, message)
-            return True
-        except _InvalidSignature:
-            return False
-        except Exception:
-            return False
-    return _verify_pure(public_key, message, signature)
+    """True iff ``signature`` is a valid Ed25519 signature of ``message`` under ``public_key``."""
+    answer = _verify_fast(public_key, message, signature) if _fast_path_works() else None
+    return _verify_pure(public_key, message, signature) if answer is None else answer
 
 
 # ---------------------------------------------------------------- signing (tests only)
@@ -241,8 +276,9 @@ def _multiply_any(point: tuple[int, int, int, int], scalar: int) -> tuple[int, i
 
 
 def verify_strict(public_key: bytes, message: bytes, signature: bytes) -> bool:
-    """The format-2 profile (A-32.1): ``S < L``, canonical ``R`` and ``A``, ``A`` not of small order, then the exact
-    cofactorless equation (both verifiers below are cofactorless). Never raises."""
+    """The profile of A-32.1, for signatures in every history format (known issue 9): ``S < L``, canonical ``R`` and
+    ``A``, ``A`` not of small order, then the exact cofactorless equation (both verifiers below are cofactorless).
+    No input makes it raise."""
     if len(signature) != 64 or len(public_key) != 32:
         return False
     if int.from_bytes(signature[32:], "little") >= L or not _canonical_encoding(signature[:32]) or not _canonical_encoding(public_key):

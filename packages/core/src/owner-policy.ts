@@ -137,6 +137,14 @@ export function prEffective(event: CanonicalEvent, state: ReplayState): boolean 
     default: return false;
   }
 }
+/**
+ * Whether the writer's exemption for the types `exempt` (never held back by the witness limit, a remembered head refusal or a
+ * succession, and written at `max(now, head)`) holds for `event` on `state`, the state before it. An `AUTHORITY_REVOKED` is
+ * exempt only when it reduces power by effect: withdrawing a prohibition, or a permission that an unrevoked prohibition is
+ * delegated under, gives power and waits like a grant. An effect that is not known (no data, no state) is not exempt.
+ */
+export const writerExempt = (exempt: ReadonlySet<EventType>, event: Readonly<{ type: EventType; data?: Readonly<Record<string, unknown>> }>, state: ReplayState | undefined): boolean =>
+  exempt.has(event.type) && (event.type !== "AUTHORITY_REVOKED" || (state !== undefined && typeof event.data === "object" && event.data !== null && prEffective(event as CanonicalEvent, state)));
 /** `M_rot(P)` (A-91.2 rule 4): what an `OWNER_KEYS_ROTATED` needs; never below `threshold`. */
 export const rotationThreshold = (policy: OwnerPolicy | undefined): number => effectiveThreshold(policy, "OWNER_KEYS_ROTATED");
 
@@ -307,13 +315,19 @@ const entries = <T>(map: Readonly<Record<string, T>> | undefined): readonly (rea
  * the C4 range.
  */
 /**
- * f22 MR-190: the closed detail of an A-91.2 rule 1 failure (a threshold above the keys' distinct credentials), so an output
- * step can say it without ownerPolicyFailure's message. undefined for every other rule.
+ * f22 MR-190: the closed detail of an A-91.2 rule 1 failure (a threshold above the keys' distinct credentials) or a rule 5
+ * failure (a class or label for no owner key), so an output step can say it without ownerPolicyFailure's message.
+ * undefined for every other rule.
  */
-export function ownerPolicyExcess(policy: OwnerPolicy, keys: readonly OwnerKey[]): Readonly<{ reason: "POLICY_EXCEEDS_CREDENTIALS"; field: string; value: number; credentials: number }> | undefined {
+export function ownerPolicyExcess(policy: OwnerPolicy, keys: readonly OwnerKey[]): Readonly<{ reason: "POLICY_EXCEEDS_CREDENTIALS"; field: string; value: number; credentials: number }>
+  | Readonly<{ reason: "POLICY_NAMES_NO_OWNER_KEY"; field: "keyClasses" | "labels"; keyId: string }> | undefined {
   const n = new Set(keys.map(credentialId)).size;
   if (policy.threshold > n) return Object.freeze({ reason: "POLICY_EXCEEDS_CREDENTIALS", field: "threshold", value: policy.threshold, credentials: n });
   for (const [type, value] of entries(policy.byType)) if (value > n) return Object.freeze({ reason: "POLICY_EXCEEDS_CREDENTIALS", field: `byType.${type}`, value, credentials: n });
+  // Rule 5: a class or a label for a key that is not among the owner keys (left over from a key that leaves).
+  for (const field of ["keyClasses", "labels"] as const) for (const [keyId] of entries(policy[field])) {
+    if (!keys.some((key) => key.keyId === keyId) && ownerPolicyFailure(policy, keys)?.startsWith(`${P}.${field}.${keyId}: `)) return Object.freeze({ reason: "POLICY_NAMES_NO_OWNER_KEY", field, keyId });
+  }
   return undefined;
 }
 export function ownerPolicyFailure(policy: OwnerPolicy, keys: readonly OwnerKey[], options: Readonly<{ migrated?: boolean; setting?: PolicySetting }> = {}): string | undefined {

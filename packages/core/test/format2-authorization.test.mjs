@@ -1,6 +1,6 @@
 // Format 2 (SPEC §5–§6, §8): schema refusals, the /2 control challenge against TEST-KEYS, the declaration and runtime
 // challenges, the metric and nonce rules, string amounts in proofs, and the untouched behaviour of the format-1 twin.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";

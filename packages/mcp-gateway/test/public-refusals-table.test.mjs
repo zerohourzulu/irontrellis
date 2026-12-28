@@ -3,7 +3,7 @@
 // r17's anchor-log refusals), rendered for snapshot, verify and inspect: the code, Core's subreason, an outcome sentence for that
 // command, and a non-empty next step; no path and no Core message text in the detail. At 9c212f46 (and Q) verify and inspect had
 // only anchorReadDiagnostic, and snapshot fell back to a bare code: this test fails there on behaviour.
-import assert from 'node:assert/strict';
+import "../../../scripts/test-runner-only.mjs"; import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {EngineError} from '../../core/src/errors.ts';
 import {IronTrellisError} from '../../core/src/input.ts';
@@ -206,7 +206,7 @@ const F21_CAUSES = {
     'The temporary directory must be on an NTFS disk on this computer, not on a FAT or exFAT disk or a network share. Set TEMP (or TMP, if TEMP is not set) to a directory in your own user profile on an NTFS disk, and run the command again.'],
   ENOSYS: ["This command keeps part of its working data in a private temporary file, and removes that file's name before it writes any data. This version of Windows cannot remove the name of a file that is open, so no data was written to the file.",
     'Run the command on Windows 10 version 1709 or later, or on Windows Server 2019 or later.'],
-  EBUSY: ['This command keeps part of its working data in a private temporary file. Another program kept that file or its folder open for more than 3 seconds, so the command stopped before it wrote any data.',
+  EBUSY: ['This command keeps part of its working data in a private temporary file. Windows reported that file or its folder busy. The command stopped after retrying, before it wrote any data.',
     'Run the command again. If it stops the same way, an antivirus or indexing program is probably scanning the temporary directory: exclude the directory that TEMP names from that program, or set TEMP (or TMP, if TEMP is not set) to a directory it does not scan.'],
   EPERM: ['This command keeps part of its working data in a private temporary file, in a folder that only you, the system and administrators can open. Windows refused a step on that folder or that file (restricting it, confirming that it is restricted, or removing it), so the command stopped.',
     'Set TEMP (or TMP, if TEMP is not set) to a directory in your own user profile on an NTFS disk, one your account fully controls, and run the command again. The command runs icacls.exe and whoami.exe from the Windows System32 folder to restrict its work folder: if Node is started with its permission model, allow child processes.'],
@@ -367,3 +367,16 @@ test('f21 MR-220 N1: EACCOUNT has its own text and next step on Windows', () => 
     assert.doesNotMatch(view.nextStep, /TEMP/, 'moving TEMP would not help');
   }
 }));
+
+test('a padded line: snapshot and inspect say to keep the history and compare, not to put a snapshot in its place', () => {
+  for (const command of ['snapshot', 'inspect']) for (const detail of [{position: 3, reason: 'LINE_TOO_LONG'}, {reason: 'LINE_TOO_LONG'}]) {
+    const {nextStep} = render(new EngineError('INVALID_HISTORY', 'LINE_TOO_LONG', detail), command);
+    assert.match(nextStep, /keep the history unchanged: it can hold events that no snapshot has\. Compare it/);
+    assert.doesNotMatch(nextStep, /^Restore|Restore the history/);
+  }
+});
+
+test('a disk error: the step stops the writers first and lets only one copy of the case go on', () => {
+  const {nextStep} = completeRefusal(Object.assign(new Error('EIO: i/o error, read'), {code: 'EIO', errno: -5, syscall: 'read'}), {operation: 'status'});
+  assert.match(nextStep, /^Stop programs using this case\. Preserve the original .* outcome of the last command before deciding whether to retry\. Resume in one place only\.$/);
+});

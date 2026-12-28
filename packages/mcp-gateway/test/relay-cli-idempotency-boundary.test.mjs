@@ -202,3 +202,14 @@ test('AT-115(f) CLI: a new command with an expired operator refuses exactly RUNT
   assert.equal(commandRows(f, commandId).length, 0); assert.equal(relayRows(f).length, 1);
   assert.equal(f.countCalls(), 0); assert.equal(fs.existsSync(f.paths().attempt), false); n0(f);
 });
+
+test('an operator session that ended: the next step names the owner, a new session and its policy, not a check that shows nothing wrong', { timeout: 30_000 }, async t => {
+  const f = await fixture(t, 'ended-next-step'), expiredNow = f.state().runtimeSessions.get(f.operator.session).expiresAt + 1;
+  assert.equal(parse(runCLI(f, command(f, 'relay-hold', 'hold:friday'), { label: 'ended-hold' }), 0).status, 'RECORDED');
+  const before = f.historyBytes(), refused = parse(runCLI(f, command(f, 'relay-release', 'release:monday'), { label: 'ended-release', now: expiredNow }), 2);
+  assert.equal(refused.status, 'REFUSED'); assert.equal(refused.reason, 'RUNTIME_NOT_CURRENT'); assert.equal(refused.written, false);
+  assert.match(refused.nextStep, /^The operator session given is no longer current: /);
+  assert.match(refused.nextStep, /The owner admits a new operator session .* sets a relay policy that names it\..* setRelayPolicy/);
+  assert.doesNotMatch(refused.nextStep, /irontrellis verify|relay-queue/);
+  assert.deepEqual(f.historyBytes(), before); assert.equal(f.countCalls(), 0);
+});

@@ -1,7 +1,7 @@
 // f26 (MR-263 D): the disposition-log binding and its copy aside sync their folder through Core's syncDirectorySync, which
 // skips the step on win32 (a folder handle opened for reading cannot be fsynced there: EPERM). Before this, every first
 // override on Windows ended DISPOSITION_LOG_BINDING_UNCERTAIN (measured on Windows 11 25H2, f24 r3 proof).
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

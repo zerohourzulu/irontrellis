@@ -4,7 +4,7 @@
 //                        at the installed entry in the account's own guard folder
 //   G5-WRITABLE-PARENT   the installed entry is the account's own, and its parent (the guard folder) is writable by others
 // In each state the operator's install command refuses (the preview, the --json preview, and --write on a real terminal,
-// which never reaches its prompt), exit 1 with the one fixed sentence and nothing on stdout; and nothing is replaced: the
+// which never reaches its prompt), exit 1 with the state's one fixed sentence and nothing on stdout; and nothing is replaced: the
 // entry keeps its inode, owner, mode, link count, size and both times, the account record and the host settings keep their
 // bytes, and the guard folder holds the same names (no temporary file left). A SessionStart through the handler the install
 // wrote is not admitted either.
@@ -44,6 +44,9 @@ const LAUNCHER_OWNER = { area: "hooks", level: "FAIL", code: "HOOKS_ACCOUNT_UNVE
   fix: "Ask an administrator to remove .irontrellis/guard/claude-entry from your home directory, then preview irontrellis-hook install claude-code with the intended scope." };
 const aboutLauncher = (item) => typeof item?.message === "string" && item.message.startsWith("The Claude Code hook launcher");
 const INVALID = "The installation could not be verified. Review the account and host settings before retrying.";
+const GUARD_MODE = "The guard folder in your account's IronTrellis folder doesn't have the mode 0700. Set its mode to 0700, then run the command again.";
+/** What install says in each state: a folder that others can write is named with the mode it needs. */
+const REFUSAL = { "wrong-owner": INVALID, "writable-parent": GUARD_MODE };
 const ACCOUNT_REFUSAL = "could not verify this project's hook configuration";
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -119,11 +122,11 @@ function refusesAndKeeps(state) {
 
   for (const more of [[], ["--json"], ["--dry-run"]]) {
     const r = at.plain(more);
-    assert.deepEqual({ status: r.status, signal: r.signal, stdout: r.stdout, stderr: r.stderr }, { status: 1, signal: null, stdout: "", stderr: INVALID + "\n" }, "install preview " + more.join(" ") + ": refused, exit 1, the fixed sentence alone");
+    assert.deepEqual({ status: r.status, signal: r.signal, stdout: r.stdout, stderr: r.stderr }, { status: 1, signal: null, stdout: "", stderr: REFUSAL[state] + "\n" }, "install preview " + more.join(" ") + ": refused, exit 1, the fixed sentence alone");
     assert.deepEqual(at.observe(), before, "after the preview " + more.join(" ") + ": nothing was replaced");
   }
   const typed = at.terminal();
-  assert.deepEqual({ code: typed.code, typed: typed.typed, timedOut: typed.timedOut, output: typed.output.replace(/\r\n/g, "\n") }, { code: 1, typed: null, timedOut: false, output: INVALID + "\n" }, "install --write on a terminal: refused before any prompt, exit 1, the fixed sentence alone");
+  assert.deepEqual({ code: typed.code, typed: typed.typed, timedOut: typed.timedOut, output: typed.output.replace(/\r\n/g, "\n") }, { code: 1, typed: null, timedOut: false, output: REFUSAL[state] + "\n" }, "install --write on a terminal: refused before any prompt, exit 1, the fixed sentence alone");
   assert.deepEqual(at.observe(), before, "after install --write: the entry, the record, the settings and the guard folder are as they were");
 
   const json = at.doctor(["--json"]), text = at.doctor([]);

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, renameSync, mkdirSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkStorageGeneration, inspectStorageGeneration, inspectStorageGenerationView, predatesStorageRecovery, publishStorageGeneration } from '../dist/storage-generation.js';
+import { STORAGE_REMEDIES, checkStorageGeneration, inspectStorageGeneration, inspectStorageGenerationView, predatesStorageRecovery, publishStorageGeneration } from '../dist/storage-generation.js';
 import { admittedSince, storageGenerationView } from '@ramex-labs/irontrellis';
 import { recordStorageRecovery, storageCase, withAdmissionAt } from './support/storage.mjs';
 
@@ -29,6 +29,7 @@ test('storage lost or replaced after publication is GENERATION_MISMATCH (never "
   const r = await recordStorageRecovery(f.owner, f.history, f.dir);
   renameSync(f.dir, `${f.dir}-lost`);
   assert.equal(f.reason(binding(r)), 'GENERATION_MISMATCH', 'the directory is missing');
+  assert.throws(() => checkStorageGeneration(f.history, `${f.dir}-lost`, binding(r), storageGenerationView(f.state(), binding(r))), (e) => e.reason === 'GENERATION_MISMATCH' && /What differs: path\.$/.test(e.detail), 'moved');
   mkdirSync(f.dir, { mode: 0o700 });
   assert.equal(f.reason(binding(r)), 'GENERATION_MISMATCH', 'recreated empty: the anchor already names the latest generation');
   copyFileSync(join(`${f.dir}-lost`, 'irontrellis-storage-generation.json'), f.marker);
@@ -111,4 +112,13 @@ test('the check on core\'s detached view (the H2 composite\'s form): same answer
   assert.deepEqual([g.generationId, g.recoveryHeadPosition], [generationId, written.head.position - 1]);
   assert.equal(inspectStorageGenerationView(f.history, f.dir, b, view)?.generationId, generationId);
   assert.throws(() => checkStorageGeneration(f.history, f.dir, { id: storageId, slot: 'other' }, view), (e) => e.code === 'INVALID_INPUT', 'a view for another slot');
+});
+
+test('a storage step names the checks first and recover-storage --new last, with its warning: the folder may only be unmounted', () => {
+  for (const reason of ['GENERATION_MISMATCH', 'GENERATION_PUBLISHED_ELSEWHERE']) {
+    const text = STORAGE_REMEDIES[reason];
+    assert.match(text, /Stop every gateway and check the directory and its mount \(.*inspect.*Only if it is the right one, and with no undo: irontrellis-mcp-ops recover-storage --config <gateway\.json> --new/, reason);
+    assert.match(text, /OPERATIONS\.md, "Recover attempt storage"/, reason);
+  }
+  assert.match(readFileSync(new URL('../docs/OPERATIONS.md', import.meta.url), 'utf8'), /^### Recover attempt storage$/m);
 });

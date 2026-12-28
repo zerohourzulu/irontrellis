@@ -2,7 +2,7 @@
 // 32-byte word or as a canonical QUANTITY; viem's parseTransaction gives them without leading zero bytes. Before this fix a
 // signature whose r or s begins with a zero byte (about 1 in 128 for s, 1 in 256 for r) reconciled as CONFLICT, and every
 // quantity shorter than 64 digits as INCOMPLETE. The vectors are deterministic signatures of the public test key 0x…03.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseTransaction,keccak256} from 'viem';
 import {privateKeyToAccount} from 'viem/accounts';

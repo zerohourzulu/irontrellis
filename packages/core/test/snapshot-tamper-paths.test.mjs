@@ -1,7 +1,7 @@
 // Astra-Sec 20261110T024621Z item 2: from a KNOWN-VALID snapshot, a flipped or rolled-back cache file (the base .state or
 // the .state.journal) must be reported as SNAPSHOT_STALE, cost a full replay, and reach the correct state (the state root a
 // fresh replay of the file's events gives). The cache is never trusted: tampered bytes may cost time, never a wrong answer.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 

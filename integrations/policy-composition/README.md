@@ -74,7 +74,7 @@ The adapter pins the endpoint, the store and the immutable model ID, and checks 
 
 ## What is kept, and what is refused
 
-**Operations.** The broker binds the additional policy's identity into the stable operation declaration, so changing that identity cannot reinterpret an old operation ID. Once an operation has been admitted, a retry only reconciles that original attempt; it never dispatches it again, even if a policy service is now unavailable.
+**Operations.** The broker binds the additional policy's identity into the stable operation declaration, so changing that identity, also by editing the policy text, cannot reinterpret an old operation ID: a repeat then answers `OPERATION_CONFLICT`, with `mayHaveCommitted: true` if the operation was admitted before. Do not take a new ID for the same work then; the packet may be there already. Once an operation has been admitted, a retry only reconciles that original attempt; it never dispatches it again, even if a policy service is now unavailable.
 
 **The journal.** Before admission, the broker records the exact policy request, the request hash, the selected policy identity, bounded diagnostic strings and the decision in a private application journal. The supplied journal fsyncs its file and parent directory, and stops at 1 MiB. Use one trusted writer and a private parent directory. A journal that is unavailable or full prevents new effects: arrange archival and a reviewed restart, rather than deleting evidence during operation. It is an application audit file, not an extra canonical Core event or a cryptographic attestation from the external policy engine.
 

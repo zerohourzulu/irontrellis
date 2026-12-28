@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { InspectNamePages, PAGE_SLOTS, TABLE_BYTES, FirstInspectDefect } from '../src/inspect-page.ts';
 

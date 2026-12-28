@@ -30,6 +30,7 @@ export { openHistoryBoundLocalOwner } from "./owner.ts";
 export type { HistoryBoundLocalOwnerOptions } from "./owner.ts";
 // Trusted gateway hosts receive one opaque owner, never a boundary-mode raw store.
 export { openGatewaySharedCore, openRelayOperator } from "./store.ts";
+export { historyCheckOf, type HistoryCheck } from "./store.ts";
 export type { RelayOperator, RelayOperatorOptions, RelayOperatorHost, RelayOperatorInput, RelayOperatorRecordResult } from "./relay-operator.ts";
 export type { SharedCore, SharedCoreOptions, SharedStorageBinding, SharedOperationFacts, SharedInspectionFacts, SharedPermissionRequest, SharedPermissionFacts, SharedTransactionAdapter, SharedDispatchHooks, SharedRecording, RelayStepWriter, RelayStepResult, RelayDispatchFacts } from "./execution.ts";
 export type { RelayRowReceipt, RelayRowWriteResult } from "./session-writes.ts";

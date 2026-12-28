@@ -483,7 +483,7 @@ function readKey(path: string, kind: "owner" | "next"): LoadedKey {
   // raw-key-material exception (MR-457 item 3) is looked at: the record's version alone; anything else (a reference, a malformed
   // file) is refused here, before any other field is read, before the reference is parsed and before anything it names.
   if (profileWhy !== undefined && (record === null || typeof record !== "object" || (record as { version?: unknown }).version !== material)) throw referenceRefusal(path, what, profileWhy);
-  if (record === null || typeof record !== "object") throw new EngineError("KEY_UNAVAILABLE", `${what} is not a JSON record`);
+  if (record === null || typeof record !== "object") throw new EngineError("KEY_UNAVAILABLE", `${what} is not a JSON record`, { path });
   const { version: found, keyId, scheme, credential, privateKey } = record as Record<string, unknown>;
   if (found === reference) {
     checkReferenceOwner(path, uid);
@@ -501,23 +501,23 @@ function readKey(path: string, kind: "owner" | "next"): LoadedKey {
       throw new EngineError("KEY_UNAVAILABLE", `${path} is an owner key file (${JSON.stringify(found)}), not a next-key file`, { path });
     }
     const sentence = privateFormatLabelMessage(found, [material, reference], "key file"); // MR-491: an unknown label is never shown (privateFormatLabelMessage)
-    throw new EngineError("KEY_UNAVAILABLE", sentence === undefined ? `${what} is malformed` : `${what} is malformed: ${sentence}`);
+    throw new EngineError("KEY_UNAVAILABLE", sentence === undefined ? `${what} is malformed` : `${what} is malformed: ${sentence}`, { path });
   }
   const getuid = (process as { getuid?: () => number }).getuid;
   if (ownerOnlyModeEnforced() && getuid !== undefined && uid !== undefined && uid !== getuid()) {
     throw new EngineError("KEY_UNAVAILABLE", `${what} ${path} is owned by uid ${uid}, not by this user (uid ${getuid()})`, { path, uid, reason: "FOREIGN_OWNER" });
   }
   if (typeof keyId !== "string" || typeof privateKey !== "string" || !(SIGNATURE_SCHEMES as readonly unknown[]).includes(scheme)) {
-    throw new EngineError("KEY_UNAVAILABLE", `${what} is malformed`);
+    throw new EngineError("KEY_UNAVAILABLE", `${what} is malformed`, { path });
   }
   let pair: KeyPair;
   try {
     pair = keyPairFromPrivateKey(scheme as SignatureScheme, keyId, privateKey);
   } catch (error) {
-    throw new EngineError("KEY_UNAVAILABLE", `${kind === "next" ? "next key" : "owner key"} is invalid: its privateKey is not a key of its scheme`); // MR-491: no parser text
+    throw new EngineError("KEY_UNAVAILABLE", `${kind === "next" ? "next key" : "owner key"} is invalid: its privateKey is not a key of its scheme`, { path }); // MR-491: no parser text
   }
   if (typeof credential === "string" && suiteFor(pair.scheme).normalizeCredential(credential) !== pair.credential) {
-    throw new EngineError("KEY_UNAVAILABLE", `${what} credential does not match its private key`);
+    throw new EngineError("KEY_UNAVAILABLE", `${what} credential does not match its private key`, { path });
   }
   return Object.freeze({ pair });
 }

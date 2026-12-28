@@ -4,7 +4,7 @@
 // is Node's ESRCH) means it "had already ended before it could be stopped": said so, with stopRequest "already-ended". POSIX arms
 // stand in for the group kill (process.kill of -pid) and for child.kill of the signer only; the Windows arms force
 // process.platform to "win32" and stand in for taskkill through the setTaskkillForTests seam (as in mr455-signer-end.test.mjs).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

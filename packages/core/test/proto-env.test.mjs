@@ -1,6 +1,6 @@
 // The __proto__ audit (10 Nov 2026): a command signer's `env` with a variable named "__proto__" kept it (Object.assign ran the
 // legacy setter and dropped a string value before), and nothing leaks onto Object.prototype.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 const { commandEnvironment } = await import("../src/custody/command.ts");
 

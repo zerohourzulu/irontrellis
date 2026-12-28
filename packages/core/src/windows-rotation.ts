@@ -40,8 +40,6 @@ export const WINDOWS_HELPER_PROMPT_PATH = false;
 export const WINDOWS_ROTATION_DEADLINE_MS = 10_000;
 /** A8: how long IronTrellis's own prompt waits for an answer. */
 export const WINDOWS_PROMPT_LIMIT_MS = 120_000;
-/** A5: how long an unused one-time approval stays valid. */
-export const WINDOWS_ONCE_APPROVAL_MS = 7 * 24 * 60 * 60 * 1000;
 /** The helper text's sha256 (R6, A5: an approval is tied to it). */
 export const WINDOWS_ROTATION_HELPER_SHA256 = createHash("sha256").update(WINDOWS_ROTATION_HELPER_TEXT).digest("hex");
 /** The approval step's sha256. */
@@ -65,6 +63,8 @@ export type RotationBlockedDetail = Readonly<{
   /** MR-282 (2): the refusal could not be recorded because no approval step has made the record folder yet. */
   recordsFolderMissing?: boolean;
   folderCreatedBy?: string; recordsUnlisted?: true; storeKey?: string; recordNotWritten?: true; promptPath: boolean;
+  /** The account that was refused for want of an approval: the approve step names it, since an administrator is often another account. */
+  approveFor?: Readonly<{ sid: string; name: string }>;
   /** MR-260 A: the helper found PowerShell outside full language mode (class 20, error 1 to 3). */
   languageMode?: PowerShellLanguageMode;
 }>;
@@ -74,14 +74,20 @@ const PUB_EFFECT = "Nothing was written to the history file. Its witnesses hold 
 /** MR-225 (5): the approve step, named plainly: the exact command, run by an administrator in an elevated terminal. */
 export const WINDOWS_APPROVE_STEP = "An administrator must run this command in an elevated terminal on this computer (a terminal opened with Run as administrator): irontrellis windows approve-helper --history <path>.";
 const APPROVE = WINDOWS_APPROVE_STEP;
+/** The approve step for the refused account, by its SID (one word in cmd and in PowerShell, and never "*"). Without --account the
+ * command approves the account that runs it, which is the administrator's. An account that was not read leaves the step as it is. */
+const approveStepFor = (step: string, account: RotationBlockedDetail["approveFor"]): string =>
+  account === undefined || !/^S-1-[0-9-]+$/.test(account.sid) ? step
+    : step.replace("--history <path>.", () => "--history <path> --account " + account.sid + "." + (account.name === "" ? "" : " That is the account " + printable(account.name, 256) + "."));
+const approveFor = (read: Pick<ApprovalRead, "sid" | "name">): Pick<RotationBlockedDetail, "approveFor"> => ({ approveFor: Object.freeze({ sid: read.sid, name: read.name }) });
 type TextRow = Readonly<{ preparation?: string; publication?: string; nextPreparation: string; nextPublication?: string }>;
 /** R11: the sentence at each stage and the next step, per token. <path> is the history; <arch> the architecture. */
 /** MR-272: the 1223 sentence. <account> is whose prompt it was; the sentence never says that anyone decided. */
 const PROMPT_DECLINED = "the Windows approval prompt for <account> was declined or closed unanswered at <time>. Windows closes an unanswered prompt as a refusal, so IronTrellis cannot tell which.";
 export const ROTATION_BLOCKED_TEXT: Readonly<Record<RotationBlockedToken, TextRow>> = Object.freeze({
   EBUSY: {
-    preparation: "The history file <path> cannot be replaced right now: for about ten seconds another program kept files in its folder open in a way that prevents it.",
-    publication: "The history file <path> could not be replaced: another program, such as an antivirus, backup or indexing program or a reader of the history, kept that file or the prepared copy beside it open for about ten seconds without allowing it to be replaced.",
+    preparation: "The history file <path> cannot be replaced right now: Windows still reported files in its folder in use when the retries ended.",
+    publication: "The history file <path> could not be replaced: Windows still reported that file or the prepared copy beside it in use when the retries ended. Another program, such as an antivirus, backup or indexing program or a reader of the history, can keep them open.",
     nextPreparation: "Run the command again. If it stops the same way, exclude the history's folder from the program that holds the file, or close that program or reader, and run the command again.",
   },
   EPERM: {
@@ -180,7 +186,6 @@ export const RECORDS_FOLDER_MAKE = "To make it, an administrator runs, in a term
 export function recordsFolderNotRecorded(what: "refusal" | "briefing" | "approval" | "revocation", historyPath: string, withCommand = true): string {
   return "This " + what + " was not recorded: the operator-records folder does not exist yet" + (withCommand ? "; an administrator creates it with: irontrellis windows approve-helper --history " + historyPath : "") + ".";
 }
-export const RECORDS_FOLDER_MISSING = "The record folder %ProgramData%\\IronTrellis\\operator-records does not exist yet: an administrator's approval step makes it. " + RECORDS_FOLDER_MAKE;
 /** MR-230 N6: the record folder could not be listed by this account. */
 export const RECORDS_UNLISTED_SENTENCE = "This account could not list the record folder, so refusals on record there cannot be shown. " + RECORDS_FOLDER_STEP;
 /** A10's record on file: a refusal at IronTrellis's own menu (a person chose), or MR-272's declined-or-unanswered Windows prompt. */
@@ -220,7 +225,7 @@ export function rotationBlockedText(detail: RotationBlockedDetail): Readonly<{ s
   if (detail.recordNotWritten === true) sentence += detail.recordsFolderMissing === true ? " " + recordsFolderNotRecorded("refusal", detail.path, detail.token !== "HELPER_NOT_APPROVED") : " This refusal could not be recorded in the operator-record store.";
   const next = detail.token === "ENOSYS" && detail.architecture !== undefined ? ARCH_NEXT
     : detail.token === "EPERM" && detail.languageMode !== undefined ? LANGUAGE_NEXT
-    : fill(stage === "publication" && row.nextPublication !== undefined ? row.nextPublication : row.nextPreparation, detail);
+    : fill(approveStepFor(stage === "publication" && row.nextPublication !== undefined ? row.nextPublication : row.nextPreparation, detail.approveFor), detail);
   return Object.freeze({ sentence: [...before, sentence].join(" "), nextStep: next, effect: detail.token === "ID_NOT_EXACT" && stage === "preparation" ? ID_NOT_EXACT_PREP_EFFECT : ROTATION_BLOCKED_EFFECT[stage] });
 }
 
@@ -273,7 +278,6 @@ ownSeam(TEST_HOOKS, "register")?.("setWindowsRotationSeamsForTests", (values?: W
 const testApproved = (): boolean => seams.approved === true || ownSeam(TEST_ENV, "envValue")?.("IRONTRELLIS_TEST_WINDOWS_HELPER_APPROVED") === "1";
 const promptPathOn = (): boolean => WINDOWS_HELPER_PROMPT_PATH || seams.promptPath === true;
 const now = (): number => seams.clock?.() ?? Date.now();
-const sleepSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
 /** Whether the f24 branch runs: Windows (windowsFileRules), or a test that asked for it through the seam. */
 export function windowsRotationRules(): boolean {
@@ -514,12 +518,37 @@ export function recordFileBlocked(read: ApprovalRead): string | undefined {
   if (owner === undefined || owner.reparse || (owner.ownerSid !== read.sid && owner.ownerSid !== "S-1-5-32-544" && owner.ownerSid !== "S-1-5-18")) return "the file " + file + " is not this account's own (its owner: " + (owner?.ownerName || owner?.ownerSid || "unknown") + ")";
   return undefined;
 }
+/** Whether the file ends inside a line: its writer was killed. The next line then starts with a newline, so only the torn one is lost. */
+export function endsInsideLine(fd: number, size: number): boolean {
+  const last = Buffer.alloc(1);
+  return size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
+}
+/** The same for a file that is open only for appending (Windows). When its last byte cannot be read the answer is yes: a reader skips an empty line, but not a line that was appended to a torn one. */
+export function endsInsideLineAt(file: string, size: number): boolean {
+  if (size === 0) return false;
+  let fd: number | undefined;
+  try { fd = fs.openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); return endsInsideLine(fd, size); }
+  catch { return true; }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* read only: nothing is lost */ } }
+}
+/** Closes `fd` after the whole `line` was written behind byte `from`. An error at closing does not say whether the line is there, so the file is asked. False: not confirmed; that does not prove that the line is absent. */
+export function closedWithLine(fd: number, file: string, from: number, line: string): boolean {
+  try { fs.closeSync(fd); return true; } catch { /* look */ }
+  let again: number | undefined;
+  try {
+    again = fs.openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const bytes = Buffer.alloc(65536);
+    return bytes.subarray(0, fs.readSync(again, bytes, 0, bytes.length, from)).includes(line);
+  } catch { return false; }
+  finally { if (again !== undefined) try { fs.closeSync(again); } catch { /* read only: nothing is lost */ } }
+}
 /** 3B item 5: append one line to this account's own file. A line that cannot be written does not change the outcome: false.
  * MR-227 M3: never through a link, never into a file this account did not create or own (no adoption), and an existing file
- * is checked to be the same file after the open. */
+ * is checked to be the same file after the open. "unconfirmed": the line was written, but closing the file failed and the line was not
+ * found afterwards; no text then says that it is recorded or that it is not. */
 /** MR-282 (2): no approval step has made this computer's record folder yet. */
 export function recordsFolderAbsent(read: ApprovalRead): boolean { try { return fs.lstatSync(recordsFolder(read), { throwIfNoEntry: false }) === undefined; } catch { return false; } }
-export function appendOperatorRecord(read: ApprovalRead, kind: string, scope: Readonly<{ path: string; historyId?: string }>, body: Readonly<Record<string, unknown>>, identity?: string): boolean {
+export function appendOperatorRecord(read: ApprovalRead, kind: string, scope: Readonly<{ path: string; historyId?: string }>, body: Readonly<Record<string, unknown>>, identity?: string): boolean | "unconfirmed" {
   // A test run given its approval through the test environment writes no machine-local record (it has no folder of its own).
   if (testApproved() && seams.records === undefined) return true;
   // MR-339: every refusal names its closed reason to the test seam (the outcome stays a plain false).
@@ -552,7 +581,8 @@ export function appendOperatorRecord(read: ApprovalRead, kind: string, scope: Re
     const line: OperatorRecordLine = { version: OPERATOR_RECORD_VERSION, id: randomBytes(16).toString("hex"), kind, at: at.toISOString(), zone: zoneOf(at),
       // MR-211 item 9 (f25 section 5): the account keys are {id, name} for f24 and f25 alike; readers also accept the older "sid".
       machine: { id: read.machine, name: read.computer }, account: { id: read.sid, ...(read.name === "" ? {} : { name: read.name }) }, ...(identity === undefined ? {} : { identity }), scope, body };
-    const fd = fs.openSync(file, constants.O_WRONLY | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const fd = fs.openSync(file, constants.O_WRONLY | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)), text = JSON.stringify(line) + "\n";
+    let from: number | undefined;
     try {
       const s = fs.fstatSync(fd, { bigint: true });
       if (!s.isFile() || s.nlink !== 1n || s.ino !== before.ino || s.dev !== before.dev) return no("CHANGED_AT_OPEN");
@@ -560,7 +590,8 @@ export function appendOperatorRecord(read: ApprovalRead, kind: string, scope: Re
       if (created) createdRecordFiles.set(file, Object.freeze({ vol: s.dev.toString(), ino: s.ino.toString(), check: windowsFileRules() ? expected!.check : "0" }));
       // MR-308 (audit L3): the whole line or "not recorded": a write the OS completes in part is continued, and a failure after a
       // part was written closes that part with a newline (best effort), so the next record is still read whole.
-      const bytes = Buffer.from(JSON.stringify(line) + "\n", "utf8");
+      // A line a killed writer left without its newline costs only itself: this one then starts with a newline.
+      const bytes = Buffer.from((endsInsideLineAt(file, Number(s.size)) ? "\n" : "") + text, "utf8");
       let off = 0, whole = false;
       try {
         while (off < bytes.length) { const n = fs.writeSync(fd, bytes, off, bytes.length - off); if (!(n > 0)) break; off += n; }
@@ -572,8 +603,9 @@ export function appendOperatorRecord(read: ApprovalRead, kind: string, scope: Re
       }
       // 3B item 5: on an append-only handle Windows may refuse the flush; the line is then closed without it.
       try { fs.fsyncSync(fd); } catch { /* the flush was refused on the append-only handle */ }
-    } finally { fs.closeSync(fd); }
-    return true;
+      from = Number(s.size);
+    } finally { if (from === undefined) fs.closeSync(fd); }
+    return closedWithLine(fd, file, from, text) || "unconfirmed";
   } catch { return no("ERROR"); }
 }
 /** MR-308 (audit M3): the helper creates the record file and reports the identity of the handle that created it. */
@@ -705,12 +737,12 @@ export async function windowsRotationGate(historyPath: string, options: GateOpti
   const identity = fs.statSync(historyPath, { bigint: true });
   await withPrivateTempAsync(async (temp) => {
     let read = readApproval(scope, temp, "preparation", historyPath);
-    if (read.store === "untrusted") throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", "preparation", historyPath, { storeKey: read.storeKey });
+    if (read.store === "untrusted") throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", "preparation", historyPath, { storeKey: read.storeKey, ...approveFor(read) });
     refuseUnsupportedHistoryId(read, historyPath);
     if (validOf(read, scope, identity) !== undefined) return;
     const refusedBy = refusalOnRecord(read, scope);
     const folder = folderCreatedBy(read);
-    const extra = { ...onRecordDetail(refusedBy), ...(folder === undefined ? {} : { folderCreatedBy: folder }), ...(read.unlisted ? { recordsUnlisted: true as const } : {}) };
+    const extra = { ...approveFor(read), ...onRecordDetail(refusedBy), ...(folder === undefined ? {} : { folderCreatedBy: folder }), ...(read.unlisted ? { recordsUnlisted: true as const } : {}) };
     if (promptPathOn() && interactiveSession(read, options.noPrompt === true)) {
       read = await promptAndRequest(read, scope, historyPath, temp, identity, "preparation", options, extra);
       if (validOf(read, scope, identity) !== undefined) return;
@@ -803,7 +835,7 @@ async function promptAndRequest(read: ApprovalRead, scope: string, path: string,
   const body = { stage, session: sessionBody(read), method: MENU_PROMPT };
   const windowsBody = { stage, session: sessionBody(read), method: WINDOWS_PROMPT };
   // Rehearsal 4: a line that could not be written (no record folder yet, before any approval step made it) is said in the refusal.
-  const notWritten = (written: boolean) => written ? {} : { recordNotWritten: true as const, ...(recordsFolderAbsent(read) ? { recordsFolderMissing: true as const } : {}) };
+  const notWritten = (written: boolean | "unconfirmed") => written ? {} : { recordNotWritten: true as const, ...(recordsFolderAbsent(read) ? { recordsFolderMissing: true as const } : {}) };
   if (answer === undefined) {
     const w = appendOperatorRecord(read, "unanswered", { path: scope }, body, options.identity);
     throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", stage, path, { ...extra, ...notWritten(w) });
@@ -1035,7 +1067,7 @@ export function beginWindowsPreparation(path: string, original: BigIntStats, eve
   }
   try {
     const read = readApproval(scope, temp, "preparation", path);
-    if (read.store === "untrusted") throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", "preparation", path, { storeKey: read.storeKey });
+    if (read.store === "untrusted") throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", "preparation", path, { storeKey: read.storeKey, ...approveFor(read) });
     refuseUnsupportedHistoryId(read, path);
     const valid = validOf(read, scope, original);
     if (valid === undefined) throw rotationBlocked("HELPER_NOT_APPROVED", "preparation", path);
@@ -1069,13 +1101,13 @@ export function beginWindowsPreparation(path: string, original: BigIntStats, eve
  * are a display aid only: they never supply or shadow an approval id or a preparation time.
  */
 // UNFINISHED(U-0010): recovery reads only the current registry rows; a covering grant a late step archived is not found.
-function coveringFor(path: string, eventId: string, temp: string, original: BigIntStats, sealedAt: number): Readonly<{ covering: Covering; read: ApprovalRead }> | undefined {
+function coveringFor(path: string, eventId: string, temp: string, original: BigIntStats, sealedAt: number, refused: { read?: ApprovalRead } = {}): Readonly<{ covering: Covering; read: ApprovalRead }> | undefined {
   const mine = coveringByEvent.get(eventId);
   if (mine !== undefined) return mine;
   const scope = scopeOf(path);
   const read = readApproval(scope, temp, "publication", path);
   if (testApproved() && seams.records === undefined) return Object.freeze({ covering: Object.freeze({ id: testRecord(read, scope).id!, preparedAt: now(), eventId }), read: withTestApproval(read, scope) });
-  if (read.store === "untrusted") throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", "publication", path, { storeKey: read.storeKey });
+  if (read.store === "untrusted") throw rotationBlocked("HELPER_APPROVAL_UNAVAILABLE", "publication", path, { storeKey: read.storeKey, ...approveFor(read) });
   const inForceAt = (r: ApprovalRecord, t: number): boolean => {
     const at = Number(r.at), tomb = r.tomb === undefined ? Infinity : Number(r.tomb);
     if (!Number.isFinite(at) || at > t || !(tomb > t) || typeof r.id !== "string" || r.id === "") return false;
@@ -1086,6 +1118,7 @@ function coveringFor(path: string, eventId: string, temp: string, original: BigI
   const atSeal = read.store === "trusted" && Number.isFinite(sealedAt)
     // MR-396: a request-bound approval covers a rotation only once its asking rotation accepted it, at recovery too.
     ? read.records.filter((r) => forMe(read, r, scope) && inForceAt(r, sealedAt) && !(typeof r.request === "string" && r.request !== "" && !requestAccepted(read, scope, r))).sort((a, b) => Number(b.at) - Number(a.at))[0] : undefined;
+  refused.read = read;
   const chosen = atSeal ?? validOf(read, scope, original);
   if (chosen === undefined) return undefined;
   const covering: Covering = Object.freeze({ id: String(chosen.id), preparedAt: atSeal !== undefined ? sealedAt : now(), eventId });
@@ -1118,8 +1151,8 @@ export function beginWindowsPublication(path: string, original: BigIntStats, pub
     floorAndArch("publication", path);
     // The sealed preparation time: the armed copy's sealed creation time (100 ns units since 1601 on Windows; ns since 1970 here).
     const sealedAt = Number(BigInt(publication.birthtimeNs) / 1000000n);
-    const found = coveringFor(path, eventId, temp, original, sealedAt);
-    if (found === undefined) throw rotationBlocked("HELPER_NOT_APPROVED", "publication", path);
+    const refused: { read?: ApprovalRead } = {}, found = coveringFor(path, eventId, temp, original, sealedAt, refused);
+    if (found === undefined) throw rotationBlocked("HELPER_NOT_APPROVED", "publication", path, refused.read === undefined ? {} : approveFor(refused.read));
     const covering = found.covering;
     const values = baseValues(path, original, covering);
     return Object.freeze({
@@ -1256,11 +1289,13 @@ export function checkWindowsAccountName(value: string): string {
   return value;
 }
 /** MR-462 (b): whether approve-helper's or revoke-helper's echo line reached this account's record file; when it did not, the one
- * line that says so (the folder missing, a blocked file, or any other reason). The approval itself (HKLM) stands either way. */
+ * line that says so (the folder missing, a blocked file, or any other reason). `recorded: false` can also mean "not confirmed": the line was written and closing
+ * its file failed; `notRecorded` says which. The approval itself (HKLM) stands either way. */
 export type ApprovalEcho = Readonly<{ recorded: true } | { recorded: false; recordsFolderMissing?: true; notRecorded: string }>;
-function approvalEcho(read: ApprovalRead, written: boolean, kind: "once" | "always" | "revoke", historyPath: string): ApprovalEcho {
-  if (written) return { recorded: true };
+function approvalEcho(read: ApprovalRead, written: boolean | "unconfirmed", kind: "once" | "always" | "revoke", historyPath: string): ApprovalEcho {
   const what = kind === "revoke" ? "revocation" : "approval";
+  if (written === "unconfirmed") return { recorded: false, notRecorded: "The record of this " + what + " was written to the operator-record store, but closing its file failed, so it is not certain that it was kept." };
+  if (written) return { recorded: true };
   if (recordsFolderAbsent(read)) return { recorded: false, recordsFolderMissing: true, notRecorded: recordsFolderNotRecorded(what, historyPath, false) + " " + RECORDS_FOLDER_STEP };
   const blocked = recordFileBlocked(read);
   return { recorded: false, notRecorded: "This " + what + " was not recorded in the operator-record store" + (blocked === undefined ? "." : ": " + blocked + ".") };
@@ -1302,7 +1337,6 @@ export type WindowsDoctorFinding = Readonly<{ level: "OK" | "WARN" | "FAIL"; cod
 export function windowsDoctorFindings(historyPath: string): readonly WindowsDoctorFinding[] {
   const out: WindowsDoctorFinding[] = [];
   const finding = (level: WindowsDoctorFinding["level"], code: string, message: string, fix: string | null = null) => out.push(Object.freeze({ level, code, message, fix }));
-  const approve = WINDOWS_APPROVE_STEP.replace("<path>", historyPath);
   try { floorAndArch("preparation", historyPath); } catch (error) {
     const text = rotationBlockedText((error as EngineError).detail as RotationBlockedDetail);
     finding("FAIL", "WINDOWS_ROTATION_UNSUPPORTED", text.sentence, text.nextStep);
@@ -1314,6 +1348,7 @@ export function windowsDoctorFindings(historyPath: string): readonly WindowsDoct
   try {
     withPrivateTemp((temp) => {
       const read = readApproval(scope, temp, "preparation", historyPath);
+      const approve = approveStepFor(WINDOWS_APPROVE_STEP, approveFor(read).approveFor).replace("<path>", () => historyPath);
       finding("OK", "WINDOWS_HELPER_PROMPT_PATH", promptPathOn() ? "IronTrellis's own approval prompt is on" : "IronTrellis's own approval prompt is off in this release: an administrator approves the helper from a terminal opened as administrator");
       const by = refusalOnRecord(read, scope);
       if (by !== undefined) finding("WARN", by.declined === true ? "WINDOWS_HELPER_PROMPT_DECLINED" : "WINDOWS_HELPER_REFUSED", refusalOnRecordSentence(by), approve);

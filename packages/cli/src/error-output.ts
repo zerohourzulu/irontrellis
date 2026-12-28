@@ -10,14 +10,15 @@
  * A plain error is INTERNAL_ERROR (formerly FAILED) with a "report this" step; a system file error is FILE_UNAVAILABLE
  * with its closed errno as the subreason (§7).
  */
+import { basename } from "node:path";
 import { CliError, codeOf } from "./history.ts";
 import { InputError, UsageError } from "./args.ts";
-import { describe, lineTemplate, messageRow } from "./messages.ts";
-import { INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS } from "@ramex-labs/irontrellis/internal-operator";
+import { RECOVERY_RECORDED_STEP, HEAD_REFUSAL_STEP, answeredButNotCounted, creationStep, describe, isDiskFull, lineTemplate, messageRow, keyChangeStep, nextKeyInPlace, isOtherFile, OTHER_FILE_SENTENCE, keyFileCause, cosignMovedStep, gaveUpStep, acceptLossStep, retiredKeyStep, recoveryWitnessStep } from "./messages.ts";
+import { HISTORY_REJECTED_STEP, INTERNAL_INVARIANT_STEP, INVALID_HISTORY_REASONS } from "@ramex-labs/irontrellis/internal-operator";
 import { ROTATION_BLOCKED_TEXT, rotationBlockedText, type RotationBlockedDetail } from "@ramex-labs/irontrellis";
 import { dim, toJson, type Style } from "./output.ts";
 import { loadedBriefingCommands } from "./history.ts";
-import { effectSentence, fieldsOf, fileErrnoOf, ownToken, statesEffect, withoutNoneClaims, type Effect } from "./refusal-text.ts";
+import { effectSentence, fieldsOf, fileErrnoOf, keptKeyOf, ownToken, statesEffect, withoutNoneClaims, type Effect } from "./refusal-text.ts";
 
 export type CliErrorContext = Readonly<{
   /** The invocation's arguments (the doctor exit code and the effect sentence read the command they name). */
@@ -30,6 +31,7 @@ export type CliErrorContext = Readonly<{
 }>;
 
 /** MR-436 U2: the step for operator-store on Windows (the code's row names the Linux and macOS set-up). */
+const STORE_PRESENT_STEP = "Run irontrellis operator-store status. Use the shared store only if it is listed and passes its checks. Otherwise ask its administrator. Keep the folder.";
 const WINDOWS_STORE_STEP = "Run irontrellis doctor <history> --offline with an existing history to check the record folder %ProgramData%\\IronTrellis\\operator-records in Windows. If the folder is missing, an administrator runs irontrellis windows approve-helper --history <path> --once in an elevated terminal.";
 /** The co-signer's step when the request it was asked to approve has expired (MR-194): the requester's row step is not theirs. */
 const COSIGN_REQUEST_EXPIRED_STEP = "Ask the owner who prepared the request to prepare it again with a new deadline: this request can no longer be approved.";
@@ -100,6 +102,33 @@ function vaultPermissionStep(errorContext: unknown): string | undefined {
 /** MR-488: the next step of a refusal at a name that is a symbolic link (the stray file named in the strayTarget field). */
 export const STRAY_LINK_STEP = "The name is a symbolic link: check the file named above, remove or replace the link, then run the command again.";
 
+/** The next step of a refused grant, delegation, prohibition or revocation whose cause the history shows (commands.ts authorityCause), and of a recovery that was never set up. */
+const LIST_PERMISSIONS = "irontrellis handover <agent> lists the permissions an agent holds now";
+const AUTHORITY_STEP: Readonly<Record<string, string>> = Object.freeze({
+  RECOVERY_NOT_ENABLED: "Look for a second copy of the owner key file (<history>.owner-key.json), or the signer that holds the key, and put it back. Without the owner key and without recovery set up beforehand nothing in this history can be changed any more, also no right withdrawn, unless the other owner keys in force can still give every signature that the owner policy asks for. If they cannot, stop the agents outside IronTrellis.",
+  NAME_ALREADY_USED: "Run the command again with a name that was never used in this history.",
+  ALREADY_WITHDRAWN: `Nothing more is needed to withdraw it. ${LIST_PERMISSIONS}.`,
+  PERMISSION_UNKNOWN: `Check the spelling: ${LIST_PERMISSIONS}. Then run the command again.`,
+  ALREADY_RECORDED: "If you ran this command before, it was recorded then, and nothing more is to do. Otherwise look at what is there: irontrellis handover <agent> shows an agent's roles, sessions and permissions, irontrellis budget show the budgets.",
+  DAMAGE_NOT_CONFIRMED: "Keep the original and consult the maintainers.",
+  NO_KEY_CHANGE_SUSPECTED: "Check the history with irontrellis verify and irontrellis owner status; go on using it if both are well.",
+  AGENT_UNKNOWN: "Check the spelling, or create the agent with irontrellis agent create, then run the command again.",
+});
+
+/** Next steps by reason, where the code's own step would contradict the sentence above it or cannot be done in that state. */
+const PIN_STEP = "Compare the history with your latest copy and with independent anchor or witness evidence. If events are missing here, keep this file and go on with the copy that has them. Only a file that is shown to be the right one is pinned again as it is: docs/OPERATOR.md, \"When a local copy may have been rolled back\", names the command.";
+const REASON_STEP: Readonly<Record<string, string>> = Object.freeze({
+  "KEY_UNAVAILABLE{NEXT_KEY_REQUIRED}": "Bring the next-key file back from offline storage, then run irontrellis owner rotate-key --next-key <file>.",
+  "SIGNER_FAILED{OUTSIDE_PROFILE}": "On Windows the token file and the CA file are read only from inside your own profile folder, with no link or junction on the path. Put them there, then run the command again with the new path.",
+  "ROLLBACK_DETECTED{PIN_MALFORMED}": PIN_STEP, "ROLLBACK_DETECTED{PIN_MISSING}": PIN_STEP, "ROLLBACK_DETECTED{PIN_UNATTESTED}": PIN_STEP,
+  "WITNESS_UNAVAILABLE{REGISTRATION_DENIED}": "Ask the operator of that witness to bring back the data that holds this history, then run the command again. Do not run irontrellis witness sync before that: it is refused. If that data is lost for good, follow section 6.4 of docs/reference/witness-operations.md.",
+});
+
+/** The step for a key file in the way (KEY_EXISTS): named, and left in place until it is known whose it is; moved aside only then, never deleted, because it may be the only copy of a key. */
+const keyInTheWayStep = (path: string, command: string | undefined): string =>
+  `Leave ${JSON.stringify(basename(path))} (its full path: keyPath) in place. Before anything is changed, check which key it is and who holds it: compare its credential with irontrellis owner status of each history that may use it, and look for a pending key change. Only if no history and no pending key change uses it, move it aside under another name and keep it (it may be the only copy of a key), then run the command again. If one uses it, leave it where it is.${command?.startsWith("owner ") === true ? "" : " For a separate new history, use a fresh private directory."}`;
+
+
 export function writeCliError(error: unknown, context: CliErrorContext): number {
   const { argv, json, io } = context, s = context.style;
   const found = codeOf(error);
@@ -134,15 +163,16 @@ export function writeCliError(error: unknown, context: CliErrorContext): number 
   const blocked = blockedDetail !== undefined && Object.hasOwn(ROTATION_BLOCKED_TEXT, String(blockedDetail.token)) && (blockedDetail.stage === "preparation" || blockedDetail.stage === "publication") && typeof blockedDetail.path === "string"
     ? rotationBlockedText(blockedDetail) : undefined;
   const tooLargePath = found.code === "INPUT_TOO_LARGE" && error !== null && typeof error === "object" && Object.hasOwn(error, "path") ? (error as { path?: unknown }).path : undefined;
-  const fields = { ...fieldsOf(error, errorContext), ...(typeof tooLargePath === "string" ? { path: tooLargePath } : {}) };
+  const keptKey = keptKeyOf(error), keyCause = code === "KEY_UNAVAILABLE" ? keyFileCause(errorContext) : undefined;
+  const fields = { ...fieldsOf(error, errorContext), ...(keptKey === undefined ? {} : { keyFile: keptKey.keyFile }), ...(typeof tooLargePath === "string" ? { path: tooLargePath } : keyCause !== undefined ? { path: keyCause.path } : {}) };
   const limit = code === "INPUT_TOO_LARGE" ? (errorContext as { limit?: unknown } | undefined)?.limit : undefined;
-  const sentence = blocked !== undefined ? blocked.sentence : code === "USAGE" || code === "UNKNOWN_COMMAND" ? found.detail
+  const sentence = blocked !== undefined ? blocked.sentence : isOtherFile(contextReason, found.detail) ? OTHER_FILE_SENTENCE : code === "USAGE" || code === "UNKNOWN_COMMAND" ? found.detail
     : typeof limit === "number" && Number.isSafeInteger(limit) ? `An input named on the command line gave more than ${limit} bytes; a pipe or device is read up to ${limit} bytes, so pass a regular file instead.`
       : describe(code, detail, errorContext, command);
   // The command's own text is shown too when the sentence is the code's generic one (a specific sentence already says what was found).
   const extra = detail !== undefined && detail.length > 0 && detail !== code && detail !== sentence && sentence === describe(code);
   const effect = effectOf(code, error, command, ownToken(errorContext, "reason"));
-  const outcome = blocked !== undefined ? blocked.effect : effectSentence(effect, { none: command === "verify" ? "Nothing was verified." : command === "brief" ? "Nothing was recorded." : "Nothing was changed.",
+  const outcome = blocked !== undefined ? blocked.effect : effectSentence(effect, { none: keptKey !== undefined ? "Nothing was changed in the history; the new session key file stays." : command === "verify" ? "Nothing was verified." : command === "brief" ? "Nothing was recorded." : "Nothing was changed.",
     where: command !== undefined && ROTATION.has(command) ? "irontrellis owner status" : "the history with irontrellis status" });
   // Where something may have happened or did, no sentence may say that nothing did (MR-182).
   const said = effect === "none" || blocked !== undefined ? sentence : withoutNoneClaims(sentence);
@@ -153,7 +183,8 @@ export function writeCliError(error: unknown, context: CliErrorContext): number 
   // MR-352: INTERNAL_INVARIANT is a bug in IronTrellis: report it with the code and keep the history file unchanged.
   // MR-436 U2: operator-store on Windows has its own step (the code's row names the Linux and macOS set-up).
   const lineStep = code === "OPERATOR_STORE_NOT_INITIALIZED" && contextReason === "NOT_ON_WINDOWS" ? WINDOWS_STORE_STEP
-    : code !== "INVALID_HISTORY" ? undefined : contextReason === "INTERNAL_INVARIANT" ? INTERNAL_INVARIANT_STEP : lineTemplate(contextReason)?.nextStep;
+    : code === "OPERATOR_STORE_NOT_INITIALIZED" && contextReason === "ALREADY_PRESENT" ? STORE_PRESENT_STEP
+    : code !== "INVALID_HISTORY" ? undefined : contextReason === "INTERNAL_INVARIANT" ? INTERNAL_INVARIANT_STEP : contextReason === "HISTORY_REJECTED" ? HISTORY_REJECTED_STEP : lineTemplate(contextReason)?.nextStep;
   // MR-402 (operator-first): Vault refusing the token is not a key file, ssh-agent or signing command: say which token is used and
   // what its policy must allow.
   const vaultStep = code === "SIGNER_FAILED" && contextReason === "PERMISSION_DENIED" ? vaultPermissionStep(errorContext) : undefined;
@@ -164,19 +195,29 @@ export function writeCliError(error: unknown, context: CliErrorContext): number 
   // MR-488 (the Coordinator; operator usability): a refusal that names the empty file Windows may have made at a link's target
   // (strayTarget, MR-483) is the link case: its next step says so, not the code's generic one.
   const strayStep = typeof (fields as { strayTarget?: unknown }).strayTarget === "string" ? STRAY_LINK_STEP : undefined;
-  const nextStep = blocked !== undefined ? blocked.nextStep : timeoutReason === "REQUEST_EXPIRED" ? COSIGN_REQUEST_EXPIRED_STEP : vaultStep ?? signerOutputStep ?? lineStep ?? strayStep ?? row.nextStep;
+  const authorityStep = code === "TRANSITION_REJECTED" && contextReason !== undefined && Object.hasOwn(AUTHORITY_STEP, contextReason) ? AUTHORITY_STEP[contextReason] : undefined;
+  const recordedStep = code === "INVALID_INPUT" && contextReason === "ALREADY_IN_FORCE" && typeof (errorContext as { eventId?: unknown }).eventId === "string" ? RECOVERY_RECORDED_STEP : undefined;
+  const movedStep = code === "HISTORY_CONFLICT" ? cosignMovedStep(errorContext) : undefined;
+  const rotationStep = code === "WITNESS_UNAVAILABLE" || code === "ROLLBACK_DETECTED" || contextReason === "ROTATION_RECORD_UNKNOWN" || contextReason === "ROTATION_BATCH_INCOMPLETE" ? keyChangeStep(errorContext, found.detail) : undefined;
+  // The witnesses answered and one is left out for a remembered head refusal: "bring the witness back" is not the step.
+  const refusalStep = code === "WITNESS_UNAVAILABLE" && answeredButNotCounted(errorContext) ? HEAD_REFUSAL_STEP : undefined;
+  const diskStep = code === "READ_UNAVAILABLE" && isDiskFull(errorContext) ? "Make room on that disk, but remove nothing from the history's folder. Then run irontrellis verify." : undefined;
+  const inTheWay = (fields as { keyPath?: string }).keyPath;
+  const keyStep = code === "KEY_EXISTS" && inTheWay !== undefined ? keyInTheWayStep(inTheWay, command) : code === "KEY_UNAVAILABLE" ? nextKeyInPlace(errorContext)?.step ?? keyCause?.nextStep : undefined;
+  const nextStep = blocked !== undefined ? blocked.nextStep : timeoutReason === "REQUEST_EXPIRED" ? COSIGN_REQUEST_EXPIRED_STEP : creationStep(errorContext) ?? vaultStep ?? signerOutputStep ?? lineStep ?? strayStep ?? authorityStep ?? acceptLossStep(errorContext, fieldsOf(error, errorContext).named) ?? retiredKeyStep(errorContext) ?? (code === "TRANSITION_REJECTED" ? recoveryWitnessStep(errorContext) : undefined) ?? rotationStep ?? refusalStep ?? recordedStep ?? movedStep ?? gaveUpStep(errorContext, command, row.nextStep) ?? diskStep ?? keyStep ?? REASON_STEP[`${code}{${contextReason}}`] ?? row.nextStep;
+  const shownStep = keptKey === undefined ? nextStep : `${keptKey.step} ${nextStep}`;
   if (json) {
     // --json: a "none" refusal keeps its message as it was; the effect sentence is error.outcome (keys added only). A possible or
     // recorded one never keeps a "nothing" claim in its message (MR-182), and its message ends with the effect sentence.
     io.stdout(toJson({ error: { code, message: effect === "none" || blocked !== undefined ? sentence : message, ...(extraText !== undefined ? { detail: extraText } : {}), ...(internalCode !== undefined || code === "FILE_UNAVAILABLE" ? { errorReason: subreason } : {}), ...(shownContext === undefined ? {} : { context: shownContext }),
-      ...(Object.keys(fields).length === 0 ? {} : { fields }), nextStep, outcome } }));
+      ...(Object.keys(fields).length === 0 ? {} : { fields }), nextStep: shownStep, outcome } }));
   } else {
     io.stderr(`error: ${s.strong(code)}${subreason === undefined ? "" : ` [${subreason}]`} — ${message}\n`);
     if (extraText !== undefined) io.stderr(`  ${dim(s, extraText)}\n`);
     // MR-185/MR-190: each path the refusal names, on its own line as a quoted value.
     for (const [name, value] of Object.entries(fields)) io.stderr(`  ${name}: ${JSON.stringify(value)}\n`);
     if (code === "USAGE" || code === "UNKNOWN_COMMAND") io.stderr(`  ${dim(s, "run irontrellis --help for the command list")}\n`);
-    else io.stderr(`  Next: ${nextStep}\n`);
+    else io.stderr(`  Next: ${shownStep}\n`);
   }
   // f25 P2, P9: the refusal is recorded for the next operator's briefing after it was written; an interactive text run says so
   // when it could not be (every other output is unchanged, M3).

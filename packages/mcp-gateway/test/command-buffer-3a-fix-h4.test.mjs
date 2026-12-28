@@ -4,7 +4,7 @@
 // subview borrow kept the store referenced moved no counter, so a connected ledger kept certifying the orphaned subview.
 // Now the bare record needs a live whole (this batch or a live grant), the connection shows its granted wholes as whole
 // views, and losing the last grant moves the counter, so the next sample refuses (OWNER_LEDGER_SHARED_BACKING).
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../../core/dist/owner-memory-ledger.js';
 import {dedicatedBuffer} from '../../core/dist/staging-buffer.js';

@@ -15,6 +15,9 @@ import { PassThrough, type Readable, type Writable } from "node:stream";
 import { readFileSync } from "node:fs";
 import { guardedInput, type GuardOptions } from "./guard.ts";
 import type { Gateway, GatewayResult, ToolAnnotations } from "./gateway.ts";
+import { GatewayError } from "./data.ts";
+import { publicError } from "./gateway-public-error.ts";
+import { operatorLine } from "./operator-output.ts";
 import { recordClientResult } from "./operator-refusals.ts";
 
 const packageVersion = (): string => {
@@ -55,6 +58,7 @@ export function catalog(gateway: Gateway): Tool[] {
   return tools;
 }
 
+const JOB_STEP = 'Name the tool you ask about in "job", as in {"job":"<tool>"}: one of the gateway\'s other tools.';
 /** f25: what a gateway server knows of the history it serves, for the scope of a client's refusal line (P10). */
 export type GatewayServerScope = Readonly<{ historyPath?: string }>;
 export function gatewayServer(gateway: Gateway, scope: GatewayServerScope = {}): Server {
@@ -62,8 +66,11 @@ export function gatewayServer(gateway: Gateway, scope: GatewayServerScope = {}):
   const names = new Set(gateway.tools().map((t) => t.name));
   server.setRequestHandler("tools/list", () => ({ tools: catalog(gateway) }));
   const answer = async (name: string, args: Record<string, unknown>): Promise<GatewayResult> => {
-    if (name === "irontrellis_status" && gateway.mode === "exactly-once") return gateway.status(String(args.job));
-    if (name === "irontrellis_why") return gateway.why(String(args.job), args.arguments);
+    const status = name === "irontrellis_status" && gateway.mode === "exactly-once";
+    // The code stays UNKNOWN_TOOL; the step says what is missing: the tool called is listed, the one it asks about is not named.
+    if ((status || name === "irontrellis_why") && typeof args.job !== "string") return { ...publicError(new GatewayError("UNKNOWN_TOOL"), "NOT_DISPATCHED"), nextStep: JOB_STEP };
+    if (status) return gateway.status(args.job as string);
+    if (name === "irontrellis_why") return gateway.why(args.job as string, args.arguments);
     if (!names.has(name)) return { status: "REFUSED", reason: "UNKNOWN_TOOL" };
     return await gateway.run(name, args);
   };
@@ -88,7 +95,7 @@ export function gatewayServer(gateway: Gateway, scope: GatewayServerScope = {}):
 export async function discoveryReply(frame: Buffer): Promise<string | undefined> {
   const input = new PassThrough(), output = new PassThrough();
   const transport = new StdioServerTransport(input, output, { maxBufferSize: 16385 });
-  const handle = await serveStdio(() => new Server(SERVER_INFO, { capabilities: { tools: {} } }), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => process.stderr.write("GATEWAY_TRANSPORT_ERROR\n") });
+  const handle = await serveStdio(() => new Server(SERVER_INFO, { capabilities: { tools: {} } }), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => operatorLine("GATEWAY_TRANSPORT_ERROR\n") });
   try {
     return await new Promise<string | undefined>((done) => {
       let text = "";
@@ -107,5 +114,5 @@ export type ServeOptions = Readonly<{ input?: Readable; output?: Writable; guard
 export async function serveGateway(gateway: Gateway, options: ServeOptions = {}): Promise<StdioServerHandle> {
   const transport = new StdioServerTransport(guardedInput(options.input ?? process.stdin, options.guard), options.output ?? process.stdout,
     { maxBufferSize: (options.guard?.maxFrameBytes ?? 16384) + 1 });
-  return serveStdio(() => gatewayServer(gateway, options.historyPath === undefined ? {} : { historyPath: options.historyPath }), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => process.stderr.write("GATEWAY_TRANSPORT_ERROR\n") });
+  return serveStdio(() => gatewayServer(gateway, options.historyPath === undefined ? {} : { historyPath: options.historyPath }), { legacy: "serve", maxSubscriptions: 0, transport, onerror: () => operatorLine("GATEWAY_TRANSPORT_ERROR\n") });
 }

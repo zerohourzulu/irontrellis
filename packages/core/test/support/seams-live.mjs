@@ -71,8 +71,20 @@ export const storeCounters = { fullReplays: 0, resumes: 0, snapshotRebuilds: 0, 
 /** rotation-pending.ts: each full replay from genesis that judges a recorded rotation's base (DESIGN-06 finding 5, Q). Kept
  * apart from storeCounters, whose key list tests pin. */
 export const rotationCounters = { baseReplays: 0 };
-export const STORE_COUNTERS = { count: (name, amount = 1) => { if (name === "rotationBaseReplays") rotationCounters.baseReplays += amount; else storeCounters[name] += amount; } };
-export const resetStoreCountersForTests = () => { for (const k of Object.keys(storeCounters)) storeCounters[k] = 0; rotationCounters.baseReplays = 0; };
+/** Item 13, DESIGN-COMPARE-01 (C12): what each full check did, in tests only. Kept apart from storeCounters (whose key list
+ * tests pin); storeCounters.poolPrefixHashes and poolPrefixBytes keep their meaning (full validations, and the bytes they cover).
+ * serialPrefixPasses: today's serial SHA-256 pass by the full check. keptOpens: descriptors opened by a comparison or a seeding
+ * pass. keptCompares / keptMatches: comparisons begun / that matched. keptReadBytes / keptComparedBytes: bytes those read and
+ * compared. keptSeeds / keptSeedBytes / keptPublished: seeding passes, their bytes, and those whose digest matched (kept bytes
+ * published). keptEmptied: emptyings of usable kept bytes. keptGiveUps: stores that gave up their chunks and charge.
+ * keptStaged / keptCommits / keptCommitsVoid: growth staged, counted, and commits that had no effect (emptied since).
+ * keptBesideOwner (CT23 (d)): a staging or a commit in a store that has a session's owner; must stay 0 (C16, I1).
+ * keptDenied (lane A's arm F): a full check whose request for capacity was denied (Q15): the check is serial. */
+export const keptHistoryCounters = { serialPrefixPasses: 0, keptOpens: 0, keptCompares: 0, keptMatches: 0, keptReadBytes: 0, keptComparedBytes: 0, keptSeeds: 0, keptSeedBytes: 0, keptPublished: 0, keptEmptied: 0, keptGiveUps: 0, keptStaged: 0, keptCommits: 0, keptCommitsVoid: 0, keptBesideOwner: 0, keptDenied: 0 };
+/** The same, never reset: what the ITEM13-KEPT exit line prints (tests reset keptHistoryCounters between their steps). */
+export const keptHistoryTotals = { ...keptHistoryCounters };
+export const STORE_COUNTERS = { count: (name, amount = 1) => { if (name === "rotationBaseReplays") rotationCounters.baseReplays += amount; else if (Object.hasOwn(keptHistoryCounters, name)) { keptHistoryCounters[name] += amount; keptHistoryTotals[name] += amount; } else storeCounters[name] += amount; } };
+export const resetStoreCountersForTests = () => { for (const k of Object.keys(storeCounters)) storeCounters[k] = 0; rotationCounters.baseReplays = 0; for (const k of Object.keys(keptHistoryCounters)) keptHistoryCounters[k] = 0; };
 
 // AT110(g): metadata only. The five callbacks never throw into product code.
 // Context is left synchronously; native-Promise settlement is a separate mark.
@@ -261,7 +273,22 @@ export const VERIFY_TEST_SEAMS = VERIFY_IDENTITY;
 /** Module-private test setters register here when their module loads (src and dist each register theirs: a call reaches
  * every loaded copy, and returns the first copy's answer). */
 const hooks = new Map();
-export const TEST_HOOKS = { register: (name, hook) => { if (!hooks.has(name)) hooks.set(name, []); hooks.get(name).push(hook); } };
+export const TEST_HOOKS = { register: (name, hook) => { if (!hooks.has(name)) hooks.set(name, []); hooks.get(name).push(hook); if (name === "setKeptHistoryForTests") forceKeptHistory(hook); } };
+/** Item 13, DESIGN-COMPARE-01 CT16 (tests only): IRONTRELLIS_TEST_KEPT_HISTORY="<chunk bytes>:<minimum bytes>:<bound bytes>[:<file>]"
+ * forces the comparison on the suite's small histories in every process of a test run; each process prints its counters at
+ * exit as one "ITEM13-KEPT {...}" line, the trace that shows the comparisons ran: on stderr, or at the end of the file when one is
+ * named. A whole suite names one: many tests read a command's stderr as its answer. */
+function forceKeptHistory(hook) {
+  const setting = process.env.IRONTRELLIS_TEST_KEPT_HISTORY;
+  if (setting === undefined || setting === "") return;
+  const parts = setting.split(":"), file = parts.slice(3).join(":");
+  const [chunkBytes, minBytes, boundBytes] = parts.map(Number);
+  void hook({ chunkBytes, minBytes, boundBytes });
+  process.on("exit", () => {
+    const line = "ITEM13-KEPT " + JSON.stringify(keptHistoryTotals) + String.fromCharCode(10);
+    try { if (file === "") fs.writeSync(2, line); else fs.appendFileSync(file, line); } catch { /* diagnostics only */ }
+  });
+}
 export const testHook = (name) => (...args) => {
   const list = hooks.get(name);
   if (list === undefined || list.length === 0) throw new Error(`test hook ${name}: its module is not loaded yet`);
@@ -277,6 +304,24 @@ export const setRotationFaultForTests = testHook("setRotationFaultForTests");
 export const setRecoveryOrderForTests = testHook("setRecoveryOrderForTests");
 export const setMigrationCutHookForTests = testHook("setMigrationCutHookForTests");
 export const setVerifyThreadsForTests = testHook("setVerifyThreadsForTests");
+/** Item 13, DESIGN-COMPARE-01 (kept-history.ts): the test-only chunk size, minimum, bound and faults; undefined resets. */
+export const setKeptHistoryForTests = testHook("setKeptHistoryForTests");
+/** Item 13: the process's account as figures, with whether this copy found it usable. */
+export const keptHistoryAccountForTests = testHook("keptHistoryAccountForTests");
+/** Item 13 (CT12): { tracked, shared }: whether a value shares a backing store with a chunk or a scratch. */
+export const keptBackingSharedForTests = testHook("keptBackingSharedForTests");
+/** Item 13 (store.ts): a store's kept bytes as figures and its raw digests (no byte). */
+export const keptHistoryOfStoreForTests = testHook("keptHistoryOfStoreForTests");
+/** Item 13 (store.ts): empty a store's kept bytes now, leaving the old content in its chunks. */
+export const emptyKeptHistoryForTests = testHook("emptyKeptHistoryForTests");
+/** Item 13 (store.ts): true lists every store made from now; false stops. Returns the stores listed so far. */
+export const keptStoresForTests = testHook("keptStoresForTests");
+/** Item 13 (store.ts, Astra 180607Z): one full check now, outside a tenure (CT23 (c) command entry); true on a match. */
+export const forceFullCheckForTests = testHook("forceFullCheckForTests");
+/** Item 13 (store.ts, Astra 192021Z): the next promotion finds a pending session command at its real guard (CT23 (b)). */
+export const pendingCommandAtNextPromotionForTests = testHook("pendingCommandAtNextPromotionForTests");
+/** Item 13 (store.ts): one reload now (CT11 replacement of a session's owner). */
+export const reloadForTests = testHook("reloadForTests");
 export const useNodeCryptoForTests = testHook("useNodeCryptoForTests");
 export const setCandidateIndexThresholdForTests = testHook("setCandidateIndexThresholdForTests");
 export const observeAlgebraForTests = testHook("observeAlgebraForTests");

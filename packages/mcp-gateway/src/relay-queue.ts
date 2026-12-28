@@ -5,6 +5,7 @@ import { captureData, check, codeOf, exact, data } from "./data.ts";
 import { checkStorageGeneration, STORAGE_REMEDIES } from "./storage-generation.ts";
 import type { RelayHost, RelayLiveReason } from "./outbox-relay.ts";
 import { relayHistoryHalt } from "./relay-history-halt.ts";
+import { tracePresent } from "./recovery-permit.ts";
 import type { RetainedRequestState } from "./retained-request.ts";
 
 export type RelayQueueQuery = Readonly<{ operation?: string; after?: string; recovered?: boolean }>;
@@ -25,6 +26,8 @@ export type RelayQueueSource = Readonly<{
   observeRecord?: (operationId: string) => Readonly<{ state: RetainedRequestState; termsCommitment: string | undefined }>;
   operations?: readonly string[];
   live?: (intentId: string) => RelayLiveReason;
+  /** Whether the process that asks has sent this job's call: it knows that also when every file of the sending is lost. */
+  sentHere?: (intentId: string) => boolean;
   forget?: (intentId: string) => void;
 }>;
 
@@ -75,7 +78,8 @@ function buildRelayQueueInner(source: RelayQueueSource, input: RelayQueueQuery):
       const terms = record?.termsCommitment ?? admission?.termsCommitment ?? null;
       if (retained.state.request !== "CURRENT" || retained.termsCommitment !== terms)
         return { storageState: "OTHER" as const, attemptPresent: null };
-      return { storageState: "CURRENT" as const, attemptPresent: retained.state.attemptPresent };
+      return { storageState: "CURRENT" as const, attemptPresent: retained.state.attemptPresent,
+        sendTrace: source.sentHere?.(intentId) === true || tracePresent(source.host.storage, intentId) };
     } catch { return { storageState: "UNVERIFIED" as const, attemptPresent: null }; }
   };
   const make = (record?: RelayRecord, admission?: RelayAdmissionData): RelayQueueRow | undefined => {

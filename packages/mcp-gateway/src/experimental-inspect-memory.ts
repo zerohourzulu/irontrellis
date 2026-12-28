@@ -5,7 +5,7 @@ import {oldGenerationGrowth,youngGenerationBound} from './young-generation.ts';
 /** Private command-local detached DATA handoff. No owner, State, fd, completion
  * flag or post-close capability is stored. Not normative Facts authenticity. */
 import {assembleExperimentalOrdinaryCommandMemory,type ExperimentalOrdinaryMemoryReport} from "@ramex-labs/irontrellis/internal-memory/gateway";
-import type{CaseDiagnostic}from'./operations.ts';
+import type { CaseDiagnostic } from "./operations-case.ts";
 const reports=new WeakMap<object,ExperimentalOrdinaryMemoryReport>();
 export function rememberExperimentalInspectMemory(result:CaseDiagnostic,report:ExperimentalOrdinaryMemoryReport):void{reports.set(result,report);}
 export function finishExperimentalInspectResult(result:CaseDiagnostic):CaseDiagnostic{

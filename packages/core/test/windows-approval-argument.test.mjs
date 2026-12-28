@@ -1,6 +1,6 @@
 // MR-308 (audit L2): the elevated step's argument is carried in a file, so a history path the step's validator accepts (up to
 // 32,000 characters) can be approved; on the command line ("h" + hex) the whole argument was capped at 4,096 bytes.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

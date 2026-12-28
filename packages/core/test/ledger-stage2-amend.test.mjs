@@ -1,6 +1,6 @@
 // MEM-01 Stage 2 AMEND (Builder, 18 Nov 2026): Astra's Stage 2 review 20261118T024202Z, item 1. Step 2A's reusable
 // line list must not hold a scratch buffer after a sample that threw part-way through filling it.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import v8 from 'node:v8';
 import vm from 'node:vm';

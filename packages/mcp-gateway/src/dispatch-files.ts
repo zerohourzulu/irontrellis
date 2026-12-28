@@ -22,6 +22,8 @@ export function dispatchStarted(path: string): boolean {
   privateDirectory(dirname(path));
   try { lstatSync(path); return true; } catch (error) { if (codeOf(error) === "ENOENT") return false; throw error; }
 }
+/** A kept reply. It is written only after the call has returned, so without the attempt file it still shows that the call was sent. */
+export const replyPresent = (storage: string, operationId: string): boolean => dispatchStarted(dispatchPaths(storage, operationId).report);
 /** Presence is a stop, including malformed or linked content. The host alone controls the parent directory. */
 export function assertNotStopped(path: string): void { check(!dispatchStarted(path), "STOPPED"); }
 /**
@@ -286,6 +288,19 @@ export function checkBarrierChain(entries: readonly string[], load: (entry: stri
 /** Whether this operation's legacy root chain refuses it in this open (B2-PACKING-05 §7.1); the live family reader asks. */
 export function legacyChainRefused(storage: string, operationId: string): boolean {
   return refusedHere(privateDirectory(storage), stem(operationId));
+}
+/** Whether any barrier record of this operation lies in the storage, valid or not. Asks neither the history nor the record's contents:
+ * a damaged record or a history put back from an older copy hides nothing. What can't be read counts as there. */
+export function barrierRecordPresent(storage: string, operationId: string): boolean {
+  try { const root = privateDirectory(storage), name = stem(operationId); return refusedHere(root, name) || (folderEntries(root, name) ?? []).length > 0; }
+  catch (error) { rethrowCloseBudget(error); return true; }
+}
+/** Whether the kept request of an admitted job is gone, or can't be read as the one its declaration names. With live anchoring the request
+ * is kept before the admission is signed, so a job that is admitted and has none has lost files, and perhaps those of a sending too. */
+export function dispatchRequestLost(storage: string, operationId: string, termsCommitment: ContentHash | undefined, algorithm: HashAlgorithm): boolean {
+  if (termsCommitment === undefined) return true;
+  try { readDispatchRequest(storage, operationId, termsCommitment, algorithm); return false; }
+  catch (error) { rethrowCloseBudget(error); return true; }
 }
 /** Create barriers/ and barriers/<stem>/ privately (0700), fsyncing each parent; an existing one is checked, not replaced. */
 function ensureFolder(root: string, name: string): string {

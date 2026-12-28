@@ -1,9 +1,9 @@
 import {assertSynchronous} from './access-http-guard.mjs';
 import {Server} from '@modelcontextprotocol/server';
 import {catalog,reply,SERVER_INFO} from './server.js';
-import {recordClientResult} from './operator-refusals.js';
+import {nothingDispatched,recordClientResult} from './operator-refusals.js';
 /** Request-local guard applies to catalog, inspection and every asynchronous result. */
-export function httpGatewayServer(gateway,{tasks=false,assertCurrent,historyPath}={}){
+export function httpGatewayServer(gateway,{tasks=false,assertCurrent,historyPath,onCall=()=>{}}={}){
  const server=new Server(SERVER_INFO,{capabilities:{tools:{},...(tasks?{extensions:{'io.modelcontextprotocol/tasks':{}}}:{})}});
  const recovery=[['recover','irontrellis_recover'],['cancel','irontrellis_cancel'],['observe','irontrellis_observe']].filter(([method])=>typeof gateway[method]==='function');
  const tools=()=>{
@@ -20,11 +20,12 @@ export function httpGatewayServer(gateway,{tasks=false,assertCurrent,historyPath
   if(method||name==='irontrellis_status'||name==='irontrellis_why'){
    const allowed=name==='irontrellis_why'?['job','arguments']:['job'];
    if(typeof args.job!=='string'||Object.keys(args).some(k=>!allowed.includes(k)))result={status:'REFUSED',reason:'INVALID_ARGUMENTS'};
-   else if(method)result=await gateway[method](args.job,{assertCurrent});
+   else if(method){onCall(true);result=await gateway[method](args.job,{assertCurrent});}
    else if(name==='irontrellis_status'&&gateway.mode!=='per-call')result=gateway.status(args.job);
    else if(name==='irontrellis_why')result=gateway.why(args.job,args.arguments);
    else result={status:'REFUSED',reason:'UNKNOWN_TOOL'};
-  }else result=await gateway.run(name,args,{assertCurrent});
+  }else{onCall(true);result=await gateway.run(name,args,{assertCurrent});}
+  if(nothingDispatched(result))onCall(false);
   assertSynchronous(assertCurrent);const answer=server.projectCallToolResult(reply(result),undefined);
   // f25 P2: the result is final and handed to the client here; a refusal leaves its one operator-record line (never throws).
   recordClientResult(result,historyPath===undefined?{}:{historyPath});return answer;

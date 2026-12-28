@@ -2,7 +2,7 @@
 // running) is judged by the EXISTING folders above it: whoever can write the deepest one could create it. (b) A path that cannot be
 // examined is UNCERTAIN, never fine. (c) The coverage of the hooks' protect list comes from the STRICT inventory; an incomplete one
 // is named (HOOKS_PROTECT_INCOMPLETE) and no coverage is claimed. POSIX (owners and modes). Red at 4a5722c1.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

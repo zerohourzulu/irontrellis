@@ -2,7 +2,7 @@
 // check runs before the limit preflight, as in rc.1, so a field format 1 does not declare is EVENT_DATA_INVALID at any
 // length; rc.2 reported INVALID_INPUT for one over 256 bytes. Declared fields keep rc.1's codes (a 256-byte unknown value
 // is UNSUPPORTED_VERSION, 257 bytes is INVALID_INPUT), and format 2 keeps the preflight first (SPEC §5).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 

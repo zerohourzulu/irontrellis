@@ -8,10 +8,13 @@ checks that.
 """
 from __future__ import annotations
 
+#: What comes before any restore: a refusal here is no proof of damage, and an older copy can lose records.
+RECOVERY_STEP = "Stop writers. Keep the original and its side files. Verify a private copy on another trusted computer with the same release. If results differ, check the software and signature support. Compare the history ID and latest head with independent records before restoring or restarting. If uncertain, stay stopped and ask the maintainers."
+
 ROWS: dict[str, dict[str, str]] = {
     "INVALID_HISTORY": {
         "sentence": "The history file is damaged, out of order or fails a signature or hash check.",
-        "nextStep": "Keep the history as evidence and restore it from your last verified copy; irontrellis verify names the failing check.",
+        "nextStep": "Check first that this is the history file you meant, not another file or one segment of it. If it is: " + RECOVERY_STEP,
         "effect": "none",
     },
     "UNSUPPORTED_VERSION": {
@@ -19,19 +22,24 @@ ROWS: dict[str, dict[str, str]] = {
         "nextStep": "Use a release of the irontrellis Python package that supports this version, or the irontrellis command.",
         "effect": "none",
     },
+    "INVALID_INPUT": {
+        "sentence": "An argument is missing, malformed or refers to something the history does not know.",
+        "nextStep": "Correct the argument the error names, then run the command again.",
+        "effect": "none",
+    },
     "LINE_TOO_LONG": {
         "sentence": "The history file's first line is longer than the format allows, so it is not read.",
-        "nextStep": "Check that the file is an IronTrellis history; restore it from your last verified copy if it is damaged.",
+        "nextStep": "Check first that this is the history file you meant. If it is: " + RECOVERY_STEP,
         "effect": "none",
     },
     "HISTORY_REJECTED": {
         "sentence": "The history's records are intact, but its replay rules refuse it, so its events are not handed out.",
-        "nextStep": "Run irontrellis verify on the history for the full report, and restore it from your last verified copy if it was changed.",
+        "nextStep": RECOVERY_STEP,
         "effect": "none",
     },
     "UNIMPLEMENTED": {
         "sentence": "This format-2 feature is not implemented in the Python package yet; no verdict is given.",
-        "nextStep": "Use the irontrellis command (irontrellis verify, or status) for this history.",
+        "nextStep": "Use the irontrellis command (irontrellis verify, or status) for this history; for a receipt, verifyWitnessReceipt of the TypeScript package.",
         "effect": "none",
     },
     "FILE_UNAVAILABLE": {

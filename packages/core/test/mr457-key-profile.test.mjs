@@ -5,7 +5,7 @@
 // requests a loopback "Vault" listener gets. The rule is applied on any host through the live test seams
 // IRONTRELLIS_TEST_PROFILE_RULE_PLATFORM=win32 and IRONTRELLIS_TEST_PROFILE_RULE_HOME=<a folder standing in for the profile>;
 // the UNC arms also force process.platform to "win32" (a UNC path is an absolute path only there). POSIX: unchanged (last test).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";

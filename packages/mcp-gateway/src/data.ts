@@ -6,9 +6,9 @@
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { types } from "node:util";
-import { captureValue, hashCanonical, hashAlgorithmForDomain, type ContentHash } from "@ramex-labs/irontrellis";
+import { CanonicalError, captureValue, hashCanonical, hashAlgorithmForDomain, type ContentHash } from "@ramex-labs/irontrellis";
 import { openNewFileAtName, ownerOnlyModeEnforced, windowsInoExact } from "@ramex-labs/irontrellis/platform";
-import { dedicatedRead, refusalShape } from "@ramex-labs/irontrellis/internal-memory/gateway";
+import { dedicatedRead, permissionSnapshotLimit, refusalShape } from "@ramex-labs/irontrellis/internal-memory/gateway";
 import { parseStrictJson } from "./strict-json.ts";
 import { computedCode, type GatewayCodeArg } from "./gateway-codes.ts";
 
@@ -97,6 +97,38 @@ export function withFields<E extends object>(error: E, fields: RefusalFields): E
   Object.defineProperty(error, "refusalFields", { value: Object.freeze({ ...fields }), enumerable: false, configurable: false, writable: false });
   return error;
 }
+/**
+ * The next step of one refusal where its site knows better than the code's row what to do (a file mode, a key file's form): a
+ * fixed sentence of this package, never file content. Own, non-enumerable data, printed only on the operator's side
+ * (refusal-complete.ts); publicError never reads it, so an MCP client is told nothing new.
+ */
+export function withOperatorStep<E extends object>(error: E, step: string | undefined): E {
+  if (step !== undefined && !Object.hasOwn(error, "operatorStep")) Object.defineProperty(error, "operatorStep", { value: step });
+  return error;
+}
+export function operatorStepOf(error: unknown): string | undefined {
+  const step = refusalShape.ownData(error, "operatorStep");
+  return typeof step === "string" ? step : undefined;
+}
+/** PROFILE_MISMATCH's sentences and steps that more than one command prints. */
+export const PROFILE_DOMAIN = 'the "domain" in gateway.json is not the one the history was created with';
+export const PROFILE_HISTORY = 'the history is not the one "historyId" in gateway.json names';
+/** By Core's detail.mismatch (owner.ts profileMismatch): the part that does not fit. Fixed text here, so no caught message is passed on. */
+export const PROFILE_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
+  POLICY_VERSION: "the history's policy version is not one this release writes to",
+  DOMAIN: "the configured domain is not the one the history was created with",
+  CREATION: "the history holds only the first record of its creation, so it names no owner yet: its creation was not finished, or the file was cut back to it",
+  OWNER: "the configured owner is not the owner the history was created with",
+  FORMAT: "the history is not in format 2, which a gateway needs",
+  ADAPTER_EDITION: "the history was not created for a gateway: its adapter edition has no attempt duties",
+});
+/** By the same cause: what to do about it in gateway.json. */
+export const PROFILE_STEPS: Readonly<Record<string, string>> = Object.freeze({
+  DOMAIN: 'Set "domain" in gateway.json to the domain in the first record of the history, or name the history this gateway serves, then start the gateway again.',
+  OWNER: 'Set "owner" in gateway.json to the owner the history was created with, or name the history this gateway serves, then start the gateway again.',
+  ADAPTER_EDITION: "Name a history that was made for a gateway: irontrellis-mcp-gateway create <new-folder> makes one with the whole case, irontrellis init --for gateway makes one alone. Without that switch irontrellis init makes a history for the hook and the command line, which a gateway cannot serve.",
+});
+export const OWNER_ONLY_FILE_STEP = "Make that file readable and writable by its owner only (chmod 600 <file>), then run the command again.";
 /** check() with the path as a named field (MR-185): the detail names no path. */
 export function checkAt(ok: unknown, code: GatewayCodeArg, fields: RefusalFields, detail: string, reason?: string): asserts ok {
   if (!ok) throw withFields(new GatewayError(code, false, detail, reason), fields);
@@ -144,7 +176,7 @@ export function describeError(error: unknown): string {
 export function explained<T>(label: string, step: () => T): T {
   // f22 §6: a wrapping wrapper; the cause's subreason stays reachable as errorReason (inner), the code is unchanged.
   // MR-185: the cause's named path fields stay on the wrapper (the operator keeps the path; the detail names none).
-  try { return step(); } catch (error) { throw withFields(withInner(new GatewayError(computedCode(codeOf(error) ?? "INVALID_INPUT"), false, `${label} ${describeError(error)}`), error, "wrapping"), fieldsOf(error)); }
+  try { return step(); } catch (error) { throw withOperatorStep(withFields(withInner(new GatewayError(computedCode(codeOf(error) ?? "INVALID_INPUT"), false, `${label} ${describeError(error)}`), error, "wrapping"), fieldsOf(error)), operatorStepOf(error)); }
 }
 
 /**
@@ -166,11 +198,13 @@ export function defineField(target: object, key: string | number, value: unknown
   else Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
 }
 /** Copy `input` from own data descriptors only (no accessors, proxies, symbol keys, cycles or exotic shapes) within bounds; the copy is frozen. */
-export function captureData(input: unknown, maxBytes = 131072, maxNodes = 8192, maxDepth = 24): unknown {
+export function captureData(input: unknown, maxBytes = 131072, maxNodes = 8192, maxDepth = 24, output?: "permission"): unknown {
   let nodes = 0;
   const ancestors = new Set<object>();
   const copy = (value: unknown, depth: number): unknown => {
-    check(++nodes <= maxNodes && depth <= maxDepth);
+    const within = ++nodes <= maxNodes && depth <= maxDepth;
+    if (!within && output === "permission") permissionSnapshotLimit();
+    check(within);
     if (value === null || ["string", "number", "bigint", "boolean"].includes(typeof value)) return value;
     check(typeof value === "object" && !types.isProxy(value) && !ancestors.has(value));
     const array = Array.isArray(value), proto = Object.getPrototypeOf(value);
@@ -202,7 +236,11 @@ export function captureData(input: unknown, maxBytes = 131072, maxNodes = 8192, 
     }
   };
   const copied = copy(input, 0);
-  try { return captureValue(copied, { maxTotalBytes: maxBytes, maxDepth }); } catch { return fail("INVALID_INPUT"); }
+  try { return captureValue(copied, { maxTotalBytes: maxBytes, maxDepth }); }
+  catch (error) {
+    if (output === "permission" && error instanceof CanonicalError && error.limit) permissionSnapshotLimit();
+    return fail("INVALID_INPUT");
+  }
 }
 /** Capture plain data within the gateway's bounds (128 KiB, 8,192 nodes, depth 24). */
 export const data = <T = unknown>(value: unknown): T => captureData(value) as T;
@@ -265,7 +303,7 @@ export function readPrivate<T = unknown>(path: string, maximum = 131072, maxNode
   const fd = openPrivate(path);
   try {
     const s = fstatSync(fd), problem = privateFileProblem(s, maximum);
-    check(problem === undefined, "STORAGE_UNAVAILABLE", problem?.[1]);
+    if (problem !== undefined) throw withOperatorStep(new GatewayError("STORAGE_UNAVAILABLE", false, problem[1]), s.isFile() && s.nlink === 1 && !isPrivateMode(s.mode) ? OWNER_ONLY_FILE_STEP : undefined);
     // MR-267: the name is compared with the open file by exact (bigint) identity
     const held = fstatSync(fd, { bigint: true });
     const bytes = dedicatedRead(readFileSync(fd)), after = fstatSync(fd, { bigint: true }), named = lstatSync(path, { bigint: true });

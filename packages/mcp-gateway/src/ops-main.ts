@@ -6,17 +6,25 @@
  * The command itself. Its entry, ops-cli.ts, loads it by dynamic import once the start module has run (D15(c), and Astra-Sec
  * finding 2 carried to this entry).
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { readGatewayConfig } from "./config.ts";
-import { GatewayError, codeOf, describeError, explained } from "./data.ts";
+import { GatewayError, codeOf, describeError, explained, withFields, withOperatorStep } from "./data.ts";
 import { OPS_FLAGS, parseOpsValued, splitOpsSwitches, type OpsOptions } from "./ops-argv.ts";
-import { packCase, reconcileFencedAdmission, recoverAttemptStorage, recoverDeadHost, relayCancel, relayHold, relayQueue, relayRelease, relayReschedule, revokeAuthority, attemptSnapshotCaseAwaited, verifySnapshot } from "./operations.ts";
+import { packCase } from "./operations-pack.ts";
+import { reconcileFencedAdmission } from "./operations-reconcile.ts";
+import { recoverAttemptStorage } from "./operations-recovery.ts";
+import { recoverDeadHost } from "./operations-lease.ts";
+import { relayCancel, relayHold, relayQueue, relayRelease, relayReschedule } from "./operations-relay.ts";
+import { revokeAuthority } from "./operations-revoke.ts";
+import { attemptSnapshotCaseAwaited, verifySnapshot } from "./operations-snapshot.ts";
 
 import { inspectCaseWithOwnedFacts } from "./inspect-owned.ts";
 import type { SnapshotPublicDiagnostic } from "./snapshot-public-error.ts";
 import { writeSnapshotOutput } from "./snapshot-output.ts";
 import { writeOpsRefusal } from "./ops-refusal-output.ts";
-import { recordRelayResult } from "./operator-refusals.ts";
+import { recordBeforeOwnerAct, recordOwnerWord, recordRelayResult } from "./operator-refusals.ts";
+import { NO_LINE_NO_CLOSURE, NO_LINE_NO_PERMIT, OWNER_WORDS, wayOutWithoutLine, withOwnerSteps } from "./maybe-sent.ts";
 import { workCleanupNotices, writeWorkCleanupNotices } from "./work-cleanup-notice.ts";
 let snapshotDiagnostic: SnapshotPublicDiagnostic | undefined;
 let snapshotCompleted = false;
@@ -32,7 +40,10 @@ Commands
                      --history <file> --storage <dir>   |   --config <gateway.json>
   revoke             Revoke one recorded authority (grant, delegation or prohibition) as the owner.
                      --authority <id> (--history <file> | --config <gateway.json>)
-                     Revocation is always admitted; a running gateway sees it on its next call.
+                     Revocation can pass the declared event limit. Hard file and state limits still apply.
+                     A running gateway sees it on its next call.
+                     Lifting a prohibition gives power back, so it waits like a grant: for a witness
+                     that is away too long, and for a handover to finish.
   snapshot           Offline private copy into a new directory (its parent must be 0700): the history, its
                      pinned head (<history>.head), local anchor log (<history>.anchors) and remote witness
                      state (<history>.witness.json) when present, every record, and gateway.json when
@@ -41,10 +52,13 @@ Commands
   verify             Check a snapshot's checksums and replay its history (does not establish currentness).
                      --directory <snapshot-dir>
   recover-dead-host  Remove the host lease of a same-host process that provably no longer exists.
-                     --storage <dir>   |   --config <gateway.json>   [--confirm-all-stopped]
+                     --storage <dir>   |   --config <gateway.json>   [--confirm-all-stopped [--lock <value>]]
                      --confirm-all-stopped: you have stopped every gateway, operator command and maintenance tool that uses
-                     this storage directory, and none will start until this command ends. The flag additionally permits
-                     removing a verified empty lease file; a dead holder's readable lease is removed with or without it.
+                     this storage directory, here or on any other machine that can reach it, and none will start until this command
+                     ends. The flag additionally permits removing a verified empty lease file, and a lease that this machine
+                     wrote before it was last started. For that lease run the command without the flag first: it shows the process,
+                     the dates and the value for --lock.
+                     A dead holder's lease of this boot is removed with or without it.
   recover-storage    Owner-confirm attempt storage after setup or restoration; earlier admissions remain unknown.
                      Needs version set 2.4. The first run records the storage's id in gateway.json and in the history.
                      With no flag and a generation already recorded, it republishes that generation (no new event).
@@ -57,6 +71,11 @@ Commands
                      If its session is current, the configured session key must be absent and the host lease held.
                      A missing key file does not establish that another host or programmatic signer lacks the key.
                      --operation <id> --config <gateway.json>
+                     When the call may already have been sent, the command changes nothing and says where to look. After looking:
+                     [--allow-possible-second-send]  permit one more send, for 15 minutes
+                     [--provider-shows-no-call]      close the job as not sent, on your word
+                     Exit code 0: the job is closed, or a permit is there. 2: neither.
+                     4: a closure may be written, but not confirmed.
   relay-queue        List live waits, or storage-recovered waits with --recovered; inspect one operation in any state.
                      (--history <file> | --config <gateway.json>) [--operation <id>] [--after <cursor>] [--recovered]
   relay-cancel       Cancel a wait before dispatch starts.
@@ -92,12 +111,21 @@ type Options = OpsOptions;
 const usage = (detail: string): never => { throw new GatewayError("USAGE", false, detail); };
 const FLAGS = OPS_FLAGS;
 
-function parse(args: readonly string[], loadMetadata = true): Options {
+/** These work on the paths as given, so a path beside --config must be the one gateway.json names: otherwise the owner would change
+ * or copy another case than the one named. (inspect compares them itself; the commands that take only --config refuse a path.) */
+const WORKS_ON_PATHS: ReadonlySet<string> = new Set(["revoke", "snapshot", "recover-dead-host"]);
+const physical = (path: string): string => { try { return realpathSync(path); } catch { return resolve(path); } };
+function sameCase(flag: string, field: string, given: string | undefined, configured: string | undefined): void {
+  if (given !== undefined && configured !== undefined && physical(given) !== physical(configured))
+    throw withFields(new GatewayError("USAGE", false, `${flag} names another case than --config: "path" is what ${flag} gives, "target" is the ${field} of gateway.json. Give one of the two`), { path: given, target: configured });
+}
+function parse(command: string, args: readonly string[], loadMetadata = true): Options {
   const parsed = parseOpsValued(args);
   if (!parsed.ok) return usage(parsed.detail);
   const options: Options = parsed.options;
   if (loadMetadata && options.config !== undefined) {
     const config = explained("gateway.json:", () => readGatewayConfig(options.config!));
+    if (WORKS_ON_PATHS.has(command)) { sameCase("--history", "historyFile", options.historyFile, config.historyFile); sameCase("--storage", "storage", options.storage, config.storage); }
     options.historyFile ??= config.historyFile;
     if (config.storage !== undefined) options.storage ??= config.storage;
   }
@@ -109,8 +137,12 @@ function splitSwitches(command: string, args: readonly string[]): Readonly<{ val
   if (!split.ok) return usage(split.detail);
   return split;
 }
+const NO_RECORDS_STEP = "Check the history itself with irontrellis --history <file> verify (historyFile in gateway.json is the file). To back the case up, stop the gateway and copy the history, gateway.json and the files beside the history except the key files; keep those apart (docs/OPERATOR.md, Backups). Key files have owner-key or owner-next-key in the name or end in .key, and a folder ending in .sessions holds more of them.";
 const need = (options: Options, keys: readonly (keyof Options)[]): void => {
   const flag = (key: keyof Options): string => Object.keys(FLAGS).find((f) => FLAGS[f] === key)!;
+  // A case that create made without --record-calls: gateway.json was read and names no record directory.
+  if (keys.includes("storage") && options.config !== undefined && options.storage === undefined)
+    throw withOperatorStep(new GatewayError("USAGE", false, "this case keeps no call records: gateway.json names no storage directory, so this command has nothing to work on"), NO_RECORDS_STEP);
   for (const key of keys) if (options[key] === undefined) usage(`missing ${flag(key)}${key === "historyFile" || key === "storage" ? " (or --config <gateway.json>)" : ""}`);
 };
 
@@ -137,6 +169,9 @@ const relayExit = (result: Readonly<{ status: string }>): void => {
   else if (result.status === "COMMITTED_WITH_FINDING" || result.status === "WRITE_UNCONFIRMED") process.exitCode = 4;
 };
 
+/** The results of reconcile-fenced that settle something: the job is closed, or the owner's permit is there. Any other result: exit code 2. */
+const RECONCILED: ReadonlySet<string> = new Set(["NOT_DISPATCHED_AUTHORITY_LAPSED", "RECOVERY_PERMIT_ISSUED", "RECOVERY_PERMIT_RENEWED", "AMBIGUOUS_STOP_CLEARED"]);
+
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
   if (command === "--version" && rest.length === 0) {
@@ -144,17 +179,20 @@ async function main(): Promise<void> {
     process.stdout.write(`irontrellis-mcp-ops ${version}\n`);
     return;
   }
-  if (command === undefined || command === "help" || command === "--help" || command === "-h" || rest.some((a) => a === "--help" || a === "-h")) {
+  const first = command === "help" || command === "--help" || command === "-h";
+  if (command === undefined || first || rest.some((a) => a === "--help" || a === "-h")) {
+    // Beside another argument it may be a value that a script passes on, and exit 0 would read as the command's own answer.
+    if (rest.length > (first ? 0 : 1)) usage("--help stands alone or directly after the command");
     process.stdout.write(USAGE);
     if (command === undefined) process.exitCode = 2;
     return;
   }
   const { valued, switches } = splitSwitches(command, rest);
   const relayCommand = command.startsWith("relay-");
-  const options = parse(valued, !relayCommand);
+  const options = parse(command, valued, !relayCommand);
   namedInputs = { ...(options.historyFile === undefined ? {} : { historyFile: options.historyFile }), ...(options.storage === undefined ? {} : { storage: options.storage }),
     ...(options.config === undefined ? {} : { config: options.config }), ...(options.directory === undefined ? {} : { directory: options.directory }) };
-  if (!relayCommand) only(options, ["historyFile", "storage", "directory", "authority", "config", "operation"]);
+  if (!relayCommand) only(options, ["historyFile", "storage", "directory", "authority", "config", "operation", ...(command === "recover-dead-host" ? ["lock" as const] : [])]);
   let result: unknown;
   switch (command) {
     case "relay-queue": {
@@ -199,7 +237,8 @@ async function main(): Promise<void> {
       snapshotCompleted = true; result = attempt.value; break;
     }
     case "verify": need(options, ["directory"]); result = verifySnapshot(options.directory!); break;
-    case "recover-dead-host": need(options, ["storage"]); result = recoverDeadHost(options.storage!, switches.has("--confirm-all-stopped") ? { confirmAllStopped: true } : {}); break;
+    case "recover-dead-host": need(options, ["storage"]); if (options.lock !== undefined && !switches.has("--confirm-all-stopped")) usage("--lock goes with --confirm-all-stopped");
+      result = recoverDeadHost(options.storage!, { ...(switches.has("--confirm-all-stopped") ? { confirmAllStopped: true } : {}), ...(options.lock === undefined ? {} : { lock: options.lock }) }); break;
     case "recover-storage": need(options, ["config"]);
       if (rest.includes("--history") || rest.includes("--storage")) usage("recover-storage takes its history and storage only from --config");
       result = await recoverAttemptStorage(options.config!, { ...(switches.has("--new") ? { new: true } : {}), ...(switches.has("--rebind") ? { rebind: true } : {}) });
@@ -212,12 +251,18 @@ async function main(): Promise<void> {
       break;
     case "reconcile-fenced": need(options, ["config", "operation"]);
       if (rest.includes("--history") || rest.includes("--storage")) usage("reconcile-fenced takes its history and storage only from --config");
-      result = await reconcileFencedAdmission({ configFile: options.config!, operationId: options.operation! }).catch((error: unknown) => {
+      result = await reconcileFencedAdmission({ configFile: options.config!, operationId: options.operation!,
+        ...(switches.has(OWNER_WORDS.permit) ? { allowPossibleSecondSend: true } : {}), ...(switches.has(OWNER_WORDS.close) ? { providerShowsNoCall: true } : {}) },
+        (historyFile, act) => { if (!recordBeforeOwnerAct(act, options.operation!, historyFile)) throw withOwnerSteps(new GatewayError("STORAGE_UNAVAILABLE", false, act === "permit" ? NO_LINE_NO_PERMIT : NO_LINE_NO_CLOSURE), wayOutWithoutLine(historyFile)); }).then((answer) => {
+        if (!RECONCILED.has(answer.status)) process.exitCode = 2;
+        return answer;
+      }).catch((error: unknown) => {
         const code = codeOf(error);
         if (code !== "WRITTEN_PENDING" && code !== "WRITE_UNCONFIRMED") throw error;
         process.exitCode = 4;
         return { status: code, operationId: options.operation!, written: code === "WRITTEN_PENDING" ? true : "UNKNOWN", detail: describeError(error) };
       });
+      result = { ...(result as object), ...recordOwnerWord(switches, result, options.operation!, () => readGatewayConfig(options.config!).historyFile) };
       break;
     default: usage(`unknown command ${JSON.stringify(command.slice(0, 64))}`);
   }

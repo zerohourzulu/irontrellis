@@ -2,7 +2,7 @@
 // Error) to GATEWAY_UNAVAILABLE. Collecting writes the packet and the history, and such an error proves nothing about the step
 // it stopped, so its outcome is "possible", never "Nothing was dispatched.". A client-safe refusal whose row says "none"
 // (INVALID_INPUT) keeps it. Build first: pnpm -r build.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { evidenceToolRefusal } from "../dist/server.js";
 

@@ -7,17 +7,30 @@ import { ACCOUNT_ENTRY_TOKENS } from "../bin/guard-events.mjs";
 import type { ProtocolId } from "./protocols/types.ts";
 
 export const ACCOUNT_LIMIT = 4 * 1024 * 1024;
+// The installation writer stays at version 1 until all readers are deployed.
 export const ACCOUNT_VERSION = "irontrellis-guard-account/1";
+export const SECOND_ACCOUNT_VERSION = "irontrellis-guard-account/2";
 /** Only a missing account or an obsolete document format warrants the
  * special SessionStart installation notice. It grants no fallback. */
 export class AccountNeedsInstall extends HookError {
   constructor() { super("The account hook configuration could not be verified."); }
 }
+/** The recorded path and file number match, on a disk with another device number than the recorded one. */
+export class AccountDiskChanged extends HookError {
+  constructor() { super("The account hook configuration could not be verified."); }
+}
+/** A refusal of the proposed entry whose text names the operator's way out. It holds no private value. */
+export class AccountNotice extends HookError {}
 export const accountDigest = (text: string): string => createHash("sha256").update(text).digest("hex");
 export const CLAUDE_ENTRY_SHA256 = "6c2d8d6a85185b610a6e8bcd4aba93e7b83a78b555642709596f31b9f00dc4d1";
 export const CLAUDE_ENTRY_NAME = "claude-entry";
 export const claudeEntryPath = (home: string) => join(home, ".irontrellis", "guard", CLAUDE_ENTRY_NAME);
 export const PROJECT_CONFIG_NAME = "irontrellis-hook.json";
+export const PROJECT_SIBLINGS = Object.freeze({
+  "claude-code": "irontrellis-hook.claude-code.json",
+  codex: "irontrellis-hook.codex.json",
+  cursor: "irontrellis-hook.cursor.json",
+});
 
 type FilePin = Readonly<{ path: string; sha256: string }>;
 type Project = Readonly<{ path: string; identity: string; config: FilePin }>;
@@ -61,7 +74,7 @@ export type AccountEntry = Readonly<{
   selectors: Selectors;
 }>;
 export type GuardAccount = Readonly<{
-  version: typeof ACCOUNT_VERSION;
+  version: typeof ACCOUNT_VERSION | typeof SECOND_ACCOUNT_VERSION;
   uid: number;
   home: string;
   entries: readonly AccountEntry[];
@@ -119,7 +132,7 @@ function selectors(row: Selectors): void {
     previous = ref.path;
   }
 }
-function entry(row: AccountEntry, home: string): void {
+function entry(row: AccountEntry, home: string, version: GuardAccount["version"]): void {
   fields(row, "host route scope token project defaults settings entriesDigest runtime runtimeIdentity launcher pluginPin selectors");
   check(row.host === "claude-code" || row.host === "codex" || row.host === "cursor");
   check(row.route === "hook" || row.route === "client" || row.route === "plugin");
@@ -131,7 +144,8 @@ function entry(row: AccountEntry, home: string): void {
     path(row.project.path);
     identity(row.project.identity);
     pin(row.project.config);
-    check(row.project.config.path === join(row.project.path, PROJECT_CONFIG_NAME));
+    check(row.project.config.path === join(row.project.path, PROJECT_CONFIG_NAME) ||
+      (version === SECOND_ACCOUNT_VERSION && row.project.config.path === join(row.project.path, PROJECT_SIBLINGS[row.host])));
   } else {
     check(row.project === null && row.defaults !== null);
     pin(row.defaults);
@@ -168,6 +182,29 @@ function freeze<T>(value: T): T {
   return value;
 }
 
+/** A root has a single original host. Its routes must agree on the
+ * approved file and history. Each other host gets a separate history. */
+function checkProjects(rows: readonly AccountEntry[]): void {
+  const roots = new Map<string, Map<string, AccountEntry>>();
+  for (const row of rows) {
+    if (!row.project) continue;
+    const hosts = roots.get(row.project.path) ?? new Map<string, AccountEntry>();
+    const prior = hosts.get(row.host);
+    if (prior) {
+      check(prior.project?.config.path === row.project.config.path && prior.project.config.sha256 === row.project.config.sha256 &&
+        prior.selectors.history === row.selectors.history && prior.selectors.historyId === row.selectors.historyId);
+    }
+    hosts.set(row.host, row);
+    roots.set(row.project.path, hosts);
+  }
+  for (const [root, hosts] of roots) {
+    const entries = [...hosts.values()];
+    check(entries.filter(row => row.project?.config.path === join(root, PROJECT_CONFIG_NAME)).length === 1);
+    check(new Set(entries.map(row => row.selectors.history)).size === entries.length);
+    check(new Set(entries.map(row => row.selectors.historyId)).size === entries.length);
+  }
+}
+
 /** The writer emits a fixed key order and a single LF. Checking the
  * complete image also rejects repeated keys, including escaped spellings. */
 export function decodeAccount(text: string, uid: number, home: string): GuardAccount {
@@ -175,16 +212,16 @@ export function decodeAccount(text: string, uid: number, home: string): GuardAcc
     check(typeof text === "string" && Buffer.byteLength(text) <= ACCOUNT_LIMIT);
     const tree = JSON.parse(text) as GuardAccount;
     fields(tree, "version uid home entries");
-    if (tree.version !== ACCOUNT_VERSION && typeof tree.version === "string" &&
+    if (tree.version !== ACCOUNT_VERSION && tree.version !== SECOND_ACCOUNT_VERSION && typeof tree.version === "string" &&
         /^irontrellis-guard-account\/[0-9]+$/.test(tree.version)) throw new AccountNeedsInstall();
-    check(tree.version === ACCOUNT_VERSION && tree.uid === uid && Number.isSafeInteger(uid) && uid >= 0);
+    check((tree.version === ACCOUNT_VERSION || tree.version === SECOND_ACCOUNT_VERSION) && tree.uid === uid && Number.isSafeInteger(uid) && uid >= 0);
     path(tree.home);
     check(tree.home === home && Array.isArray(tree.entries));
     const keys = new Set<string>(), roots = new Map<string, string>(), ids = new Map<string, string>();
     let plugin: string | undefined;
     const reserved = new Set<string>(["account.json", "plugin-runtime", CLAUDE_ENTRY_NAME, "install.lock"].map(name => join(home, ".irontrellis", "guard", name)));
     for (const row of tree.entries) {
-      entry(row, home);
+      entry(row, home, tree.version);
       reserved.add(row.settings);
       const id = key(row);
       check(!keys.has(id));
@@ -202,6 +239,7 @@ export function decodeAccount(text: string, uid: number, home: string): GuardAcc
         plugin = row.pluginPin.sha256;
       }
     }
+    if (tree.version === SECOND_ACCOUNT_VERSION) checkProjects(tree.entries);
     // Recheck older defaults when a project is added later. A user
     // policy cannot be the configuration of any recorded project.
     for (const row of tree.entries) {
@@ -221,6 +259,8 @@ export function decodeAccount(text: string, uid: number, home: string): GuardAcc
   }
 }
 
+const recordHint = "The account record at ~/.irontrellis/guard/account.json lists the recorded paths. Nothing was written.";
+
 /** Preview only. The installer must check host settings for duplicate
  * entries separately and confirm the complete change before writing. */
 export function previewAccount(prior: GuardAccount | undefined, uid: number, home: string, next: AccountEntry) {
@@ -229,6 +269,13 @@ export function previewAccount(prior: GuardAccount | undefined, uid: number, hom
   const index = entries.findIndex(old => key(old) === key(next));
   const replaced = entries[index];
   entries[index < 0 ? entries.length : index] = next;
+  const root = next.project;
+  if (root && entries.some(old => old.project?.identity === root.identity && old.project.path !== root.path))
+    throw new AccountNotice("This project directory is recorded under another path. It may have been moved or renamed. Remove that entry first with irontrellis-hook install <agent> --remove, the recorded path and the same scope and route. " + recordHint);
+  // All plugin entries share the operator pin, so one alone cannot move to another Node or package path.
+  const earlier = next.pluginPin ? entries.filter(old => old.pluginPin && old.pluginPin.sha256 !== next.pluginPin?.sha256).length : 0;
+  if (earlier) throw new AccountNotice("Another Node or package path is in use now. The number of other plugin entries that record the earlier one is " + earlier +
+    ". All plugin entries must share one. Remove each of the others with irontrellis-hook install claude-code --remove --plugin, repeat this installation, then install the others again. " + recordHint);
   const document = JSON.stringify({ version: ACCOUNT_VERSION, uid, home, entries }) + "\n";
   const account = decodeAccount(document, uid, home);
   return Object.freeze({ replaced, document, account });
@@ -260,10 +307,13 @@ export function installationFailOpen(prior: GuardAccount | undefined,
 export type RevocationTarget = Readonly<Pick<AccountEntry, "host" | "scope" | "route"> & { location: string }>;
 
 /** Both operator actions refer to one exact recorded location. */
+export function recordedMatches(prior: GuardAccount, target: RevocationTarget) {
+  return prior.entries.filter(entry => entry.host === target.host && entry.route === target.route &&
+    entry.scope === target.scope && (entry.project?.path ?? entry.defaults?.path) === target.location);
+}
 function recordedEntry(prior: GuardAccount, target: RevocationTarget) {
   path(target.location);
-  const matches = prior.entries.filter(entry => entry.host === target.host && entry.route === target.route &&
-    entry.scope === target.scope && (entry.project?.path ?? entry.defaults?.path) === target.location);
+  const matches = recordedMatches(prior, target);
   const old = matches[0];
   check(matches.length === 1 && old);
   return old;
@@ -273,6 +323,7 @@ function recordedEntry(prior: GuardAccount, target: RevocationTarget) {
  * last removal leaves a canonical document for this account. The caller
  * must finish and sync the host change before publishing this image. */
 export function previewRemoval(prior: GuardAccount, target: RevocationTarget) {
+  check(prior.version === ACCOUNT_VERSION);
   const removed = recordedEntry(prior, target);
   const index = prior.entries.indexOf(removed);
   const entries = prior.entries.filter((_, i) => i !== index);

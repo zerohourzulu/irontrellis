@@ -7,7 +7,7 @@
 // behind a recording proxy (it answers like a witness, so the owner reaches registration); the proxy records every request and
 // every authorization header. The rule runs on any host through the live seams IRONTRELLIS_TEST_PROFILE_RULE_PLATFORM=win32 and
 // IRONTRELLIS_TEST_PROFILE_RULE_HOME; one arm is real Windows only (C:\Users\Public). POSIX without the rule: unchanged.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";

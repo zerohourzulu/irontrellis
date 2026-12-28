@@ -337,10 +337,14 @@ const isEnd = (v: unknown): v is ExportEnd => isRec(v) && isPosition(v.position)
 const isExportedEvent = (v: unknown): v is ExportedEvent => isRec(v) && isPosition(v.position) && isRec(v.event) && isContentHash(v.eventHash) && isContentHash(v.recordHash);
 const isExportedRecord = (v: unknown): v is ExportedRecord => isRec(v) && typeof v.kind === "string" && typeof v.key === "string" && isRec(v.record) && Object.keys(v).length === 3;
 const VIEW_KEYS = new Set(["version", "domain", "genesisEventHash", "historyId", "from", "to", "eventCount", "checkpointIds", "events", "checkpoints", "fromAuthenticated", "fromRecords", "toRecords", "inclusion", "referencedEvents", "keyEvents", "attestations"]);
+/** SPEC §7.4: `{...body, keyId, scheme, signature}`. Its signature covers the body only; in a view it is part of the closed shape (A-65.1). */
+const ATTESTATION_KEYS = new Set(["version", "domain", "head", "stateRoot", "projectionHead", "keyId", "scheme", "signature"]);
+const HEAD_KEYS = new Set(["hash", "position", "canonicalTime"]);
 const chainedRecordHash = (previous: ContentHash | null, eventHash: ContentHash, position: number): ContentHash => `0x${bytesToHex(recordHashBytes(previous === null ? null : hexToBytes(previous), hexToBytes(eventHash), position))}` as ContentHash;
 /** A frozen canonical copy of an event the view carries (parsed JSON is in the caller's key order; replay compares canonical text). */
 const canonicalEvent = (raw: unknown, what: string): CanonicalEvent => {
-  if (!isRec(raw) || typeof raw.id !== "string" || typeof raw.type !== "string" || !isPosition(raw.timestamp) || !isRec(raw.data)) throw new Error(`${what}: not an event`);
+  const isEvent = isRec(raw) && typeof raw.id === "string" && typeof raw.type === "string" && isPosition(raw.timestamp) && isRec(raw.data);
+  if (!isEvent || Object.keys(raw).length !== 4) throw new Error(`${what}: ${isEvent ? "an unknown event key (A-65.1: {id, type, timestamp, data})" : "not an event"}`);
   return captureValue({ id: raw.id, type: raw.type, timestamp: raw.timestamp, data: raw.data }) as CanonicalEvent;
 };
 
@@ -384,7 +388,7 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
   const entries: { position: number; event: CanonicalEvent; eventHash: ContentHash; recordHash: ContentHash; projectionRow: string | null }[] = [];
   for (let index = 0; index < view.events.length; index += 1) {
     const row = view.events[index];
-    if (!isExportedEvent(row) || row.position !== from.position + index || !("projectionRow" in row) || (row.projectionRow !== null && typeof row.projectionRow !== "string")) return bad(`events[${index}] is malformed or out of order`);
+    if (!isExportedEvent(row) || row.position !== from.position + index || !("projectionRow" in row) || Object.keys(row).length !== 5 || (row.projectionRow !== null && typeof row.projectionRow !== "string")) return bad(`events[${index}] is malformed or out of order`);
     let event: CanonicalEvent;
     try { event = canonicalEvent(row.event, `events[${index}]`); } catch (error) { return bad(error instanceof Error ? error.message : "event"); }
     entries.push({ position: row.position, event, eventHash: row.eventHash, recordHash: row.recordHash, projectionRow: row.projectionRow as string | null });
@@ -397,7 +401,11 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
   if (JSON.stringify(ids) !== JSON.stringify(view.checkpointIds) || checkpointsListed.length !== ids.length || !entries.filter((e) => e.event.type === "STATE_CHECKPOINT").every((e, i) => JSON.stringify(captureValue(checkpointsListed[i])) === JSON.stringify(e.event.data))) fail("checkpointIds/checkpoints do not list the STATE_CHECKPOINT events in range");
   if (format2) {
     for (let index = 1; index < entries.length; index += 1) if (chainedRecordHash(entries[index - 1]!.recordHash, entries[index]!.eventHash, entries[index]!.position) !== entries[index]!.recordHash) fail(`events[${index}]: recordHash does not chain from the previous one`);
-    for (const e of entries) if (e.projectionRow !== `0x${bytesToHex(projectionRow(e.event, e.position, e.eventHash))}`) fail(`events[${e.position - from.position}]: projectionRow is not the §12 row`);
+    for (const e of entries) {
+      let row: string | undefined;
+      try { row = `0x${bytesToHex(projectionRow(e.event, e.position, e.eventHash))}`; } catch { row = undefined; } // an event of no known type or shape has no row
+      if (e.projectionRow !== row) fail(`events[${e.position - from.position}]: projectionRow is not the §12 row`);
+    }
   } else if (entries.some((e) => e.projectionRow !== null) || from.projectionHead !== null || to.projectionHead !== null || from.recordCount !== 0 || to.recordCount !== 0 || to.stateRoot !== null) fail("a view without a state root carries no rows, record counts or projection heads");
 
   // ---- the optional parts: shape
@@ -497,6 +505,12 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
     if (format === undefined) return bad("the genesis names no known format");
     if (format2 !== (format === TRELLIS2_FORMAT)) fail(`from.stateRoot is ${format2 ? "present" : "null"} but the genesis is ${format}`);
     state = createReplayState(format);
+    for (const e of referenced ?? []) fail(`referencedEvents[${e.position}]: not a position before from`);
+    // The replay does not read them, so they are checked here: a reader takes them as the verified state at `from` (A-53.1).
+    if (format2 && fromRecords !== undefined) {
+      const recomputed = recomputeRoot(fromRecords);
+      if (recomputed.root !== from.stateRoot || recomputed.count !== from.recordCount) fail("fromRecords do not reproduce from.stateRoot/recordCount");
+    }
   } else if (!format2) {
     notes.push(`a ${String((domain as { version?: unknown }).version)}-domain view from ${from.position} has no state root and no resumable chain: only the event hashes were checked`);
   } else if (fromRecords === undefined) {
@@ -572,7 +586,8 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
       if (format2 && (state.hasher as RecordChain).lastEventHash !== e.eventHash) { fail(`events[${index}]: the replayed eventHash differs from the stated one`); break; }
       if (index === 0 && view.historyId !== undefined && result.head.hash !== view.historyId) fail("historyId is not the genesis record hash (A-47.1)");
       if (index === 0 && format2) {
-        if (state.stateRoots[0] !== from.stateRoot || state.stateRecords.size !== from.recordCount || (from.projectionHead !== null && state.projectionHeads[0] !== from.projectionHead)) fail("from.stateRoot/recordCount/projectionHead are not the genesis state's");
+        const projection = state.genesis.projection === null ? null : state.projectionHeads[0];
+        if (state.stateRoots[0] !== from.stateRoot || state.stateRecords.size !== from.recordCount || (projection ?? null) !== from.projectionHead) fail("from.stateRoot/recordCount/projectionHead are not the genesis state's");
         else fromVerified = true;
       }
     }
@@ -599,7 +614,7 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
   }
   if (view.inclusion !== undefined) {
     const paths = view.inclusion;
-    if (!Array.isArray(paths) || !paths.every((p) => isRec(p) && p.at === "to" && typeof p.kind === "string" && typeof p.key === "string" && isPosition(p.leafIndex) && Array.isArray(p.path) && p.path.every(isContentHash))) return bad("inclusion is malformed");
+    if (!Array.isArray(paths) || !paths.every((p) => isRec(p) && p.at === "to" && typeof p.kind === "string" && typeof p.key === "string" && isPosition(p.leafIndex) && Array.isArray(p.path) && p.path.every(isContentHash) && Object.keys(p).length === 5)) return bad("inclusion is malformed");
     const leaves = toRecords !== undefined ? toRecords.map((r) => ({ k: recordKey(r.kind, r.key), leaf: leafOf(r.kind, r.key, r.record) })).sort((a, b) => compareProtocolStrings(a.k, b.k))
       : state !== undefined && toVerified ? stateRecordsOf(state).map((r) => ({ k: recordKey(r.kind, r.key), leaf: r.leaf })) : undefined;
     if (leaves === undefined || to.stateRoot === null) fail("inclusion paths cannot be checked without toRecords or a verified replay to `to`");
@@ -664,6 +679,12 @@ export function verifyExportView(view: unknown, options: ExportVerificationOptio
     const a = view.attestations;
     const nullOrRecord = (v: unknown): boolean => v === null || isRec(v);
     if (!isRec(a) || !nullOrRecord(a.from) || !nullOrRecord(a.to) || !nullOrRecord(a.fromCheckpoint) || Object.keys(a).length !== 3 || !["from", "to", "fromCheckpoint"].every((k) => Object.hasOwn(a, k))) return bad("attestations is malformed (A-65.2: {from, to, fromCheckpoint})");
+    for (const end of ["from", "to"] as const) {
+      const held = a[end];
+      const unknown = !isRec(held) ? undefined : Object.keys(held).find((k) => !ATTESTATION_KEYS.has(k)) ?? (isRec(held.head) ? Object.keys(held.head).find((k) => !HEAD_KEYS.has(k)) : undefined);
+      if (unknown !== undefined) return bad(`attestations.${end} has an unknown key ${unknown} (A-65.1: a head attestation as SPEC §7.4 writes it)`);
+    }
+    if (isRec(a.fromCheckpoint) && Object.keys(a.fromCheckpoint).length !== 4) return bad("attestations.fromCheckpoint has an unknown key (A-65.2: {position, event, eventHash, recordHash})");
     if (a.fromCheckpoint !== null && from.position + 1 <= to.position) return bad("attestations.fromCheckpoint is only for a checkpoint outside the range (it is in events)");
     attestations = a;
   }

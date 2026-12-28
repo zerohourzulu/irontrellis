@@ -1,6 +1,6 @@
 // Owner-signed head statements (WITNESS-DESIGN §2.2) and witness log entries (§2.3),
 // over a real format-1 history (conformance/transparency/scenario.mjs).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { transparency: t, replayModule, hash, signer, suites, buildScenario, keysAt, DOMAIN } = await import("./transparency-scenario.mjs");

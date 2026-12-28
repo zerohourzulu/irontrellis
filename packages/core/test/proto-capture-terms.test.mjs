@@ -3,7 +3,7 @@
 // inputs; distinct commitTerms hashes; accessors and proxies not invoked; no pollution; application-visible terms equal to
 // the committed capture; and the same on the source, built and packed code. By default this runs on the source; with
 // PROTO_CORE=<a core package's dist directory> it runs on that build (the VM runs it on dist and on a packed tarball).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";

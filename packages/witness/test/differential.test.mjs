@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ADMIN_TOKEN, buildHistory, buildKeyEventHistory, buildScenario, keyPair, signerOf, startWitness, t, tempDir } from "./helpers.mjs";
+import { ADMIN_TOKEN, buildFormat2Rotation, buildHistory, buildKeyEventHistory, buildScenario, keyPair, signerOf, startWitness, t, tempDir } from "./helpers.mjs";
 import { startFakeWitness } from "../../core/test/helpers/fake-witness.mjs";
 
 const CLOCK = 1_800_000_000_000;
@@ -220,6 +220,40 @@ async function supersedeScript(pool, seed) {
   ];
 }
 
+/**
+ * A history of its own, driven after the random part (so the seeded sequences stay as they were): the rotation's head and a
+ * later head of the retired key, the rotation without its chain (409 STALE_PREVIOUS) and with it; then more conflicting
+ * statements by the retired key than its share of the evidence cap, and one by the key in force.
+ */
+async function rotationChainScript(seed) {
+  const k = await buildKeyEventHistory({ name: "diff-chain", commitAt: 2, rotateAt: seed === 1 ? 40 : 4, agents: 2, seed: 0x5101 });
+  const id = k.historyId, r = k.rotateAt, chain = await k.statement(r, r - 1), event = (body) => ({ method: "POST", path: `/v1/histories/${id}/key-events`, body });
+  const head = (body) => ({ method: "POST", path: `/v1/histories/${id}/heads`, body });
+  const ops = [{ method: "POST", path: "/v1/histories", body: { genesis: k.genesis } }, head(await k.statement(1, null)), head(await k.statement(2, 1)), event(k.keyEvent(k.commitment, 2))];
+  for (let p = 3; p <= r; p += 1) ops.push(head(await k.statement(p, p - 1)));
+  ops.push(head(await k.forge(r + 2, r)), event(k.keyEvent(k.rotation, r)), event(k.keyEvent(k.rotation, r, { statement: chain })), event(k.keyEvent(k.rotation, r, { chain })), head(await k.statement(r + 1, r)));
+  if (seed === 1) for (let p = 1; p <= 34; p += 1) ops.push(head(await k.forge(p, null)));
+  ops.push(head(await k.statement(r + 1, null)), { method: "GET", path: `/v1/histories/${id}` });
+  return ops;
+}
+
+/**
+ * A format-2 history of its own: the rotation's hash with another time, held before the rotation arrives; the rotation in the
+ * forms without a chain, with a chain from the wrong head or with the wrong time (refused), and with its chain, twice.
+ */
+async function retimedHeadScript(seed) {
+  const h = await buildFormat2Rotation(1_800_000_000_000), { r, heads } = h;
+  try {
+    const event = (body) => ({ method: "POST", path: `/v1/histories/${h.id}/key-events`, body: h.rotation(body) }), head = async (...args) => ({ method: "POST", path: `/v1/histories/${h.id}/heads`, body: await h.sign(...args) });
+    const retimed = { ...heads[r], canonicalTime: heads[r].canonicalTime + (seed % 3 === 0 ? -1 : 1000) }, chain = await h.sign(h.old, heads[r], heads[r - 1]);
+    const ops = [{ method: "POST", path: "/v1/histories", body: { genesis: h.events[0] } }, await head(h.old, heads[r - 1], null), await head(h.old, retimed, heads[r - 1])];
+    if (seed % 2 === 0) ops.push(await head(h.old, { hash: `0x${"c3".repeat(32)}`, position: r + 3, canonicalTime: heads[r].canonicalTime + 1001 }, heads[r]));
+    ops.push(event(), event({ statement: chain }), event({ chain: await h.sign(h.old, heads[r], heads[r - 2]) }), event({ chain: await h.sign(h.old, retimed, heads[r - 1]) }), event({ chain }), event({ chain }));
+    ops.push(await head(h.current, heads[r + 1], heads[r]), { method: "GET", path: `/v1/histories/${h.id}` });
+    return ops;
+  } finally { h.cleanup(); }
+}
+
 async function runSequence(seed, steps) {
   const { dir, cleanup } = tempDir();
   const server = await startWitness({ dir, now: () => CLOCK });
@@ -280,6 +314,20 @@ async function runSequence(seed, steps) {
       }
       codes.set(code, (codes.get(code) ?? 0) + 1);
     }
+    const answers = [];
+    for (const op of await rotationChainScript(seed)) {
+      const real = await call(server.url, op.method, op.path, op.body);
+      assert.deepEqual(comparable(await call(fake.url, op.method, op.path, op.body)), comparable(real), `seed ${seed}, rotation chain: ${op.path}`);
+      answers.push(real.json?.error?.code);
+    }
+    assert.equal(answers.filter((answer) => answer === "STALE_PREVIOUS").length, 2, "the rotation without its chain is refused by both");
+    const retimedAnswers = [];
+    for (const op of await retimedHeadScript(seed)) {
+      const real = await call(server.url, op.method, op.path, op.body);
+      assert.deepEqual(comparable(await call(fake.url, op.method, op.path, op.body)), comparable(real), `seed ${seed}, retimed head: ${op.path}`);
+      if (op.path.endsWith("/key-events")) retimedAnswers.push(real.json?.error?.code ?? real.status);
+    }
+    assert.deepEqual(retimedAnswers, ["KEY_EVENT_INVALID", "KEY_EVENT_INVALID", "KEY_EVENT_INVALID", "INVALID_STATEMENT", 201, 200], "only the owner's chain replaces the retimed head, in both");
     // The logs are identical, leaf by leaf, and consistency/inclusion proofs agree.
     const size = server.witness.size;
     assert.equal(fake.size, size);

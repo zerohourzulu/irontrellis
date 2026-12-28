@@ -121,10 +121,10 @@ test("an unknown option is refused", t => {
   assert.deepEqual([r.status, r.stdout, r.stderr], [1, "", "FAIL usage: unknown option --baseline\n"]);
 });
 
-test("the committed baseline has its header and 90 identifiers, sorted", () => {
+test("the committed baseline has its header and 88 identifiers, sorted", () => {
   const lines = readFileSync(join(here, "check-test-asserts-baseline.txt"), "utf8").split("\n");
   assert.equal(lines[0], "# 1.0.0-rc.4 test debt per MR-582 A (cleared next release).");
   const ids = lines.filter(l => l !== "" && !l.startsWith("#"));
-  assert.equal(ids.length, 90);
+  assert.equal(ids.length, 88);
   assert.deepEqual(ids, [...ids].sort((a, b) => a < b ? -1 : a > b ? 1 : 0));
 });

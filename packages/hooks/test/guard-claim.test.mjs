@@ -1,5 +1,5 @@
 // MR-539 addendum 07. In-memory receipt transitions only.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { GuardReceipt, ClientReceipt } from "../dist/guard-receipt.js";
 import { refusalShape } from "../dist/refusal-shape.js";

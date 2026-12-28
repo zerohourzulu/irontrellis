@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { tracked } from "./support/tmp.mjs";
+import { overlaps, readEvents, showEvents } from "./support/witness-tenures.mjs";
 
 const NEW = new URL("../src/witness-state.ts", import.meta.url).href;
 const FIXTURE = fileURLToPath(new URL("./fixtures/rc31-witness-writer/", import.meta.url));
@@ -44,16 +45,8 @@ async function until(condition, what, ms = 15000) {
   const end = Date.now() + ms;
   while (!condition()) { if (Date.now() > end) throw new Error("timed out waiting for " + what); await sleep(5); }
 }
-function overlaps(ws) {
-  if (!existsSync(ws.observer)) return [];
-  const open = new Set(), found = [];
-  for (const line of readFileSync(ws.observer, "utf8").split("\n").filter(Boolean)) {
-    const at = line.indexOf(" "), id = line.slice(0, at), ev = line.slice(at + 1);
-    if (ev === "inside") { for (const o of open) if (o !== id) found.push(o + "+" + id); open.add(id); }
-    else if ((ev === "unlock" || ev === "killed") && open.has(id)) open.delete(id);
-  }
-  return found;
-}
+/** No two writers inside at once, by the log and by the sentinel; a failure shows the log. */
+function assertExclusive(ws) { const log = readEvents(ws.observer); assert.deepEqual(overlaps(log), [], "no overlap" + showEvents(log)); }
 const show = (v) => JSON.stringify(v);
 
 test("fixture: the frozen rc.3.1 writer is the e4ba9ee6 build, byte for byte, as its manifest lists", () => {
@@ -65,26 +58,26 @@ test("fixture: the frozen rc.3.1 writer is the e4ba9ee6 build, byte for byte, as
 
 test("M1 an rc.3.1 writer meets a live lock of this release: it waits and gives up (STORE_BUSY); no overlap", async () => {
   const ws = setup(), go = join(ws.dir, "a.go");
-  const a = start(ws, "a", NEW, { edit: { kind: "headRefused", origin: ORIGIN }, hold: go });
+  const a = start(ws, "a", NEW, { edit: { kind: "headRefused", origin: ORIGIN }, hold: go, sentinel: true });
   await until(() => existsSync(a.inside), "a inside");
-  const o = start(ws, "o", OLD, { edit: { kind: "policy", origin: ORIGIN } });
+  const o = start(ws, "o", OLD, { edit: { kind: "policy", origin: ORIGIN }, sentinel: true });
   await o.ended;
   writeFileSync(go, "");
   await a.ended;
-  assert.deepEqual(overlaps(ws), [], "no overlap");
+  assertExclusive(ws);
   assert.equal(o.result().code, "STORE_BUSY", show(o.result()));
   assert.equal(a.result().ok, true);
 });
 
 test("M2 this release meets a live rc.3.1 lock: held as LEGACY (STORE_BUSY); after the old writer is done both updates are there", async () => {
   const ws = setup(), go = join(ws.dir, "o.go");
-  const o = start(ws, "o", OLD, { edit: { kind: "headRefused", origin: ORIGIN }, hold: go });
+  const o = start(ws, "o", OLD, { edit: { kind: "headRefused", origin: ORIGIN }, hold: go, sentinel: true });
   await until(() => existsSync(o.inside), "old inside");
-  const n = start(ws, "n", NEW, { edit: { kind: "policy", origin: ORIGIN } });
+  const n = start(ws, "n", NEW, { edit: { kind: "policy", origin: ORIGIN }, sentinel: true });
   await n.ended;
   writeFileSync(go, "");
   await o.ended;
-  assert.deepEqual(overlaps(ws), [], "no overlap");
+  assertExclusive(ws);
   assert.equal(n.result().code, "STORE_BUSY", show(n.result()));
   assert.equal(n.result().detail?.reason, "WITNESS_LOCK_LEGACY");
   const again = start(ws, "n2", NEW, { edit: { kind: "policy", origin: ORIGIN } });

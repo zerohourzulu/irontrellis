@@ -4,7 +4,9 @@ This page gives the exact bytes of the two older history formats, legacy (`conti
 
 > **Where this page comes from.** The exact details below (fields, bytes, codes, limits and the order of checks) were moved here from an earlier edition of [HISTORY-FORMAT.md](../HISTORY-FORMAT.md) (that file's SHA-256: `aecc62db80fda785ca06b60107097316cdc453416d0fa61baef42c6e903bc35b`). Moving them was not a new audit of the engine or a deployment test, and it does not extend them to other editions.
 
-Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which keeps the how-to guidance. The sections are spread over these reference pages: §1–§4 [encoding and hashes](history-encoding.md), §5–§6 [events](history-events.md), §7–§8 [signatures](history-signatures.md), §9, §10 and §13 [storage and side files](history-storage.md), §11–§12 [migration and worked example](history-migration-examples.md), §14 [reconciliation](history-reconciliation.md). "Spec 01" to "spec 04" are the four [legacy semantics](../legacy-semantics/README.md) documents. "The reference" (or "the reference SDK") is the Continuity Core 0.2.2 engine they describe, which IronTrellis keeps compatible (Continuity is IronTrellis's former name). Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
+Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which keeps the how-to guidance. The sections are spread over these reference pages: §1–§4 [encoding and hashes](history-encoding.md), §5–§6 [events](history-events.md), §7–§8 [signatures](history-signatures.md), §9, §10 and §13 [storage and side files](history-storage.md), §11–§12 [migration and worked example](history-migration-examples.md), §14 [reconciliation](history-reconciliation.md); [version sets 2.1 to 2.4](history-version-sets.md). "Spec 01" to "spec 04" are the four [legacy semantics](../legacy-semantics/README.md) documents. "The reference" (or "the reference SDK") is the Continuity Core 0.2.2 engine they describe, which IronTrellis keeps compatible (Continuity is IronTrellis's former name). Format-2 owner-policy rules are in the [owner-policy reference](owner-policy.md).
+
+The overview paragraphs on this page were moved here from [HISTORY-FORMAT.md](../HISTORY-FORMAT.md) in December 2026. Moving them was not a new check of the engine.
 
 ## 1. The two formats
 
@@ -22,7 +24,7 @@ Section numbers (§) follow [HISTORY-FORMAT.md](../HISTORY-FORMAT.md), which kee
 | File cap | 64 MiB | 1 GiB |
 | Capacity policy | `continuity-managed-capacity/1`, 96 events | `irontrellis-capacity/1`, `genesis.capacity.maxEvents` or unlimited |
 
-A file's format is decided by the `version` field of its first line; the genesis event's `versions.eventSchemaVersion` must agree. Both formats share the canonical encoding (§2), the event envelope (§5), the 25 legacy event schemas (§6), the replay transition rules and the decision procedure. Legacy histories written by Continuity 0.2.2 open and replay. When IronTrellis still wrote legacy histories, it appended to them in place, and the lines it appended were byte-identical to what the reference SDK would have written (verified by `packages/core/test/interop.test.mjs`).
+A file's format is decided by the `version` field of its first line; the genesis event's `versions.eventSchemaVersion` must agree. Both formats share the canonical encoding (§2), the event envelope (§5), 25 event types (§6), the replay transition rules and the decision procedure. Legacy histories can also carry the duty-policy events 29 to 31, which format 1 refuses. Legacy histories written by Continuity 0.2.2 open and replay. When IronTrellis still wrote legacy histories, it appended to them in place, and the lines it appended were byte-identical to what the reference SDK would have written (verified by `packages/core/test/interop.test.mjs`).
 
 ## 2. Canonical encoding
 
@@ -35,6 +37,8 @@ Every hash in either format is computed over the UTF-8 bytes of the *canonical t
 * **Bigints** are spelled as a record with the single key `$continuity.bigint` and the decimal string as value: `{"$continuity.bigint":"2500"}`. Range `-(2^256-1) … 2^256-1`; grammar `^(0|-?[1-9][0-9]*)$`, at most 79 characters. On input, a plain JSON record of exactly that shape *is* a bigint. A marker record does not count as a nesting level.
 * `true`, `false`, `null` as in JSON. Nothing else is representable (no `undefined`, functions, dates, class instances).
 * **Depth** at most 32 containers, counted from the root. Because a replay body nests an event's `data` four containers deep, at most 28 levels are allowed under `data`. **Total** canonical text at most 16 MiB per capture.
+
+Capture has separate limits for strings, record keys, array members, depth and total text, and the event envelope adds its own data limit. A value that parses as JSON is therefore not necessarily an admissible protocol value. When translating a history, don't normalize missing fields into `null`, reorder lists, or coerce scalar types.
 
 Examples (`hashCanonical` is `hash(utf8(canonical(value)))`, output `0x` + 64 lowercase hex):
 
@@ -97,6 +101,8 @@ A complete two-event format-1 history, as the store writes it for the worked exa
 ```
 
 ## 4. History hash and head
+
+The head **before** an event and the head **including** it are not substitutes. Control authorization signs the previous head; runtime authorization and admission use the head their own recorded challenge and proof require.
 
 The **history hash** at position `p` is the hash of the canonical text of the wrapper `[<wrapper string>, [e0, e1, …, ep]]`:
 

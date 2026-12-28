@@ -158,3 +158,16 @@ test('INTERNAL_INVARIANT on snapshot, verify and inspect: a bug report, not dama
     assert.ok(!d.detail.includes('relay event type check failed'), op + ": Core's message does not leave");
   }
 });
+
+test('a rejected history is verified on another computer before a backup is put in its place; other damage keeps its step', async () => {
+  const {EngineError} = await import('../../core/src/errors.ts');
+  const step = /^Stop writers\. Keep the original and its side files\. Verify a private copy on another trusted computer with the same release\. .* before restoring or restarting\. .* ask the maintainers\.$/;
+  const rejected = new EngineError('INVALID_HISTORY', 'history rejected at position 0: EVENT_DATA_INVALID (x)', {position: 0, reason: 'HISTORY_REJECTED', code: 'EVENT_DATA_INVALID'});
+  for (const op of ['snapshot', 'inspect']) {
+    assert.match(publicRefusalDiagnostic(rejected, op).nextStep, step, op);
+    assert.doesNotMatch(publicRefusalDiagnostic(rejected, op).detail, /damaged/, op);
+    assert.match(completeRefusal(rejected, {operation: op}).nextStep, step, op);
+  }
+  const torn = new EngineError('INVALID_HISTORY', 'history file has an incomplete record', {reason: 'INCOMPLETE_RECORD'});
+  for (const next of [publicRefusalDiagnostic(torn, 'inspect').nextStep, completeRefusal(torn, {operation: 'inspect'}).nextStep]) assert.match(next, /^Stop writers and keep/);
+});

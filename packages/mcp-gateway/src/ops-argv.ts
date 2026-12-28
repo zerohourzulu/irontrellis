@@ -4,13 +4,14 @@
  * and throws nothing: a failure is the USAGE detail, worded as the command words it.
  */
 export type OpsOptions = { historyFile?: string; storage?: string; directory?: string; authority?: string; config?: string; operation?: string;
-  after?: string; commandId?: string; reason?: string; expiresAt?: string; operatorSession?: string; operatorKey?: string };
+  after?: string; commandId?: string; reason?: string; expiresAt?: string; operatorSession?: string; operatorKey?: string; lock?: string };
 export const OPS_FLAGS: Readonly<Record<string, keyof OpsOptions>> = { "--history": "historyFile", "--storage": "storage", "--directory": "directory", "--authority": "authority", "--config": "config", "--operation": "operation",
-  "--after": "after", "--command-id": "commandId", "--reason": "reason", "--expires-at": "expiresAt", "--operator-session": "operatorSession", "--operator-key": "operatorKey" };
+  "--after": "after", "--command-id": "commandId", "--reason": "reason", "--expires-at": "expiresAt", "--operator-session": "operatorSession", "--operator-key": "operatorKey", "--lock": "lock" };
 /** recover-storage's two switches, relay-queue's one and recover-dead-host's one (no value), taken only at an option position so a value is never mistaken for one. */
-export const OPS_SWITCHES: ReadonlySet<string> = new Set(["--new", "--rebind", "--recovered", "--confirm-all-stopped"]);
+export const OPS_SWITCHES: ReadonlySet<string> = new Set(["--new", "--rebind", "--recovered", "--confirm-all-stopped", "--allow-possible-second-send", "--provider-shows-no-call"]);
 /** The one command each switch belongs to. */
-const SWITCH_COMMAND: Readonly<Record<string, string>> = { "--new": "recover-storage", "--rebind": "recover-storage", "--recovered": "relay-queue", "--confirm-all-stopped": "recover-dead-host" };
+const SWITCH_COMMAND: Readonly<Record<string, string>> = { "--new": "recover-storage", "--rebind": "recover-storage", "--recovered": "relay-queue", "--confirm-all-stopped": "recover-dead-host",
+  "--allow-possible-second-send": "reconcile-fenced", "--provider-shows-no-call": "reconcile-fenced" };
 type Failed = Readonly<{ ok: false; detail: string }>;
 /** The switches out of the arguments, and the valued rest in order. */
 export function splitOpsSwitches(command: string, args: readonly string[]): Readonly<{ ok: true; valued: string[]; switches: ReadonlySet<string> }> | Failed {
@@ -27,6 +28,7 @@ export function splitOpsSwitches(command: string, args: readonly string[]): Read
     if (args[i + 1] !== undefined) { valued.push(args[i + 1]!); i += 1; }
   }
   if (switches.has("--rebind") && !switches.has("--new")) return { ok: false, detail: "--rebind needs --new" };
+  if (switches.has("--allow-possible-second-send") && switches.has("--provider-shows-no-call")) return { ok: false, detail: "--allow-possible-second-send permits one more send and --provider-shows-no-call closes the job; give one of them" };
   return { ok: true, valued, switches };
 }
 /** The valued options: each a known flag, given once, with a value. */

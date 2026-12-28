@@ -3,7 +3,7 @@
 // (cli/test/mr489-doctor.test.mjs). A refusal names the field and the reason and never shows a private file's value whole. Red at
 // 48a05d7a: references without scheme/publicKey, or with a bad publicKey or an extra field, were taken as valid, and an unknown
 // version was shown whole (JSON.stringify).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { tmpdir } from "node:os";

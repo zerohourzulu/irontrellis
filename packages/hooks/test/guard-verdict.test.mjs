@@ -1,6 +1,6 @@
 // The v2 byte codec alone. No sockets, clients, guard, host delivery or recording.
 // MR-539 addendum 17: the line names the formatter (verdictKind) and the digest covers {"verdictKind","reply"}.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";

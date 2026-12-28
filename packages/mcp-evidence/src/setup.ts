@@ -69,8 +69,8 @@ const refuse = (reason: string, detail: string, usage = false): void => {
 };
 
 /** The `irontrellis-evidence-setup` command line. Called without `await` below, so this module (and the package index) has no top-level await and `require()` of the package works. */
-async function cli(args: readonly string[]): Promise<void> {
-  if (args.some((a) => a === "--help" || a === "-h" || a === "help")) process.stdout.write(USAGE);
+export async function cli(args: readonly string[]): Promise<void> {
+  if (args.length === 1 && args.some((a) => a === "--help" || a === "-h" || a === "help")) process.stdout.write(USAGE);
   else if (args.length === 1 && args[0] === "--version") process.stdout.write(`irontrellis-evidence-setup ${packageVersion()}\n`);
   else if (args.length !== 1) refuse("USAGE", args.length === 0 ? "missing the directory to create" : "expected exactly one directory", true);
   else if (args[0]!.startsWith("-")) refuse("USAGE", `unknown option ${JSON.stringify(args[0]!.slice(0, 64))}`, true);

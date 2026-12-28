@@ -3,7 +3,7 @@
 // HOME alone, normally unset on Windows, so ".claude/settings.json" was read RELATIVE to the working directory: a plugin
 // enabled in %USERPROFILE%\.claude was not seen, and from the project folder the project's own file was read twice.
 // "win32" here is process.platform defined for the call (claudeRoutes reads it at call time); HOME is removed for the call.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

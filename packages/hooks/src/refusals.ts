@@ -34,7 +34,7 @@ import { appendSideLogLine } from "@ramex-labs/irontrellis/platform";
 import { accountRefusalOperation, takeRenderedRefusal } from "@ramex-labs/irontrellis/internal-operator";
 import type { HookConfig } from "./config.ts";
 import { SESSION_KEY_VERSION, sessionKeyFile, type SigningCapture } from "./hook.ts";
-import { CONNECTOR_KEY_VERSION, connectorKeyFile, readPrivateJson } from "./paths.ts";
+import { CONNECTOR_KEY_VERSION, connectorKeyFile, historyNames, readPrivateJson } from "./paths.ts";
 import { stopRequested } from "./handover.ts";
 import { trackRuntime, trackWork } from "./recording.ts";
 
@@ -148,12 +148,15 @@ export async function recordToolRefusal(config: HookConfig, hostSessionId: strin
   // MR-477: only ENOENT (and ENOTDIR: a component of the path is not a folder, so no record can be there) means no
   // prepared rotation; a record that cannot be examined (EPERM, EACCES, a raw UNKNOWN) is taken as pending, so nothing is
   // appended (ROTATION_PENDING, as for a record that is there): it is never read as "none".
-  const rotationPending = ((path: string): boolean => {
+  // A configured history that is a link: the owner's commands keep the record beside the real file, so both names are looked at,
+  // and a name that cannot be resolved is taken as pending.
+  const { names, unresolved } = historyNames(config.history);
+  const rotationPending = unresolved || names.some((name) => { const path = pendingRotationPathFor(name);
     try { statSync(path); return true; } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       return code !== "ENOENT" && code !== "ENOTDIR";
     }
-  })(pendingRotationPathFor(config.history));
+  });
   // One record per denied call: with the host's tool-call id the refusal id is derived from it, so a second copy of the guard
   // deciding the same call (the plugin and the settings hook, or the hook installed twice) finds it recorded (idempotent by id).
   const operation = toolUseId === undefined ? undefined :

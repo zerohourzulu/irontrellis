@@ -2,7 +2,7 @@
 // error was read as "absent". Only ENOENT (and ENOTDIR, said where used) means absent; any other error refuses, named,
 // before anything is written. These arms cover cli/src/overrides.ts: the disposition-log record (read, and written), and a
 // write's choice of log. Red first: on fc9d587a each arm writes a record over, or beside, a name it could not examine.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

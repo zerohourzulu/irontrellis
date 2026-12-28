@@ -59,7 +59,19 @@ const rawHeldNotes = (p) => {
   return { markers: names.length, malformed };
 };
 let s1Runs;
+/** The test process itself stalled during this call: nothing can be said about the hook. */
+const s1Void = (x) => x.measurement !== undefined && !x.measurement.valid;
+/** The shared results. When the test process stalled during a measured call, the whole fixture runs once more: every result that
+ *  was measured validly in the first run is still judged, the void ones are named in `first` and replaced by the second run. A
+ *  second void measurement stays one: it fails, and never passes. When a valid result fails S1's judgement, nothing is repeated.
+ *  (r586 addendum 129.) The rule (s1Repeated), S1's judgement of one result (s1Judge) and the test of both are at the end of
+ *  this file, so that the reviewed exceptions of scripts/check-test-asserts.mjs keep their lines. */
 const runS1 = () => (s1Runs ??= (async () => {
+  const listed = await frontHosts();
+  return s1Repeated(runS1Once, (x) => (listed !== undefined && !listed.includes(x.agent)) || s1Passes(x));
+})());
+/** One run of the fixture: every case at once, each in its own project. */
+const runS1Once = async (run) => {
   const s1Hold = process.env.STEP1_TEST_S1_HOLD ?? "history-open"; // a check of this setup failure's naming may move it
   // DIAGNOSTIC ONLY (the Builder, g15 at load 17): the test process's own event-loop gaps (a 20 ms heartbeat: the largest gap and
   // when, from the fixture's start, and every gap over 100 ms), and each front's own timeline (STEP1_FRONT_TRACE, preload), so
@@ -85,7 +97,8 @@ const runS1 = () => (s1Runs ??= (async () => {
   });
   // STEP1_TEST_S1_BLOCK_MS (test-only, to check the invalid-measurement naming): the test process blocks itself that long once the
   // calls are spawned.
-  if (process.env.STEP1_TEST_S1_BLOCK_MS !== undefined) await new Promise((done) => setTimeout(() => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.STEP1_TEST_S1_BLOCK_MS)); done(); }, 1_000));
+  // STEP1_TEST_S1_BLOCK_RUN=1 blocks the first run only.
+  if (process.env.STEP1_TEST_S1_BLOCK_MS !== undefined && [undefined, String(run)].includes(process.env.STEP1_TEST_S1_BLOCK_RUN)) await new Promise((done) => setTimeout(() => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.STEP1_TEST_S1_BLOCK_MS)); done(); }, 1_000));
   try {
     const settled = await Promise.allSettled(runs.map(async (x) => {
       const pollStart = performance.now() - x.handle.t0;
@@ -109,7 +122,7 @@ const runS1 = () => (s1Runs ??= (async () => {
       // The call's window (its spawn to its answer, or to the bound); its measurement is judged below, after every call has
       // settled and the heartbeat has taken its final sample (Astra 20261213T143120Z: a late last gap stays visible).
       const windowEnd = x.handle.t0 + (r === undefined ? bound : r.exitMs);
-      const preconditions = { fixture: S1_FIXTURE, agent: x.agent, event: x.event, hold: s1Hold, setup, answer: r === undefined ? null : { exitMs: Math.round(r.exitMs), firstOutputMs: r.firstOutputMs === undefined ? null : Math.round(r.firstOutputMs), code: r.code, reason: frontReason(r) ?? null }, boundMs: bound, overrun,
+      const preconditions = { fixture: S1_FIXTURE, run, agent: x.agent, event: x.event, hold: s1Hold, setup, answer: r === undefined ? null : { exitMs: Math.round(r.exitMs), firstOutputMs: r.firstOutputMs === undefined ? null : Math.round(r.firstOutputMs), code: r.code, reason: frontReason(r) ?? null }, boundMs: bound, overrun,
         views: { parent: { spawnedAtMs: x.spawnedAtMs, pollStartMs: setup.pollStartMs ?? null, exitMs: r === undefined ? null : Math.round(r.exitMs), overrun }, front, frontOverrun: front?.exitMs === undefined ? null : !(front.exitMs <= bound), parentLoopGaps: { maxMs: gaps.max, atMs: gaps.at, over100: gaps.over100 } } };
       return { ...x, r, heldNow, setup, overrun, windowEnd, preconditions };
     }));
@@ -132,7 +145,7 @@ const runS1 = () => (s1Runs ??= (async () => {
     clearInterval(heartbeat);
     await Promise.all(runs.map(async (x) => { await releaseAndSettle(x.p); await x.handle.done; }));
   }
-})());
+};
 /** A front's own timeline (support preload, STEP1_FRONT_TRACE), in ms since its process origin; undefined when not written yet. */
 function frontTraceOf(dir, pid) {
   let doc;
@@ -152,9 +165,9 @@ test("S1 classification (Astra 20261213T033704Z, 3): a settled answer is judged 
 });
 /** The named INVALID MEASUREMENT of the shared fixture (the test process blocked during a measured call), counted once for S1 and S3. */
 const s1InvalidMeasurement = (results, which) => {
-  const invalid = results.filter((x) => x.measurement !== undefined && !x.measurement.valid);
+  const invalid = results.filter(s1Void);
   if (invalid.length === 0) return;
-  assert.fail("INVALID MEASUREMENT, not a product result (never a pass, never an overrun finding): fixture " + S1_FIXTURE + ": the test process's own event loop was blocked for more than 100 ms during " + invalid.map((x) => x.agent + " " + x.event).join(", ") + ". S1 and S3 share this ONE fixture: counted ONCE (" + which + " reports the same). Both views: " + JSON.stringify(invalid.map((x) => ({ agent: x.agent, event: x.event, measurement: x.measurement, views: x.preconditions.views }))));
+  assert.fail("INVALID MEASUREMENT, " + (results.first === undefined ? "not repeated beside a real failure" : "twice") + ", not a product result (never a pass, never an overrun finding): fixture " + S1_FIXTURE + ": the test process's own event loop was blocked for more than 100 ms during " + invalid.map((x) => x.agent + " " + x.event).join(", ") + ". S1 and S3 share this ONE fixture: counted ONCE (" + which + " reports the same). First run: " + JSON.stringify(results.first) + ". Both views of the second: " + JSON.stringify(invalid.map((x) => ({ agent: x.agent, event: x.event, measurement: x.measurement, views: x.preconditions.views }))));
 };
 /** The named SETUP failure of the shared fixture, counted once for S1 and S3. */
 const s1SetupFailure = (results, which) => {
@@ -163,28 +176,15 @@ const s1SetupFailure = (results, which) => {
   assert.fail("SETUP FAILURE, not a product result (never a pass, never a skip): fixture " + S1_FIXTURE + ": no process reached the hold within 20 s for " + failed.map((x) => x.agent + " " + x.event).join(", ") + ". S1 and S3 share this ONE failed hold: both are unqualified, counted ONCE (" + which + " reports the same fixture). Preconditions: " + JSON.stringify(failed.map((x) => x.preconditions)));
 };
 
-test("S1 (Part A): the limit, for each listed combination's tool events (every host until the list exists): a worker held in its open; the front has answered by its limit (24 s, Codex 96 s) with the host's refusing form, exit code and the reason HOOK_TIME_LIMIT", withLinuxAccountSkip({ ...POSIX, timeout: 300_000 }), async (ctx) => {
+test("S1 (Part A): the limit, for each listed combination's tool events (every host until the list exists): a worker held in its open; the front has answered by its limit (24 s, Codex 96 s) with the host's refusing form, exit code and the reason HOOK_TIME_LIMIT", withLinuxAccountSkip({ ...POSIX, timeout: 600_000 }), async (ctx) => {
   const results = await runS1();
+  if (results.first !== undefined) ctx.diagnostic("S1/S3: the first run of the fixture was void (the test process stalled), so it ran once more; the void results: " + JSON.stringify(results.first));
   for (const x of results) ctx.diagnostic("S1 preconditions: " + JSON.stringify(x.preconditions));
   const listed = await frontHosts();
   for (const x of results) {
     if (listed !== undefined && !listed.includes(x.agent)) continue; // not listed: checked below (today's path)
-    const what = `S1 ${x.agent} ${x.event}`;
     if (x.measurement !== undefined && !x.measurement.valid) continue; // an INVALID MEASUREMENT: reported below, never judged
-    if (!x.setup.ok) {
-      // A failed setup qualifies nothing. An overrun (no answer by the limit and its margin, from the spawn) stays a product
-      // finding; what the call answered without the hold is printed with the preconditions, and judged by no assertion here.
-      if (x.overrun !== undefined) assert.equal(x.overrun, false, `${what}: an OVERRUN (a product finding, kept apart from the setup failure): ${JSON.stringify(x.preconditions.answer)} past ${x.limit + START_MARGIN_MS} ms from the spawn (both views, diagnostic: ${JSON.stringify(x.preconditions.views)})`);
-      continue;
-    }
-    assert.ok(x.r !== undefined, `${what}: no answer within its limit of ${x.limit / 1000} s (+${START_MARGIN_MS} ms for the front's start) while the hook was held in its open (L1): the hook still answers only when its open ends`);
-    assert.ok(x.r.exitMs >= x.limit - 250, `${what}: answered at ${Math.round(x.r.exitMs)} ms, before its limit, while the worker was held`);
-    assert.ok(x.r.exitMs <= x.limit + START_MARGIN_MS, `${what}: an OVERRUN: answered at ${Math.round(x.r.exitMs)} ms from the spawn, past ${x.limit + START_MARGIN_MS} ms (a settled answer is judged by its own timing; both views, diagnostic: ${JSON.stringify(x.preconditions.views)})`);
-    assert.equal(x.r.code, 2, `${what}: the host's blocking exit code (L2): ${x.r.stdout}${x.r.stderr}`);
-    assert.equal(frontReason(x.r), "HOOK_TIME_LIMIT", `${what}: the front's reason (L2): ${x.r.stderr}`);
-    assert.match(x.r.stderr, /HOOK_TIME_LIMIT/, `${what}: the reason is on stderr`);
-    assertWorkerStarted(x.p, what);
-    assert.ok(x.heldNow.some((h) => h.worker && h.alive), `${what}: the worker held in its open was still running when the front answered (L6): ${JSON.stringify(x.heldNow)}`);
+    s1Judge(x);
   }
   s1InvalidMeasurement(results, "S3");
   s1SetupFailure(results, "S3");
@@ -199,7 +199,7 @@ test("S1 (Part A): the limit, for each listed combination's tool events (every h
   }
 });
 
-test("S3 (Part A): the front's own refusing forms for the three hosts equal what each host's reply code (protocols/*.ts replyError, blocking) gives for the same message", withLinuxAccountSkip({ ...POSIX, timeout: 300_000 }), async () => {
+test("S3 (Part A): the front's own refusing forms for the three hosts equal what each host's reply code (protocols/*.ts replyError, blocking) gives for the same message", withLinuxAccountSkip({ ...POSIX, timeout: 600_000 }), async () => {
   const results = await runS1();
   for (const x of results) {
     if (droppedRouteSkip([x.agent, x.event]) !== false) continue; /* MR-585 F2: this part is its own named skip, at the end of this file */ const what = `S3 ${x.agent} ${x.event}`;
@@ -939,3 +939,60 @@ for (const [agent, event, on] of [["claude-code", "PreToolUse", "stderr"], ["cur
   const dropped = droppedRouteSkip([agent, event]);
   if (dropped !== false) test("S29 (Part A), the part for " + agent + " " + event + ": the last instant against a full or closed " + on, { skip: POSIX.skip || dropped }, () => undefined);
 }
+
+// ---------------------------------------------------------------- S1 and S3: the repeat rule and S1's judgement (r586 addendum 129)
+/** The fixture's results, repeated once when a measurement was void and nothing valid failed. */
+async function s1Repeated(once, passes) {
+  const first = await once(1), voided = first.filter(s1Void);
+  // A real failure beside a void measurement is red at once: a repeat never stands between it and the report.
+  if (voided.length === 0 || !first.every((x) => s1Void(x) || passes(x))) return first;
+  return Object.assign([...first.filter((x) => !s1Void(x)), ...await once(2)], { first: voided.map((x) => ({ agent: x.agent, event: x.event, measurement: x.measurement, answer: x.preconditions?.answer })) });
+}
+/** S1's own judgement of one valid result (a failed setup is reported by s1SetupFailure). */
+function s1Judge(x) {
+  const what = `S1 ${x.agent} ${x.event}`;
+  if (!x.setup.ok) {
+    // A failed setup qualifies nothing. An overrun (no answer by the limit and its margin, from the spawn) stays a product
+    // finding; what the call answered without the hold is printed with the preconditions, and judged by no assertion here.
+    if (x.overrun !== undefined) assert.equal(x.overrun, false, `${what}: an OVERRUN (a product finding, kept apart from the setup failure): ${JSON.stringify(x.preconditions.answer)} past ${x.limit + START_MARGIN_MS} ms from the spawn (both views, diagnostic: ${JSON.stringify(x.preconditions.views)})`);
+    return;
+  }
+  assert.ok(x.r !== undefined, `${what}: no answer within its limit of ${x.limit / 1000} s (+${START_MARGIN_MS} ms for the front's start) while the hook was held in its open (L1): the hook still answers only when its open ends`);
+  assert.ok(x.r.exitMs >= x.limit - 250, `${what}: answered at ${Math.round(x.r.exitMs)} ms, before its limit, while the worker was held`);
+  assert.ok(x.r.exitMs <= x.limit + START_MARGIN_MS, `${what}: an OVERRUN: answered at ${Math.round(x.r.exitMs)} ms from the spawn, past ${x.limit + START_MARGIN_MS} ms (a settled answer is judged by its own timing; both views, diagnostic: ${JSON.stringify(x.preconditions.views)})`);
+  assert.equal(x.r.code, 2, `${what}: the host's blocking exit code (L2): ${x.r.stdout}${x.r.stderr}`);
+  assert.equal(frontReason(x.r), "HOOK_TIME_LIMIT", `${what}: the front's reason (L2): ${x.r.stderr}`);
+  assert.match(x.r.stderr, /HOOK_TIME_LIMIT/, `${what}: the reason is on stderr`);
+  assertWorkerStarted(x.p, what);
+  assert.ok(x.heldNow.some((h) => h.worker && h.alive), `${what}: the worker held in its open was still running when the front answered (L6): ${JSON.stringify(x.heldNow)}`);
+}
+/** Whether a valid result has nothing to report: its setup held and S1's judgement passes. */
+function s1Passes(x) { if (!x.setup.ok) return false; try { s1Judge(x); return true; } catch { return false; } }
+test("S1 repeat (r586 addendum 129): one void measurement repeats the fixture once; valid results of the first run stay to be judged, a second void one fails, and a real failure is never repeated", async () => {
+  const result = (agent, valid, run) => ({ agent, event: "PreToolUse", run, measurement: { valid }, preconditions: { answer: { run }, views: {} } });
+  const failed = new Set(), passes = (x) => !failed.has(x);
+  const shared = async (...runs) => { const asked = []; const results = await s1Repeated(async (run) => { asked.push(run); return runs[run - 1]; }, passes); return { asked, results, seen: results.map((x) => x.agent + x.run) }; };
+  const valid = await shared([result("a", true, 1), result("b", true, 1)]);
+  assert.deepEqual([valid.asked, valid.seen, valid.results.first], [[1], ["a1", "b1"], undefined], "nothing void: one run");
+  const once = await shared([result("a", true, 1), result("b", false, 1)], [result("a", true, 2), result("b", true, 2)]);
+  assert.deepEqual([once.asked, once.seen], [[1, 2], ["a1", "a2", "b2"]], "the first run's valid result stays beside the whole second run");
+  assert.deepEqual(once.results.first.map((x) => [x.agent, x.answer]), [["b", { run: 1 }]], "the void result is named");
+  s1InvalidMeasurement(once.results, "S3");
+  const twice = await shared([result("a", false, 1)], [result("a", false, 2)]);
+  assert.deepEqual([twice.asked, twice.seen], [[1, 2], ["a2"]], "never a third run");
+  assert.throws(() => s1InvalidMeasurement(twice.results, "S3"), /^AssertionError.*INVALID MEASUREMENT, twice, not a product result/);
+  const bad = result("a", true, 1);
+  failed.add(bad);
+  const alone = await shared([bad, result("b", true, 1)]), beside = await shared([bad, result("b", false, 1)], [result("a", true, 2), result("b", true, 2)]);
+  assert.deepEqual([alone.asked, alone.seen, beside.asked, beside.seen], [[1], ["a1", "b1"], [1], ["a1", "b1"]], "a real failure, alone or beside a void measurement: no second run, and it stays to be judged");
+  assert.throws(() => s1InvalidMeasurement(beside.results, "S3"), /not repeated beside a real failure/);
+  // What counts as a real failure is S1's own judgement: an answer past the limit, no answer, an early answer, a wrong exit code or reason, a failed setup.
+  const limit = LIMIT_MS["claude-code"].tool, answer = { exitMs: limit + 100, code: 0, stdout: "", stderr: "" };
+  const real = (r, setup = { ok: true }) => ({ agent: "claude-code", event: "PreToolUse", limit, r, setup, overrun: s1Overrun(r, limit), heldNow: [], preconditions: { answer: null, views: {} } });
+  for (const [what, x, reason] of [["past the limit", real({ ...answer, exitMs: limit + START_MARGIN_MS + 500 }), /an OVERRUN/], ["no answer", real(undefined), /no answer within its limit/],
+    ["early", real({ ...answer, exitMs: 100 }), /before its limit/], ["exit code", real(answer), /the host's blocking exit code/]]) {
+    assert.throws(() => s1Judge(x), reason, what);
+    assert.equal(s1Passes(x), false, what);
+  }
+  assert.equal(s1Passes(real(answer, { ok: false })), false, "a failed setup");
+});

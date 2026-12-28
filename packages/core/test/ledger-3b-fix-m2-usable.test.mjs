@@ -6,7 +6,7 @@
 // the ledger's audit of the index's provider agree; clear() leaves nothing allocated.
 // Red on the parent of the M2 fix (ab87700): after the throw, size is 204 while the new row is findable and 3 leases hold 2
 // pages, so the reference comparison fails at the first check.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {SelectorIndex} from '../src/selector-index.ts';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';

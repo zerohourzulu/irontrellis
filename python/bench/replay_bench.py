@@ -53,7 +53,7 @@ def main() -> None:
         print("ed25519: pure Python")
     else:
         import irontrellis.crypto.ed25519 as ed
-        print("ed25519:", "cryptography (OpenSSL)" if ed._FastPublicKey is not None else "pure Python")
+        print("ed25519:", "cryptography (OpenSSL)" if ed._fast_path_works() else "pure Python")
     paths = [Path(a) for a in args] or [HERE.parent.parent / "packages" / "reference-0.2" / "tests" / "fixtures" / "handover-history.jsonl", HERE / "large-v1.jsonl"]
     for path in paths:
         if path.exists():

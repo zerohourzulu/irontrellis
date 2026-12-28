@@ -1,6 +1,6 @@
 // D12 (RULINGS-05 item 5; Builder, 18 Nov 2026): snapshot, verify and inspect open their facts with a 16 MiB record-body
 // budget unless an explicit bodyBudgetBytes is given. Core's own default (64 MiB) is unchanged for every other caller.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -2,7 +2,7 @@
 // The fake TSA (helpers/fake-tsa.mjs) has its own P-384 chain and SIGNS every malformed variant, so each refusal comes
 // from the rule under test. Every negative pins its refusal: TIMESTAMP_INVALID with detail.reason. The real Sigstore
 // TSA chain from the pinned trusted root is checked as a chain (no token was ever requested from it: that waits for h).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";

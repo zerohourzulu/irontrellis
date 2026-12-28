@@ -105,3 +105,14 @@ test("a writer lock recording an unknown namespace is never reclaimed (fresh, 2 
     }
   }
 });
+
+test("STORE-4: a lock left before a restart whose pid is in use again is kept, and the refusal says how to end it", async (t) => {
+  const h = await history(t);
+  plant(h.lock, { pid: process.ppid, pidNamespace: LOCK_PID_NAMESPACE }, 40 * 24 * 3_600_000);
+  if (!lockNamespaceJudgeable(LOCK_PID_NAMESPACE)) { t.skip("the PID namespace is not known here"); return; }
+  const busy = attempt(h.historyFile);
+  assert.notEqual(busy, null, "never taken: the pid is alive");
+  assert.match(busy.message, /run the command again once that writer has finished/);
+  assert.match(busy.message, /its pid in use by another program .*when no IronTrellis process on that host is writing this history, remove .*writer-lock by hand/);
+  assert.ok(existsSync(h.lock), "the lock is left in place");
+});

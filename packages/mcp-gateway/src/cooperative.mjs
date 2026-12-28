@@ -5,11 +5,11 @@ import {createHash} from 'node:crypto';
 import {fromJsonSchema} from '@modelcontextprotocol/server';
 import {createToolRegistry,createCooperativeClient,createCooperativeExecutor,createCooperativeRecovery} from '@ramex-labs/irontrellis-remote';
 import {openLocalAttemptRecorder,inspectDutyPolicyState,observeState} from '@ramex-labs/irontrellis';
-import {openConfiguredEventStore,createHistoryTransfer,canonicalEncode,openLocalExecution,deriveAdapterIdentity,admissionControlIsCurrent,evaluateReceiptPolicy,
+import {openConfiguredEventStore,canonicalEncode,openLocalExecution,deriveAdapterIdentity,admissionControlIsCurrent,evaluateReceiptPolicy,
  approvedAdapterProfileForPolicy,policyIsAttemptDutyEdition,REMOTE_SERVICE_REPORT_ADAPTER_ID,
  createRemoteServiceReportAcknowledgment,adapterAcknowledgmentEvidence} from '@ramex-labs/irontrellis/adapter';
 import {check,data,exact,id,hash,same,privateDirectory,readPrivate,durableCreate} from './data.js';
-import {operationIdentity,publicError,whySummary} from './gateway.js';
+import {operationIdentity,priorJobRefusal,publicError,whySummary} from './gateway.js';
 import {createRecorder} from './records.js';
 
 const reserved=new Set(['irontrellis_status','irontrellis_why','irontrellis_recover','irontrellis_cancel','irontrellis_observe']);
@@ -26,14 +26,24 @@ function schemaFor(tool){
  return {type:'object',properties,required:Object.keys(properties),additionalProperties:false};
 }
 
+const OTHER_DOMAIN='the configured domain is not the one the history was created with';
+/** A history that must be confirmed by its witnesses before it is read (requireOnOpen) is confirmed before the gateway reads it. */
+async function openConfirmed(local){
+ try{return openConfiguredEventStore(local);}catch(error){
+  if(error?.detail?.reason!=='NOT_CHECKED')throw error;
+  const {domain:_,...place}=local,first=openConfiguredEventStore(place);
+  try{await first.checkWitnesses();}finally{first.close();}
+  return openConfiguredEventStore(local);
+ }
+}
 /** Trusted application configuration. The MCP caller sees only fixed jobs and recovery verbs. */
 export async function createCooperativeGateway(options){
  const local={...options.local,domain:data(options.local.domain)},storage=privateDirectory(options.storage);
  const registry=createToolRegistry(data(options.registry)),client=createCooperativeClient(options.destination);
  check(options.destination.serviceId===registry.serviceId,'SERVICE_MISMATCH');
- const store=openConfiguredEventStore(local),jobs=new Map(),business=new Set();
- const read=()=>{const state=store.state();check(same(state.genesis.domain,local.domain),'PROFILE_MISMATCH');return state;};
- const initial=read();check(initial.format==='irontrellis-event/2','PROFILE_MISMATCH');check(policyIsAttemptDutyEdition(initial.genesis.adapterPolicyHash),'PROFILE_MISMATCH');
+ const store=await openConfirmed(local),jobs=new Map(),business=new Set();
+ const read=()=>{const state=store.state();check(same(state.genesis.domain,local.domain),'PROFILE_MISMATCH',OTHER_DOMAIN);return state;};
+ const initial=read();check(initial.format==='irontrellis-event/2','PROFILE_MISMATCH','the history is not in format 2');check(policyIsAttemptDutyEdition(initial.genesis.adapterPolicyHash),'PROFILE_MISMATCH','the history was not created for a gateway: its adapter edition has no attempt duties');
  const session=initial.runtimeSessions.get(local.session);check(session&&session.controllerId===local.controller,'RUNTIME_NOT_CURRENT');
  check(Array.isArray(options.operations)&&options.operations.length>0&&options.operations.length<=32);
  for(const raw of options.operations){
@@ -70,6 +80,8 @@ export async function createCooperativeGateway(options){
  // a file of its own: readdirSync never lists it (the status read below found no report). There the colon becomes "_".
  const fileStem=id=>process.platform==='win32'?id.replaceAll(':','_'):id;
  const requestPath=job=>join(storage,fileStem(job.operationId)+'.request.json');
+ /** A task of this job (tasks.mjs) that ended as cancelled before the job was admitted. */
+ const cancelledTask=job=>{const path=join(storage,fileStem('irontrellis-task:'+hash({domain:local.domain,businessKey:job.businessKey}).slice(2))+'.terminal.json');return existsSync(path)&&readPrivate(path).status==='cancelled';};
  const normalize=(job,args)=>Object.fromEntries(Object.entries(args).map(([k,v])=>[k,job.toolDefinition.fields[k]==='amount'?BigInt(v):v]));
  const request=(job,args)=>({operationId:job.operationId,businessKey:job.businessKey,tool:job.tool,arguments:normalize(job,args)});
  const select=(job,args)=>registry.capture({intentId:job.operationId,businessKey:job.businessKey,tool:job.tool,arguments:normalize(job,args),contractId:registry.contractId});
@@ -92,9 +104,13 @@ export async function createCooperativeGateway(options){
   else check(report.state==='UNKNOWN','REPORT_UNAVAILABLE');
   return {orig,report};
  }
+ // Only this job's files count, however many others lie in the storage folder.
+ const reportPrefix=(job,kind)=>fileStem(job.operationId)+'.'+kind+'.';
+ const reportFiles=(job,kind='status')=>{const prefix=reportPrefix(job,kind);return readdirSync(storage).filter(n=>n.startsWith(prefix));};
+ // Before anything is sent: a reply that could not be kept would leave the job without its answer.
+ const assertReportRoom=(job,kind)=>check(reportFiles(job,kind).length<16,'REPORT_LIMIT');
  function reports(job,kind='status'){
-  const all=readdirSync(storage);check(all.length<=4096,'REPORT_LIMIT');
-  const prefix=fileStem(job.operationId)+'.'+kind+'.',files=all.filter(n=>n.startsWith(prefix));check(files.length<=16,'REPORT_LIMIT');
+  const prefix=reportPrefix(job,kind),files=reportFiles(job,kind);check(files.length<=16,'REPORT_LIMIT');
   const rows=files.map(n=>{
    const row=exact(readPrivate(join(storage,n)),['version','requestHash','reply']);
    const {orig}=validateReply(job,row.reply);check(row.version==='irontrellis-mcp-cooperative-report/1'&&row.requestHash===hash(orig.saved)&&
@@ -117,7 +133,7 @@ export async function createCooperativeGateway(options){
  const ack=(identity,report)=>createRemoteServiceReportAcknowledgment(identity,digest(report));
  const investigation=job=>{
   const state=read();
-  check(same(state.genesis.domain,local.domain),'PROFILE_MISMATCH');
+  check(same(state.genesis.domain,local.domain),'PROFILE_MISMATCH',OTHER_DOMAIN);
   const duty=[...state.attemptDuties.entries()].find(([,value])=>value.record.sourceIntentId===job.operationId);
   if(!duty||!state.attemptDutyPolicies.has(duty[0]))return {};
   return {investigation:inspectDutyPolicyState(state,duty[0])};
@@ -136,9 +152,23 @@ export async function createCooperativeGateway(options){
  // again and never sends the job again. The job's name is the client's own tool name (a closed name, else it is left out).
  const checkOutcome=job=>{const arg=/^[A-Za-z][A-Za-z0-9_]{0,47}$/.test(job)?'{"job":"'+job+'"}':'the job\'s name';
   return 'An earlier attempt of this job may have been committed. To check, call irontrellis_status with '+arg+': serviceState "APPLIED" means it took effect, and serviceState null means no authenticated report is held yet; irontrellis_recover with the same argument asks the service again and never sends the job again.';};
- async function locked(work){if(busy)return {status:'BUSY'};busy=true;const track={dispatch:'NOT_DISPATCHED'};try{check(!closed,'GATEWAY_UNAVAILABLE');return await work(track);}catch(error){
-  const answer=publicError(error,track.dispatch);
-  return track.dispatch==='UNKNOWN'&&track.job!==undefined&&answer.status==='REFUSED'&&typeof answer.outcome==='string'&&answer.outcome.startsWith('This call may have been committed')?{...answer,outcome:checkOutcome(track.job)}:answer;
+ function beforeInspection(name,error){
+  const job=jobs.get(name);let prior=false;
+  if(job){try{prior=read().intentAdmissions.has(job.operationId);}catch{prior=true;}}
+  return priorJobRefusal(error,prior);
+ }
+ const inspected=(track,job)=>{if(read().intentAdmissions.has(job.operationId))track.earlier=job.name;track.inspected=true;};
+ async function locked(name,work){if(busy)return {status:'BUSY'};busy=true;const track={dispatch:'NOT_DISPATCHED',inspected:false};try{check(!closed,'GATEWAY_UNAVAILABLE');
+  // The job opens the history again; every opening in this process counts on this answer.
+  if(store.witnessStatus()?.checkRequired)await store.checkWitnesses();
+  return await work(track);}catch(error){
+  if(!track.inspected&&track.dispatch==='NOT_DISPATCHED')return beforeInspection(name,error);
+  const refusal=publicError(error,track.dispatch);
+  const answer=track.emptyReport?{...refusal,nextStep:'No authenticated report is available for this job. Check irontrellis_status before trying irontrellis_observe again.'}:
+   track.cancelledTask?{...refusal,nextStep:'A task of this job was cancelled before the job started, so the job stays closed. New work needs a job with a new business key, from the operator of this gateway.'}:refusal;
+  // An observe or cancel refused after inspection: this call sent nothing, but the job was admitted before it. Never deny that job.
+  if(track.earlier!==undefined&&answer.outcome==='Nothing was dispatched.')return {...priorJobRefusal(error,true),nextStep:answer.nextStep,outcome:checkOutcome(track.earlier)};
+  return track.dispatch==='UNKNOWN'&&track.job!==undefined&&answer.status==='REFUSED'&&typeof answer.outcome==='string'&&answer.outcome.startsWith('This call may have been committed')?{...answer,mayHaveCommitted:true,outcome:checkOutcome(track.job)}:answer;
  }finally{busy=false;}}
  async function recoverJob(job,guard){
   assertSynchronous(guard);inspect(job);const orig=original(job);
@@ -150,7 +180,7 @@ export async function createCooperativeGateway(options){
  }
  return Object.freeze({
   tools:()=>[...jobs.values()].map(j=>({name:j.name,inputSchema:data(j.inputSchema),description:'Run one approved cooperating-service job. Repeating it only looks up the original attempt.',annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:true,openWorldHint:true}})),
-  run(name,input,{assertCurrent=()=>{},onProgress=()=>{}}={}){return locked(async track=>{
+  run(name,input,{assertCurrent=()=>{},onProgress=()=>{}}={}){return locked(name,async track=>{
    assertSynchronous(assertCurrent);const job=lookup(name),args=data(input),valid=await job.schema['~standard'].validate(args);check(!valid.issues,'INVALID_ARGUMENTS');assertSynchronous(assertCurrent);
    const selected=select(job,args),projection={...selected.quantities,termsCommitment:selected.termsCommitment};
    if(read().intentAdmissions.has(job.operationId)){
@@ -159,7 +189,7 @@ export async function createCooperativeGateway(options){
     return {...await recoverJob(job,assertCurrent),status:'RECONCILIATION_ONLY'};
    }
    // Inspection permission is checked first; a denied action must not disclose history to a caller unable to inspect it.
-   inspect(job);
+   inspect(job);track.inspected=true;
    const action=job.toolDefinition.action,resource=job.toolDefinition.resource;
    const checked=policy(job,action,resource,projection,false);
    if(checked.decision.decision!=='ALLOW'){
@@ -175,26 +205,22 @@ export async function createCooperativeGateway(options){
     assertSynchronous(assertCurrent);inspect(job);
     return {...denied,refusal:refusal??{recorded:false,reason:'WRITE_UNCONFIRMED'}};
    }
+   assertReportRoom(job);
+   // A confirmed cancellation holds for an ordinary call too, also when it comes while this call is on its way to the admission.
+   const caller=assertCurrent;assertCurrent=()=>{assertSynchronous(caller);if(cancelledTask(job)){track.cancelledTask=true;check(false,'OPERATION_CONFLICT');}};assertCurrent();
    const record={version:'irontrellis-mcp-cooperative-job/1',domain:local.domain,contractId:registry.contractId,serviceId:registry.serviceId,
     operationId:job.operationId,businessKey:job.businessKey,tool:job.tool,arguments:args};
    if(existsSync(requestPath(job)))check(same(readPrivate(requestPath(job)),record),'OPERATION_CONFLICT');else durableCreate(requestPath(job),record);
    let dispatchStarted=false;
    const guardedClient={...client};
-   for(const method of ['checkpointBegin','checkpointChunk','checkpointCommit','prepare','commit'])guardedClient[method]=async(...values)=>{
-    assertSynchronous(assertCurrent);dispatchPolicy(job);onProgress(method.startsWith('checkpoint')?'checkpoint':method);assertSynchronous(assertCurrent);dispatchPolicy(job);
+   for(const method of ['checkpointBegin','checkpointChunk','checkpointCommit','abortCheckpointTransfer','prepare','commit'])guardedClient[method]=async(...values)=>{
+    assertSynchronous(assertCurrent);dispatchPolicy(job);onProgress(/checkpoint/i.test(method)?'checkpoint':method);assertSynchronous(assertCurrent);dispatchPolicy(job);
     if(method==='prepare'||method==='commit'){dispatchStarted=true;track.dispatch='DISPATCHED';}
     const reply=await client[method](...values);assertSynchronous(assertCurrent);dispatchPolicy(job);return reply;
    };
    // Guard each transfer hop: the client's convenience loop otherwise continues across revocation.
    guardedClient.checkpointHistory=async history=>{
-    assertSynchronous(assertCurrent);dispatchPolicy(job);const transfer=createHistoryTransfer(history),{transferId}=transfer;
-    let reply=await guardedClient.checkpointBegin(transfer.manifest,transferId);
-    if(reply.result.state!=='CHECKPOINT_STAGED')return reply;
-    for(let index=0;index<transfer.chunks.length;index++){
-     reply=await guardedClient.checkpointChunk(transferId,index,transfer.chunks[index]);
-     if(reply.result.state!=='CHECKPOINT_CHUNKED')return reply;
-    }
-    return guardedClient.checkpointCommit(transferId);
+    assertSynchronous(assertCurrent);dispatchPolicy(job);return client.checkpointHistory(history,guardedClient);
    };
    const executor=createCooperativeExecutor({local:checkedLocal(assertCurrent),client:guardedClient,registry,role:job.role,tenure:job.tenure});
    let result;try{result=await executor.run(request(job,args));}finally{executor.close();}
@@ -207,10 +233,11 @@ export async function createCooperativeGateway(options){
     dispatchPerformed:dispatchStarted,revocationBoundary:'DESTINATION_ACKNOWLEDGED_CHECKPOINT'};
   });},
   checkCancellation(name){const job=lookup(name);inspect(job);policy(job,'cancel-operation',job.operationId);},
-  recover(name,{assertCurrent=()=>{}}={}){return locked(track=>{const job=lookup(name);track.dispatch='UNKNOWN';track.job=job.name;if(!read().intentAdmissions.has(job.operationId))track.dispatch='NOT_DISPATCHED';return recoverJob(job,assertCurrent);});},
-  cancel(name,{assertCurrent=()=>{}}={}){return locked(async track=>{
-   assertSynchronous(assertCurrent);const job=lookup(name);inspect(job);policy(job,'cancel-operation',job.operationId);const orig=original(job);
+  recover(name,{assertCurrent=()=>{}}={}){return locked(name,track=>{const job=lookup(name);track.dispatch='UNKNOWN';track.job=job.name;if(!read().intentAdmissions.has(job.operationId))track.dispatch='NOT_DISPATCHED';return recoverJob(job,assertCurrent);});},
+  cancel(name,{assertCurrent=()=>{}}={}){return locked(name,async track=>{
+   assertSynchronous(assertCurrent);const job=lookup(name);inspect(job);inspected(track,job);policy(job,'cancel-operation',job.operationId);const orig=original(job);
    const terms={version:'continuity-mcp-cancellation/1',originalIdentity:orig.identity,requestHash:hash(orig.saved),serviceId:registry.serviceId,contractId:registry.contractId};
+   if(!read().intentAdmissions.has(job.cancelId))assertReportRoom(job,'cancel');
    let reply,cancellationSent=false;
    const unknown=i=>({status:'OUTCOME_UNKNOWN',idempotencyKey:i.idempotencyKey,submissionFingerprint:i.submissionFingerprint});
    const reported=(i,r,status)=>{const acknowledgment=ack(i,r.result),evidence=adapterAcknowledgmentEvidence(i,acknowledgment);
@@ -235,17 +262,20 @@ export async function createCooperativeGateway(options){
    return {...summary(job,reply,reply?'CANCELLATION_REPORTED':'OUTCOME_UNKNOWN'),cancellationId:job.cancelId,
     canonicalDisposition:(result.invocation??result.result)?.status??null,cancellationDoesNotUndoEffects:true,dispatchPerformed:cancellationSent,originalDispatchPerformed:false,cancellationRequestSent:cancellationSent};
   });},
-  observe(name,{assertCurrent=()=>{}}={}){return locked(async()=>{
-   assertSynchronous(assertCurrent);const job=lookup(name);inspect(job);policy(job,'OBSERVE_OUTCOME',job.operationId);
-   const reply=reports(job).at(-1);check(reply,'REPORT_UNAVAILABLE');const {orig,report}=validateReply(job,reply);check(report.state==='APPLIED','REPORT_NOT_APPLIED');
+  observe(name,{assertCurrent=()=>{}}={}){return locked(name,async track=>{
+   assertSynchronous(assertCurrent);const job=lookup(name);inspect(job);inspected(track,job);policy(job,'OBSERVE_OUTCOME',job.operationId);
+   const reply=reports(job).at(-1);
+   // Only a successful, empty lookup can tell the caller that a report is missing.
+   if(!reply)track.emptyReport=true;
+   check(reply,'REPORT_UNAVAILABLE');const {orig,report}=validateReply(job,reply);check(report.state==='APPLIED','REPORT_NOT_APPLIED');
    const acknowledgment=ack(orig.identity,report),observationId='mcp:'+hash({operationId:job.operationId,reportDigest:digest(report),actor:session.agentId}).slice(2);
    const result=await openLocalAttemptRecorder(checkedLocal(assertCurrent)).observe({id:observationId,intent:job.operationId,acknowledgment});
    assertSynchronous(assertCurrent);inspect(job);return {status:'OBSERVATION_RECORDED',operationId:job.operationId,eventId:result.eventId,
     reportDigest:digest(report),dispatchPerformed:false,externalOutcome:'NOT_PROVEN',dutyDischarged:false};
   });},
   status(name){try{const job=lookup(name);inspect(job);if(!read().intentAdmissions.has(job.operationId))return {status:'NOT_STARTED',operationId:job.operationId,dispatchPerformed:false};
-   const reply=reports(job).at(-1);return summary(job,reply,reply?'RESPONSE_RETAINED':'OUTCOME_UNKNOWN');}catch(error){return publicError(error,'NOT_DISPATCHED');}},
-  why(name){try{const job=lookup(name);inspect(job);const state=read(),decision=observeState(read(),{at:local.now()}).authorize({actor:session.agentId,action:job.toolDefinition.action,resource:job.toolDefinition.resource});return {decision:decision.decision,action:job.toolDefinition.action,resource:job.toolDefinition.resource,historyHead:decision.head.hash,scope:'CURRENT_PERMISSION_ONLY',executionCapability:false};}catch(error){return publicError(error,'NOT_DISPATCHED');}},
+   const reply=reports(job).at(-1);return summary(job,reply,reply?'RESPONSE_RETAINED':'OUTCOME_UNKNOWN');}catch(error){return beforeInspection(name,error);}},
+  why(name){try{const job=lookup(name);inspect(job);const state=read(),decision=observeState(read(),{at:local.now()}).authorize({actor:session.agentId,action:job.toolDefinition.action,resource:job.toolDefinition.resource});return {decision:decision.decision,action:job.toolDefinition.action,resource:job.toolDefinition.resource,historyHead:decision.head.hash,scope:'CURRENT_PERMISSION_ONLY',executionCapability:false};}catch(error){return beforeInspection(name,error);}},
   async close(){closed=true;store.close();},
  });
 }

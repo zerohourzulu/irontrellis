@@ -3,7 +3,7 @@
 // stays 0: the approval itself (HKLM) stands. The commands exist on Windows only, so their output step (approvalOutcome) is run
 // directly, on every host, with the results Core gives (core/test/mr462-approval-recorded.test.mjs runs Core's side).
 // Red at 198c1a28: the output step did not exist; the command printed the same text whether the echo was written or not.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 
 const commands = await import("../dist/windows-commands.js");

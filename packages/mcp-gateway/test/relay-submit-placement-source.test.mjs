@@ -1,5 +1,5 @@
 // AT027(d) bounded AST source oracle. No product module is imported/executed.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -153,12 +153,24 @@ function checkClosedE12(text) {
   });
   fail(presentBindings.length === 1 && compact(presentBindings[0].initializer) ===
     '(operationId:string):boolean=>records.attemptPresent(operationId)', 'B3_PRESENT_BINDING');
+  // Two refusals name the stage they were met in, for the operator's log only. Each name is bound to its own call: the catch of the
+  // anchored branch and the catch of the stop check. The name is compared as the value of a string literal, never as text with the
+  // white space taken out. Any other name, or a third call with a name, is refused.
+  const staged = []; walk(body, node => { if (isCall(node, 'closedReason') && node.arguments.length !== 1) staged.push(node); });
+  const catches = [['submit', placement.barrier.thenStatement.statements[0]],
+    ['submit-stop', body.statements.find(node => ts.isTryStatement(node) && compact(node.tryBlock) === '{assertNotStopped(stoppingPath(storage,op.operationId));}')]];
+  fail(staged.length === 2 && catches.every(([stage, owner], index) => staged[index].arguments.length === 2
+    && ts.isStringLiteral(staged[index].arguments[1]) && staged[index].arguments[1].text === stage && owner !== undefined && ts.isTryStatement(owner)
+    && owner.catchClause !== undefined && owner.finallyBlock === undefined && compact(owner.catchClause) ===
+      `catch(error){blockedReason=closedReason(error,"${stage}");returnPromise.resolve(unknownOutcome(iasnever));}`
+    && staged[index].getStart(file) > owner.catchClause.getStart(file) && staged[index].end < owner.catchClause.end), 'STAGE_NAMES');
   const attemptTry = parentStatement(attempt, body), forget = forgets[0].parent;
   fail(attemptTry.tryBlock.statements.length === 2 && attemptTry.tryBlock.statements[1] === forget
     && attemptTry.tryBlock.statements[0] === attempt.parent, 'FORGET_LOCATION');
   const start = method.getStart(file), appendArgs = packedAppends[0].arguments;
   const removals = [...[before[0], confirmTry, forget].map(node => [node.getStart(file) - start, node.end - start]),
-    [appendArgs[3].end - start, appendArgs[4].end - start]].sort((a, b) => b[0] - a[0]);
+    [appendArgs[3].end - start, appendArgs[4].end - start],
+    ...staged.map(node => [node.arguments[0].end - start, node.arguments[1].end - start])].sort((a, b) => b[0] - a[0]);
   let stripped = method.getText(file);
   for (const [begin, end] of removals) stripped = stripped.slice(0, begin) + stripped.slice(end);
   fail(JSON.stringify(tokens(stripped)) === JSON.stringify(tokens(E12_BASE.submit)), 'ONLY_CLOSED_ADDITIONS');
@@ -190,5 +202,26 @@ test('AT027(d) E12 sensitivity: no extra metadata statement, changed flag use or
   ]) {
     let error; try { checkClosedE12(text); } catch (caught) { error = caught; }
     assert.equal(error?.code, expected); const result = { inputSha256: hash(text), expected, actual: error.code }; retain(name, text, result); t.diagnostic(JSON.stringify(result));
+  }
+});
+
+test('AT027(d) sensitivity: only the two named calls may carry a stage name, each its own', t => {
+  const first = 'closedReason(error, "submit")', second = 'closedReason(error, "submit-stop")', permit = 'catch { blockedReason = "RECOVERY_PERMIT_INVALID"; return';
+  assert.equal(source.split(first).length, 2); assert.equal(source.split(second).length, 2); assert.equal(source.split(permit).length, 3);
+  const third = value => source.replace(permit, () => `catch (error) { blockedReason = ${value}; return`);
+  for (const [name, text, expected] of [
+    ['stage-third-name', source.replace(second, 'closedReason(error, "submit-other")'), 'STAGE_NAMES'],
+    ['stage-swapped', source.replace(first, 'closedReason(error, "@")').replace(second, first).replace('closedReason(error, "@")', second), 'STAGE_NAMES'],
+    ['stage-space-inside', source.replace(first, 'closedReason(error, "sub mit")'), 'STAGE_NAMES'],
+    ['stage-template', source.replace(first, () => 'closedReason(error, `submit`)'), 'STAGE_NAMES'],
+    ['stage-third-argument', source.replace(first, 'closedReason(error, "submit", undefined)'), 'STAGE_NAMES'],
+    ['stage-variable', source.replace(first, 'closedReason(error, stage)'), 'STAGE_NAMES'],
+    ['stage-missing', source.replace(first, 'closedReason(error)'), 'STAGE_NAMES'],
+    ['stage-third-call', third(first), 'STAGE_NAMES'],
+    ['plain-third-call', third('closedReason(error)'), 'ONLY_CLOSED_ADDITIONS'],
+  ]) {
+    assert.notEqual(text, source, name);
+    let error; try { checkClosedE12(text); } catch (caught) { error = caught; }
+    assert.equal(error?.code, expected, name); const result = { inputSha256: hash(text), expected, actual: error.code }; retain(name, text, result); t.diagnostic(JSON.stringify(result));
   }
 });

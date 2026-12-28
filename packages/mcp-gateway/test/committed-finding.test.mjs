@@ -2,7 +2,7 @@
 // found rollback or tamper evidence, or an unknown failure) is reported as its own status, never REFUSED, GATEWAY_UNAVAILABLE
 // or OUTCOME_UNKNOWN. It carries committed: true and the finding's code, and is an MCP tool error, so no client re-submits
 // it (a re-submission would duplicate the record). Build first: pnpm -r build.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { IronTrellisError } from "@ramex-labs/irontrellis";
 

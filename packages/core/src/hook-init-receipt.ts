@@ -13,7 +13,9 @@ export function hookInitReceipt(file: string, configDigest: string, history: str
         !/^[0-9a-f]{64}$/.test(configDigest) || !historyId || !/^0x[0-9a-f]{64}$/.test(historyId) ||
         !isAbsolute(file) || !isAbsolute(history) || resolve(history) !== history) return;
     const project = dirname(file), directory = dirname(history);
-    if (file !== join(project, "irontrellis-hook.json") || realpathSync.native(project) !== project ||
+    const original = file === join(project, "irontrellis-hook.json");
+    if (!original && !["claude-code", "codex", "cursor"].some(host => file === join(project, `irontrellis-hook.${host}.json`))) return;
+    if (realpathSync.native(project) !== project ||
         realpathSync.native(directory) !== directory) return;
     const offset = relative(project, directory);
     if (offset !== ".." && !offset.startsWith(".." + sep)) return;
@@ -26,7 +28,7 @@ export function hookInitReceipt(file: string, configDigest: string, history: str
     // history paths and project details out of the receipt itself.
     const version = "irontrellis-hook-init/1";
     const subject = JSON.stringify([version, uid, homedir, project, String(root.dev), String(root.ino),
-      configDigest, history, historyId, String(state.dev), String(state.ino)]);
+      configDigest, history, historyId, String(state.dev), String(state.ino), ...(original ? [] : [file])]);
     const hash = createHash("sha256").update(subject).digest("hex");
     return { uid, directory, path: join(directory, ".irontrellis-init-" + hash + ".json"),
       text: JSON.stringify({ version, hash }) + "\n" };

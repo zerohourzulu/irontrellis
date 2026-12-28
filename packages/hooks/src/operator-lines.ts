@@ -19,6 +19,7 @@ import { appendOperatorLine, countNotRecorded, effectiveAccount, loadBriefingMod
 import type { HistoryView } from "@ramex-labs/irontrellis/internal-operator";
 import { HookConfigError, type HookConfig } from "./config.ts";
 // M6 (FABLE-REVIEW-BUILD-01): the briefing module and the rows data are loaded at a SessionStart only, never on a tool call.
+import { AccountInputError } from "./hook-error.ts";
 import { hookFailure } from "./failure-text.ts";
 import { stopRequested } from "./handover.ts";
 import type { Protocol, ToolDecision } from "./protocols/types.ts";
@@ -127,11 +128,15 @@ export function failureClass(error: unknown, tamper: boolean): HookRefusalClass 
 }
 /**
  * A failure reply (replyFailure, or replyError for a configuration that cannot be loaded): one `refusal` line, or a
- * `fail-open` line when failOpen let the tool call through. The code, subreason and effect are the reply's own (hookFailure).
+ * `fail-open` line when failOpen let the tool call through. The code and effect follow the reply. Account input details stay local.
  */
 export function persistFailure(context: LineContext, error: unknown, klass: HookRefusalClass, failedOpen: boolean): void {
   let facts: { code: string; errorReason?: string; effect: Effect };
-  try { const f = hookFailure(error); facts = { code: f.code, ...(f.subreason === undefined ? {} : { errorReason: f.subreason }), effect: f.effect }; }
+  try {
+    const f = hookFailure(error);
+    const errorReason = error instanceof AccountInputError ? error.operatorReason : f.subreason;
+    facts = { code: f.code, ...(errorReason === undefined ? {} : { errorReason }), effect: f.effect };
+  }
   catch { facts = { code: "INTERNAL_ERROR", effect: "possible" }; }
   write(context, { ...facts, class: klass }, failedOpen ? "fail-open" : "refusal");
 }

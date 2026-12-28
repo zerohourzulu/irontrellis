@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync, withTestCondition } from "./support/spawn-guard.mjs";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { openHistoryStore } from "@ramex-labs/irontrellis";
 import { mapTool } from "../dist/policy.js";
+import { printedWord } from "../dist/shell-quote.js";
+import { claudeCode } from "../dist/protocols/claude-code.js";
+import { codex } from "../dist/protocols/codex.js";
 import { cursor } from "../dist/protocols/cursor.js";
 import { init, initStateRoot, physicalInstallProject } from "../dist/setup.js";
 import { hookHeapRaisePlan } from "../dist/start-plan.js";
@@ -148,4 +151,84 @@ test("an absolute history uses its own spelling of the project for local state",
   assert.ok(report.notes.some(line => line.includes("inside the project")));
   assert.ok(report.warnings.some(line => line.includes("inside the project")));
   t.diagnostic("Verified the local warning and the outermost new state directory's ignore file.");
+});
+
+// A moved project: the config still names the history that was made for its earlier path.
+test("init --force refuses to replace a config that names another history, and prints how to keep it", async (t) => {
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), "it-moved-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const first = join(root, "first name"), moved = join(root, "moved"), stateHome = join(root, "state");
+  mkdirSync(first, { mode: 0o700 });
+  const input = { protocol: cursor, stateHome, allow: [], force: false, acceptSameUserRisk: false, now: Date.now, expiresAt: Date.now() + 86_400_000 };
+  const made = await init({ ...input, project: first });
+  renameSync(first, moved);
+  const config = join(moved, "irontrellis-hook.json"), before = readFileSync(config, "utf8"), fresh = initHistoryPath({ project: moved, stateHome });
+  const said = [];
+  await assert.rejects(init({ ...input, project: moved, force: true, beforeRewrite: (file) => said.push(file) }), (error) => {
+    assert.equal(error.code, "HOOK_REFUSED");
+    assert.ok(error.message.includes("names another history: " + made.history + ". Nothing was created or changed."), error.message);
+    assert.ok(error.message.includes("irontrellis-hook init --agent cursor --dir " + printedWord(moved) + " --force --history " + printedWord(made.history)), error.message);
+    assert.ok(error.message.includes("Check the recorded history ID before proceeding. Choose the default path only to switch histories. If absent, it creates a new history and owner key: irontrellis-hook init --agent cursor --dir " + printedWord(moved) + " --force --history " + printedWord(fresh)), error.message);
+    return true;
+  });
+  assert.deepEqual(said, []);
+  assert.equal(readFileSync(config, "utf8"), before);
+  assert.equal(statSync(fresh, { throwIfNoEntry: false }), undefined, "no second history");
+  const kept = await init({ ...input, project: moved, force: true, history: made.history });
+  assert.deepEqual([kept.created, kept.history], [false, made.history]);
+  const other = await init({ ...input, project: moved, force: true, history: fresh });
+  assert.deepEqual([other.created, other.history], [true, fresh]);
+  // The config now names the history of this path: --force alone works as before.
+  assert.equal((await init({ ...input, project: moved, force: true })).created, false);
+});
+
+// In place: the first init chose its history with --history. Without the refusal, a prohibition in that history no longer counted.
+for (const protocol of [claudeCode, codex, cursor]) test("init --force without --history keeps the history that the first init chose (" + protocol.id + ")", async (t) => {
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), "it-chosen-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, "project"), stateHome = join(root, "state"), history = join(root, "hist", "chosen.jsonl");
+  mkdirSync(project, { mode: 0o700 });
+  const input = { protocol, project, stateHome, allow: [], force: false, acceptSameUserRisk: false, now: Date.now, expiresAt: Date.now() + 86_400_000 };
+  assert.deepEqual([(await init({ ...input, history })).history], [history]);
+  const config = join(project, "irontrellis-hook.json"), before = readFileSync(config, "utf8");
+  await assert.rejects(init({ ...input, force: true }), (error) => error.code === "HOOK_REFUSED" &&
+    error.message.includes("irontrellis-hook init --agent " + protocol.id + " --dir " + printedWord(project) + " --force --history " + printedWord(history)));
+  assert.equal(readFileSync(config, "utf8"), before);
+  assert.equal(statSync(initHistoryPath({ project, stateHome }), { throwIfNoEntry: false }), undefined, "no second history");
+  const kept = await init({ ...input, force: true, history });
+  assert.deepEqual([kept.created, kept.history], [false, history]);
+});
+
+// The recorded file is not there: no command is printed, and neither --force alone nor --history with that path makes a new history.
+test("init --force creates no history where the config names one that is missing (moved project; in place)", async (t) => {
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), "it-missing-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const first = join(root, "first"), moved = join(root, "moved"), stateHome = join(root, "state"), away = join(root, "away.jsonl");
+  mkdirSync(first, { mode: 0o700 });
+  const input = { protocol: claudeCode, stateHome, allow: [], force: true, acceptSameUserRisk: false, now: Date.now, expiresAt: Date.now() + 86_400_000 };
+  const { history } = await init({ ...input, project: first, force: false });
+  const id = JSON.parse(readFileSync(join(first, "irontrellis-hook.json"), "utf8")).historyId;
+  const refused = async (project) => {
+    const config = join(project, "irontrellis-hook.json"), before = readFileSync(config, "utf8");
+    for (const more of [{}, { history }]) {
+      await assert.rejects(init({ ...input, project, ...more }), (error) => {
+        assert.equal(error.code, "HOOK_REFUSED");
+        assert.ok(error.message.includes("names the history " + history + ", and no file is there. Nothing was created or changed."), error.message);
+        assert.ok(error.message.includes("Find the existing history and verify its ID (" + id + ") before choosing --history. A missing path can create a new history."), error.message);
+        assert.doesNotMatch(error.message, /irontrellis-hook init|To keep/);
+        return true;
+      });
+      assert.equal(readFileSync(config, "utf8"), before);
+      for (const path of [history, initHistoryPath({ project, stateHome })]) assert.equal(statSync(path, { throwIfNoEntry: false }), undefined, "no new history");
+    }
+  };
+  renameSync(history, away);
+  await refused(first);
+  renameSync(first, moved);
+  await refused(moved);
+  // Found again: the history is kept. Another path that the operator names starts a new one, as before.
+  renameSync(away, history);
+  assert.deepEqual([(await init({ ...input, project: moved, history })).created], [false]);
+  renameSync(history, away);
+  assert.deepEqual([(await init({ ...input, project: moved, history: join(root, "other.jsonl") })).created], [true]);
 });

@@ -1,6 +1,6 @@
 // Real helper error projection over the accepted replay-shaped B3 fixture.
 // No authenticated Core producer or LOCKED_RELAY_CURRENT facts are fabricated.
-import {test} from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {cpSync,existsSync,mkdirSync,mkdtempSync,realpathSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';

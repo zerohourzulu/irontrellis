@@ -1,6 +1,6 @@
 // Block 4 review regressions that need two OS users (PoC 01/01b and 02 of REVIEW-BLOCK4.md): the owner is this process
 // (root), the agent is uid/gid 65534 (nobody/nogroup, present on Linux distributions and GitHub's ubuntu runners). Runs
-// only as root: locally as the build user here, and in CI through `sudo node --test` (the "two OS users" step).
+// only as root: locally as the build user here, and in CI through `sudo node scripts/with-tmp-guard.mjs --test` (the "two OS users" step).
 //  H1: a reference the agent planted (its own, 0644) naming a loopback "Vault" and a token file is refused by the owner's
 //      doctor: FAIL REFERENCE_REFUSED and ZERO requests to the listener, nothing read from the token file.
 //  H2/M1: in the recommended layout (directory 0750 owner:agent-group, history 0640, reference 0600) doctor --as-agent
@@ -121,6 +121,6 @@ test("H2/M1 (PoC 02): the recommended layout, doctor --as-agent as the agent's u
   has(await asAgent({ SSH_AUTH_SOCK: unrelated.socket }), "OK", "SSH_AGENT_NO_OWNER_KEY");
   // The owner's run of the two-run procedure names the signer.
   const ownerRun = await cli(["doctor", history, "--json"]);
-  has(ownerRun, "OK", "SIGNER_NOT_CHECKED");
+  has(ownerRun, "NOT_CHECKED", "SIGNER_NOT_CHECKED");
   assert.ok(existsSync(`${history}.owner-key.json`));
 });

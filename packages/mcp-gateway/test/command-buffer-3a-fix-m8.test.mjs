@@ -4,7 +4,7 @@
 // provider was installed before a fallible text registration, outside the rollback; and the packed decoder's unprotected
 // finalizers skipped the remaining output releases and the input release when one release failed. Now every duty gets
 // its own attempt, errors kept in execution order with the first primary, and decodeSegment's public translation stays.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../../core/dist/owner-memory-ledger.js';
 import {dedicatedBuffer} from '../../core/dist/staging-buffer.js';

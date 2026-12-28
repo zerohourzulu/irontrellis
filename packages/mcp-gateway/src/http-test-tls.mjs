@@ -19,7 +19,7 @@ function certificates(root){
   const key=join(root,name+'.key'),csr=join(root,name+'.csr'),cert=join(root,name+'.pem'),ext=join(root,name+'.ext');
   run(['req','-new','-newkey','rsa:2048','-nodes','-keyout',key,'-out',csr,'-subj','/CN='+name]);
   writeFileSync(ext,'subjectAltName='+san+'\nextendedKeyUsage='+usage+'\n');
-  run(['x509','-req','-in',csr,'-CA',join(root,'ca.pem'),'-CAkey',join(root,'ca.key'),'-CAcreateserial','-out',cert,'-days','2','-extfile',ext]);
+  run(['x509','-req','-in',csr,'-CA',join(root,'ca.pem'),'-CAkey',join(root,'ca.key'),'-CAserial',join(root,'ca.srl'),'-CAcreateserial','-out',cert,'-days','2','-extfile',ext]);
   result[name]={key:read(key),cert:read(cert),fingerprint:createHash('sha256').update(new X509Certificate(read(cert)).raw).digest('hex')};
  }return result;
 }

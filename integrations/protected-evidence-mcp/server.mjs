@@ -96,9 +96,14 @@ export function createGatewayServer(tool) {
       busy = true;
       try {
         const value = summary(await tool.collect(args), args.operationId);
+        // KNOWN-ISSUES 85: an unresolved repeat is a tool error too, so an agent that branches on isError does not take it for success.
+        const unresolved =
+          value.status === "RECONCILIATION_ONLY" &&
+          value.disposition === "OUTCOME_UNKNOWN";
         return reply(
           value,
-          ["DENIED", "REFUSED", "OUTCOME_UNKNOWN"].includes(value.status),
+          unresolved ||
+            ["DENIED", "REFUSED", "OUTCOME_UNKNOWN"].includes(value.status),
         );
       } catch (error) {
         const safe = [

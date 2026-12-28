@@ -8,7 +8,7 @@
  * nothing extra. Arguments the command would refuse give no plan: no file is read and nothing restarts. */
 import {statSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {HEAP_RAISE_MARKER,LITE_MODE_REFUSAL,liteModeUnsupported,raiseHeapAtStart,type HeapRaisePlan} from '@ramex-labs/irontrellis/internal-memory/heap-start';
+import {HEAP_RAISE_MARKER,LITE_MODE_REFUSAL,liteModeUnsupported,nodeTooOld,raiseHeapAtStart,type HeapRaisePlan} from '@ramex-labs/irontrellis/internal-memory/heap-start';
 import {parseOpsValued,splitOpsSwitches,type OpsOptions} from './ops-argv.ts';
 import {reexecWithYoungGenerationBound} from './young-generation.ts';
 /** The three ops writes and the route names their heap need is read for (revoke is measured; the other two are not). */
@@ -36,6 +36,10 @@ async function opsHeapPlan(argv:readonly string[]):Promise<HeapRaisePlan|undefin
  * marker and never asks for a plan, so the plan (which, for a --config, loads the gateway's config reader) is made only when no
  * marker is set: no module beyond this start set evaluates while the marker is in the environment (Astra-Sec finding 2). */
 export async function startOps(argv:readonly string[]):Promise<void>{
+ // Before anything else loads: core uses functions an older Node does not have, so the command's own refusal output (which loads
+ // core) cannot be used here. One plain sentence, as the hook's.
+ const old=nodeTooOld();
+ if(old!==undefined){process.stderr.write(old+'\n');process.exit(2);}
  // MR-513: refused before any input is read or anything is written (and before the young-generation re-exec).
  if(liteModeUnsupported()){
   // Through the command's own refusal output (exit 2), loaded only on this path so the start set stays as it is otherwise.

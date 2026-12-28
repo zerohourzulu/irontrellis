@@ -97,7 +97,7 @@ for (const kind of ['malformed', '4097 entries', '65 anchors']) {
     assert.equal(child.status, 2, child.stderr + child.stdout); assert.equal(child.stdout, '');
     const output = JSON.parse(child.stderr.trim());
     // MR-173 (f22 step 3, §3): the command prints the whole cause and remedy, then recover-storage's effect sentence.
-    const effect = ' Some files may have been written; check irontrellis-mcp-ops inspect --config <gateway.json>.';
+    const effect = ' Some files may have been written; check the recorded storage generation and its publication in the record directory.';
     assert.equal(output.status, 'REFUSED'); assert.equal(output.reason, 'STORAGE_UNAVAILABLE'); assert.equal(output.detail, error.detail + effect); checkDetail(error.detail);
     assert.deepEqual(snapshot(f), before, 'the repeated real CLI refusal also leaves history and publication unchanged');
     if (bad !== undefined) assert.equal(readFileSync(bad, 'utf8'), '{}', 'the bad anchor is retained for owner review');

@@ -22,8 +22,9 @@ const RECOVERY = "COMMITTED_NEXT_KEYS";
 /**
  * `attested`: the policy is ATTESTED (humanFloor), with attestations for owner:1, owner:2 and next:1 (not next:2); the
  * recovery reveals `revealed` (next:1, or next:1 and next:2) and keeps the policy ATTESTED for the new set (next:1 attested).
+ * `keep`: the current owner keys (key ids) the recovery keeps in the new set.
  */
-async function recoveryHistory(name, seed, { extra = 2, after = 1, attested = false, revealedBoth = false } = {}) {
+async function recoveryHistory(name, seed, { extra = 2, after = 1, attested = false, revealedBoth = false, keep = [] } = {}) {
   const { dir, cleanup } = tempDir(`itw-recsig-${name}-`);
   const O1 = keyPair("owner:1", seed), O2 = keyPair("owner:2", seed + 1), N1 = keyPair("next:1", seed + 2), N2 = keyPair("next:2", seed + 3), X1 = keyPair("x:1", seed + 4);
   let tick = 1_800_000_000_000;
@@ -48,7 +49,7 @@ async function recoveryHistory(name, seed, { extra = 2, after = 1, attested = fa
   for (let i = 0; i < extra; i += 1) await handle.createAgent({ id: `pre-${i}` });
   handle.close();
   const recovered = await core.openLocalOwner({ ...base }).recoverOwnerKeys({
-    revealed: revealedBoth ? [signerOf(N1), signerOf(N2)] : [signerOf(N1)], nextPublicKeys: [X1.credential], ownerPolicy: attested ? await attestedPolicy([N1]) : { threshold: 1, recovery: RECOVERY },
+    revealed: revealedBoth ? [signerOf(N1), signerOf(N2)] : [signerOf(N1)], nextPublicKeys: [X1.credential], keepOwnerKeys: keep, ownerPolicy: attested ? await attestedPolicy([N1]) : { threshold: 1, recovery: RECOVERY },
   });
   const owner = core.openLocalOwner({ ...base, signer: signerOf(N1) });
   for (let i = 0; i < after; i += 1) await owner.createAgent({ id: `post-${i}` });
@@ -250,6 +251,138 @@ test("supersede by a recovery signer (L = previousHead): a thief's heads after r
   }
 });
 
+test("a recovery's head that a thief of the lost key delivered, and the thief's head after it: the recovery without its chain is refused 409 STALE_PREVIOUS and nothing is recorded; the owner's chain then replaces both; without a later head it is recorded as before; restart and check-log", async () => {
+  for (const later of [true, false]) {
+    const h = await recoveryHistory(later ? "later" : "alone", later ? 0x6431 : 0x6441);
+    const dir = join(h.dir, "witness");
+    let handle = await startWitness({ dir });
+    let client = new TestClient(handle.url, handle.witness.verifierKey);
+    try {
+      await feed(client, h, h.r - 1);
+      const heads = `/v1/histories/${h.historyId}/heads`, events = `/v1/histories/${h.historyId}/key-events`, thief = signerOf(h.O1);
+      // owner:1 (lost or stolen) is in force at r here: the genuine head r with its statement, then a head of the thief's.
+      assert.equal((await client.post(heads, await h.sign(thief, h.heads[h.r], h.heads[h.r - 1]))).status, 201);
+      const forged = await h.sign(thief, { hash: `0x${"b7".repeat(32)}`, position: h.r + 2, canonicalTime: h.heads[h.r].canonicalTime + 2 }, h.heads[h.r]);
+      if (later) assert.equal((await client.post(heads, forged)).status, 201);
+      const before = await sizeOf(client), statement = await h.statement(h.r, h.r - 1);
+      const plain = await client.post(events, h.keyEvent(h.r, { statement }));
+      if (!later) {
+        assert.equal(plain.status, 201, plain.text);
+        assert.deepEqual([plain.json.receipt.entry.kind, plain.json.latest.head], ["ROTATED", h.heads[h.r]]);
+      } else {
+        for (const reply of [plain, await client.post(events, h.keyEvent(h.r))]) {
+          assert.deepEqual([reply.status, reply.json.error?.code], [409, "STALE_PREVIOUS"], reply.text);
+          assert.match(reply.json.error.message, /chain/);
+          assert.deepEqual(reply.json.latest.head, forged.statement.head);
+        }
+        assert.equal(await sizeOf(client), before, "nothing was recorded");
+        const replaced = await client.post(events, h.keyEvent(h.r, { chain: statement }));
+        assert.equal(replaced.status, 201, replaced.text);
+        assert.deepEqual([replaced.json.superseded.entry.supersededCount, replaced.json.latest.head], [2, h.heads[h.r]]);
+      }
+      assert.equal((await client.post(heads, await h.statement(h.r + 1, h.r))).status, 201, "the new key's next head");
+      [handle, client] = await restart(handle, dir);
+      assert.deepEqual((await client.get(`/v1/histories/${h.historyId}`)).json.latest.head, h.heads[h.r + 1]);
+      await handle.close();
+      const report = audit(dir, handle);
+      handle = undefined;
+      assert.equal(report.ok, true, JSON.stringify(report.problems));
+    } finally {
+      await handle?.close();
+      h.cleanup();
+    }
+  }
+});
+
+/** The recovery's own hash with another time, signed by a key in force at r: the witness held it before the recovery arrived. */
+const retimedHead = (h, shift = 1000) => ({ ...h.heads[h.r], canonicalTime: h.heads[h.r].canonicalTime + shift });
+const NOT_THE_TIME = /the head held at \d+ names canonicalTime \d+, not the rotation's timestamp/;
+
+test("a recovery whose own hash with another time (a second later, or one millisecond earlier) is held, signed with a lost key: refused without a chain; the recovery-signed chain replaces it; twice; a restart in between; and a second witness that was a head behind takes the chain by the old key from the head it held", async () => {
+  for (const [n, [later, shift]] of [[false, 1000], [true, 1000], [false, -1], [true, -1]].entries()) {
+    const h = await recoveryHistory(`ret${n}`, 0x6461 + 16 * n), thief = signerOf(h.O1);
+    const heads = `/v1/histories/${h.historyId}/heads`, events = `/v1/histories/${h.historyId}/key-events`, statement = await h.statement(h.r, h.r - 1);
+    const forged = await h.sign(thief, { hash: `0x${"ba".repeat(32)}`, position: h.r + 2, canonicalTime: h.heads[h.r].canonicalTime + 1001 }, h.heads[h.r]);
+    const handles = [];
+    try {
+      for (const last of [h.r - 1, h.r - 2]) {
+        const dir = join(h.dir, `witness-${last}`), behind = last === h.r - 2;
+        let handle = await startWitness({ dir }), client = new TestClient(handle.url, handle.witness.verifierKey);
+        handles.push(() => handle.close());
+        await feed(client, h, last);
+        assert.equal((await client.post(heads, await h.sign(thief, retimedHead(h, shift), h.heads[last]))).status, 201);
+        if (later) assert.equal((await client.post(heads, forged)).status, 201);
+        const before = await sizeOf(client);
+        const refusals = [h.keyEvent(h.r), h.keyEvent(h.r, { statement }), ...(behind ? [h.keyEvent(h.r, { chain: statement })] : [])];
+        for (const again of [false, true]) {
+          if (again) [handle, client] = await restart(handle, dir);
+          for (const body of refusals) {
+            const reply = await client.post(events, body);
+            assert.deepEqual([reply.status, reply.json.error?.code], [400, "KEY_EVENT_INVALID"], reply.text);
+            assert.match(reply.json.error.message, NOT_THE_TIME);
+          }
+        }
+        assert.equal(await sizeOf(client), before, "nothing was recorded");
+        const body = h.keyEvent(h.r, { chain: behind ? await h.sign(thief, h.heads[h.r], h.heads[last]) : statement });
+        const replaced = await client.post(events, body);
+        assert.equal(replaced.status, 201, replaced.text);
+        assert.deepEqual([replaced.json.superseded.entry.supersededCount, replaced.json.latest.head], [later ? 2 : 1, h.heads[h.r]]);
+        assert.deepEqual(logLines(dir).slice(before).map((line) => [line.entry.kind, line.entry.version === t.WITNESS_ENTRY_VERSION_2]), behind ? [["SUPERSEDED", false], ["HEAD", false], ["ROTATED", false]] : [["SUPERSEDED", false], ["HEAD", true]]);
+        assert.equal((await client.post(events, body)).status, 200, "the owner sends it twice");
+        [handle, client] = await restart(handle, dir);
+        assert.equal((await client.post(events, body)).status, 200, "and after a restart");
+        assert.equal(await sizeOf(client), before + (behind ? 3 : 2));
+        assert.equal((await client.post(heads, await h.statement(h.r + 1, h.r))).status, 201, "the new key's next head");
+        await handle.close();
+        const report = audit(dir, handle);
+        assert.equal(report.ok, true, JSON.stringify(report.problems));
+      }
+    } finally {
+      for (const close of handles) await close().catch(() => {});
+      h.cleanup();
+    }
+  }
+});
+
+test("a key that the recovery keeps signed that head: no chain replaces it, live or in the replay of a planted SUPERSEDED; the same head by a key that was not kept is replaced", async () => {
+  const h = await recoveryHistory("retkept", 0x64c1, { keep: ["owner:1"] });
+  assert.deepEqual(h.events[h.r].data.ownerKeys.map((key) => key.keyId).sort(), ["next:1", "owner:1"]);
+  const heads = `/v1/histories/${h.historyId}/heads`, events = `/v1/histories/${h.historyId}/key-events`, previous = h.heads[h.r - 1];
+  const chains = [await h.statement(h.r, h.r - 1), await h.sign(signerOf(h.O1), h.heads[h.r], previous), await h.sign(signerOf(h.O2), h.heads[h.r], previous)];
+  try {
+    for (const [pair, kept] of [[h.O1, true], [h.O2, false]]) for (const [n, chain] of chains.entries()) {
+      const dir = join(h.dir, `witness-${kept}-${n}`), handle = await startWitness({ dir }), client = new TestClient(handle.url, handle.witness.verifierKey);
+      try {
+        await feed(client, h, h.r - 1);
+        assert.equal((await client.post(heads, await h.sign(signerOf(pair), retimedHead(h), previous))).status, 201);
+        const lines = logLines(dir), size = lines.length, lookup = (index) => lines[index].entry;
+        const reply = await client.post(events, h.keyEvent(h.r, { chain }));
+        if (kept) {
+          assert.deepEqual([reply.status, reply.json.error?.code], [400, "KEY_EVENT_INVALID"], reply.text);
+          assert.match(reply.json.error.message, NOT_THE_TIME);
+          assert.equal(await sizeOf(client), size, "nothing was recorded");
+        } else assert.equal(reply.status, 201, reply.text);
+        // The replay judges the same: the entry a witness without this rule would have written.
+        const held = retimedHead(h);
+        const planted = (signed) => ({ version: t.WITNESS_ENTRY_VERSION, kind: "SUPERSEDED", historyId: h.historyId, rotation: h.events[h.r], previousHead: h.ref(h.r - 1), rotationHead: h.ref(h.r), chain: signed,
+          supersededFromIndex: size - 2, supersededToIndex: size, supersededLatest: { position: held.position, hash: held.hash, index: size - 1 }, supersededCount: 1, receivedAt: 1 });
+        const retimedChain = await h.sign(signerOf(h.O2), held, previous);
+        for (const verify of [true, false]) {
+          const replay = (entry) => {
+            assert.equal(t.validateEntry(entry), null);
+            const state = witnessLib.emptyState();
+            for (const line of lines) assert.equal(witnessLib.applyEntry(state, line.entry, line.index, { verify, lookup }), null);
+            return witnessLib.applyEntry(state, entry, size, { verify, lookup });
+          };
+          if (kept) assert.match(replay(planted(chain)), NOT_THE_TIME);
+          else assert.equal(replay(planted(chain)), null);
+          assert.match(replay(planted(retimedChain)), /a statement of the rotation's head names canonicalTime/, "the chain's own time is always checked");
+        }
+      } finally { await handle.close(); }
+    }
+  } finally { h.cleanup(); }
+});
+
 test("a supersede across a gap (the witness holds a head before r - 1 and a thief's heads after it): RECOVERY_SUPERSEDE_GAP, nothing appended", async () => {
   const h = await recoveryHistory("supgap", 0x6501);
   const dir = join(h.dir, "witness");
@@ -268,6 +401,48 @@ test("a supersede across a gap (the witness holds a head before r - 1 and a thie
     assert.equal(await sizeOf(client), before);
   } finally {
     await handle.close();
+    h.cleanup();
+  }
+});
+
+test("a recovery whose head the lost key signed onto a head before r - 1, and a thief's head after it: the recovery-signed statement is refused and nothing is recorded, because the witness cannot know that no chain will come: the same statement is public at another witness, and a chain by the old key still replaces both heads", async () => {
+  const h = await recoveryHistory("gapheld", 0x6451);
+  const dir = join(h.dir, "witness");
+  const first = await startWitness({ dir: join(h.dir, "first") });
+  let handle = await startWitness({ dir });
+  let client = new TestClient(handle.url, handle.witness.verifierKey);
+  try {
+    const heads = `/v1/histories/${h.historyId}/heads`, events = `/v1/histories/${h.historyId}/key-events`, thief = signerOf(h.O1);
+    // Another witness has the recovery: its statement, signed by the revealed key, can be read there by anyone.
+    const other = new TestClient(first.url, first.witness.verifierKey);
+    await feed(other, h, h.r - 1);
+    assert.equal((await other.post(events, h.keyEvent(h.r, { statement: await h.statement(h.r, h.r - 1) }))).status, 201);
+    const copied = (await other.get(`${heads}/${h.r}`)).json.receipt.entry.signedStatement;
+    assert.equal(copied.keyId, h.N1.keyId);
+    // This one is a head behind (r - 2) when the thief comes.
+    await feed(client, h, h.r - 2);
+    assert.equal((await client.post(heads, await h.sign(thief, h.heads[h.r], h.heads[h.r - 2]))).status, 201);
+    const forged = await h.sign(thief, { hash: `0x${"b9".repeat(32)}`, position: h.r + 2, canonicalTime: h.heads[h.r].canonicalTime + 2 }, h.heads[h.r]);
+    assert.equal((await client.post(heads, forged)).status, 201);
+    const before = await sizeOf(client);
+    for (const [body, answer] of [[h.keyEvent(h.r, { statement: copied }), [400, "RECOVERY_SUPERSEDE_GAP"]], [h.keyEvent(h.r, { chain: copied }), [400, "RECOVERY_SUPERSEDE_GAP"]], [h.keyEvent(h.r), [409, "STALE_PREVIOUS"]]]) {
+      const reply = await client.post(events, body);
+      assert.deepEqual([reply.status, reply.json.error?.code], answer, reply.text);
+    }
+    assert.equal(await sizeOf(client), before, "nothing was recorded");
+    [handle, client] = await restart(handle, dir);
+    // The owner finds the old key again (a backup, a co-owner): its chain from the head this witness did hold.
+    const replaced = await client.post(events, h.keyEvent(h.r, { chain: await h.sign(signerOf(h.O1), h.heads[h.r], h.heads[h.r - 2]) }));
+    assert.equal(replaced.status, 201, replaced.text);
+    assert.deepEqual([replaced.json.superseded.entry.supersededCount, replaced.json.latest.head], [2, h.heads[h.r]]);
+    assert.equal((await client.post(heads, await h.statement(h.r + 1, h.r))).status, 201, "the new key's next head");
+    await handle.close();
+    const report = audit(dir, handle);
+    handle = undefined;
+    assert.equal(report.ok, true, JSON.stringify(report.problems));
+  } finally {
+    await handle?.close();
+    await first.close();
     h.cleanup();
   }
 });

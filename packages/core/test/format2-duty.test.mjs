@@ -5,7 +5,7 @@
 // and the replay rules (their segmented-store internals are E3's store tests). T6 (BUILD §4): describe → activate →
 // dispose → contest → inspect, idempotent repeats, and the fresh-eligibility refusal when the attester session expires
 // between the two signatures; T6's budget-survives-handover half is `format2-api.test.mjs` ("a roleIds budget … after succeed()").
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 

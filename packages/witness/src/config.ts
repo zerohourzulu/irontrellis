@@ -119,12 +119,13 @@ export function normalizeConfig(value: unknown): WitnessConfig {
   });
 }
 
-export function loadConfig(path: string): WitnessConfig {
+/** `otherwise`: what a caller that can do without the file adds to the refusal. */
+export function loadConfig(path: string, otherwise = ""): WitnessConfig {
   let text: string;
   try {
     text = readRegularFileSync(path, "utf8");
   } catch (error) {
-    throw new ConfigError(`cannot read the config ${path}: ${causeToken(error)}`);
+    throw new ConfigError(`cannot read the config ${path}: ${causeToken(error)}${otherwise}`);
   }
   let value: unknown;
   try {
@@ -171,12 +172,13 @@ export function assertPrivate(path: string, what: string): void {
   if ((mode & 0o077) !== 0) throw new ConfigError(`${what} ${path} is accessible by other users (mode ${mode.toString(8).padStart(4, "0")}); run chmod 600 on it`);
 }
 
-export function loadWitnessKey(path: string): WitnessKey {
+/** `otherwise`: as loadConfig. */
+export function loadWitnessKey(path: string, otherwise = ""): WitnessKey {
   let value: unknown;
   try {
     value = JSON.parse(readRegularFileSync(path, "utf8"));
   } catch (error) {
-    throw new ConfigError(`cannot read the witness key ${path}: ${causeToken(error)}`);
+    throw new ConfigError(`cannot read the witness key ${path}: ${causeToken(error)}${otherwise}`);
   }
   assertPrivate(path, "the witness key");
   if (!isRecord(value) || value.version !== KEY_FILE_VERSION || typeof value.name !== "string" || typeof value.privateKey !== "string" || typeof value.publicKey !== "string") {

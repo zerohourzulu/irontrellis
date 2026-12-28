@@ -39,8 +39,6 @@ let generations=0;
  * speculative insertion or replacement index can increase this allowance. */
 export const RESIDENT_ARENA_BYTES=32*1024*1024;
 const INITIAL_BYTES=1024*1024, CHUNK_BYTES=16*PAGE;
-/** The largest record a page takes (larger rows stay on the physical path). */
-export const RESIDENT_RECORD_BYTES=PAGE-HEADER;
 
 /** Process figures for the opt-in progress line (IRONTRELLIS_REPLAY_PROGRESS=1), written by a stage-3A ledger at its first
  * close: owners whose arena is live and the arena pages in use summed over them, each with its peak since the previous

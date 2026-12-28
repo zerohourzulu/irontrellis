@@ -1,6 +1,6 @@
 // MEM-01 Stage 2: T-LED-02 scripted differential (helpers in test/support/ledger-differential.mjs). The baseline ledger
 // class (012699c) and the candidate run the same seeded sequences; zero differences pass, with each step on and off.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import {runSequence} from './support/ledger-differential.mjs';
 import {setLedgerSeamsForTests} from '#test-seams';
 const N=Number(process.env.IRONTRELLIS_TEST_TLED02_SEQUENCES??'10000');

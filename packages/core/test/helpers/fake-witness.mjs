@@ -28,6 +28,8 @@ const isHeadRef = (value) => isRecord(value) && hasExactKeys(value, ["hash", "po
 const sameRef = (a, b) => a !== null && a !== undefined && b !== undefined && a.hash === b.hash && a.position === b.position;
 /** Equivocation evidence cap (like the server): one entry per position, at most this many per history. */
 const MAX_EQUIVOCATIONS_PER_HISTORY = 64;
+/** Like the server: from this many on, a conflict signed by a retired owner key is answered from the cap. */
+const MAX_EQUIVOCATIONS_BY_RETIRED_KEYS = 32;
 const refKey = (ref) => `${ref.position}:${ref.hash}`;
 /** Epochs as the wire carries them (like the server's epochsWire): keys, and the next-key commitment when known. */
 const wireEpochs = (epochs) => epochs.map((epoch) => ({
@@ -172,7 +174,7 @@ export async function startFakeWitness(options = {}) {
       let index = history.equivocationsByPosition.get(head.position);
       if (index !== undefined) {
         if (canonical(entries[index].second) !== canonical(signed)) state.cappedEquivocations += 1;
-      } else if (history.equivocations >= MAX_EQUIVOCATIONS_PER_HISTORY) {
+      } else if (history.equivocations >= (history.epochs.at(-1).keys.some((key) => key.keyId === signed.keyId) ? MAX_EQUIVOCATIONS_PER_HISTORY : MAX_EQUIVOCATIONS_BY_RETIRED_KEYS)) {
         index = history.lastEquivocationIndex;
         state.cappedEquivocations += 1;
       } else {
@@ -244,11 +246,26 @@ export async function startFakeWitness(options = {}) {
       return error(400, INVALID, `a different key event with event id ${event.id} is already recorded`);
     }
     if (eventHead.position !== previousHead.position + 1) return error(400, INVALID, "the event head must follow previousHead");
+    // Like the server's rotationTimeProblem and chainReplacesRetimed: in format 2 the rotation's head has the event's timestamp. A
+    // head held with its hash and another time keeps the rotation out, unless a chain from an earlier head replaces it.
+    const made = history.domain.version === "2" ? recoveryHeadOf(previousHead, event) : undefined;
+    let retimed = false;
+    if (made !== undefined) {
+      const wrongTime = (head) => head?.position === eventHead.position && head.canonicalTime !== made.canonicalTime;
+      if ([request.statement, request.chain].some((signed) => wrongTime(signed?.statement?.head))) return error(400, "INVALID_STATEMENT", "a statement of the rotation's head names another time than the rotation's timestamp");
+      const there = history.heads.get(eventHead.position);
+      retimed = there !== undefined && there.hash === eventHead.hash && wrongTime(entries[there.index].signedStatement.statement.head);
+      const last = validateSignedHeadStatement(request.chain) === null ? request.chain.statement.previous : null, start = last === null ? undefined : history.heads.get(last.position);
+      if (retimed && !(start?.hash === last?.hash && start?.index < there.index && !event.data.ownerKeys.some((key) => key.keyId === entries[there.index].signedStatement.keyId))) {
+        return error(400, INVALID, "the head held at the rotation's position names another time than the rotation's timestamp");
+      }
+    }
     const current = history.epochs.at(-1);
     if (eventHead.position < current.fromPosition) return error(400, INVALID, "key event out of order");
     const verdict = verifyRotationEvent(event, { domain: history.domain, previousHead, epochs: history.epochs,
       ...(history.domain.version === "2" ? { historyId: history.historyId } : {}), algorithm: "sha256" });
     if (!verdict.ok) return error(400, INVALID, verdict.reason);
+    if (retimed && !verdict.preRotated) return error(400, INVALID, "the head held at the rotation's position names another time than the rotation's timestamp");
     const recordKeyEvent = () => {
       const at = (head) => ({ hash: head.hash, position: head.position });
       const index = append({ version: WITNESS_ENTRY_VERSION, kind: "ROTATED", historyId: history.historyId, rotation: event, previousHead: at(previousHead), rotationHead: at(eventHead), receivedAt: clock() });
@@ -260,7 +277,10 @@ export async function startFakeWitness(options = {}) {
     };
     const latest = latestRef(history);
     const held = history.heads.get(eventHead.position);
-    const holdsEventHead = held !== undefined && held.hash === eventHead.hash;
+    const holdsEventHead = held !== undefined && held.hash === eventHead.hash && !retimed;
+    // Like the server's retiredLatestAfter: a head after the rotation's, by a key it retires, that a chain can replace.
+    const retiredLatest = holdsEventHead && verdict.preRotated && history.latest.index > held.index && [...history.heads.values()].some((head) => head.index < held.index)
+      && !verdict.epochs.at(-1).keys.some((key) => key.keyId === entries[history.latest.index].signedStatement.keyId);
     // The witness recovery signer, like the server (decideRecoveryKeyEvent): an attachment by a key the rotation reveals.
     const epochAtHead = history.epochs.findLast((epoch) => epoch.fromPosition <= eventHead.position);
     const recoverySignerOf = (signed) => {
@@ -287,7 +307,7 @@ export async function startFakeWitness(options = {}) {
         if (!verifySignedHeadStatement(item.signed, (position) => (position === eventHead.position ? [item.key] : [])).ok) return error(400, "SIGNATURE_INVALID", `${item.name} does not verify with the revealed key`);
         if (signerClass(epochAtHead?.policy, epochAtHead?.keys ?? [], item.key, statement.head.canonicalTime) !== "HUMAN") return error(400, "WITNESS_SIGNER_UNQUALIFIED", `${item.name}: the recovery signer is not HUMAN`);
       }
-      if (holdsEventHead) return { status: 201, body: replyOf(recordKeyEvent()) };
+      if (holdsEventHead && !retiredLatest) return { status: 201, body: replyOf(recordKeyEvent()) };
       const recovery = delivered.filter((item) => item.key !== undefined);
       const appendRecoveryHead = (signed) => {
         const head = signed.statement.head;
@@ -327,7 +347,10 @@ export async function startFakeWitness(options = {}) {
       history.supersededEpochs.add(current.fromPosition);
       return { status: 201, body: replyOf(appendRecoveryHead(chain.signed), { superseded: receiptOf(supersededIndex) }) };
     }
-    if (holdsEventHead && (request.chain === undefined || sameRef(eventHead, latest))) return { status: 201, body: replyOf(recordKeyEvent()) };
+    if (holdsEventHead && (request.chain === undefined || sameRef(eventHead, latest))) {
+      if (retiredLatest) return logError(history, nonce, 409, "STALE_PREVIOUS", "the latest head comes after the rotation's and is signed by a key it retires; send the rotation with its chain", { latest: latestOf(history) });
+      return { status: 201, body: replyOf(recordKeyEvent()) };
+    }
     if (!holdsEventHead) {
       for (const [name, signed] of [["statement", request.statement], ["chain", request.chain]]) {
         if (signed === undefined) continue;
@@ -416,7 +439,10 @@ export async function startFakeWitness(options = {}) {
     }
     if (method === "GET" && path === "/v1/entries") {
       const start = Number(query.get("start")), end = Math.min(Number(query.get("end")), tree.size, Number(query.get("start")) + 1000);
-      return { status: 200, body: { start, entries: entries.slice(start, end) } };
+      // Like the server: a page ends before it passes 3 MiB of log lines, and holds at least one entry.
+      let stop = start, bytes = 0;
+      while (stop < end && ((bytes += Buffer.byteLength(canonical({ index: stop, entry: entries[stop] })) + 1) <= 3 * 1024 * 1024 || stop === start)) stop += 1;
+      return { status: 200, body: { start, entries: entries.slice(start, stop) } };
     }
     const match = /^\/v1\/histories\/(0x[0-9a-f]{64})(\/heads|\/key-events|\/heads\/(\d+))?$/.exec(path);
     if (match === null) return error(404, "NOT_FOUND", `no route ${method} ${path}`);
@@ -544,6 +570,8 @@ export async function startFakeWitness(options = {}) {
       tree = new MerkleTree();
       for (const entry of entries) tree.append(entryLeafHash(entry));
     },
+    /** Record a HEAD entry for `signed` as the latest without asking whether it follows (a witness that shows a conflicting head). */
+    forceHead(historyId, signed) { appendHeadEntry(histories.get(historyId), signed); },
     /** Sign checkpoints with another key from now on (the configured verifier key no longer verifies them). */
     wrongKey() { signer = noteSignerFromSeed(name, seedOf(9999)); },
     /** Every HEAD statement the witness recorded for a history, oldest first. */

@@ -20,7 +20,7 @@ from typing import Any
 
 from .adapters import derive_adapter_identity_for_accepted_admission
 from .canonical import (
-    MAX_PROTOCOL_BIGINT, BigInt, CanonicalError, canonical_encode, capture_value, is_amount, is_chain_id, is_content_hash, is_ethereum_address,
+    MAX_PROTOCOL_BIGINT, TOOL_FAILURES, BigInt, CanonicalError, canonical_encode, capture_value, is_amount, is_chain_id, is_content_hash, is_ethereum_address,
     is_identifier, is_u53, utf8_length,
 )
 from .crypto.suites import is_signature_65, suite_for
@@ -1208,6 +1208,8 @@ def _verify_session_signature(session: RuntimeSessionRecord, content_hash: str, 
     try:
         suite = suite_for(session.credential_scheme)
         return suite.is_signature(signature) and suite.is_credential(session.credential_address_key) and suite.verify(content_hash, signature, session.credential_address_key)
+    except TOOL_FAILURES:
+        raise
     except Exception:
         return False
 
@@ -1351,7 +1353,12 @@ def _occupied_nonce_denial(state: Any, candidate: Candidate) -> Rec | None:
 
 
 def authorize_state(state: Any, body: Rec, administrative: AdministrativeRequirements | None = None) -> Rec:
-    """Spec 02 §4–§6 against an already replayed state, no replay inside."""
+    """Spec 02 §4–§6 against an already replayed state, no replay inside.
+
+    The answer holds for the supplied state and ``evaluationTime`` only, and it reserves nothing. This package cannot act or
+    record: before acting, the TypeScript engine must authorize the exact request against the current trusted history and
+    time, including the current session, role tenure and remaining budget.
+    """
     if not _body_is_structurally_valid(body, _is_legacy(state)):
         return indeterminate(AUTHORIZATION_VERSION, "INVALID_INPUT")
     staged = _stage(state, body, administrative)
@@ -1417,7 +1424,10 @@ def _replay_indeterminate(result: ReplayResult) -> Rec:
 
 
 def authorize_portable(value: Any, replay_fn: Any = None) -> Rec:
-    """Spec 02 §2.3: capture, structural check, replay, then :func:`authorize_state`."""
+    """Spec 02 §2.3: capture, structural check, replay, then :func:`authorize_state`.
+
+    The answer holds for the supplied events and ``evaluationTime`` only; nothing here shows that they are the latest history.
+    """
     from .replay import replay as default_replay
 
     status, body = capture_authority_operation(value, "AUTHORIZE")

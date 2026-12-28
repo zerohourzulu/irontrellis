@@ -1,5 +1,5 @@
 // MR-539 H10. Run the real selection and receipt states with local decisions only.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { prepareGuardDelivery } from "../dist/guard-delivery.js";

@@ -96,4 +96,38 @@ export async function checkPreviews(t, host, file, events) {
     assert.deepEqual(await preview([...args, "--dry-run"]), report);
     assert.deepEqual(await preview([...args, "--dry-run", "--json"]), report);
   });
+
+  await t.test("a reserved project policy stops installation but leaves the removal preview available", async () => {
+    const sibling = join(project, host === "codex" ? "irontrellis-hook.cursor.json" : "irontrellis-hook.codex.json");
+    writeFileSync(sibling, "{}\n", { flag: "wx" });
+    const before = snapshot(directory);
+    const run = async args => {
+      const stdout = [], stderr = [];
+      const collect = target => new Writable({ write(chunk, _encoding, done) { target.push(chunk); done(); } });
+      const code = await main(["install", host, ...scope, "--json", ...args], {
+        cwd, env, stdin: Readable.from([]), stdout: collect(stdout), stderr: collect(stderr),
+      });
+      assert.deepEqual(snapshot(directory), before);
+      assert.equal(readFileSync(account).equals(record), true);
+      assert.equal(readFileSync(settings).equals(handlers), true);
+      return { code, out: Buffer.concat(stdout).toString(), err: Buffer.concat(stderr).toString() };
+    };
+    for (const flags of [[], ["--dry-run"]]) {
+      const refusal = await run(flags);
+      assert.equal(refusal.code, 1);
+      assert.equal(refusal.out, "");
+      assert.ok(refusal.err.includes(sibling));
+      assert.match(refusal.err, /Nothing was written/);
+      assert.match(refusal.err, /irontrellis doctor/);
+    }
+    const removal = await run(["--remove"]);
+    assert.equal(removal.code, 0);
+    assert.equal(removal.err, "");
+    const report = JSON.parse(removal.out);
+    assert.equal(report.action, "remove");
+    assert.equal(report.written, false);
+    assert.equal(report.remaining, 0);
+    assert.equal(isDeepStrictEqual(report.removed, saved.entries[0]), true);
+    assert.deepEqual(report.hostChange.events, events);
+  });
 }

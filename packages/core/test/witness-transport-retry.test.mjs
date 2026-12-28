@@ -1,7 +1,7 @@
 // Transport recovery (Astra 20261213T030938Z, option 1): an idempotent GET whose pooled connection the server had already
 // closed (a failure before any response) is sent once more, on a fresh connection, within the same deadline. Never a POST,
 // never twice, never through a custom transport that cannot promise a fresh connection (that limit is said).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
 import { startFakeWitness } from "./helpers/fake-witness.mjs";

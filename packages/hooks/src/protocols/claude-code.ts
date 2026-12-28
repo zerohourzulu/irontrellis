@@ -82,6 +82,15 @@ const parse = (eventName: string, payload: Readonly<Record<string, unknown>>): H
   }
 };
 
+/**
+ * Tools of current Claude Code versions that only read, or change nothing but the session itself. Under the default rules of
+ * earlier releases each was an "ask" on every call, so `init --force` names them. Agent (the newer name of Task), Skill,
+ * SendMessage, ListMcpResourcesTool (it reaches every connected server) and every tool the default rules don't name stay referred
+ * to the user.
+ */
+export const ADDED_READ_ONLY: readonly string[] = Object.freeze(["ListAgents", "CronList", "TaskGet", "TaskList", "LSP", "WaitForMcpServers", "ReadNotifications",
+  "TaskCreate", "TaskUpdate", "SetGoal", "ReportFindings", "StructuredOutput", "SubagentHandback", "TaskStop"]);
+
 export const claudeCode: Protocol = Object.freeze({
   id: "claude-code" as const,
   name: "Claude Code",
@@ -130,7 +139,7 @@ export const claudeCode: Protocol = Object.freeze({
     sideEffecting: [
       { tool: "Bash", action: "run-shell", resource: "repo:${project}" },
       // MR-478 (Astra-class HIGH found in the F-C proof's authoring): Claude Code's PowerShell tool (on by default on Windows) and
-      // Monitor run a shell command too (protect.ts SHELL_TOOLS); unmapped, they were referred to the user, never authorized.
+      // Monitor run a shell command too (shell-words.ts SHELL_TOOLS); unmapped, they were referred to the user, never authorized.
       { tool: "PowerShell", action: "run-shell", resource: "repo:${project}" },
       { tool: "Monitor", action: "run-shell", resource: "repo:${project}" },
       { tool: "Write", action: "write-file", resource: "repo:${project}" },
@@ -138,7 +147,10 @@ export const claudeCode: Protocol = Object.freeze({
       { tool: "MultiEdit", action: "write-file", resource: "repo:${project}" },
       { tool: "NotebookEdit", action: "write-file", resource: "repo:${project}" },
       { tool: "mcp__*", action: "call-mcp", resource: "mcp:${server}" },
+      // Reading an MCP server's resource is a call to that server; the tool's input names it (as configured, where an mcp__ name
+      // has every other character than a letter, a digit, "_" and "-" replaced by "_").
+      { tool: "ReadMcpResourceTool", action: "call-mcp", resource: "mcp:${tool_input.server}" },
     ],
-    readOnly: ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "TodoRead", "Task", "AskUserQuestion", "NotebookRead", "BashOutput", "ToolSearch", "EnterPlanMode", "ExitPlanMode"],
+    readOnly: ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "TodoRead", "Task", "AskUserQuestion", "NotebookRead", "BashOutput", "ToolSearch", "EnterPlanMode", "ExitPlanMode", ...ADDED_READ_ONLY],
   }),
 });

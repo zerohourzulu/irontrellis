@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { dirname, join, parse, resolve, sep } from "node:path";
 import { openNewFileAtName, windowsFileRules, windowsFinalPathIs } from "@ramex-labs/irontrellis/platform";
-import { GatewayError, historySizeError, isPrivateMode, check, checkAt, codeOf, describeError, withFields } from "./data.ts";
+import { GatewayError, historySizeError, isPrivateMode, check, checkAt, codeOf, describeError, explained, withFields, withOperatorStep } from "./data.ts";
 import { WALK } from "#test-seams";
 
 function ownSeam<T extends object, K extends keyof T>(seams: T, key: K): T[K] | undefined {
@@ -47,7 +47,13 @@ const euid = (): number | undefined => (typeof process.geteuid === "function" ? 
 type WalkStat = Stats | BigIntStats;
 const owned = (s: WalkStat): boolean => { const me = euid(); return me === undefined || Number(s.uid) === me; };
 const unsafe = (path: string, why: string): GatewayError => new GatewayError("PRIVATE_FILE_INVALID", false, `${path} ${why}`);
-const changed = (path: string): GatewayError => new GatewayError("WALK_CHANGED", false, `${path} changed during the walk; nothing further was read or written. Take the snapshot again with every writer of this directory stopped.`);
+const changed = (path: string): GatewayError => new GatewayError("WALK_CHANGED", false, `${path} changed during the walk; nothing further was read or written. Run the command again with every writer of this directory stopped.`);
+const OPEN_NOT_POSSIBLE: ReadonlySet<string> = new Set(["EMFILE", "ENFILE", "ENOMEM", "EACCES", "EPERM", "EIO"]);
+/** A system error of the look itself (no descriptor or memory left, no permission, a disk error): it says nothing about the entry. */
+export const lookFailed = (error: unknown): boolean => !(error instanceof GatewayError) && OPEN_NOT_POSSIBLE.has(codeOf(error) ?? "");
+/** Why an open failed: the system's own error when the look failed; anything else is unsafe as before. O_NOFOLLOW gives a link its
+ * own error (ELOOP or ENOTDIR), which is none of those codes. Windows has no O_NOFOLLOW: there the lstat after the open refuses a link. */
+const openRefusal = (error: unknown, path: string, why: string): unknown => lookFailed(error) ? error : unsafe(path, why);
 /** A name that can be one path segment. */
 export const segmentSafe = (name: string): boolean => name.length > 0 && name !== "." && name !== ".." && !/[/\\\u0000]/.test(name);
 
@@ -82,6 +88,13 @@ function recheck(dir: HeldDirectory): void {
 }
 const childPath = (parent: HeldDirectory, name: string): string => (proc() ? `/proc/self/fd/${parent.fd}/${name}` : join(parent.path, name));
 
+const UPPER_FOLDER_STEP = "This command opens every folder above the files it uses, so a folder that lets this user only pass through is not enough. Give this user read access to the folder in path, without write access for group or others (for a folder of root, ask its administrator), or use a place whose upper folders this user can read. Then run the command again.";
+/** Open one ancestor. The refusal names it, and says what a folder above needs, not what a file of the case needs. */
+const openAncestor = (path: string): number => explained("the upper folder named in path", () => {
+  try { return openSync(path, DIR_FLAGS); }
+  catch (error) { throw withOperatorStep(withFields(error as Error, { path }), codeOf(error) === "EACCES" ? UPPER_FOLDER_STEP : undefined); }
+});
+
 /**
  * The held ancestry of `path` (its parent directories from "/"), checked as above. Refuses, naming the first ancestor that
  * fails and the remedy, before the caller creates or reads anything below it.
@@ -98,9 +111,9 @@ export function holdAncestry(path: string): readonly HeldDirectory[] {
       if (!ancestorOk(s)) {
         throw unsafe(current, proc() || windowsFileRules()
           ? "is a link or not a directory; give the path without links"
-          : "is not a private ancestor (a link, or writable by group or others, or sticky, or owned by another user). Make it owner-only and not group- or other-writable, or use a location under a private directory");
+          : "is not a private ancestor (a link, or writable by group or others, or sticky, or owned by another user). Move the case to a private location. Leave permissions on shared system folders such as /tmp unchanged");
       }
-      const fd = openSync(current, DIR_FLAGS), f = fstatSync(fd, { bigint: true });
+      const fd = openAncestor(current), f = fstatSync(fd, { bigint: true });
       if (f.dev !== s.dev || f.ino !== s.ino) { closeSync(fd); throw changed(current); }
       chain.push(Object.freeze({ fd, path: current, dev: s.dev, ino: s.ino, role: "ancestor", chain: Object.freeze([...chain]) }));
     }
@@ -118,7 +131,7 @@ function held(fd: number, path: string, chain: readonly HeldDirectory[]): HeldDi
 export function openRoot(path: string): HeldDirectory {
   const ancestry = holdAncestry(path), absolute = resolve(path);
   let fd: number;
-  try { fd = openSync(absolute, DIR_FLAGS); } catch { for (const d of ancestry) closeSync(d.fd); throw unsafe(absolute, "is not a directory that can be opened without following a link"); }
+  try { fd = openSync(absolute, DIR_FLAGS); } catch (error) { for (const d of ancestry) closeSync(d.fd); throw openRefusal(error, absolute, "is not a directory that can be opened without following a link"); }
   // MR-409 (Astra's MR-408 review, low): a root held() refuses (it closes its own fd) must not leave the ancestry open.
   let root: HeldDirectory;
   try { root = held(fd, absolute, ancestry); } catch (error) { for (const d of ancestry) { try { closeSync(d.fd); } catch { /* closed */ } } throw error; }
@@ -130,7 +143,7 @@ export function openChildDirectory(parent: HeldDirectory, name: string): HeldDir
   if (!segmentSafe(name)) throw unsafe(join(parent.path, name), "is not a safe path segment");
   const path = join(parent.path, name);
   let fd: number;
-  try { fd = openSync(childPath(parent, name), DIR_FLAGS); } catch { throw unsafe(path, "is not a directory that can be opened without following a link"); }
+  try { fd = openSync(childPath(parent, name), DIR_FLAGS); } catch (error) { throw openRefusal(error, path, "is not a directory that can be opened without following a link"); }
   const dir = held(fd, path, [...parent.chain, parent]);
   try {
     const s = lstatSync(childPath(parent, name), { bigint: true });
@@ -165,7 +178,7 @@ function checkedChild(parent: HeldDirectory, name: string, cap: number, planOnly
   if (!segmentSafe(name)) throw unsafe(join(parent.path, name), "is not a safe path segment");
   const child = childPath(parent, name);
   let fd: number;
-  try { fd = openSync(child, FILE_FLAGS); } catch { throw unsafe(join(parent.path, name), "cannot be opened without following a link"); }
+  try { fd = openSync(child, FILE_FLAGS); } catch (error) { throw openRefusal(error, join(parent.path, name), "cannot be opened without following a link"); }
   try {
     const s = planOnly ? planFileStat(fd) : fstatSync(fd, BIGINT_STAT);
     if (!s.isFile()) throw unsafe(join(parent.path, name), "is not a regular file");
@@ -217,7 +230,8 @@ export function* children(dir: HeldDirectory): Generator<Readonly<{ name: string
     recheck(dir);
     for (let e = handle.readSync(); e !== null; e = handle.readSync()) {
       if (!segmentSafe(e.name)) throw unsafe(join(dir.path, e.name), "is not a safe path segment");
-      const s = lstatSync(childPath(dir, e.name));
+      let s: Stats;
+      try { s = lstatSync(childPath(dir, e.name)); } catch (error) { if (codeOf(error) === "ENOENT") throw changed(join(dir.path, e.name)); throw error; }
       yield Object.freeze({ name: e.name, kind: s.isSymbolicLink() ? "other" : s.isDirectory() ? "directory" : s.isFile() ? "file" : "other" });
     }
   } finally { handle.closeSync(); }

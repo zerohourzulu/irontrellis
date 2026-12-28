@@ -3,7 +3,7 @@
 //   A-38.4 (ruling 20261122T080626Z): {REFUSED, RUNTIME_NOT_CURRENT} "unchanged, with no refusal field";
 //   CHECKPOINT-OUTCOME-01: COMMITTED_WITH_FINDING, never a refusal, committed and mayHaveCommitted true.
 // The answer without the two added keys must serialize to the same bytes, and the added keys must be exactly those two.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IronTrellisError } from "@ramex-labs/irontrellis";
 import { publicError } from "../dist/gateway.js";

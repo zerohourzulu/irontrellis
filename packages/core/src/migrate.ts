@@ -442,11 +442,11 @@ export async function migrateHistory(options: MigrationOptions): Promise<Migrati
   const overrides = Object.freeze(Object.keys(MIGRATE_DISPOSITION_PATHS).filter((path) => MIGRATE_DISPOSITION_PATHS[path]!(options)).sort());
   if (existingPlan !== undefined && canonicalEncode([...(existingPlan.overrides ?? [])]) !== canonicalEncode([...overrides])) {
     const named = (list: readonly string[]) => (list.length === 0 ? "no overrides" : list.join(", "));
-    throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `the migration plan at ${planPath} was made with ${named(existingPlan.overrides ?? [])}${existingPlan.overrides === undefined ? " (a plan from an older release records none)" : ""}; this run uses ${named(overrides)}. Re-run with exactly the plan's override options, or remove the plan deliberately; nothing was written`, { reason: "PLAN_MISMATCH", plan: planPath, planOverrides: existingPlan.overrides ?? [], overrides });
+    throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `the migration plan at ${planPath} was made with ${named(existingPlan.overrides ?? [])}${existingPlan.overrides === undefined ? " (a plan from an older release records none)" : ""}; this run uses ${named(overrides)}. Re-run with exactly the plan's override options, or keep the plan and migrate to another target; nothing was written`, { reason: "PLAN_MISMATCH", plan: planPath, planOverrides: existingPlan.overrides ?? [], overrides });
   }
   // 1.0.0-rc.3 (G3 R14): a resume uses the plan's migration id; a different one asked for is another migration.
   if (existingPlan !== undefined && options.migrationId !== undefined && options.migrationId !== existingPlan.migrationId) {
-    throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `the migration plan at ${planPath} has migration id ${existingPlan.migrationId}; this run asks for ${options.migrationId}. A resume keeps the plan's id; for another id start a new migration (remove the plan deliberately); nothing was written`, { reason: "PLAN_MISMATCH", plan: planPath, planMigrationId: existingPlan.migrationId, migrationId: options.migrationId });
+    throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `the migration plan at ${planPath} has migration id ${existingPlan.migrationId}; this run asks for ${options.migrationId}. A resume keeps the plan's id; for another id start a new migration (keep this plan and use another target); nothing was written`, { reason: "PLAN_MISMATCH", plan: planPath, planMigrationId: existingPlan.migrationId, migrationId: options.migrationId });
   }
   // ---- step 1: the source, its pin, the owner key, the plan
   const sourceStore = openSource(options.source);
@@ -504,7 +504,7 @@ export async function migrateHistory(options: MigrationOptions): Promise<Migrati
   let writeReference = false;
   if (signer === undefined) {
     if (presentOrRefuse(keyPath) && options.reuseExistingKey !== true && existingPlan === undefined) {
-      throw new IronTrellisError("KEY_EXISTS", false, `an owner key file already exists: ${keyPath}; a leftover or planted key is never adopted silently (remove it, or pass reuseExistingKey to use it)`, { keyPath });
+      throw new IronTrellisError("KEY_EXISTS", false, `an owner key file already exists: ${keyPath}; a leftover or planted key is never adopted silently (leave it in place and check which history uses it; for a separate new history use a fresh directory, or pass reuseExistingKey to use it)`, { keyPath });
     }
     if (presentOrRefuse(keyPath)) {
       try { signer = loadOwnerKeyFile(keyPath); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
@@ -539,7 +539,7 @@ export async function migrateHistory(options: MigrationOptions): Promise<Migrati
   const sourceAttestation = pinAttestation !== undefined && attestedHead !== undefined && sameHead(attestedHead, source.head) ? pinAttestation : null;
   const provenance: Provenance = Object.freeze({ sourceAttestation, migrationId });
   if (existingPlan !== undefined && !samePlan(existingPlan, planBody)) {
-    throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `a migration plan already exists at ${planPath} with different contents (source, head, target or owner key); remove it deliberately or use another target`, { reason: "PLAN_MISMATCH", plan: planPath });
+    throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `a migration plan already exists at ${planPath} with different contents (source, head, target or owner key); keep it and migrate to another target`, { reason: "PLAN_MISMATCH", plan: planPath });
   }
   // 4ge R8 (Astra-Sec's R7 delta, finding 1): the dispositions' commitment, signed by the owner key at plan time, is
   // checked against the key this run uses (already equal to the plan's) before anything else from the resume is used.
@@ -553,7 +553,7 @@ export async function migrateHistory(options: MigrationOptions): Promise<Migrati
     let valid = false;
     if (c !== undefined && c.hash === expected) { try { valid = suiteFor(signer.scheme).verify(expected, c.signature as never, signer.credential); } catch { valid = false; } }
     if (!valid) {
-      throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `the migration plan at ${planPath} ${c === undefined ? "has no commitment to its dispositions" : "holds a commitment that does not match"}: the owner key ${signer.keyId} signed, at plan time, exactly which intent lines (in which log) this migration records, and the plan or the log ${dispositionLog} no longer agrees with that. The plan or the log was changed (or the plan comes from a build without this check); nothing was written. Remove the plan deliberately and migrate again`, { reason: "PLAN_MISMATCH", plan: planPath, log: dispositionLog, commitment: c === undefined ? "MISSING" : c.hash === expected ? "SIGNATURE_INVALID" : "HASH_MISMATCH" });
+      throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `the migration plan at ${planPath} ${c === undefined ? "has no commitment to its dispositions" : "holds a commitment that does not match"}: the owner key ${signer.keyId} signed, at plan time, exactly which intent lines (in which log) this migration records, and the plan or the log ${dispositionLog} no longer agrees with that. The plan or the log was changed (or the plan comes from a build without this check); nothing was written. Keep the plan and the log as evidence and migrate to another target`, { reason: "PLAN_MISMATCH", plan: planPath, log: dispositionLog, commitment: c === undefined ? "MISSING" : c.hash === expected ? "SIGNATURE_INVALID" : "HASH_MISMATCH" });
     }
   }
   const nextPath = nextOwnerKeyPathFor(target);
@@ -563,7 +563,7 @@ export async function migrateHistory(options: MigrationOptions): Promise<Migrati
   if (existingPlan !== undefined && existingPlan.nextKeyDigests === undefined) {
     const given = options.nextKey === false || [options.nextSigner, options.nextKeyReference, options.nextPublicKey].some((v) => v !== undefined);
     if (given || !presentOrRefuse(nextPath)) {
-      throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `this migration plan was written by an older version and does not record its planned next key; start a new migration (remove the plan ${planPath} deliberately). ${given ? "A resume of such a plan takes no next-key option" : `Its next-key file ${nextPath} is missing`}; nothing was written`, { reason: "PLAN_MISMATCH", plan: planPath, legacyPlan: true, ...(given ? { nextKeyGiven: true } : { keyPath: nextPath }) });
+      throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `this migration plan was written by an older version and does not record its planned next key; start a new migration (keep the plan ${planPath} and use another target). ${given ? "A resume of such a plan takes no next-key option" : `Its next-key file ${nextPath} is missing`}; nothing was written`, { reason: "PLAN_MISMATCH", plan: planPath, legacyPlan: true, ...(given ? { nextKeyGiven: true } : { keyPath: nextPath }) });
     }
   }
   let next: Signer | undefined, createdNextFile: string | undefined;
@@ -579,7 +579,7 @@ export async function migrateHistory(options: MigrationOptions): Promise<Migrati
       const named = (list: readonly string[]) => (list.length === 0 ? "no next key" : `next key ${list.join(", ")}`);
       // A file this run made for the refused key (a next-key reference) is removed: a refusal leaves nothing behind.
       if (createdNextFile !== undefined) { try { unlinkSync(createdNextFile); } catch { /* already gone */ } }
-      throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `this migration was planned with ${named(existingPlan.nextKeyDigests)}; this run gives ${named(nextKeyDigests)}. To use a different key, start a new migration (remove the plan deliberately); nothing was written`, { reason: "PLAN_MISMATCH", plan: planPath, planNextKeyDigests: existingPlan.nextKeyDigests, nextKeyDigests });
+      throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `this migration was planned with ${named(existingPlan.nextKeyDigests)}; this run gives ${named(nextKeyDigests)}. To use a different key, start a new migration (keep this plan and use another target); nothing was written`, { reason: "PLAN_MISMATCH", plan: planPath, planNextKeyDigests: existingPlan.nextKeyDigests, nextKeyDigests });
     }
     if (writeReference) { try { signer = writeKeyReferenceFile(keyPath, reference!); createdKeyFile = keyPath; } catch (error) { translate(error, "READ_UNAVAILABLE"); } }
     // Step 1: the plan, written before any output (verified equal on a re-run).
@@ -751,7 +751,7 @@ function plannedDispositions(options: MigrationOptions, existingPlan: MigrationP
     const planned = existingPlan.dispositions;
     if (planned === undefined) {
       if (required) {
-        throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `this migration uses ${overrides.join(", ")} at version set ${writesSet}, so each override needs its disposition, but the migration plan at ${planPath} holds none: the plan was changed, or was made without them; nothing was written. Remove the plan deliberately and migrate again with the dispositions`, { reason: "PLAN_MISMATCH", plan: planPath, overrides });
+        throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `this migration uses ${overrides.join(", ")} at version set ${writesSet}, so each override needs its disposition, but the migration plan at ${planPath} holds none: the plan was changed, or was made without them; nothing was written. Keep the plan as evidence and migrate to another target with the dispositions`, { reason: "PLAN_MISMATCH", plan: planPath, overrides });
       }
       if (given !== undefined) throw new IronTrellisError("MIGRATION_UNSUPPORTED", false, `the migration plan at ${planPath} records no override dispositions; a re-run records the plan's (omit them)`, { reason: "PLAN_MISMATCH", plan: planPath });
       return Object.freeze({ planned: [], rebuilt: [], log: undefined, logFirstLineSha256: undefined });
@@ -845,12 +845,12 @@ async function resolveNextKey(options: MigrationOptions, signer: Signer, nextPat
       try { next = writeKeyReferenceFile(nextPath, nextReference); created(nextPath); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
     }
   } else if (presentOrRefuse(nextPath)) {
-    if (options.reuseExistingKey !== true && !rerun) throw new IronTrellisError("KEY_EXISTS", false, `a next-key file already exists: ${nextPath}; a leftover or planted key is never adopted silently (remove it, or pass reuseExistingKey to commit to it)`, { keyPath: nextPath });
+    if (options.reuseExistingKey !== true && !rerun) throw new IronTrellisError("KEY_EXISTS", false, `a next-key file already exists: ${nextPath}; a leftover or planted key is never adopted silently (leave it in place and check which history uses it; for a separate new history use a fresh directory, or pass reuseExistingKey to commit to it)`, { keyPath: nextPath });
     try { next = loadNextOwnerKeyFile(nextPath); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
     if (next.custody?.holder === "reference" && !rerun) await provePossession(next);
   } else if (rerun) {
     // 4ge (Astra's G3 R3): the first run wrote this file before its plan; a re-run never makes a substitute.
-    throw new IronTrellisError("KEY_UNAVAILABLE", false, `the migration plan's next key file ${nextPath} is missing: restore it from the first run and run the migration again (or remove the plan deliberately to start over); a new next key is never made in its place, and nothing was written`, { reason: "PLANNED_NEXT_KEY_MISSING", keyPath: nextPath });
+    throw new IronTrellisError("KEY_UNAVAILABLE", false, `the migration plan's next key file ${nextPath} is missing: restore it from the first run and run the migration again (or keep the plan and migrate to another target to start over); a new next key is never made in its place, and nothing was written`, { reason: "PLANNED_NEXT_KEY_MISSING", keyPath: nextPath });
   } else {
     try { next = createNextOwnerKeyFile(nextPath, proposedId); created(nextPath); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
   }
@@ -899,10 +899,19 @@ const pinAttests = (pin: PinnedHead | undefined, head: HistoryHead, state: Repla
 };
 
 /**
+ * The pin of a migrated history in use (events after the migration's last position `from`): it names an event of this history, and the
+ * owner attested a head at or after `from`. A session's write moves the pin and carries the owner's last attestation forward.
+ */
+const pinCoversFrom = (pin: PinnedHead, from: number, state: ReplayState): boolean =>
+  state.eventHistoryHashes[pin.position] === pin.hash && pin.attestation !== undefined &&
+  verifyHeadAttestationFacts(pin.attestation, state).valid && pin.attestation.head.position >= from;
+
+/**
  * SPEC §16.2 step 7: the phase from the actual files, not from a journal — PLANNED (the plan exists; no complete target),
  * WRITTEN (the target file is complete, its pin is not the owner's attestation of its head), PINNED (the pin attests the
  * head; the snapshot may or may not exist yet), FENCED (`<source>.migrated` exists and names this target). `verified`
- * says whether every output present verifies.
+ * says whether every output present verifies. A target that begins with the plan's events and holds later ones is the
+ * migrated history in use: its phase is that of the migration, whatever was recorded since.
  */
 export function migrationStatus(planPath: string): MigrationStatus {
   requireCondition(typeof planPath === "string" && planPath.length > 0);
@@ -911,7 +920,9 @@ export function migrationStatus(planPath: string): MigrationStatus {
   const problems: string[] = [];
   const outputs = { target: existsSync(plan.target), pin: existsSync(`${plan.target}.head`), snapshot: existsSync(`${plan.target}.state`), fence: existsSync(migratedMarkerPathFor(plan.source)) };
   let phase: MigrationPhase = "PLANNED";
-  let targetHead: HistoryHead | undefined;
+  // The migration's last position: the transcribed events, then (version set 2.3) the plan's override dispositions, one event each.
+  const last = plan.sourceHead.position + (plan.dispositions?.length ?? 0);
+  let used: ReplayState | undefined;
   if (outputs.target) {
     try {
       const store = openHistoryStore(plan.target, { inspect: true, trust: "FULL_REPLAY" });
@@ -920,15 +931,14 @@ export function migrationStatus(planPath: string): MigrationStatus {
         const migrated = state.genesis.migratedFrom;
         if (state.format !== TRELLIS2_FORMAT) problems.push("the target is not a format-2 history");
         else if (migrated === undefined || migrated.historyHash !== plan.sourceHead.hash || migrated.position !== plan.sourceHead.position) problems.push("the target's migratedFrom does not name the plan's source head");
-        // Version set 2.3: the plan's override dispositions follow the transcribed prefix, one event each.
-        else if (state.events.length - 1 !== plan.sourceHead.position + (plan.dispositions?.length ?? 0)) problems.push(`the target holds ${state.events.length} events, the plan's source ${plan.sourceHead.position + 1}${plan.dispositions?.length ? ` plus ${plan.dispositions.length} disposition record(s)` : ""}`);
+        else if (state.events.length - 1 < last) problems.push(`the target holds ${state.events.length} events, the plan's source ${plan.sourceHead.position + 1}${plan.dispositions?.length ? ` plus ${plan.dispositions.length} disposition record(s)` : ""}`);
         else if ((plan.dispositions ?? []).some((d, i) => { const e = state.events[plan.sourceHead.position + 1 + i]; return e?.type !== "OVERRIDE_DISPOSITION_RECORDED" || e.id !== `event:disposition:${d.intentId}`; })) {
           problems.push("the events after the transcribed prefix are not the plan's disposition records");
         } else {
           phase = "WRITTEN";
-          targetHead = state.head;
+          used = state;
           const pin = store.pinnedHead();
-          if (pin !== undefined && pinAttests(pin, state.head, state)) {
+          if (pin !== undefined && (state.head.position > last ? pinCoversFrom(pin, last, state) : pinAttests(pin, state.head, state))) {
             const keys = (state.genesis.ownerKeys ?? []) as readonly { credential: string }[];
             if (keys[0]?.credential.toLowerCase() === plan.ownerKey.credential.toLowerCase()) phase = "PINNED"; else problems.push("the target's genesis owner key is not the plan's");
           } else if (outputs.pin) problems.push("the pin does not carry the owner's attestation of the target head");
@@ -943,7 +953,9 @@ export function migrationStatus(planPath: string): MigrationStatus {
       const marker = readMigratedMarker(plan.source)!;
       if (markerTargetPath(plan.source, marker.target) !== canonicalPath(plan.target)) problems.push("the fence names another target");
       else if (!sameHead(marker.sourceHead, plan.sourceHead)) problems.push("the fence's source head is not the plan's");
-      else if (targetHead !== undefined && !sameHead(marker.targetHead, targetHead)) problems.push("the fence's target head is not the target's");
+      // The fence names the head at its writing: the migration's last event, or a later one when the fence was lost and written again.
+      else if (used !== undefined && !(marker.targetHead.position >= last && used.eventHistoryHashes[marker.targetHead.position] === marker.targetHead.hash
+        && used.events[marker.targetHead.position]?.timestamp === marker.targetHead.canonicalTime)) problems.push("the fence's target head is not the target's");
       else if (phase === "PINNED") phase = "FENCED";
       else problems.push("the fence exists before the target is complete and pinned");
     } catch (error) {

@@ -19,6 +19,7 @@ export type IronTrellisErrorCode =
   | "CAPACITY_BATCH_UNSUPPORTED"
   | "CAPACITY_EXPECTED_HEAD_REQUIRED"
   | "INVALID_INPUT"
+  | "OUTPUT_LIMIT_EXCEEDED"
   | "INVALID_HISTORY"
   | "HISTORY_LIMIT"
   | "HISTORY_EXISTS"
@@ -153,6 +154,17 @@ function defineField(target: object, key: string | number, value: unknown): void
   if (assignable(Object.getPrototypeOf(target), key)) (target as Record<string | number, unknown>)[key] = value;
   else Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
 }
+// Identify only our own inspector limit errors without reading a host exception.
+const permissionLimits = new WeakSet<object>();
+export function isPermissionLimit(error: unknown): boolean {
+  return typeof error === "object" && error !== null && permissionLimits.has(error);
+}
+export function permissionSnapshotLimit(): never {
+  const error = new IronTrellisError("OUTPUT_LIMIT_EXCEEDED");
+  permissionLimits.add(error);
+  throw error;
+}
+
 /** Copy `input` from own data descriptors only; any accessor, proxy, symbol key, cycle or exotic shape is refused unread. */
 export function captureData(input: unknown, maxBytes = 16_384, maxNodes = 2048, maxDepth = 16): unknown {
   let nodes = 0;

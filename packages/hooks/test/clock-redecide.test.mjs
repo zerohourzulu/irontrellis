@@ -2,7 +2,7 @@
 // The fake authorize answers as the engine does (authority.ts stage): a time before the head is INDETERMINATE
 // CAUSAL_TIME_INVALID; otherwise it decides (ALLOW here, so a test shows when a decision was reached). The A-22.4 check
 // (clockAheadOfReader) runs on the reading the helper returns, as decideTool does.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAX_CLOCK_SKEW_MS, clockAheadOfReader } from "@ramex-labs/irontrellis";
 import { authorizeAtReading, MAX_REDECIDE } from "../dist/hook.js";

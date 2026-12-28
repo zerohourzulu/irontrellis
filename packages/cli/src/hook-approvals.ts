@@ -2,16 +2,17 @@
  * execution of a configured program or authority to admit a call.
  * Policy comparisons identify histories and fields, never raw rules. */
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync, statSync, type BigIntStats } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { parseStrictJson } from "@ramex-labs/irontrellis";
 import { claudePluginReview, decidingUserPolicies, overlappingHookEntries, hookInitReceipt, pluginUnverified, projectPolicyReview, type PolicyBaseline, type PolicySource } from "@ramex-labs/irontrellis/internal-operator";
 import type { Finding } from "./doctor.ts";
 import { InputError } from "./args.ts";
+import { shellWord } from "./output.ts";
 
 export const accountPlatform = process.platform === "darwin" || process.platform === "linux";
-const upgrade = "Upgrading means reinstalling.";
+export const upgrade = "Upgrading means reinstalling.";
 const next = upgrade + " Preview irontrellis-hook install in your own terminal with the intended scope.";
 const limit = 4 * 1024 * 1024;
 // Same bytes as the installed Claude Code launcher. Never run it from doctor.
@@ -27,15 +28,21 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 const warn = (code: string, message: string, fix = next): Finding =>
   ({ area: "hooks", level: "WARN", code, message, fix });
 
+export const originalPolicy = "irontrellis-hook.json";
+export const siblingPolicies = ["irontrellis-hook.claude-code.json", "irontrellis-hook.codex.json", "irontrellis-hook.cursor.json"] as const;
+const sibling = (file: string) => siblingPolicies.some(name => file === join(dirname(file), name));
+
 type Row = Readonly<{
   number: number; host: string; route: string; scope: string; failOpen: boolean;
-  project: null | { path: string; identity: string; sha256: string };
+  project: null | { path: string; identity: string; sha256: string; file: string };
   defaults: null | { path: string; sha256: string };
   binding: { history: string; historyId: string };
   pluginPin: Readonly<{ sha256: string }> | null;
   entriesDigest: string;
   settings: string | null;
   pluginConfig: string | null;
+  runtime: string | null;
+  launcher: string | null;
 }>;
 
 /** Project the fields used for warnings only. This is deliberately not
@@ -45,9 +52,10 @@ export function accountReportRows(text: string, uid: number, home: string): Row[
   const tree: unknown = JSON.parse(text);
   record(tree);
   requireFact(JSON.stringify(tree) + "\n" === text && Object.keys(tree).join(" ") === "version uid home entries");
-  requireFact(tree.version === "irontrellis-guard-account/1" && tree.uid === uid && tree.home === home);
+  const second = tree.version === "irontrellis-guard-account/2";
+  requireFact((second || tree.version === "irontrellis-guard-account/1") && tree.uid === uid && tree.home === home);
   requireFact(Array.isArray(tree.entries));
-  return tree.entries.map((item: unknown, index: number) => {
+  const rows: Row[] = tree.entries.map((item: unknown, index: number) => {
     record(item);
     const { host, scope, route, project, selectors, pluginPin, entriesDigest } = item;
     requireFact(typeof entriesDigest === "string" && /^[0-9a-f]{64}$/.test(entriesDigest));
@@ -65,9 +73,10 @@ export function accountReportRows(text: string, uid: number, home: string): Row[
       const { path, identity, config } = project;
       record(config);
       requireFact(typeof path === "string" && isAbsolute(path) && typeof identity === "string");
-      requireFact(config.path === join(path, "irontrellis-hook.json") && typeof config.sha256 === "string" &&
+      requireFact(typeof config.path === "string" && (config.path === join(path, originalPolicy) ||
+        (second && config.path === join(path, `irontrellis-hook.${host}.json`))) && typeof config.sha256 === "string" &&
         /^[0-9a-f]{64}$/.test(config.sha256));
-      binding = { path, identity, sha256: config.sha256 };
+      binding = { path, identity, sha256: config.sha256, file: config.path };
       requireFact(item.defaults === null);
     } else {
       requireFact(project === null);
@@ -89,16 +98,73 @@ export function accountReportRows(text: string, uid: number, home: string): Row[
       pin = pluginPin.sha256;
     }
     const settings = route === "plugin" ? null : directSettings(home, host, binding, selectors.capture, item.settings);
+    const text = (value: unknown): string | null => typeof value === "string" && isAbsolute(value) ? value : null;
+    const runtime = text(item.runtime), launcher = text((item.launcher as { path?: unknown } | null | undefined)?.path);
     return { number: index + 1, host, route, scope, settings, failOpen: selectors.failOpen, project: binding,
-      binding: { history, historyId }, defaults, pluginPin: pin === null ? null : { sha256: pin }, entriesDigest, pluginConfig };
+      binding: { history, historyId }, defaults, pluginPin: pin === null ? null : { sha256: pin }, entriesDigest, pluginConfig, runtime, launcher };
   });
+  if (second) {
+    const roots = new Map<string, Map<string, Row>>();
+    for (const row of rows) {
+      if (!row.project) continue;
+      const hosts = roots.get(row.project.path) ?? new Map<string, Row>();
+      const prior = hosts.get(row.host);
+      if (prior) requireFact(prior.project?.file === row.project.file && prior.project.sha256 === row.project.sha256 &&
+        prior.project.identity === row.project.identity && prior.binding.history === row.binding.history &&
+        prior.binding.historyId === row.binding.historyId);
+      hosts.set(row.host, row);
+      roots.set(row.project.path, hosts);
+    }
+    for (const [root, hosts] of roots) {
+      const entries = [...hosts.values()];
+      requireFact(entries.filter(row => row.project?.file === join(root, originalPolicy)).length === 1 &&
+        new Set(entries.map(row => row.project?.identity)).size === 1 &&
+        new Set(entries.map(row => row.binding.history)).size === entries.length &&
+        new Set(entries.map(row => row.binding.historyId)).size === entries.length);
+    }
+  }
+  return rows;
 }
 
 export function errorPolicyWarnings(rows: readonly Row[]): Finding[] {
   return rows.filter(row => row.failOpen).map(row => warn("HOOKS_FAIL_OPEN",
     `Account entry ${row.number} enables fail-open for ${row.host} (${row.route}, ${row.scope} scope). Eligible errors can defer to host permissions.`,
-    row.route === "client" ? "Review the recorded client route before using the host." :
-      `Use the same host, scope and exact recorded absolute path with ${row.route === "plugin" ? "--plugin " : ""}--no-fail-open --record-only. Review the preview before adding --write.`));
+    recordedInstall(row, row.route === "client" ? "--remove" : "--no-fail-open --record-only")));
+}
+/** A change of one recorded entry, with the host, route, scope and exact path that the record holds. */
+function recordedInstall(row: Row, change: string): string {
+  const place = row.project?.path ?? row.defaults?.path ?? "";
+  const only = row.route === "client" ? "This edition ends fail-open of a client route only by removing the route, which ends its checks too. " : "";
+  if (!place || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(place)) return `${only}Use the same host, scope and exact recorded absolute path with ${change}. Review the preview before adding --write.`;
+  return `${only}Preview in your own terminal, then add --write: irontrellis-hook install ${row.host}${row.route === "hook" ? "" : " --" + row.route} ` +
+    `${row.project ? "--scope project --dir" : "--scope user --account-policy"} ${shellWord(place)} ${change}`;
+}
+
+/** The command that installs a recorded entry again, last in the advice so that it can be copied. */
+function installCommand(row: Row): string {
+  const place = row.project?.path ?? row.defaults?.path ?? "";
+  if (row.route === "client" || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(place)) return next;
+  return `Run in your own terminal: irontrellis-hook install ${row.host}${row.route === "plugin" ? " --plugin" : ""} ` +
+    `${row.project ? "--scope project --dir" : "--scope user --account-policy"} ${shellWord(place)} --write`;
+}
+
+/** A recorded Node or hook program that is no longer there, for the entries that apply in one of these directories. The
+ * hook cannot start, so the host decides about its calls. Only a missing name counts, never an unreadable one. */
+function missingProgramFindings(rows: readonly Row[], directories: readonly string[], hasHooks: boolean, gone: Set<string>): Finding[] {
+  const missing = (path: string | null): path is string => {
+    try { if (path !== null) statSync(path); return false; }
+    catch (error) { return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""); }
+  };
+  const applicable = new Set(directories.flatMap(directory => [...applicableRows(rows, directory)]));
+  return rows.filter(row => applicable.has(row)).flatMap(row => {
+    const paths = [row.runtime, row.launcher].filter(missing);
+    if (!paths.length) return [];
+    if (row.launcher) gone.add(row.launcher);
+    return [{ area: "hooks", level: "FAIL" as const, code: "HOOKS_REINSTALL_NEEDED",
+      message: `Account entry ${row.number} (${row.host}, ${row.route}, ${row.scope}) names a program that is gone: ${paths.map(path => JSON.stringify(path)).join(", ")}. The hook cannot start. The host decides whether calls proceed. Keep host permissions restrictive until you reinstall and verify the hook.`,
+      fix: (hasHooks ? "" : "This Node has no IronTrellis hooks package. Install @ramex-labs/irontrellis-hooks first. ") +
+        "Install the hook again with this Node. The installation then names a session key that is still held and the command that releases it. " + installCommand(row) }];
+  });
 }
 
 function privateChain(directory: string, uid: number): string {
@@ -331,20 +397,83 @@ function policyBaselines(rows: readonly Row[], root: string, uid: number, protoc
   return accounts;
 }
 
-export function policyReviewFinding(project: PolicySource, baselines: readonly PolicyBaseline[], configDigest?: string): Finding {
+/** The audit of one history, last in the advice so that it can be copied; undefined for a path that one line cannot hold. */
+export const auditCommand = (history: string): string | undefined =>
+  /[\p{Cc}\p{Zl}\p{Zp}]/u.test(history) ? undefined : `irontrellis doctor ${shellWord(history)}`;
+
+/** Keep the association local to this doctor report. No policy fields or
+ * directory contents are attached to the public finding. */
+export type ProjectCheck = Readonly<{
+  file: string; finding: Finding; history: string; historyId: string; approved: boolean; missingReceipt: boolean; connector: boolean;
+  document: Readonly<Record<string, unknown>>;
+}>;
+
+/** Called only after successful local history verification. Inspect the
+ * connector name derived from that history, never a policy-supplied path. */
+export function applyRestoreAdvice(findings: Finding[], checks: readonly ProjectCheck[], history: string, historyId: string) {
+  let connectorReported = false;
+  for (const check of checks) {
+    if (check.history !== history || check.historyId !== historyId) continue;
+    const index = findings.indexOf(check.finding);
+    if (index < 0) continue;
+    if (check.missingReceipt && check.finding.code === "HOOKS_PROJECT_ORIGIN_UNVERIFIED") {
+      findings[index] = warn(check.finding.code,
+        check.finding.message + " The private preparation receipt is missing. This is expected after a restore without the receipt.",
+        "Keep the project file. Compare it and its recorded approval with your independent records. Verify the history ID and latest head before reopening the host.");
+    }
+    if (!check.connector || connectorReported) continue;
+    try {
+      if (lstatSync(history + ".connector.json", { throwIfNoEntry: false })) continue;
+    } catch { continue; } // An inaccessible name is not evidence of absence.
+    connectorReported = true;
+    findings.push(warn("HOOKS_CONNECTOR_KEY_MISSING",
+      "The connector key is missing. The hook can refuse a call but cannot sign connector refusals for this history.",
+      "Keep hosts closed. With a Hooks version that supports renewal, have the owner verify the history ID, latest head and connector agent before using init --renew-connector. This fences a current connector session. Preserve the policies and check the new head before reopening." + renewal(check)));
+  }
+}
+
+/** The renewal of the connector that this project file names, only while the account's approval backs the file; in the form that Hooks accepts (packages/hooks/src/argv.ts). */
+function renewal({ approved, document, history, historyId }: ProjectCheck): string {
+  const agent = String((document.connector as { agentId?: unknown }).agentId);
+  if (!approved || !/^hooks:[a-z0-9.-]{1,64}(:connector)?$/.test(agent) || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(history)) return "";
+  return ` The command: irontrellis-hook init --renew-connector ${agent} --history ${shellWord(history)} --history-id ${historyId}`;
+}
+
+// The receipt name depends on the policy bytes. An earlier receipt
+// can mean that the policy changed. Never infer a restore on a partial scan.
+function noInitReceipts(directory: string): boolean {
+  const dir = opendirSync(directory);
+  try {
+    for (let count = 0; count < 4096; count++) {
+      const entry = dir.readSync();
+      if (!entry) return true;
+      if (entry.name.startsWith(".irontrellis-init-") && entry.name.endsWith(".json")) return false;
+    }
+    return false;
+  } finally { dir.closeSync(); }
+}
+
+export function policyReviewFinding(project: PolicySource, baselines: readonly PolicyBaseline[], configDigest?: string, userHosts?: string, checks?: ProjectCheck[]): Finding {
   const review = projectPolicyReview(project, baselines);
   if (!review) return warn("HOOKS_PROJECT_ORIGIN_UNVERIFIED", "Project origin unverified. Policy comparison unavailable.");
-  let verified = false;
+  let verified = false, missingReceipt = false;
   if (configDigest) {
     const receipt = hookInitReceipt(project.path, configDigest, review.history, review.historyId);
     try {
       verified = !!receipt && bytes(receipt.path, 1024, receipt.uid).equals(Buffer.from(receipt.text)) &&
         hookInitReceipt(project.path, configDigest, review.history, review.historyId)?.path === receipt.path;
-    } catch { /* A missing or unreadable receipt conveys no origin evidence. */ }
+    } catch {
+      try {
+        missingReceipt = !!receipt && noInitReceipts(receipt.directory) && !lstatSync(receipt.path, { throwIfNoEntry: false }) &&
+          hookInitReceipt(project.path, configDigest, review.history, review.historyId)?.path === receipt.path;
+      } catch { /* No claim of absence if inspection failed. */ }
+    }
   }
-  const lines = [verified ? "This account's init receipt matches the project file." : "Project origin unverified.",
-    `Project history ${JSON.stringify(review.history)}. History ID ${review.historyId ?? "unavailable"}.`];
-  if (review.note) lines.push(review.note);
+  const lines = userHosts === undefined ? [verified ? "This account's init receipt matches the project file." : "Project origin unverified.",
+    `Project history ${JSON.stringify(review.history)}. History ID ${review.historyId ?? "unavailable"}.`] :
+    [`The selected user policy matches the account record for ${userHosts}. Host activation remains unchecked.`,
+      verified ? "This account's init receipt matches the policy file." : "User policy origin unverified."];
+  if (review.note && userHosts === undefined) lines.push(review.note);
   for (const row of review.comparisons) {
     const label = `Account entry ${row.entry} (${row.host}, ${row.route})`;
     if (!row.available) {
@@ -358,67 +487,185 @@ export function policyReviewFinding(project: PolicySource, baselines: readonly P
     if (differences.length) lines.push(`Different fields include ${differences.join(", ")}.`);
     else if (row.historyIdDiffers !== null) lines.push("The history path, history ID and compared policy fields match.");
   }
-  const fix = "Review the file and each host's approvals. If no host needs the file, remove it to keep the approved account policy.";
-  if (!verified) return warn("HOOKS_PROJECT_ORIGIN_UNVERIFIED", lines.join(" "), fix);
-  if (review.comparisons.some(row => !row.available)) return warn("HOOKS_ACCOUNT_COMPARISON_UNVERIFIED", lines.join(" "), fix);
-  return { area: "hooks", level: "OK", code: "HOOKS_INIT_RECEIPT_MATCH", message: lines.join(" "), fix: null };
+  const audit = project.binding ? auditCommand(project.binding.history) : undefined;
+  const fix = userHosts === undefined && !verified && audit !== undefined ?
+    `Keep the file: this account approved it as it is, for this history. Doctor takes a history from a project file only while the file and its folders are as init left them. Name it: ${audit}` :
+    userHosts === undefined ?
+    "Review the file and each host's approvals. If no host needs the file, remove it to keep the approved account policy." :
+    "Review the user policy and its installation in your own terminal.";
+  const finding: Finding = !verified ? warn("HOOKS_PROJECT_ORIGIN_UNVERIFIED", lines.join(" "), fix) :
+    review.comparisons.some(row => !row.available) ? warn("HOOKS_ACCOUNT_COMPARISON_UNVERIFIED", lines.join(" "), fix) :
+    { area: "hooks", level: "OK", code: "HOOKS_INIT_RECEIPT_MATCH", message: lines.join(" "), fix: null };
+  if (checks && userHosts === undefined && review.historyId && project.document.historyId === review.historyId) {
+    const value = project.document.connector;
+    const connector = !!value && typeof value === "object" && !Array.isArray(value) &&
+      Object.hasOwn(value, "agentId") && typeof (value as Record<string, unknown>).agentId === "string";
+    checks.push({ file: project.path, finding, history: review.history, historyId: review.historyId, approved: !!project.binding, missingReceipt, connector, document: project.document });
+  }
+  return finding;
 }
 
-/** The hook checks project bindings for its own host. A file below a
- * recorded project also needs its own binding before that host can use it.
- * Count host coverage by physical path only. The caller checks freshness. */
-export function projectApprovalGaps(rows: readonly Row[], root: string): string[] {
+type Coverage = Pick<Row, "host" | "project">;
+type PolicyEntry = Pick<Row, "project" | "defaults">;
+
+/** The scan describes the current working directory, even when --hook-config
+ * also asks about a different file. No executable is run. */
+export function missingHostEntries(rows: readonly Coverage[], directory: string, detected: readonly string[]): Finding[] {
+  const applicable = applicableHosts(rows, directory);
+  return [...new Set(detected)].sort().filter(host => !applicable.has(host)).map(host =>
+    warn("HOOKS_HOST_NO_ENTRY", `Found an executable or settings for ${host}, but no IronTrellis account entry covers this directory for that host.`,
+      "If you use this host here, preview irontrellis-hook install " + host + " with the intended scope. Check activation separately."));
+}
+
+function applicableRows<T extends Coverage>(rows: readonly T[], directory: string): Set<T> {
   const ancestors = new Set<string>();
-  for (let at = root; ; at = dirname(at)) {
+  for (let at = directory; ; at = dirname(at)) {
     ancestors.add(at);
     if (dirname(at) === at) break;
   }
-  const covered = new Set<string>(), applicable = new Set<string>();
-  for (const row of rows) {
-    if (!row.project || ancestors.has(row.project.path)) applicable.add(row.host);
-    if (row.project?.path === root) covered.add(row.host);
-  }
-  return [...applicable].filter(host => !covered.has(host)).sort();
+  return new Set(rows.filter(row => !row.project || ancestors.has(row.project.path)));
+}
+const applicableHosts = (rows: readonly Coverage[], directory: string): Set<string> =>
+  new Set([...applicableRows(rows, directory)].map(row => row.host));
+
+/** A selected user policy outside the current project chain is not a
+ * request to find project hooks beside that file. The nearest file and
+ * every recorded project configuration still take the project path. */
+export function selectedUserPolicy(rows: readonly PolicyEntry[], config: string, nearest: string | undefined): boolean {
+  return config !== nearest && rows.some(row => row.defaults?.path === config) &&
+    !rows.some(row => row.project?.file === config);
 }
 
-function projectWarnings(rows: readonly Row[], config: string, uid: number): Finding[] {
+function userPolicyFinding(rows: readonly Row[], config: string, uid: number): Finding {
+  try {
+    const entries = rows.filter(row => row.defaults?.path === config);
+    const data = bytes(config, 1_048_576, uid, "policy"), sha = digest(data);
+    const document = parseStrictJson(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data));
+    record(document);
+    requireFact(entries.length > 0 && entries.every(row => row.defaults?.sha256 === sha &&
+      (document.protocol === undefined || document.protocol === row.host) &&
+      projectPolicyReview({ path: config, document, binding: row.binding }, []) !== undefined));
+    const hosts = [...new Set(entries.map(row => row.host))].sort().join(", ");
+    const source = { path: config, document, binding: entries[0]!.binding };
+    return policyReviewFinding(source, [], sha, hosts);
+  } catch {
+    return warn("HOOKS_USER_POLICY_UNVERIFIED", "The selected user policy could not be verified against its account entry.",
+      "Review the recorded user policy and preview its installation again.");
+  }
+}
+
+export function blockedHostFindings(gaps: readonly string[]): Finding[] {
+  return gaps.map(host => ({
+    area: "hooks", level: "FAIL", code: "HOOKS_PROJECT_BLOCKS_HOST",
+    message: `The nearest project configuration has no approval for ${host}. IronTrellis refuses every tool call routed to it for ${host} in this directory.`,
+    fix: "Review the project file and each host's approval. Use separate checkouts for separate project policies, or review user policies for both hosts in a project without a project file.",
+  }));
+}
+
+/** Follow the first project name or recorded binding for each host.
+ * An explicit selection elsewhere cannot supply a binding here. */
+export function directoryPolicyFindings(rows: readonly Pick<Row, "host" | "project" | "defaults">[],
+  directory: string, nearest: string | undefined): Finding[] {
+  const out: Finding[] = [];
+  const level = nearest === undefined ? undefined : dirname(nearest);
+  const prefix = directory === sep ? sep : directory + sep;
+  for (const host of [...applicableHosts(rows, directory)].sort()) {
+    const entries = rows.filter(row => row.host === host);
+    const bindings = new Set(entries.map(row => row.project?.path));
+    let stopped = false;
+    for (let at = directory; ; at = dirname(at)) {
+      if (at === level) {
+        if (!bindings.has(at)) {
+          out.push(...blockedHostFindings([host]));
+          stopped = true;
+        }
+        break;
+      }
+      if (bindings.has(at)) {
+        out.push({ area: "hooks", level: "FAIL", code: "HOOKS_PROJECT_POLICY_MISSING",
+          message: `The recorded project policy for ${host} was absent from the directory scan. IronTrellis refuses every tool call routed to it for ${host} here.`,
+          fix: "Check access to the recorded project and its irontrellis-hook.json before reinstalling." });
+        stopped = true;
+        break;
+      }
+      if (dirname(at) === at) break;
+    }
+    if (!stopped && entries.some(row => row.defaults?.path.startsWith(prefix))) {
+      out.push({ area: "hooks", level: "FAIL", code: "HOOKS_USER_POLICY_INSIDE",
+        message: `A recorded user policy for ${host} is inside the working directory. IronTrellis refuses every tool call routed to it for ${host} here.`,
+        fix: "Run the host from its intended project. Keep user policies outside working projects." });
+    }
+  }
+  return out;
+}
+
+function projectWarnings(rows: readonly Row[], config: string, uid: number, nearest: string | undefined, checks: ProjectCheck[]): Finding[] {
   const out: Finding[] = [];
   try {
     const root = realpathSync.native(dirname(config));
-    const matches = rows.filter(row => row.project?.path === root);
-    const projectFile = config === join(dirname(config), "irontrellis-hook.json");
-    const gaps = projectFile ? projectApprovalGaps(rows, root) : [];
+    const matches = rows.filter(row => row.project?.path === root && row.project.file === config);
+    const projectFile = config === join(dirname(config), originalPolicy) || sibling(config);
+    if (sibling(config) && matches.length === 0) {
+      return [{ area: "hooks", level: "FAIL", code: "HOOKS_SIBLING_UNAPPROVED",
+        message: `${JSON.stringify(config)} has no project approval on this account. A checkout can contain this file. It stops calls below that project boundary even without a local installation for that host.`,
+        fix: "Review the file and its origin in your own terminal. Use a reviewed checkout without the unapproved file or have the operator approve the intended installation. Do not run commands from this file." }];
+    }
+    const covered = new Set(rows.filter(row => row.project?.path === root).map(row => row.host));
+    const gaps = projectFile && config !== nearest ? [...applicableHosts(rows, root)].filter(host => !covered.has(host)).sort() : [];
     if (gaps.length) {
       out.push(warn("HOOKS_CONFIG_UNBOUND",
         `The selected configuration has no matching project approval for ${gaps.join(", ")}.`,
-        "Review approvals for each host before changing a shared file. A direct user installation cannot add a project policy for that host."));
+        "Review each host's project approval before changing the file."));
     } else if (!projectFile || !matches.length) {
       out.push(warn("HOOKS_CONFIG_UNBOUND", "The selected configuration has no matching project approval."));
     }
     if (!projectFile) return out;
     const identity = id(lstatSync(root, { bigint: true }));
-    const path = join(root, "irontrellis-hook.json");
+    const path = config;
+    if (sibling(config)) requireFact(lstatSync(path).nlink === 1);
     const data = bytes(path, 1_048_576);
     const selected = parseStrictJson(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data));
     record(selected);
     const sha = digest(data);
-    const approved = matches.length > 0 && matches.every(row => row.project?.identity === identity && row.project.sha256 === sha);
+    const approved = matches.length > 0 && matches.every(row => row.project?.identity === identity && row.project.sha256 === sha &&
+      (!sibling(config) || (selected.protocol === row.host && selected.historyId === row.binding.historyId)));
     const first = matches[0]?.binding;
     const same = approved && first && matches.every(row => row.binding.history === first.history && row.binding.historyId === first.historyId);
     const source = { path, document: selected, ...(same ? { binding: first } : {}) };
-    out.push(policyReviewFinding(source, policyBaselines(rows, root, uid, selected.protocol), sha));
+    out.push(policyReviewFinding(source, policyBaselines(rows, root, uid, selected.protocol), sha, undefined, same || !matches.length ? checks : undefined));
     if (!matches.length) return out;
     if (typeof selected.failOpen === "boolean" && matches.some(row => row.failOpen !== selected.failOpen))
       out.push(warn("HOOKS_PROJECT_FAIL_OPEN_DIFFERS", "The project failOpen setting differs from a recorded approval.",
         "The account record controls this choice. Review the selected entry in your own terminal."));
-    if (approved) return out;
+    if (approved) {
+      if (rows.some(entry => entry.project?.path === root && sibling(entry.project.file))) {
+        for (const row of matches) out.push({ area: "hooks", level: "OK", code: "HOOKS_POLICY_RECORDED",
+          message: `${row.host} project policy ${JSON.stringify(path)} matches entry ${row.number}. History ${JSON.stringify(row.binding.history)} (${row.binding.historyId}). Host activation remains unchecked.`, fix: null });
+      }
+      return out;
+    }
   } catch { /* No account or project data in the warning. */ }
+  if (rows.some(row => row.project?.file === config) && (sibling(config) ||
+    rows.some(row => row.project?.path === dirname(config) && sibling(row.project.file)))) {
+    return [...out, { area: "hooks", level: "FAIL", code: "HOOKS_BOUNDARY_UNVERIFIED",
+      message: `The approved project policy ${JSON.stringify(config)} could not be verified. Calls that depend on it are refused.`,
+      fix: "Check the project identity and restore the reviewed policy before relying on this installation." }];
+  }
+  // A recorded approval that no longer matches: the hook refuses every call that this entry decides.
+  const row = rows.find(item => item.project?.file === config);
+  if (row) return [...out, { area: "hooks", level: "FAIL", code: "HOOKS_CONFIG_STALE",
+    message: `${JSON.stringify(config)} or its project directory is no longer as approved, or could not be read. Every tool call that depends on it is refused.`,
+    fix: "Review the file first. If the change is yours, approve it by installing again. If not, restore the reviewed file. " + installCommand(row) }];
   return [...out, warn("HOOKS_CONFIG_STALE", "The selected project or its approved configuration could not be verified.")];
 }
 
-export function hookAccountFindings(configs: readonly string[], hasHooks: boolean): Finding[] {
-  if (!accountPlatform) return [];
-  const findings: Finding[] = [];
+export function hookAccountFindings(configs: readonly string[], hasHooks: boolean, nearest: string | undefined, detected: readonly string[], observed: readonly string[] = [], checks: ProjectCheck[] = []) {
+  const findings: Finding[] = [], userPolicies = new Set<string>();
+  const codexSettings = new Set<string>();
+  const byHistory = new Map<string, string>();
+  const gone = new Set<string>();
+  const report = { findings, userPolicies, codexSettings, byHistory, gone };
+  if (!accountPlatform) return report;
   try {
     const { uid, homedir: home } = userInfo();
     requireFact(uid >= 0 && uid === process.getuid?.() && uid === process.geteuid?.() &&
@@ -427,13 +674,15 @@ export function hookAccountFindings(configs: readonly string[], hasHooks: boolea
     let present: boolean;
     try { present = !!lstatSync(file, { throwIfNoEntry: false }); }
     catch {
-      return [{ area: "hooks", level: "FAIL", code: "HOOKS_ACCOUNT_UNVERIFIED",
-        message: "Cannot inspect the hook installation record. Check access to the account directory.", fix: next }];
+      findings.push({ area: "hooks", level: "FAIL", code: "HOOKS_ACCOUNT_UNVERIFIED",
+        message: "Cannot inspect the hook installation record. Check access to the account directory.", fix: next });
+      return report;
     }
     if (!present) {
       findings.push(warn("HOOKS_ACCOUNT_MISSING", "No hook installation record was found for this account."));
-      for (const config of configs) findings.push(...projectWarnings([], config, uid));
-      return findings;
+      findings.push(...missingHostEntries([], process.cwd(), detected));
+      for (const config of configs) findings.push(...projectWarnings([], config, uid, nearest, checks));
+      return report;
     }
     let chain: string, rows: Row[];
     try {
@@ -442,8 +691,9 @@ export function hookAccountFindings(configs: readonly string[], hasHooks: boolea
       rows = accountReportRows(text, uid, home);
       requireFact(privateChain(directory, uid) === chain);
     } catch {
-      return [{ area: "hooks", level: "FAIL", code: "HOOKS_ACCOUNT_UNVERIFIED",
-        message: "The hook installation record is present but could not be verified.", fix: next }];
+      findings.push({ area: "hooks", level: "FAIL", code: "HOOKS_ACCOUNT_UNVERIFIED",
+        message: "The hook installation record is present but could not be verified.", fix: next });
+      return report;
     }
     findings.push(...errorPolicyWarnings(rows));
     for (const row of overlappingHookEntries(rows)) {
@@ -451,9 +701,36 @@ export function hookAccountFindings(configs: readonly string[], hasHooks: boolea
         message: `Account entry ${row.number} (${row.host}, ${row.route}, ${row.scope}) overlaps another installation. Session events lack a unique call ID.`,
         fix: "Review the account and host settings in your own terminal. Keep one installation for each host and project." });
     }
+    for (const row of rows) {
+      if (row.host === "codex" && row.scope === "user" && row.settings) codexSettings.add(row.settings);
+    }
     findings.push(...directSettingsWarnings(rows));
     findings.push(...pluginWarnings(rows, configs));
-    for (const config of configs) findings.push(...projectWarnings(rows, config, uid));
+    const workingDirectory = realpathSync.native(process.cwd());
+    findings.push(...missingHostEntries(rows, workingDirectory, detected));
+    findings.push(...directoryPolicyFindings(rows, workingDirectory, nearest));
+    findings.push(...missingProgramFindings(rows, [workingDirectory, ...configs.map(file => dirname(file))], hasHooks, gone));
+    if (nearest) {
+      const root = dirname(nearest);
+      const observedFiles = new Set(observed);
+      for (const row of rows) {
+        if (!row.project || row.project.path !== root) continue;
+        if (observedFiles.has(row.project.file)) byHistory.set(row.binding.history, row.project.file);
+        else findings.push({ area: "hooks", level: "FAIL", code: "HOOKS_PROJECT_POLICY_MISSING",
+          message: `Recorded policy ${JSON.stringify(row.project.file)} for ${row.host} was absent from the project scan.`,
+          fix: "Check the recorded file and its permissions before relying on this installation." });
+      }
+    }
+    for (const config of configs) {
+      if (!(observed.includes(config) && sibling(config)) && selectedUserPolicy(rows, config, nearest)) {
+        // A policy directory is not an installation directory. Direct settings
+        // and plugin checks above still report missing or unverifiable entries.
+        userPolicies.add(config);
+        findings.push(userPolicyFinding(rows, config, uid));
+      } else {
+        findings.push(...projectWarnings(rows, config, uid, nearest, checks));
+      }
+    }
     if (rows.some(row => row.host === "claude-code" && row.route !== "plugin")) {
       try {
         const script = bytes(join(directory, "claude-entry"), 65_536, uid, "entry");
@@ -488,5 +765,5 @@ export function hookAccountFindings(configs: readonly string[], hasHooks: boolea
   } catch {
     findings.push(warn("HOOKS_ACCOUNT_UNVERIFIED", "Cannot read the hook approvals or confirm the recorded error policies."));
   }
-  return findings;
+  return report;
 }

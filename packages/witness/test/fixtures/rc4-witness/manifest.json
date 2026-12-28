@@ -1,0 +1,18 @@
+{
+  "purpose": "The witness of IronTrellis 1.0.0-rc.4 as built (tsc) from internal 5be14ada: every .js file of packages/witness/dist, kept here under built/ (dist/ is ignored by .gitignore), frozen unchanged, to show what that witness does with a log this release wrote (rotation-head-time.test.mjs). It runs with the core package of the checkout. Never edited by hand.",
+  "sourceCommit": "5be14adaf4e7575a6b2ede09ff9e2281f9f9c6be",
+  "sourceTree": "2a4a97c975c3f883aaf57d6abe7a625ede96e28d",
+  "files": {
+    "cause-token.js": "d51c8e0d27c8561b51f4fdcb9f5d2bbb11ea00fd3206674fc465214c21a6d8cc",
+    "check.js": "26f3186ffd4b5540ad363f62bee84ac3ca028c523b291d16d1fc52467f0d8feb",
+    "cli.js": "0047b186abaedac7b9bbef05ddc12343a043d5fe8f605419c45c3910fc8d4690",
+    "config.js": "92d38a85d39b2a72a9d3cb27b73160c76e96843aa62260359563b1fbf2173f1a",
+    "index.js": "4c62fe61528a670c1c27530a2344a2b030e24b3269408c8bc652035317b6043a",
+    "log.js": "f28c3cfacd017a91f62f6027f40f3860abaa54e28e657d761f004ffcee4fb533",
+    "refusal-shape.js": "f9fab39bce8ae303cd58892161f99a0924509953954d3732edbac1f1f8642bb6",
+    "refusal-steps.js": "ef4352b54b2c8886a9e7d20b03062e4d2556b37b035ea55607f0a53e631e5ab2",
+    "server.js": "a2294498b5b55e5a88449556144fc9178440c76b895359724ed8dfcc46dbd434",
+    "state.js": "7552a7c2c7768a4b06541e140633311d1a1bcdd46c91a9aedfa8a8d2a2f349ab",
+    "witness.js": "144d1be8394e7fe600ec307efc952e12faa850527da1432b51bdc8088169fe55"
+  }
+}

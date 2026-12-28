@@ -1,3 +1,5 @@
+import { inspectCommandListEntries, inspectReplayInputs } from "./command-replay-inputs.ts";
+export { captureInspectCommandListEntries, captureInspectCommandReplayInputs } from "./command-replay-inputs.ts";
 import {HISTORY_FILE_LIMITS} from '@ramex-labs/irontrellis';
 import {rememberExperimentalInspectMemory} from './experimental-inspect-memory.ts';
 import type {ExperimentalOrdinaryMemoryReport} from "@ramex-labs/irontrellis/internal-memory/gateway";
@@ -9,30 +11,13 @@ import {rememberCompletedCommandRss} from './command-memory-report.ts';
 import { throwWithCleanup } from '@ramex-labs/irontrellis/internal-memory/cleanup-error';
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { inspectCaseWithExperimentalMemory, type CaseDiagnostic, type CaseLocation } from './operations.ts';
+import { inspectCaseWithExperimentalMemory } from "./operations-inspect.ts";
+import { type CaseDiagnostic, type CaseLocation } from "./operations-case.ts";
 import { readGatewayConfig, storageBindingOf } from './config.ts';
 import { check, explained, privateDirectory } from './data.ts';
 import { openRoot, assertHeldDirectory, closeHeldChecked } from './anchored-walk.ts';
 import { captureInspectMemoryInputs, openCommonInspectHistoryFacts, type InspectFactsOptions } from './inspect-history-facts.ts';
 
-const inspectCommandTableBytes = new WeakMap<object, number>();
-export function captureInspectCommandTableBytes(result: unknown): number {
- if(typeof result!=='object'||result===null)throw Error('INSPECT_COMMAND_TABLE_BYTES_UNAVAILABLE');
- const bytes=inspectCommandTableBytes.get(result);if(bytes===undefined)throw Error('INSPECT_COMMAND_TABLE_BYTES_UNAVAILABLE');return bytes;
-}
-// MEM §9.6: direct inspect walks one buffer page and disk-backed packed metadata,
-// without a population-sized command list. Ordinary fallback is not registered.
-const inspectCommandListEntries=new WeakMap<object,number>();
-export function captureInspectCommandListEntries(result:unknown):number{
- if(typeof result!=='object'||result===null)throw Error('INSPECT_COMMAND_LIST_ENTRIES_UNAVAILABLE');
- const count=inspectCommandListEntries.get(result);if(count===undefined)throw Error('INSPECT_COMMAND_LIST_ENTRIES_UNAVAILABLE');return count;
-}
-const inspectReplayInputs=new WeakMap<object,ReturnType<typeof captureInspectMemoryInputs>>();
-/** Detached scalar inputs survive successful cleanup; no live facts handle escapes. */
-export function captureInspectCommandReplayInputs(result:unknown){
- if(typeof result!=='object'||result===null)throw Error('INSPECT_REPLAY_INPUT_UNAVAILABLE');
- const inputs=inspectReplayInputs.get(result);if(inputs===undefined)throw Error('INSPECT_REPLAY_INPUT_UNAVAILABLE');return inputs;
-}
 export function inspectCaseWithFacts(options:CaseLocation & Readonly<{configFile?:string}> & InspectFactsOptions):CaseDiagnostic{
  const result=withCommandBufferAccounting(()=>executeInspectCaseWithFacts(options));rememberCompletedCommandRss(result);return result;
 }
@@ -66,7 +51,7 @@ function executeInspectCaseWithFacts({ historyFile, storage, configFile, ...owne
         limits: { recordEntries: null, recordBytes: 131072, historyBytes: Object.hasOwn(HISTORY_FILE_LIMITS,facts.identity.format)?HISTORY_FILE_LIMITS[facts.identity.format as keyof typeof HISTORY_FILE_LIMITS]:Math.max(...Object.values(HISTORY_FILE_LIMITS)) }, duties,
         inspectionScope: config === undefined ? 'GLOBAL' : 'SLOT', pointInTimeOnly: true, restoreAuthorization: false,
       });
-      inspectCommandTableBytes.set(result,captureInspectPageTableBytes(walked));
+      captureInspectPageTableBytes(walked); // refuses when the walk was not measured
       inspectCommandListEntries.set(result,captureInspectWalkEntries(walked));
       if(facts.memoryMode==='FORMAT2')inspectReplayInputs.set(result,captureInspectMemoryInputs(facts));
       else rememberExperimentalInspectMemory(result,facts.memory() as ExperimentalOrdinaryMemoryReport);

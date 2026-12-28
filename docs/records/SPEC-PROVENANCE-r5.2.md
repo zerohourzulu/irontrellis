@@ -10,6 +10,7 @@ This note records how the specification in `docs/spec/` was produced, for reader
 - **`zk-abi-base/ABI-v1.md` and `ABI-v2.md`:** the base texts that this ZK companion amends, byte-identical to the versions the rulings cite.
 - **`SPEC-r5.2-ERRATUM-02.md`:** an erratum issued after r5.2 (A-209). It clarifies when the writer emits automatic checkpoints (§7.3) and changes no rule; see below.
 - **`SPEC-r5.2-ERRATUM-04.md`:** an erratum issued after r5.2 (A-210). It corrects §16.1: a hook refuses a read-only history also when `failOpen` is approved; see below.
+- **`SPEC-r5.2-ERRATUM-05.md`:** an erratum issued after r5.2 (A-212). It corrects what the text says about version sets 2.1 to 2.4: the adapter editions, with the hashes of E7 to E9, and fields of the genesis and of types 15, 38 and 43. For all of format 2 it corrects two rules on error codes. It changes no accepted history; see below.
 - **`SPEC-r5.2-ADDENDUM-03.md`:** an informative addendum issued after r5.2. It describes the five event types that 1.0.0-rc.3 writes and r5.2 does not list (codes 46 and 49 to 52); for version sets 2.2 to 2.4 the reference implementation governs until the next consolidated edition. It changes no text of r5.2.
 
 ## How the text was made
@@ -73,3 +74,6 @@ The rulings are numbered A-0 to A-208 across these files, in order; r4 integrate
 - **`UNFINISHED.md`:** work that still needs to be done, with the release each item targets.
 
 The earlier editions (r1 to r2.4) are not in this repository.
+
+**Issued after r5.2, without changing its text:** `SPEC-r5.2-ERRATUM-05.md` (`517bbbcaef645ad1a3ed39afbc2e6ce5e560dcdbad5c9d018129a3823b49125c`).
+- It corrects nine places where r5.2 or the version-set tables say less than the implementation in 1.0.0-rc.3 and later does, or name another error code. Replay accepts the same histories as before.

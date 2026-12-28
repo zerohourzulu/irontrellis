@@ -3,7 +3,7 @@
 // or read after a successful stat, or invalid content) refuses, named, before anything is written or replaced. These arms
 // cover hooks/src/setup.ts ensureConnector (the connector key file) and hooks/src/hook.ts admitSession (the session key
 // file). Red first: on 62a18e8c each arm replaces the file (and appends to the history).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -104,7 +104,7 @@ for (const [variant, code] of [["invalid JSON", undefined], ["open fails after s
     assert.equal(bytes(keyFile), before, "the key file is unchanged (62a18e8c: replaced by a new session's key)");
     assert.equal(p.head(), head, "nothing appended (62a18e8c: a new connector session was admitted)");
     const why = code === undefined ? "it is not valid JSON" : `it cannot be opened (${code})`;
-    assert.equal(refusal?.message, `the connector key file ${keyFile} cannot be loaded (${why}); nothing was admitted or replaced: check it, or move it aside so init makes a new connector session, then run init again`);
+    assert.equal(refusal?.message, `the connector key file ${keyFile} cannot be loaded (${why}); nothing was admitted or replaced: preserve the file and have the owner review the connector key and session before retrying`);
   });
 
   test(`MR-479 hook.ts admitSession, ${variant}: a session key file that cannot be loaded is not replaced; the live session is not fenced`, async (t) => {

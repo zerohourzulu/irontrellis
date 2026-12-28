@@ -2,7 +2,7 @@ import {
   canonicalEncode, controlEffect, signedControlEffect, noticeForPath, noticeSha256, TRELLIS2_FORMAT, validateEvent,
   type CanonicalEvent, type PreparedControlEvent,
 } from "@ramex-labs/irontrellis";
-import { CliError } from "./history.ts";
+import { CliError } from "./cli-error.ts";
 
 export const OPERATION_REQUEST_VERSION = "irontrellis-cosign-prepared/2";
 export const OPERATION_REPLY_VERSION = "irontrellis-cosign-entry/2";

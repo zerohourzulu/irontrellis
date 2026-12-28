@@ -3,7 +3,7 @@
 // unconfigured. Now a level that cannot be examined refuses (CONFIG_INVALID, named), and the refusal reaches routeStatus,
 // pluginEvent (a tool call is denied) and failOpenForRoute (never fail-open). Red at 4206473b: the ancestor's permissive config was
 // used. Controls: a genuinely missing config (ENOENT) and a component that is not a folder (ENOTDIR) still walk up, as before.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -132,6 +132,39 @@ test("MR-481 item 1 controls: a config that is genuinely missing (ENOENT) walks 
   t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
   const none = config.findConfigFile(bare);
   assert.ok(none === undefined || !none.startsWith(bare + sep), "no config at the folder or below it: " + String(none));
+});
+
+// The next three rows bind no account and start no process, so they run on Linux too. The names of the hosts' own files are read on macOS and Linux only.
+const HOST_FILES = { skip: process.platform === "win32" && "Windows: the lookup reads no host's own project file" };
+/** A folder with a config, a project below it without one, and a plain file in the project. */
+function plainTree() {
+  const root = fs.realpathSync(tracked(fs.mkdtempSync(join(tmpdir(), "irontrellis-mr481-plain-")))), ancestor = join(root, "ancestor"), project = join(ancestor, "project");
+  fs.mkdirSync(project, { recursive: true });
+  const above = join(ancestor, "irontrellis-hook.json"), file = join(project, "a-file"), host = join(project, "irontrellis-hook.claude-code.json");
+  fs.writeFileSync(above, "{}\n"); fs.writeFileSync(file, "x\n");
+  return { root, project, above, file, host };
+}
+
+test("the lookup goes on above a component that is not a folder, whatever the depth, and only when both looks say so", HOST_FILES, (t) => {
+  const s = plainTree();
+  assert.deepEqual(config.lookupConfigFile(s.project), { kind: "found", path: s.above }, "the control: a project without a config");
+  for (const below of [s.file, join(s.file, "below"), join(s.file, "below", "deeper")]) assert.deepEqual(config.lookupConfigFile(below), { kind: "found", path: s.above }, below);
+  const hosts = join(s.file, "below", "irontrellis-hook.claude-code.json");
+  examineStandIn(t, { at: [hosts], code: "EACCES", root: s.root, ops: ["lstatSync"] });
+  assert.deepEqual(config.lookupConfigFile(join(s.file, "below")), { kind: "refused", path: hosts, why: "cannot inspect the project policy" }, "the second look gives another answer");
+});
+
+test("a project that holds a host's own file and no original policy refuses, also for a path below that file: the walk stops at the project, never at the config above", HOST_FILES, () => {
+  const s = plainTree();
+  fs.writeFileSync(s.host, "{}\n");
+  for (const start of [s.project, s.host, join(s.host, "below"), join(s.file, "below")]) assert.deepEqual(config.lookupConfigFile(start), { kind: "refused", path: s.host, why: "the original project policy is missing" }, start);
+});
+
+test("a host's own file that answers ENOTDIR beside a policy that is merely absent (ENOENT) refuses", HOST_FILES, (t) => {
+  const s = plainTree();
+  const st = examineStandIn(t, { at: [s.host], code: "ENOTDIR", root: s.root, ops: ["lstatSync"] });
+  assert.deepEqual(config.lookupConfigFile(s.project), { kind: "refused", path: s.host, why: "cannot inspect the project policy" });
+  assert.equal(st.hits, 1, "the stand-in answered the second look");
 });
 
 test("MR-481 item 1, the real thing on POSIX: a project folder this account cannot search (mode 0600) refuses with EACCES, never the ancestor's config", { skip: (process.platform === "win32" && "Windows: the stand-in arms above carry it (no POSIX modes)") || (process.getuid?.() === 0 && "root searches any folder") }, async (t) => {

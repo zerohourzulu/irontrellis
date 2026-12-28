@@ -194,7 +194,7 @@ export function namedFiles(spec: SignerSpec): ReadonlyArray<readonly [field: str
   return (["tokenFile", "caFile"] as const).filter((field) => typeof spec[field] === "string").map((field) => [field, spec[field] as string] as const);
 }
 
-const next = (): string => `move the reference and the files it names into your own profile folder, ${profileFolder()}, and write it again there (irontrellis signer ref --out …); if you did not put it where it is, someone who can write that folder did (docs/CUSTODY.md §8)`;
+const next = (): string => `move the reference and the files it names into your own profile folder, ${profileFolder()}, and write it again there (irontrellis signer ref --out … --key-id <the id it has now>); if you did not put it where it is, someone who can write that folder did (docs/CUSTODY.md §8)`;
 /**
  * Refuses the key reference at `path` itself under the profile rule (KEY_UNAVAILABLE, reason OUTSIDE_PROFILE). `what` names
  * it ("key reference", "owner key file", …). Called before anything it names is read.

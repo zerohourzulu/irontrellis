@@ -39,6 +39,7 @@ import { MAX_RATE_COUNT_BATCHES, RATE_COUNT_BATCH_ID } from "./events.ts";
 import type { WriteResult } from "./owner.ts";
 import { TEST_HOOKS } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
+import { tellOperator, toStandardError } from "./operator-output.ts";
 import { EngineError } from "./errors.ts";
 
 export const RATE_COUNT_PENDING_VERSION = "irontrellis-rate-count-pending/1";
@@ -62,7 +63,6 @@ let pendingByteBound = MAX_PENDING_BYTES;
 /** TEST ONLY (not exported from the package): a smaller byte bound, to reach it without megabytes of batches. */
 const setPendingByteBoundForTests = (bytes: number | undefined): void => { pendingByteBound = bytes ?? MAX_PENDING_BYTES; };
 const SATURATED = Number.MAX_SAFE_INTEGER;
-const LOCK_WAIT_MS = 2000, LOCK_STALE_MS = 10_000;
 
 /** One counted batch (the event's batch record). */
 export type RateCountBatch = Readonly<{ batchId: string; count: number; firstAttemptAt: number; lastAttemptAt: number; merged: boolean; saturated: boolean }>;
@@ -294,7 +294,7 @@ export async function flushRateCounts(historyPath: string, actorId: string, writ
         unusable = true;
         if (own !== undefined) {
           lost = own.count;
-          process.stderr.write(`irontrellis: ${own.count} rate-limited refusal(s) of ${actorId} are not counted: ${pending} is not a regular file\n`);
+          tellOperator(`irontrellis: ${own.count} rate-limited refusal(s) of ${actorId} are not counted: ${pending} is not a regular file\n`, toStandardError);
         }
         return;
       }
@@ -323,7 +323,7 @@ export async function flushRateCounts(historyPath: string, actorId: string, writ
         if (fileSize(pending) + Buffer.byteLength(lineOf(actorId, batch)) > pendingByteBound) return false;
         try { appendDurably(pending, lineOf(actorId, batch)); } catch (error) {
           lost = own.count;
-          process.stderr.write(`irontrellis: ${own.count} rate-limited refusal(s) of ${actorId} could not be made durable and are not counted: ${(error as Error).message}\n`);
+          tellOperator(`irontrellis: ${own.count} rate-limited refusal(s) of ${actorId} could not be made durable and are not counted: ${(error as Error).message}\n`, toStandardError);
           return true;
         }
         ownWritten = true;
@@ -422,10 +422,10 @@ export function recordHeldRateCountLosses(): void {
         if (usablePath(pending) && fileSize(pending) + Buffer.byteLength(line) <= pendingByteBound) { appendDurably(pending, line); return; }
         const h = readHeaderStrict(pending); // MR-479: the full file is never replaced from a failed read
         replaceDurably(pending, pendingText({ overflowDroppedBatches: h.overflowDroppedBatches + 1, overflowDroppedCount: add(h.overflowDroppedCount, b.count).sum }, readBatchesStrict(pending)));
-        process.stderr.write(`irontrellis: ${b.count} rate-limited refusal(s) of ${actorId} are not counted: ${pending} is full (counted as a loss in its header)\n`);
+        tellOperator(`irontrellis: ${b.count} rate-limited refusal(s) of ${actorId} are not counted: ${pending} is full (counted as a loss in its header)\n`, toStandardError);
       });
     } catch (error) {
-      process.stderr.write(`irontrellis: ${b.count} rate-limited refusal(s) of ${actorId} are not counted, and the loss could not be recorded: ${(error as Error).message}\n`);
+      tellOperator(`irontrellis: ${b.count} rate-limited refusal(s) of ${actorId} are not counted, and the loss could not be recorded: ${(error as Error).message}\n`, toStandardError);
     }
   }
 }

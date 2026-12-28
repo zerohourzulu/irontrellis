@@ -100,7 +100,10 @@ test("M2, traced (fs-trace-567): the same child with the trace loaded before the
     const { code, report } = verdictOf(notes);
     assert.equal(code, 1, "fs-trace-567 verify (the private folder): hits are expected: " + JSON.stringify(report));
     assert.equal(report.processesLoaded, 1);
-    const hits = linesOf(notes).filter((l) => typeof l.op === "string");
+    // The suite's own home guard (support/seams-live.mjs, its functions physical and deep) looks the folder up before the child starts its work.
+    // Only accesses made directly by those two functions are left out; one by the binding or by the product still counts.
+    const guard = /^at (?:physical|deep) \(file:\/\/\/\S*\/packages\/hooks\/test\/support\/seams-live\.mjs:\d+:\d+\)$/;
+    const hits = linesOf(notes).filter((l) => typeof l.op === "string" && !guard.test(String(l.stackTop)));
     const first = hits.find((l) => l.path.toLowerCase() === result.lock.toLowerCase());
     assert.ok(first !== undefined && first.pid === result.pid && /(^|\.)lstat(Sync)?$/.test(first.op), "the owner lookup's lstat of the private install.lock is recorded: " + JSON.stringify(hits.slice(0, 5)));
     assert.equal(hits.indexOf(first), 0, "it is the first access under the private folder: the binding itself read nothing there: " + JSON.stringify(hits.slice(0, 3)));

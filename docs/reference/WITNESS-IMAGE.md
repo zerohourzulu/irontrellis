@@ -27,13 +27,13 @@ Choose a permanent witness name in place of `witness.example.com`. Use a fresh v
 
 ```sh
 docker volume create irontrellis-witness-data
-docker run -d --name irontrellis-witness --platform linux/amd64 \
+docker run -d --name irontrellis-witness --hostname irontrellis-witness --platform linux/amd64 \
   -e IRONTRELLIS_WITNESS_NAME=witness.example.com \
   -v irontrellis-witness-data:/data \
   -p 127.0.0.1:8411:8411 "$image"
 ```
 
-The first start initializes `/data`. Keep that volume across restarts and upgrades. Run only one server against it. The image runs as UID 10001. Protect the volume and its backups because they contain the signing key.
+The first start initializes `/data`. Keep that volume across restarts and upgrades. Run only one server against it. If a start is refused because "another witness server holds the lock", see [A lock left after a hard stop](witness-service.md#a-lock-left-after-a-hard-stop). The image runs as UID 10001. Protect the volume and its backups because they contain the signing key.
 
 Once the service starts, check its health and read its public verifier key.
 

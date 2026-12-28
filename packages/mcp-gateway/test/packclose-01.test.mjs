@@ -6,13 +6,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setup } from "./fixtures.mjs";
-import { acquireHostLease, recoverDeadHost, LOCK_FILE, HOST_OWNED_MESSAGE, HOST_OWNED_NEXT_STEP_OTHER_HOST, HOST_OWNED_MESSAGE_RECORD_INVALID, HOST_OWNED_NEXT_STEP_RECORD_INVALID, HOST_OWNED_MESSAGE_UNREADABLE, HOST_OWNED_NEXT_STEP_UNREADABLE } from "../dist/operations.js";
-import { readGatewayConfig } from "../dist/config.js";
+import { acquireHostLease, packCase, recoverDeadHost, LOCK_FILE, HOST_OWNED_MESSAGE, HOST_OWNED_NEXT_STEP_OTHER_HOST, HOST_OWNED_MESSAGE_RECORD_INVALID, HOST_OWNED_NEXT_STEP_RECORD_INVALID, HOST_OWNED_MESSAGE_UNREADABLE, HOST_OWNED_NEXT_STEP_UNREADABLE } from "../dist/operations.js";
+import { readGatewayConfig } from "../dist/config.js"; import { indexName, pendingIndexName, segmentName } from "../dist/pack-format.js";
 import { tracked } from "./support/tmp.mjs";
 const WIN_SKIP_SIGTERM = process.platform === "win32" && "sends the gateway SIGTERM; Windows has no SIGTERM, so the process ends outright (docs/PLATFORMS.md section 4)";
 
@@ -252,6 +252,30 @@ test("(11) PCQ-200-01 whole path: when the close deadline has passed by the time
 // left open the gateway keeps serving until the event; an outright end (TerminateProcess, Windows' answer to SIGTERM) leaves the
 // lease behind for recover-dead-host.
 const BREAK_PRELOAD = fileURLToPath(new URL("./support/sigbreak-ipc-preload.cjs", import.meta.url));
+test("a close whose pack is held says so: one PACK_AT_CLOSE_HELD line with the files, the waiting calls and the step that pack itself gives; none once the record file is back", async (t) => {
+  let f;
+  const s = await session(t, { PACKCLOSE_NO_SIGTERM: "1" }, (made) => { f = made; });
+  assert.deepEqual([s.exit, noticeLines(s.stderr, "PACK_AT_CLOSE_HELD")], [{ code: 0, signal: null }, []], s.stderr);
+  const packed = join(s.storage, "packed"), files = [segmentName(1), pendingIndexName(1)], report = join(s.storage, readdirSync(s.storage).find((n) => n.endsWith(".report.json"))), bytes = readFileSync(report);
+  // As after a pack that was killed before it named its index, with one record file of the call gone.
+  renameSync(join(packed, indexName(1)), join(packed, pendingIndexName(1))); rmSync(report);
+  const close = async () => {
+    const g = cli(f.configFile, { PACKCLOSE_NO_SIGTERM: "1" });
+    await g.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "packclose-01", version: "1" } });
+    g.child.stdin.end();
+    assert.deepEqual(await g.exited, { code: 0, signal: null }, g.stderr());
+    assert.deepEqual([noticeLines(g.stderr(), "PACK_AT_CLOSE_SKIPPED"), noticeLines(g.stderr(), "PACK_AT_CLOSE_DEFERRED")], [[], []], g.stderr());
+    return noticeLines(g.stderr(), "PACK_AT_CLOSE_HELD");
+  };
+  const { nextStep } = (await packCase(f.configFile)).held;
+  assert.match(nextStep, /Put that call's record files back/);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await close(), [{ notice: "PACK_AT_CLOSE_HELD", files, waiting: 0, nextStep }]);
+  assert.deepEqual(packedNow(s.storage), [...files].sort(), "nothing was changed");
+  writeFileSync(report, bytes, { mode: 0o600 });
+  assert.deepEqual(await close(), []);
+  assert.deepEqual(packedNow(s.storage), [indexName(1), segmentName(1)].sort());
+});
+
 test("MR-351 row 65 (Windows): Ctrl+Break (SIGBREAK) stops the CLI gateway in order, the lease released and exit 0; an outright end leaves the lease", { skip: process.platform !== "win32" && "Windows only: the gateway listens for SIGBREAK only on win32 (cli.ts); runs in the Windows gateway suite", timeout: 120_000 }, async (t) => {
   const root = tracked(mkdtempSync(join(tmpdir(), "irontrellis-sigbreak-"))), f = await setup(join(root, "case"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));

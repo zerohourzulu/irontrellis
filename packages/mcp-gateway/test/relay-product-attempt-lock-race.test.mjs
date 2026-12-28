@@ -20,7 +20,7 @@ import { relayStorageFixture, relayTitle } from './support/relay-storage-fixture
 
 const SIGN = 'execution/guardedSigner/signHash:1';
 const INVOKE = 'execution/localExecutionWithHooks/run/coordinator.invoke:';
-const operationsURL = new URL('../dist/operations.js', import.meta.url).href;
+const operationsURL = new URL('../dist/operations-relay.js', import.meta.url).href;
 const hostURL = new URL('../dist/outbox-relay.js', import.meta.url).href;
 const dispatchURL = new URL('../dist/dispatch-files.js', import.meta.url).href;
 const lookupURL = new URL('../dist/record-lookup.js', import.meta.url).href;

@@ -1,6 +1,7 @@
 import { compactHookId, hookCreationId, reservedHookId, usedHookId } from "./hook-record-ids.ts";
 import {captureOwnedHandleState} from "./owned-public-handle.ts";
-import { registerOwnerState } from "./owner-state.ts";
+import { EarlierKeyChangeRecorded, earlierKeyChangeOf, recordedAlone, registerOwnerState } from "./owner-state.ts";
+import { tellOperator } from "./operator-output.ts";
 import {withOwnedStateRead} from "./owned-state-read.ts";
 /**
  * The local owner API (port of Core 0.3 `local-owner.ts` + `local-store.ts`
@@ -16,7 +17,7 @@ import {withOwnedStateRead} from "./owned-state-read.ts";
 import { nonOwnerWriteInitiates } from "./session-write-class.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { currentAdmittedDenial } from "./coordinators.ts";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readonlySet } from "./readonly-collections.ts";
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
@@ -37,24 +38,25 @@ import { ADDITIONAL_CONTROL_AUTHORIZATIONS, controlAuthorizationChallenge, contr
 import { applyEvent, applyUnsignedPreflight, declaredOwnerDataFailure, createReplayState, forkReplayState, replayFrom, withProspectiveEvent } from "./replay.ts";
 import {
   checkAdoptedKeyParents, prepareNewOwnerKey, prepareNextOwnerKey, createNextOwnerKeyFile, createOwnerKeyFile, keyIdFileFragment, loadNextOwnerKeyFile, loadOwnerKeyFile, nextOwnerKeyPathFor, ownerKeyPathFor, pendingNextOwnerKeyPathFor,
-  pendingOwnerKeyPathFor, promoteNextOwnerKeyFile, retiredOwnerKeyFilesFor, retiredOwnerKeyPathFor, signControlEvent, writeKeyReferenceFile, type Signer,
+  OWNER_NEXT_KEY_VERSION, pendingOwnerKeyPathFor, promoteNextOwnerKeyFile, retiredOwnerKeyFilesFor, retiredOwnerKeyPathFor, signControlEvent, writeKeyReferenceFile, type Signer,
 } from "./signer.ts";
 import type { SignerClass } from "./owner-policy.ts";
-import { checkpointSignedFor, controlQuorum, controlQuorumFailure, controlRuleAt, controlSignatureFailure, eligibleSigners, ownerKeyEpochAt, pendingRecoveryProofFailure, pinRootFailureFor, verifyHeadAttestationFacts, isRecoveryRotation, keepsEveryOwnerKey, ownerKeyDigest, ownerKeyInForce, ownerKeyRotationCounts, ownerKeyRotationFailure, ownerKeysAt, ownerPolicyAt, singleSignerTimeFailure, type ControlSigner } from "./owner-keys.ts";
+import { checkpointSignedFor, controlQuorum, controlQuorumFailure, controlRuleAt, controlSignatureFailure, eligibleSigners, keyChangeSignatures, ownerKeyEpochAt, pendingRecoveryProofFailure, pinRootFailureFor, verifyHeadAttestationFacts, isRecoveryRotation, keepsEveryOwnerKey, ownerKeyDigest, ownerKeyInForce, ownerKeyRotationCounts, ownerKeyRotationFailure, ownerKeysAt, ownerPolicyAt, singleSignerTimeFailure, type ControlSigner } from "./owner-keys.ts";
 import { suiteFor } from "./crypto/suites.ts";
-import { controlThreshold, effectiveThreshold, isDefaultOwnerPolicy, ownerKeyClass, ownerPolicyExcess, ownerPolicyFailure, sameOwnerPolicy, signerClass } from "./owner-policy.ts";
+import { controlThreshold, effectiveThreshold, isDefaultOwnerPolicy, ownerKeyClass, ownerPolicyExcess, ownerPolicyFailure, sameOwnerPolicy, signerClass, writerExempt, isAttestedPolicy, rotationThreshold } from "./owner-policy.ts";
 import type { SignContext } from "./custody/registry.ts";
 import {
   OWNER_KEY_REF_VERSION, OWNER_NEXT_KEY_REF_VERSION, parseKeyReference, parsePublicKey, publicKeySigner, referenceSigner, withReferenceVersion, type KeyReferenceVersion, type OwnerKeyReference,
 } from "./custody/reference.ts";
 import {
-  assertRotationAuthorityAvailable, discardRotationPublication, directoryWitnessSet, type RotationFileIdentity, judgePendingRotation, pendingRotationBatch, pendingRotationPathFor, pendingRotationRecordPresent, pendingRotationSealHash, LEGACY_ROTATION_VERSION, PENDING_ROTATION_VERSION, PHYSICAL_ROTATION_VERSION, readPendingRotation, removePendingRotation, writePendingRotation, type PendingRotationRecord,
+  assertRotationAuthorityAvailable, discardRotationPublication, directoryWitnessSet, type RotationFileIdentity, judgePendingRotation, pendingRotationBatch, pendingRotationPathFor, pendingRotationRecordPresent, pendingRotationSealHash, LEGACY_ROTATION_VERSION, PENDING_ROTATION_VERSION, PHYSICAL_ROTATION_VERSION, readPendingRotation, removePendingRotation, writePendingRotation, type PendingRotationRecord, pendingRotationKeysProblem, unknownRotationRecord,
 } from "./rotation-pending.ts";
 import { KEY_EVENT_BUNDLE_VERSION, keyEventBundlePathFor, type KeyEventBundle } from "./transparency/bundle.ts";
 import { HEAD_STATEMENT_VERSION, signHeadStatement, type SignedHeadStatement } from "./transparency/statement.ts";
 import { counterpartyStateOf, type CounterpartyState } from "./session-writes.ts";
 import { EXECUTION_PREFIX_DIGEST, createHistoryStore, prepareRotationPublication, withRotationPublication, markerTargetPath, openHistoryStore, readMigratedMarker, witnessSessionOf, type HistoryStore, type PinnedHead, type RemoteVerifyOptions } from "./store.ts";
 import { ownerWriteWhenFree } from "./writer-wait.ts";
+import { refusedBeforeOperation } from "./before-operation.ts";
 import type { AnchorTarget, VerificationReport } from "./anchor.ts";
 import { registerAfterWitnessChecks, witnessDisclosureInput, witnessDisclosureSigners, verifyWitnessDisclosure, witnessDisclosureRules, witnessRegistrationJournalId, type WitnessDisclosureRequest, type WitnessDisclosureInput } from "./witness-disclosure.ts";
 import { withoutWitnessContact, withSingleAttemptContact, normalizeWitnessConfig, normalizeWitnessPolicy, normalizeWitnessUrl, remoteWitness, type RemoteWitnessConfig, type WitnessMode, type WitnessPolicy } from "./witness-client.ts";
@@ -323,7 +325,7 @@ export type WitnessChange = Readonly<{
   registered?: boolean;
   /** `removeWitness`: every witness removed (several can be removed at once). */
   removed?: readonly StoredWitnessConfig[];
-  /** `removeWitness` with `acceptRemoteLoss`: what the unbinding recorded. */
+  /** `removeWitness` with `acceptRemoteLoss`: what the unbinding recorded. Without `eventId`: an earlier run recorded it, and this one finished its removal. */
   acceptedLoss?: AcceptedLossRecord;
 }>;
 /**
@@ -554,10 +556,15 @@ export type OwnerKeyRotationResult = Readonly<{
   /** The rotation kept every owner key and only recorded a next-key commitment (`commitNextKey`). */
   commitmentOnly?: boolean;
   /**
+   * An earlier prepared change of the owner keys that this call recorded (docs/reference/witness-operations.md §7.1). Equal to
+   * `eventId`: this result is that change, and the call made no other. Else it was recorded first, and this change follows it.
+   */
+  earlierChangeEventId?: string;
+  /**
    * Two-phase rotation (docs/reference/witness-operations.md §7.1): the bound witnesses that recorded the rotation before it was appended,
    * those that refused it and those whose answer is unknown (the queue delivers to them; `rotationIncomplete` until then).
    */
-  witnesses?: Readonly<{ accepted: readonly string[]; refused: readonly Readonly<{ url: string; code: string; message: string }>[]; unknown: readonly Readonly<{ url: string; message: string }>[] }>;
+  witnesses?: Readonly<{ accepted: readonly string[]; refused: readonly Readonly<{ url: string; code: string; message: string }>[]; unknown: readonly Readonly<{ url: string; message: string; code?: string }>[] }>;
   /** A bound witness has not confirmed the rotation yet (it lacks it or was not reached; it accepts heads signed by the retired key until it records it). */
   rotationIncomplete?: boolean;
   /** Rotated with `emergency`: recorded locally first, delivered afterwards (a history without bound witnesses always rotates local-first, with `emergency: false`). */
@@ -620,9 +627,9 @@ export type ControlAuthorizationEntry = Readonly<{ keyId: string; signature: Hex
  * collected by any means and for as long as needed. Nothing is written while it runs.
  */
 export type ControlAuthorizer = ((prepared: PreparedControlEvent) => Promise<readonly ControlAuthorizationEntry[]>) & Readonly<{
-  /** Opt into operation-bound requests with one absolute Unix-millisecond deadline. */
+  /** Opt into operation-bound requests with one absolute deadline, a safe integer in Unix milliseconds. */
   operationDeadline?: number;
-  /** Local elapsed-time cap established when the requester started waiting. */
+  /** Optional finite deadline on the performance.now() clock. Fractional milliseconds are valid. */
   operationMonotonicDeadline?: number;
 }>;
 /**
@@ -802,7 +809,7 @@ export type NextKeyCommitmentResult = Readonly<{
 }>;
 /**
  * Where a next-key file stands against the history: `COMMITTED` (its key is the commitment of the owner keys in force),
- * `IN_FORCE` (already revealed: a stale copy of an owner key in force), `RETIRED` (a key the history retired),
+ * `IN_FORCE` (already revealed: an owner key in force, after a recovery perhaps the only file here that holds it), `RETIRED` (a key the history retired),
  * `UNCOMMITTED` (no commitment of the keys in force names it), `UNREADABLE`.
  */
 export type NextKeyFileState = "COMMITTED" | "IN_FORCE" | "RETIRED" | "UNCOMMITTED" | "UNREADABLE";
@@ -831,14 +838,14 @@ export type OwnerKeyStatus = Readonly<{
   ownerKeyFile: string | null;
   /** `<history>.owner-next-key.json`, when present, and what it holds (`holder`: key material in the file, or a key reference). */
   nextKeyFile: Readonly<{ path: string; state: NextKeyFileState; keyId?: string; digest?: ContentHash; holder?: "file" | "reference"; signer?: string }> | null;
-  /** The next-key file is on this host beside the history and its owner key: pre-rotation does not protect against a compromise of this host. */
+  /** The next-key file is on this host beside the history and its owner key: pre-rotation does not protect against a compromise of this host. Also true for a next-key file that was refused (`UNREADABLE`), which may hold the key. */
   nextKeyOnHost: boolean;
   /** Pending key files a crashed rotation or commitment left (settled on the next open or owner write). */
   pending: readonly string[];
   /**
    * What weakens pre-rotation, one entry each: `NO_NEXT_KEY_COMMITMENT`, `NEXT_KEY_ON_HOST` (the message ends with
    * `NEXT_KEY_ON_HOST_WARNING`), `NEXT_KEY_STALE`, `NEXT_KEY_RETIRED`, `NEXT_KEY_UNCOMMITTED`, `NEXT_KEY_UNREADABLE`,
-   * `KEY_FILE_PENDING`.
+   * `KEY_FILE_PENDING`, `NEXT_KEY_SECOND_VOTE` (a committed next key counts beside an owner key where two or more votes are needed).
    */
   warnings: readonly OwnerKeyWarning[];
   /**
@@ -861,7 +868,7 @@ export type OwnerKeyWarning = Readonly<{ code: string; message: string; path?: s
  * commitment), `unreadable`.
  * Codes: OWNER_KEY_FILE_ON_HOST (WARN), OWNER_KEY_REFERENCE, OWNER_KEY_ELSEWHERE, NEXT_KEY_ON_HOST (WARN),
  * NEXT_KEY_REFERENCE, NEXT_KEY_SAME_SIGNER (WARN), NEXT_KEY_OFF_HOST, NO_NEXT_KEY_COMMITMENT (WARN), RETIRED_KEY_FILE (WARN),
- * RETIRED_KEY_REFERENCE, KEY_FILE_UNREADABLE (WARN).
+ * RETIRED_KEY_REFERENCE, KEY_FILE_UNREADABLE (WARN), NEXT_KEY_UNREADABLE (WARN), RETIRED_KEY_UNREADABLE (WARN).
  */
 export type KeyCustody = Readonly<{
   role: "current" | "next" | "retired";
@@ -899,9 +906,17 @@ export interface LocalOwner {
   readonly format: HistoryFormat;
   createAgent(input: Readonly<{ id: string }>): Promise<WriteResult>;
   createRole(input: Readonly<{ id: string; exclusive?: boolean }>): Promise<WriteResult>;
-  /** The ID-free hook form is only for an otherwise overlong root grant. */
+  /**
+   * `expiresAt` and `notBefore` are milliseconds since 1970, as `Date.now()` gives them, not seconds. An `expiresAt` that is
+   * already past, or was given in seconds, is recorded without a warning, and the grant then allows nothing.
+   * The ID-free hook form is only for an otherwise overlong root grant.
+   */
   grant(input: Grant | Readonly<Pick<Grant, "to" | "actions" | "resources" | "expiresAt"> & { hookGrantAt: number }>): Promise<WriteResult>;
   delegate(input: Delegation): Promise<WriteResult>;
+  /**
+   * An `expiresAt` that is already past, or was given in seconds instead of milliseconds, is recorded without a warning, and
+   * the prohibition then forbids nothing. Ask `authorize` afterwards: it must answer DENY.
+   */
   prohibit(input: Prohibition): Promise<WriteResult>;
   revoke(authority: string): Promise<WriteResult>;
   /** The ID-free hook form is only for an otherwise overlong appointment. */
@@ -1072,6 +1087,10 @@ export interface LocalOwner {
   /** The owner keys in force, their next-key commitment and where the next-key file is (no network, no writes). */
   ownerKeyStatus(): OwnerKeyStatus;
   observe(options?: ObservationOptions): Observation;
+  /**
+   * An answer for this handle's current head and `options.at` (default: the handle's clock), not a permission to act later; see
+   * `Decision` (observation.ts). An execution handle's `run` decides again before it records.
+   */
   authorize(action: Action, options?: ObservationOptions): ReturnType<Observation["authorize"]>;
   why(action: Action, options?: ObservationOptions): ReturnType<Observation["why"]>;
   responsible(action: Action, options?: ObservationOptions): ReturnType<Observation["responsible"]>;
@@ -1352,7 +1371,8 @@ type OwnerConfigurationSeed = Omit<Config, "domain"> & Readonly<{ domain: Author
 function configurationSeed(input: Omit<LocalOwnerOptions, "domain"> & Readonly<{ domain?: AuthorizationDomain }>, historyDomain: boolean): OwnerConfigurationSeed {
   requireCondition(input !== null && typeof input === "object");
   const clock = input.now, ids = input.ids, signer = input.signer;
-  requireCondition(typeof clock === "function" && (ids === undefined || typeof ids === "function") && (signer === undefined || isSigner(signer)));
+  if (typeof clock !== "function") throw new IronTrellisError("INVALID_INPUT", false, "now must be a function that returns the time in milliseconds, for example Date.now");
+  requireCondition((ids === undefined || typeof ids === "function") && (signer === undefined || isSigner(signer)));
   requireCondition((input.nextSigner === undefined || isSigner(input.nextSigner)) && (input.nextKey === undefined || typeof input.nextKey === "boolean"));
   requireCondition(input.authorize === undefined || typeof input.authorize === "function");
   const ownerKeyReference = input.ownerKeyReference === undefined ? undefined : capturedReference(input.ownerKeyReference, OWNER_KEY_REF_VERSION, "ownerKeyReference");
@@ -1605,12 +1625,23 @@ export function currentState(store: HistoryStore, config: Config): ReplayState {
   try { state = store.state(); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
   captureOwnedHandleState(store,state);
   const genesis = state.genesis, principal = state.events[1];
-  requireCondition(
-    genesis.policyVersion === POLICY_VERSIONS[state.format] && canonicalEncode(genesis.domain) === canonicalEncode(config.domain) &&
-      principal?.type === "PRINCIPAL_CREATED" && principal.data.principalId === config.owner,
-    "PROFILE_MISMATCH",
-  );
+  if (genesis.policyVersion !== POLICY_VERSIONS[state.format]) profileMismatch("POLICY_VERSION");
+  if (canonicalEncode(genesis.domain) !== canonicalEncode(config.domain)) profileMismatch("DOMAIN");
+  if (principal === undefined) profileMismatch("CREATION");
+  if (principal?.type !== "PRINCIPAL_CREATED" || principal.data.principalId !== config.owner) profileMismatch("OWNER");
   return state;
+}
+/** PROFILE_MISMATCH's causes, one fixed sentence each (no value of the file or the configuration). `detail.mismatch` names the cause. */
+const PROFILE_MISMATCHES = Object.freeze({
+  POLICY_VERSION: "the history's policy version is not one this release writes to",
+  DOMAIN: "the configured domain is not the one the history was created with",
+  CREATION: "the history holds only the first record of its creation, so it names no owner yet: its creation was not finished, or the file was cut back to it",
+  OWNER: "the configured owner is not the owner the history was created with",
+  FORMAT: "the history is not in format 2, which a gateway needs",
+  ADAPTER_EDITION: "the history was not created for a gateway: its adapter edition has no attempt duties",
+});
+export function profileMismatch(mismatch: keyof typeof PROFILE_MISMATCHES): never {
+  throw new IronTrellisError("PROFILE_MISMATCH", false, PROFILE_MISMATCHES[mismatch], Object.freeze({ mismatch }));
 }
 
 export const newEvent = (config: Config, type: EventType, timestamp: number, data: Readonly<Record<string, unknown>>): CanonicalEvent =>
@@ -1734,6 +1765,16 @@ export function benignCheckpointReason(error: unknown): "NO_SIGNER" | "SIGNER_FA
   if (code === "STORE_BUSY" || code === "HISTORY_CONFLICT" || code === "WRITE_UNCONFIRMED" || code === "CAPACITY_RESERVED" || code === "CAPACITY_EXCEEDED" || code === "HISTORY_FILE_LIMIT") return "STORE_FAILED";
   return undefined;
 }
+/**
+ * What an `authorize` callback threw, when it only says that a co-signer's signature did not come: its deadline passed
+ * (COSIGN_TIMEOUT, the CLI's code or the owner API's reason), or it was refused (a plain error without a code, as a
+ * failing authorizer is a failing signer). Any other code (an invalid entry, a rollback, a changed history) is `undefined`.
+ */
+function missingCosignature(error: unknown): "NO_SIGNER" | "SIGNER_FAILED" | undefined {
+  const { code, detail } = (error ?? {}) as { code?: unknown; detail?: { reason?: unknown } };
+  if (code === "COSIGN_TIMEOUT" || (error instanceof IronTrellisError && detail?.reason === "COSIGN_TIMEOUT")) return "NO_SIGNER";
+  return error instanceof Error && code === undefined ? "SIGNER_FAILED" : undefined;
+}
 /** The message of a benign checkpoint failure; a WRITE_UNCONFIRMED one says that the checkpoint's own outcome is unknown. */
 export function checkpointSuppressionMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -1768,12 +1809,20 @@ const generatedWrites = new WeakSet<CanonicalEvent>();
 // Public prepare/submit, event imports and direct appends cannot opt in.
 export const isGeneratedHookWrite = (event: CanonicalEvent): boolean => generatedWrites.has(event);
 
+/** CLOCK_INVALID with both times, so that the refusal can name the date of the last event. */
+const requireNotBeforeHead = (at: number, head: HistoryHead): void => requireCondition(at >= head.canonicalTime, "CLOCK_INVALID", { headTime: head.canonicalTime, now: at });
+/** What a co-signed operation needs once another event took its place: a signature is never moved to a new head (A-92.4). */
+const PREPARE_AGAIN = "Pause the agent and all writers to this history, check the current state, then prepare again and collect fresh signatures.";
+/** Whether a control event takes power from an agent, so that its refusal must say that the stop is not recorded. */
+const recordsStop = (state: ReplayState, { type, data }: CanonicalEvent): boolean => type === "AUTHORITY_REVOKED"
+  ? state.authorities.get(data.authorityId as string)?.grant.kind === "PERMISSION"
+  : type === "CONTROL_EPOCH_ADVANCED" || type === "AGENT_TERMINATED" || type === "AGENT_UNAPPOINTED";
 export async function appendEvent(store: HistoryStore, config: Config, state: ReplayState, event: CanonicalEvent, expectedHead: HistoryHead, presigned = false,
   lockedPrecondition?: () => void, lockedAfterAppend?: (head: HistoryHead) => void, origin?: typeof hookWrite): Promise<WriteResult> {
   assertWritable(store);
   { const before = witnessBeforeWrite(store, [event.type]); if (before !== undefined) await before; }
   try { withOwnedStateRead(state,()=>assertCapacityTransition(state, [event])); } catch (error) { translate(error, "TRANSITION_REJECTED"); }
-  requireCondition(event.timestamp >= expectedHead.canonicalTime, "CLOCK_INVALID");
+  requireNotBeforeHead(event.timestamp, expectedHead);
   // A-109.1 writer pre-check: under an ATTESTED owner policy a session-signed or administrative event never passes an
   // attestation's expiry. A-172.2: the API refuses with TRANSITION_REJECTED {reason: ATTESTATION_EXPIRY, expiresAt}, never the
   // replay code TRANSITION_INVALID.
@@ -1838,7 +1887,10 @@ export async function appendEvent(store: HistoryStore, config: Config, state: Re
   } finally { if (origin === hookWrite) generatedWrites.delete(signed); }
   if (after !== undefined) result = Object.freeze({ ...result, afterAppend: after });
   // CHECKPOINT-OUTCOME-01: the event is committed from here; what the rest owes never reports it as failed.
-  return withOutcome(result, await settleAfterAppend(store, { eventId: result.eventId, position: result.head.position }));
+  // An owner policy change goes to the witnesses now, in async mode too, as a key change does (afterRotation): until one holds
+  // it, an older copy with keys the change disarms could reach that witness first.
+  const now = signed.type === "OWNER_KEYS_ROTATED";
+  return withOutcome(result, await settleAfterAppend(store, { eventId: result.eventId, position: result.head.position }, () => witnessAfterWrite(store, now)));
 }
 
 /**
@@ -1888,6 +1940,18 @@ export function requireBoundWitnessForLoss(state: ReplayState, names: readonly s
       "Accepting witness loss requires at least one witness bound by this history. Select a bound witness by its verifier key or signed URL.",
       { reason: "NO_BOUND_WITNESS_SELECTED" });
   }
+}
+
+/**
+ * What an earlier run of removeWitness with acceptRemoteLoss recorded for exactly these witnesses, none of them bound since: the
+ * owner-signed unbinding of this history that names each of their verifier keys with the head it lost. `undefined` otherwise.
+ */
+function recordedLossOf(state: ReplayState, keys: readonly string[]): AcceptedLossRecord | undefined {
+  if (boundWitnessesOf(state).some((b) => keys.includes(b.verifierKey))) return undefined;
+  const unbindings = state.events.filter((event) => event.type === "WITNESSES_UNBOUND").map((event) => controlEffect(event.data) as { verifierKeys: readonly string[]; acceptedLoss?: AcceptedLossRecord });
+  const last = unbindings.filter((u) => keys.some((key) => u.verifierKeys.includes(key))).at(-1)?.acceptedLoss;
+  if (last === undefined || !keys.every((key) => last.heads.some((h) => h.verifierKey === key))) return undefined;
+  return Object.freeze({ reason: last.reason, heads: Object.freeze(last.heads.filter((h) => keys.includes(h.verifierKey))) });
 }
 
 function policyAfterUnbinding(state: ReplayState, removed: readonly string[]): BoundPolicy {
@@ -2453,11 +2517,27 @@ export function witnessBeforeWrite(store: HistoryStore, types?: readonly EventTy
   catch (error) { translate(error, "READ_UNAVAILABLE"); }
   return pending?.catch((error: unknown) => translate(error, "READ_UNAVAILABLE"));
 }
-export function witnessAfterWrite(store: HistoryStore): Promise<void> | undefined {
+/**
+ * Before an operation of a handle that keeps its own store: asks the witnesses when their answer is required before the history is
+ * read and has run out (`checkRequired`), as the pool's prepareWitness. undefined when there is nothing to ask. The question uses no
+ * owner key and registers nothing; its refusal is marked, because nothing of the operation was done.
+ */
+export function witnessBeforeOperation(store: HistoryStore): Promise<void> | undefined {
+  try { if (store.witnessStatus()?.checkRequired !== true) return undefined; } catch { return undefined; } // the operation's own reading gives the refusal
+  return store.checkWitnesses().then(() => {}, (error: unknown) => { try { translate(error, "READ_UNAVAILABLE"); } catch (refusal) { throw refusedBeforeOperation(refusal); } });
+}
+/** The asynchronous methods of `handle`, each after witnessBeforeOperation; the synchronous ones and the values as they are. */
+export function askingWitness<T extends object>(store: HistoryStore, handle: T, sync: readonly (keyof T)[]): T {
+  return Object.freeze(Object.fromEntries(Object.entries(handle).map(([key, value]) => [key, typeof value !== "function" || sync.includes(key as keyof T) ? value : (...args: unknown[]) => {
+    const asked = witnessBeforeOperation(store);
+    return asked === undefined ? Reflect.apply(value, handle, args) : asked.then(() => Reflect.apply(value, handle, args));
+  }]))) as T;
+}
+export function witnessAfterWrite(store: HistoryStore, now = false): Promise<void> | undefined {
   const session = witnessSessionOf(store);
   if (session?.active !== true) return undefined;
   let pending: Promise<void> | undefined;
-  try { pending = session.afterOwnerWrite(); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
+  try { pending = session.afterOwnerWrite(now); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
   return pending?.catch((error: unknown) => translate(error, "READ_UNAVAILABLE"));
 }
 
@@ -2470,6 +2550,16 @@ const constraintsOf = (r: Record<string, unknown>, extra: Partial<AuthorityConst
   ...optional(r, "maxTransactions", time),
   maxDelegationDepth: 0, requiredIntersectionIds: [], ...extra,
 }) as AuthorityConstraints;
+
+/** The condition of its parent grant that a refused ROOT prohibition misses, in words. The rule, and its short reason, are replay's (state.ts). */
+const prohibitionMisses = (parent: AuthorityConstraints, own: AuthorityConstraints): string | undefined =>
+  parent.maxDelegationDepth === 0 ? "that grant has delegable 0 (the default), and a prohibition inside a grant needs one with delegable 1 or more"
+    : parent.requiredIntersectionIds.length > 0 ? "that grant requires other grants, which a prohibition can't"
+      : parent.maxTransactions !== undefined || parent.maxCumulativeAmount !== undefined ? "that grant has maxTransactions or maxCumulativeAmount, which a prohibition can't have"
+        : parent.maxAmount !== undefined && (own.maxAmount === undefined || own.maxAmount > parent.maxAmount) ? "that grant has a maxAmount, so the prohibition needs one that is not higher"
+          : !own.actions.every((a) => parent.actions.includes(a)) || !own.resources.every((r) => parent.resources.includes(r)) ? "it names an action or a resource that the grant doesn't"
+            : (parent.expiresAt !== undefined && (own.expiresAt === undefined || own.expiresAt > parent.expiresAt)) || (parent.notBefore !== undefined && (own.notBefore === undefined || own.notBefore < parent.notBefore))
+              ? "its time must lie inside the grant's (expiresAt, notBefore)" : undefined;
 
 function unusedHookName(state: ReplayState, id: string): void {
   if (usedHookId(state, id)) throw new IronTrellisError("TRANSITION_REJECTED", false,
@@ -2564,8 +2654,8 @@ export function successionsInProgress(state: ReplayState): readonly SuccessionIn
 }
 /**
  * The control events a succession in progress never holds back (known issue 22, Coordinator's ruling): every
- * power-reducing type (revocations, epoch advances that end sessions, terminations, unappointments, budget updates and
- * closures, counterparty retirements, unbinding), checkpoints (the seal, automatic ones, an abandonment), owner key and
+ * power-reducing type (revocations that reduce power by effect, `writerExempt`; epoch advances that end sessions,
+ * terminations, unappointments, budget updates and closures, counterparty retirements, unbinding), checkpoints (the seal, automatic ones, an abandonment), owner key and
  * policy rotations (a lost co-signer may have to be replaced to finish), witness binding, and anchors (evidence only).
  * Every other control type grants or moves authority and waits: AGENT_CREATED, ROLE_CREATED, SUCCESSION_RULE_DECLARED,
  * AGENT_APPOINTED, ROLE_TRANSFERRED (except the succession's own transfer), RUNTIME_SESSION_ADMITTED, AUTHORITY_GRANTED,
@@ -2608,7 +2698,7 @@ export function historyUpgradePlan(state: ReplayState, to: "2.2" | "2.3" | "2.4"
  * predecessor). Replay is unchanged.
  */
 export function successionBlockFailure(state: ReplayState, event: Readonly<{ id: string; type: EventType; data?: Readonly<Record<string, unknown>> }>): SuccessionInProgress | undefined {
-  if (!CONTROL_EVENT_TYPES.has(event.type) || SUCCESSION_EXEMPT_TYPES.has(event.type)) return undefined;
+  if (!CONTROL_EVENT_TYPES.has(event.type) || writerExempt(SUCCESSION_EXEMPT_TYPES, event, state)) return undefined;
   for (const succession of successionsInProgress(state)) {
     const retire = retireOf(state, succession.retireEventId)!;
     const ownTransfer = event.id === `handover:${succession.handoverId}:transfer` && completesRetire(retire, { type: event.type, data: event.data ?? {} });
@@ -2621,7 +2711,7 @@ function assertNoSuccessionBlock(state: ReplayState, event: Readonly<{ id: strin
   const first = successionBlockFailure(state, event);
   if (first === undefined) return;
   throw new IronTrellisError("TRANSITION_REJECTED", false,
-    `succession in progress: step ${first.step} of ${first.steps} (handover ${first.handoverId}); ${event.type} grants or moves authority and waits until it completes. Finish it with succeed (with authorize under a co-signing policy) or close it with abandonSuccession; revocations and other power-reducing events are never held back`,
+    `succession in progress: step ${first.step} of ${first.steps} (handover ${first.handoverId}); ${event.type}${event.type === "AUTHORITY_REVOKED" ? " of a prohibition, or of a permission that a prohibition is delegated under, gives" : " grants or moves"} authority and waits until it completes. Finish it with succeed (with authorize under a co-signing policy) or close it with abandonSuccession; withdrawing any other permission and other power-reducing events are never held back`,
     { reason: "SUCCESSION_IN_PROGRESS", handoverId: first.handoverId, step: first.step, steps: first.steps });
 }
 
@@ -2781,7 +2871,7 @@ function handoverReport(state: ReplayState, agentId: string, at: number): Handov
 
 /** Best effort; skipped on Windows, which cannot fsync a directory (platform.ts). */
 const fsyncDirectoryOf = (path: string): void => { syncDirectorySync(dirname(path), { bestEffort: true }); };
-let archiveCounter = 0;
+let archiveCounter = randomInt(2 ** 40); // random, as in store.ts: never the name a killed process with this pid left
 /** Writes `text` to `path` (mode 0600, temp + fsync + rename + directory fsync). */
 function writePrivateAtomically(path: string, text: string): void {
   const temporary = `${path}.tmp-${process.pid}-${(archiveCounter += 1)}`;
@@ -2852,17 +2942,19 @@ function outstandingRotation(historyFile: string, state: ReplayState): PendingRo
   const path = pendingRotationPathFor(historyFile);
   if (!presentOrRefuse(path)) return undefined;
   const record = readPendingRotation(path);
-  if (record === undefined || record === null) return undefined;
+  if (record === undefined) return undefined;
+  if (record === null) throw unknownRotationRecord(path);
   return judgePendingRotation(state, record).status === "OUTSTANDING" ? record : undefined;
 }
-/** A record that is no longer OUTSTANDING (the rotation was appended, or the history moved on without it) is removed. */
+/** A record that is no longer OUTSTANDING (the rotation was appended, or the history moved on without it) is removed; one this release cannot read is kept, and refused. */
 function dropSettledRecord(historyFile: string, state: ReplayState): void {
   assertRotationAuthorityAvailable(historyFile, state);
   const path = pendingRotationPathFor(historyFile);
   if (!existsSync(path)) return;
   const record = readPendingRotation(path);
   if (record === undefined) return;
-  if (record !== null && judgePendingRotation(state, record).status === "OUTSTANDING") return;
+  if (record === null) throw unknownRotationRecord(path);
+  if (judgePendingRotation(state, record).status === "OUTSTANDING") return;
   try { removePendingRotation(path); } catch { /* next time */ }
 }
 
@@ -3114,7 +3206,7 @@ export function ownerKeyStatusOf(historyFile: string, state: ReplayState): Owner
     commitment = Object.freeze({ nextKeyDigests: epoch.nextKeyDigests, eventId: state.events[position]!.id, position, source });
   }
   let nextKeyFile: OwnerKeyStatus["nextKeyFile"] = null;
-  let nextKey: Signer | undefined;
+  let nextKey: Signer | undefined, nextRefused = "";
   if (existsSync(nextPath)) {
     try {
       const key = loadNextOwnerKeyFile(nextPath), digest = ownerKeyDigest(key);
@@ -3124,12 +3216,18 @@ export function ownerKeyStatusOf(historyFile: string, state: ReplayState): Owner
       const holder = key.custody?.holder === "reference" ? "reference" as const : "file" as const;
       nextKeyFile = Object.freeze({ path: nextPath, state: fileState, keyId: key.keyId, digest, holder, ...(key.custody?.signer === undefined ? {} : { signer: key.custody.signer }) });
       nextKey = key;
-    } catch {
+    } catch (error) {
       nextKeyFile = Object.freeze({ path: nextPath, state: "UNREADABLE" as const });
+      nextRefused = refusedKeyFile(nextPath, "the private next key", error);
     }
   }
-  let ownerFileKey: Signer | undefined, ownerFileUnreadable = false;
-  if (existsSync(keyPath)) { try { ownerFileKey = loadOwnerKeyFile(keyPath); } catch { ownerFileUnreadable = true; } }
+  let ownerFileKey: Signer | undefined, ownerFileUnreadable = false, ownerFileIsNext = false;
+  if (existsSync(keyPath)) {
+    try { ownerFileKey = loadOwnerKeyFile(keyPath); } catch (error) {
+      const found = error instanceof EngineError ? (error.detail as { version?: unknown } | undefined)?.version : undefined;
+      ownerFileUnreadable = true; ownerFileIsNext = found === OWNER_NEXT_KEY_VERSION || found === OWNER_NEXT_KEY_REF_VERSION;
+    }
+  }
   const warnings: OwnerKeyWarning[] = [];
   const warn = (code: string, message: string, path?: string): void => { warnings.push(Object.freeze({ code, message, ...(path === undefined ? {} : { path }) })); };
   if (commitment === null) {
@@ -3141,17 +3239,31 @@ export function ownerKeyStatusOf(historyFile: string, state: ReplayState): Owner
     if (nextKeyFile.state === "COMMITTED" && nextKeyFile.holder === "reference") {
       if (sameSigner) warn("NEXT_KEY_SAME_SIGNER", `the committed next key is held by the same signer as the current owner key (${nextKey!.custody!.description}): whoever can use that signer can rotate this history; keep the next key in another signer (another agent socket, a hardware key kept offline) — pre-rotation only protects you if the next key cannot be used where the current key can`, nextPath);
     } else if (nextKeyFile.state === "COMMITTED") warn("NEXT_KEY_ON_HOST", `the next key ${nextPath} sits beside the current owner key: ${NEXT_KEY_ON_HOST_WARNING}`, nextPath);
-    else if (nextKeyFile.state === "IN_FORCE") warn("NEXT_KEY_STALE", `${nextPath} holds an owner key already in force (a stale copy left by a rotation): remove it`, nextPath);
+    else if (nextKeyFile.state === "IN_FORCE") {
+      // After a recovery the next-key file can be the only one here with the key in force, so no text says to remove it.
+      const current = ownerFileKey !== undefined && sameKeyMaterial(ownerFileKey, nextKey!);
+      warn("NEXT_KEY_STALE", current ? `${nextPath} names an owner key in force. It may be your only way to sign. Keep both files in place. Check irontrellis owner status for this history and irontrellis signer test --key current before planning any change`
+        : `it may be your only way to sign: ${nextPath} names an owner key in force, and ${keyPath} ${existsSync(keyPath) ? "does not name it" : "is missing"}. Keep every key file in place. Check irontrellis owner status for this history before planning any change`, nextPath);
+    }
     else if (nextKeyFile.state === "RETIRED") warn("NEXT_KEY_RETIRED", `${nextPath} holds a retired owner key: it can never rotate this history; archive it offline with the retired keys`, nextPath);
     else if (nextKeyFile.state === "UNCOMMITTED") warn("NEXT_KEY_UNCOMMITTED", `${nextPath} holds a key the owner keys in force did not commit to: it cannot rotate this history`, nextPath);
-    else warn("NEXT_KEY_UNREADABLE", `${nextPath} cannot be read as a next-key file`, nextPath);
+    else warn("NEXT_KEY_UNREADABLE", nextRefused, nextPath);
   }
-  for (const path of pending) warn("KEY_FILE_PENDING", `pending key file ${path}: an interrupted rotation or commitment; the next open or owner write completes it or removes it`, path);
-  const custody = custodyOf(historyFile, state, { keyPath, ownerFileKey, ownerFileUnreadable, nextPath, nextKeyFile, nextKey, sameSigner, commitment: epoch.nextKeyDigests });
+  const unsettled = existsSync(pendingRotationPathFor(historyFile));
+  for (const path of pending) warn("KEY_FILE_PENDING", `pending key file ${path}: an interrupted rotation or commitment; ${unsettled ? "keep it: irontrellis witness sync settles the key change it belongs to" : "the next open or owner write completes it or removes it"}`, path);
+  // §6.5.4: under `recovery` a revealed committed next key counts toward `M_rot`, beside an owner key in force. An ATTESTED policy counts
+  // it only with a statement about it.
+  const policy = epoch.policy, votes = rotationThreshold(policy), digests = epoch.nextKeyDigests ?? [];
+  if (policy?.recovery === "COMMITTED_NEXT_KEYS" && votes >= 2 && digests.length > 0 &&
+      (!isAttestedPolicy(policy) || policy.attestations?.some((statement) => digests.includes(ownerKeyDigest(statement.subject))) === true)) {
+    const both = nextKeyFile?.state === "COMMITTED" && ownerFileKey !== undefined && ownerKeysAt(state, next).some((k) => sameKeyMaterial(k, ownerFileKey!));
+    warn("NEXT_KEY_SECOND_VOTE", `with committed-key recovery, count every eligible current and next key held by the same person: each is one vote in a key change, and this history asks for ${votes}. If that person meets the threshold and the other policy conditions, they can replace the other owners alone${both ? `. This account holds a current and a next key: ${keyPath} and ${nextPath}` : ""}. Keep the next keys with other people, or raise the threshold`, both ? nextPath : undefined);
+  }
+  const custody = custodyOf(historyFile, state, { keyPath, ownerFileKey, ownerFileUnreadable, ownerFileIsNext, nextPath, nextKeyFile, nextKey, nextRefused, sameSigner, commitment: epoch.nextKeyDigests });
   return Object.freeze({
     format: state.format, ownerKeys: ownerKeysAt(state, next), fromPosition: epoch.fromPosition,
     ...ownerKeyRotationCounts(state), ownerPolicy: epoch.policy ?? null, commitment,
-    ownerKeyFile: existsSync(keyPath) ? keyPath : null, nextKeyFile, nextKeyOnHost: nextKeyFile?.state === "COMMITTED" && nextKeyFile.holder !== "reference", pending: Object.freeze(pending),
+    ownerKeyFile: existsSync(keyPath) ? keyPath : null, nextKeyFile, nextKeyOnHost: nextKeyFile?.state === "UNREADABLE" || (nextKeyFile?.state === "COMMITTED" && nextKeyFile.holder !== "reference"), pending: Object.freeze(pending),
     warnings: Object.freeze(warnings), custody, lastRecovery: lastRecoveryOf(state),
   });
 }
@@ -3172,9 +3284,13 @@ function lastRecoveryOf(state: ReplayState): OwnerKeyStatus["lastRecovery"] {
   return null;
 }
 
+/** A key file that is here and that the loader refused (its mode, its owner, a link, not a key file): never "not on this host". */
+const refusedKeyFile = (path: string, holds: string, error: unknown): string =>
+  `${path} is on this host, but it was refused: ${error instanceof Error ? error.message : String(error)}. It may hold ${holds}: repair the file as said, or move it offline`;
+
 /** `OwnerKeyStatus.custody`: one entry per owner key in force, for the next key, and per archived retired key. Files only. */
 function custodyOf(historyFile: string, state: ReplayState, seen: Readonly<{
-  keyPath: string; ownerFileKey: Signer | undefined; ownerFileUnreadable: boolean; nextPath: string; nextKeyFile: OwnerKeyStatus["nextKeyFile"]; nextKey: Signer | undefined;
+  keyPath: string; ownerFileKey: Signer | undefined; ownerFileUnreadable: boolean; ownerFileIsNext: boolean; nextPath: string; nextKeyFile: OwnerKeyStatus["nextKeyFile"]; nextKey: Signer | undefined; nextRefused: string;
   sameSigner: boolean; commitment: readonly ContentHash[] | undefined;
 }>): readonly KeyCustody[] {
   const out: KeyCustody[] = [];
@@ -3191,7 +3307,8 @@ function custodyOf(historyFile: string, state: ReplayState, seen: Readonly<{
     } else {
       add({ role: "current", keyId: key.keyId, holder: seen.ownerFileUnreadable ? "unreadable" : "elsewhere", level: seen.ownerFileUnreadable ? "WARN" : "OK",
         code: seen.ownerFileUnreadable ? "KEY_FILE_UNREADABLE" : "OWNER_KEY_ELSEWHERE",
-        message: seen.ownerFileUnreadable ? `${seen.keyPath} cannot be read as an owner key file` : "no key file here holds this key (a programmatic signer, or another host)" });
+        message: seen.ownerFileIsNext ? `${seen.keyPath} is a next-key file or reference, not an owner key file, so it is not used as it stands: irontrellis signer test --key current says what to do`
+          : seen.ownerFileUnreadable ? `${seen.keyPath} cannot be read as an owner key file` : "no key file here holds this key (a programmatic signer, or another host)" });
     }
   }
   const nf = seen.nextKeyFile;
@@ -3203,12 +3320,17 @@ function custodyOf(historyFile: string, state: ReplayState, seen: Readonly<{
       message: seen.sameSigner ? `held by the same signer as the current owner key (${seen.nextKey!.custody!.description})` : `held by ${seen.nextKey!.custody!.description}; ${seen.nextPath} holds only a reference` });
   } else if (nf?.state === "COMMITTED") {
     add({ role: "next", keyId: nf.keyId!, holder: "file", description: `key file ${seen.nextPath}`, path: seen.nextPath, level: "WARN", code: "NEXT_KEY_ON_HOST", message: `the private next key is in ${seen.nextPath}: ${NEXT_KEY_ON_HOST_WARNING}` });
+  } else if (nf?.state === "UNREADABLE") {
+    add({ role: "next", holder: "unreadable", path: seen.nextPath, level: "WARN", code: "NEXT_KEY_UNREADABLE", message: seen.nextRefused });
   } else {
     add({ role: "next", holder: "public-key-only", level: "OK", code: "NEXT_KEY_OFF_HOST", message: `only the commitment (${seen.commitment.join(", ")}) is here; bring the next key's reference or key file for the rotation that reveals it` });
   }
   for (const path of retiredOwnerKeyFilesFor(historyFile)) {
     let key: Signer;
-    try { key = loadOwnerKeyFile(path); } catch { continue; }
+    try { key = loadOwnerKeyFile(path); } catch (error) {
+      add({ role: "retired", holder: "unreadable", path, level: "WARN", code: "RETIRED_KEY_UNREADABLE", message: refusedKeyFile(path, "a retired private key", error) });
+      continue;
+    }
     if (!state.ownerKeyEpochs.some((epoch) => epoch.keys.some((k) => k.keyId === key.keyId && sameKeyMaterial(k, key))) || ownerKeyInForce(state, next, key)) continue;
     if (key.custody?.holder === "reference") {
       add({ role: "retired", keyId: key.keyId, holder: "reference", signer: key.custody.signer ?? "unknown", description: key.custody.description, path, level: "OK", code: "RETIRED_KEY_REFERENCE",
@@ -3328,7 +3450,8 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     }
     return Object.freeze({ records: Object.freeze(records), heads: Object.freeze(heads), head: at.head });
   };
-  type DispositionScope = { recoveredPolicyEncoding?: string; ownerMethod?: "commitNextKey" | "rotateOwnerKey" | "recoverOwnerKeys" | "removeWitness" | "addWitness"; registration?: { url: string; verifierKey: string; receipt?: WitnessReceipt }; dispositions: readonly SameAppendDisposition[]; types: readonly string[]; covered: string[]; recorded?: readonly string[]; plannedIds?: readonly string[] };
+  type DispositionScope = { recoveredPolicyEncoding?: string; ownerMethod?: "commitNextKey" | "rotateOwnerKey" | "recoverOwnerKeys" | "removeWitness" | "addWitness"; registration?: { url: string; verifierKey: string; receipt?: WitnessReceipt }; dispositions: readonly SameAppendDisposition[]; types: readonly string[]; covered: string[]; recorded?: readonly string[]; plannedIds?: readonly string[];
+    /** The command only records a change sealed by an earlier run: that append can't hold this override's record. */ earlierOnly?: string };
   let dispositionScope: DispositionScope | undefined;
   const rebindScope = (dispositions: readonly SameAppendDisposition[]): boolean =>
     dispositions.length === 1 &&
@@ -3378,7 +3501,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     // A-22.3: a power-reducing control event is never refused for a clock behind the head: it is written at
     // `max(now, head.canonicalTime)` and the result reports CLOCK_BEHIND_HEAD with the skew. Other writes keep the format-1 engine's CLOCK_INVALID.
     const now = config.now();
-    const behind = state.format === TRELLIS2_FORMAT && POWER_REDUCING_TYPES.has(type) && now < head.canonicalTime;
+    const behind = state.format === TRELLIS2_FORMAT && now < head.canonicalTime && writerExempt(POWER_REDUCING_TYPES, { type, data }, state);
     const event = newEvent(config, type, behind ? head.canonicalTime : now, state.format === TRELLIS2_FORMAT ? wireAmounts(data) : data);
     assertNoSuccessionBlock(state, { id: id ?? event.id, type, data: event.data });
     const scope = dispositionScope;
@@ -3567,18 +3690,22 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
   // ---------------------------------------------------------------- A-92.4 two-phase control events (prepare, collect signatures, submit)
 
   /** The prepared control event at the current head; nothing is signed (`data` is already checked against the closed schema). */
-  const prepareControl = async (type: EventType, data: Readonly<Record<string, unknown>>, id?: string): Promise<PreparedControlEvent> => {
+  const prepareControl = async (type: EventType, data: Readonly<Record<string, unknown>>, id?: string, checkRules = true): Promise<PreparedControlEvent> => {
     { const checked = witnessChecked(); if (checked !== undefined) await checked; }
     const state = current(), head = state.head, next = head.position + 1;
     checkRecoveryPolicyWrite(state, type, data);
     // A-22.3: a power-reducing type is fixed at max(now, head time); every other type keeps CLOCK_INVALID.
-    const now = config.now(), timestamp = POWER_REDUCING_TYPES.has(type) ? Math.max(now, head.canonicalTime) : now;
-    requireCondition(timestamp >= head.canonicalTime, "CLOCK_INVALID");
+    const now = config.now(), timestamp = now < head.canonicalTime && writerExempt(POWER_REDUCING_TYPES, { type, data }, state) ? head.canonicalTime : now;
+    requireNotBeforeHead(timestamp, head);
     const fresh = newEvent(config, type, timestamp, data);
     const event = id === undefined ? fresh : Object.freeze({ ...fresh, id });
-    // Co-signers are never asked to sign what the writer would refuse.
+    // Co-signers are never asked to sign what the writer would refuse: the unsigned event is applied to a private copy
+    // first (every transition rule, no signature read), and refused here as the append would refuse it. The public prepare
+    // calls ask nobody themselves: they pass `checkRules` false, and the append refuses, as before.
     assertNoSuccessionBlock(state, event);
     try { assertCapacityTransition(state, [event]); } catch (error) { translate(error, "TRANSITION_REJECTED"); }
+    const applied = checkRules ? applyUnsignedPreflight(forkOrReplay(state), event) : undefined;
+    if (applied?.ok === false) translate(new EngineError(applied.code, `event at position ${next} rejected: ${applied.reason}`, { position: next, code: applied.code }), "TRANSITION_REJECTED");
     const rule = controlRuleAt(state, event, next);
     const challenge = controlAuthorizationChallenge({
       domain: state.genesis.domain, eventId: event.id, eventType: type, timestamp, previousHead: { hash: head.hash, position: head.position },
@@ -3685,12 +3812,20 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     return markScope({ ...result, eventIds: Object.freeze(covered), dispositionEventIds: Object.freeze(presigned.slice(events.length).map(event => event.id)) });
   };
   const signingAttempt = (head: HistoryHead, deadline?: number, monotonicDeadline?: number) => {
-    const localEnd = deadline === undefined ? undefined : monotonicDeadline ?? (performance.now() + Math.max(0, deadline - Date.now()));
+    // Check the absolute time before doing arithmetic. A performance.now() deadline can be fractional.
+    const localEnd = deadline === undefined || !Number.isSafeInteger(deadline) ? undefined :
+      monotonicDeadline === undefined ? performance.now() + Math.max(0, deadline - Date.now()) : monotonicDeadline;
     return () => {
-      if (deadline !== undefined && (!Number.isSafeInteger(deadline) || Date.now() >= deadline ||
-          !Number.isFinite(localEnd) || performance.now() >= localEnd!))
-        throw new IronTrellisError("INVALID_INPUT", false, "The co-signing deadline passed. Review the operation again.", { reason: "COSIGN_TIMEOUT" });
-      if (!sameHead(current().head, head)) throw new IronTrellisError("HISTORY_CONFLICT", false, "The history moved during signature collection. Review the operation again.");
+      if (deadline !== undefined) {
+        if (localEnd === undefined || !Number.isFinite(localEnd))
+          throw new IronTrellisError("INVALID_INPUT", false,
+            "Use a safe integer for the co-signing deadline in Unix milliseconds and a finite number for the optional monotonic deadline.",
+            { reason: "COSIGN_DEADLINE_INVALID" });
+        if (Date.now() >= deadline || performance.now() >= localEnd)
+          throw new IronTrellisError("INVALID_INPUT", false, "The co-signing deadline passed. Review the operation again.", { reason: "COSIGN_TIMEOUT" });
+      }
+      const now = current().head;
+      if (!sameHead(now, head)) throw new IronTrellisError("HISTORY_CONFLICT", false, `The history moved during signature collection (prepared at ${head.position}, now at ${now.position}). ${PREPARE_AGAIN}`, { prepared: head, head: now });
     };
   };
   const signControlBatch = async (state: ReplayState, head: HistoryHead, events: readonly CanonicalEvent[], authorize: ControlAuthorizer,
@@ -3830,7 +3965,8 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     { const checked = witnessChecked(); if (checked !== undefined) await checked; }
     const state = current(), head = state.head, next = head.position + 1;
     if (!sameHead(head, prepared.previousHead)) {
-      throw new IronTrellisError("HISTORY_CONFLICT", false, `the history moved since the event was prepared (prepared at ${prepared.previousHead.position}, now at ${head.position}); prepare it again and collect fresh signatures`, { prepared: prepared.previousHead, head });
+      const stop = recordsStop(state, event);
+      throw new IronTrellisError("HISTORY_CONFLICT", false, `the history moved since the event was prepared (prepared at ${prepared.previousHead.position}, now at ${head.position}). ${stop ? "This submission did not record the stop. " : ""}${PREPARE_AGAIN}`, { prepared: prepared.previousHead, head, ...(stop ? { stop } : {}) });
     }
     checkRecoveryPolicyWrite(state, type, event.data);
     assertNoSuccessionBlock(state, event);
@@ -3918,6 +4054,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     // Astra 20261213T043836Z decision 1: the rotation's side-file records (the pending rotation and its old-key statement),
     // staged under the writer lock, are written now that it is released: an asynchronous, bounded wait, never inside history
     // exclusion. Their failure is a finding of the committed rotation; an error the body threw stays primary.
+    await witnessSessionOf(store)?.alarmsSettled();
     let staged: Awaited<ReturnType<NonNullable<ReturnType<typeof witnessSessionOf>>["persistStagedRotations"]>>;
     try { staged = await witnessSessionOf(store)?.persistStagedRotations(); } catch { staged = undefined; }
     if (failed) {
@@ -4092,7 +4229,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       if (frozen && canonicalEncode(data) !== canonicalEncode(signedControlEffect(frozen.data)))
         throw new IronTrellisError("HISTORY_CONFLICT", false, "The rotation keys or policy changed during approval.");
       const unsigned = frozen ?? newEvent(config, "OWNER_KEYS_ROTATED", config.now(), data);
-      requireCondition(unsigned.timestamp >= head.canonicalTime, "CLOCK_INVALID");
+      requireNotBeforeHead(unsigned.timestamp, head);
       try { assertCapacityTransition(state, [unsigned]); } catch (error) { translate(error, "TRANSITION_REJECTED"); }
       const signing = frozen ?? signControl(config, state, unsigned, head, true);
       let event = signing instanceof Promise ? await signing : signing;
@@ -4149,6 +4286,19 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       throw error;
     }
   };
+  /** KEY_UNAVAILABLE, and the prepared rotation is spent, unless its staged key files still hold the prepared keys. */
+  const requireStagedKeys = (prepared: PreparedOwnerKeyRotation, inner: RotationInternals): void => {
+    const { pendingKeyFile, pendingNextKeyFile } = prepared.files;
+    // The staged files must still hold the prepared keys: an open elsewhere removes pending key files no epoch declares yet.
+    const stagedHolds = (path: string, load: (path: string) => Signer, key: Signer | undefined): boolean => {
+      try { return key !== undefined && sameKeyMaterial(load(path), key); } catch { return false; }
+    };
+    if ((pendingKeyFile !== undefined && !stagedHolds(pendingKeyFile, loadOwnerKeyFile, inner.incoming)) ||
+        (pendingNextKeyFile !== undefined && !stagedHolds(pendingNextKeyFile, loadNextOwnerKeyFile, inner.nextNext))) {
+      rotationInternals.delete(prepared);
+      throw new IronTrellisError("KEY_UNAVAILABLE", false, "a key file this rotation staged is gone or was changed (another process settled it); nothing was recorded: prepare the rotation again, and keep other programs from opening this history for writing until it is committed", { files: prepared.files });
+    }
+  };
   /**
    * Records a prepared rotation under the writer lock (the caller holds it): the staged key files are checked, exactly
    * `prepared.event` is appended at `prepared.previousHead`, the recorded head must equal `prepared.head`, the witness
@@ -4160,14 +4310,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     rotationInternals.delete(prepared);
     const historyFile = config.historyFile, keyPath = ownerKeyPathFor(historyFile), nextPath = nextOwnerKeyPathFor(historyFile);
     const { pendingKeyFile, pendingNextKeyFile } = prepared.files;
-    // The staged files must still hold the prepared keys: an open elsewhere removes pending key files no epoch declares yet.
-    const stagedHolds = (path: string, load: (path: string) => Signer, key: Signer | undefined): boolean => {
-      try { return key !== undefined && sameKeyMaterial(load(path), key); } catch { return false; }
-    };
-    if ((pendingKeyFile !== undefined && !stagedHolds(pendingKeyFile, loadOwnerKeyFile, inner.incoming)) ||
-        (pendingNextKeyFile !== undefined && !stagedHolds(pendingNextKeyFile, loadNextOwnerKeyFile, inner.nextNext))) {
-      throw new IronTrellisError("KEY_UNAVAILABLE", false, "a key file this rotation staged is gone or was changed (another process settled it); nothing was recorded: prepare the rotation again", { files: prepared.files });
-    }
+    requireStagedKeys(prepared, inner);
     let rotationHead: HistoryHead;
     const session = witnessSessionOf(store);
     try {
@@ -4268,9 +4411,9 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
 
   /**
    * Resolves a leftover prepared rotation (`<history>.rotation.pending.json`): the witnesses are asked; a witness that holds
-   * its head makes the store append it (then the key files are settled), a record no bound witness holds is discarded (its
-   * staged key files go with the next settle). Returns the record while it stays OUTSTANDING (a bound witness did not
-   * answer), else `undefined`.
+   * its head makes the store append it (then the key files are settled); one that no bound witness holds is delivered again
+   * and discarded only when each refuses it (its staged key files go with the next settle). Returns the record while it
+   * stays OUTSTANDING (a bound witness has not decided it), else `undefined`.
    */
   const resolveLeftoverRotation = async (): Promise<PendingRotationRecord | undefined> => {
     const path = pendingRotationPathFor(config.historyFile);
@@ -4284,6 +4427,19 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     refreshSigner(current());
     if (status !== "UNRESOLVED") return undefined;
     return outstandingRotation(config.historyFile, current());
+  };
+
+  /** The detail of a refusal for a prepared rotation that is still outstanding: where it is, and a new key file that holds it up. */
+  /** For the text of a refusal about an unfinished key change: no owner key in force is held here, so `--emergency` can't record the prepared change. */
+  const withoutOwnerKey = (): Readonly<{ noOwnerKey?: true }> => {
+    const state = current();
+    let own: Signer | undefined;
+    try { own = ownerSigner(config); } catch { own = undefined; }
+    return own !== undefined && ownerKeyInForce(state, state.head.position + 1, own) ? {} : { noOwnerKey: true };
+  };
+  const leftoverDetail = (record: PendingRotationRecord): Readonly<Record<string, unknown>> => {
+    const keys = pendingRotationKeysProblem(config.historyFile, record);
+    return { reason: "ROTATION_PENDING", position: record.head.position, pendingPath: pendingRotationPathFor(config.historyFile), ...(keys === undefined ? {} : { keyFile: keys.path, keyFileGone: keys.gone }), ...witnessSessionOf(store)?.undecidedAbout(record), ...keyChangeSignatures(current()), ...withoutOwnerKey() };
   };
 
   /**
@@ -4317,7 +4473,9 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
         if (writer.appendAllAtExpectedHead === undefined) throw new IronTrellisError("INVALID_INPUT", false, "This store cannot append a sealed rotation batch.");
         return writer.appendAllAtExpectedHead(events, record.previousHead);
       };
-      try { recorded = session === undefined ? append() : session.allowingPending(append); } catch (error) { translate(error, "WRITE_UNCONFIRMED"); }
+      // A batch sealed for a file of its own is recorded there (its publication), never in place: the record names that file.
+      const publish = (): HistoryHead => withRotationPublication(store, record, append);
+      try { recorded = session === undefined ? publish() : session.allowingPending(publish); } catch (error) { translate(error, "WRITE_UNCONFIRMED"); }
       if (!sameHead(recorded, record.finalHead ?? record.head)) throw new IronTrellisError("WRITE_UNCONFIRMED", true, "The recorded batch head differs from the sealed head.");
       if (session?.active === true) {
         try { await session.recordRotation({ rotation: record.event, previousHead: record.previousHead, rotationHead: record.head, oldSigner }); } catch (error) { if (isRequiredSideFileFailure(error)) outstandingSideFile = error; /* else: the archived key file signs it later */ }
@@ -4400,6 +4558,8 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
           throw new IronTrellisError("HISTORY_CONFLICT", false, "the history moved since the rotation was prepared; prepare it again (a consent is never re-signed onto a new head)");
         }
         const inner = rotationInternals.get(prepared)!;
+        // Before anything is sealed or delivered: a witness must never hold a rotation to a key that is gone.
+        requireStagedKeys(prepared, inner);
         let publication: RotationFileIdentity | undefined;
         const abandon = (): void => {
           if (publication) discardRotationPublication(path, prepared.event.id, publication);
@@ -4433,14 +4593,17 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
           // Sealed by the old owner key (the key that signed the event): no field of the record can be edited without it.
           const seal = Object.freeze({ keyId: inner.oldSigner.keyId, scheme: inner.oldSigner.scheme, signature: await signWith(inner.oldSigner, pendingRotationSealHash(unsealed), { purpose: "rotation-seal", historyId: state.eventHistoryHashes[0]! }) });
           record = Object.freeze({ ...unsealed, seal });
+          // The last look at the co-signing deadline. The record on disk is the permission to deliver this rotation, and nothing asks
+          // for the deadline after it: a later command may be the first that reaches a witness.
+          inner.checkBeforePublication?.();
           writePendingRotation(path, record);
         } catch (error) {
           if (!(error instanceof RotationFault)) abandon();
           throw error;
         }
         faultAt("after-record");
-        // No key event has left this process yet. Once delivery starts, an unknown outcome must be reconciled even after expiry.
-        try { inner.checkBeforePublication?.(); } catch (error) { abandon(); throw error; }
+        // Once more with the record in place: from here on another open keeps the staged files, also when this lock was displaced.
+        try { requireStagedKeys(prepared, inner); } catch (error) { abandon(); throw error; }
         const end = session.beginPreparedRotation();
         try {
           const delivery = await session.deliverPreparedRotation(record);
@@ -4449,12 +4612,12 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
             const refusals = delivery.refused.map((r) => `${r.url}: ${r.code}: ${r.message}`);
             if (delivery.unknown.length === 0) {
               abandon();
-              throw new IronTrellisError("WITNESS_UNAVAILABLE", false, `${needEvery} (${refusals.join("; ") || "no bound witness recorded it"}); nothing was written`,
+              throw new IronTrellisError("WITNESS_UNAVAILABLE", false, `Every bound witness address returned a refusal. Check the reason with each operator, including any proxy or sign-in gate. If the history is locked, follow known issue 171. Otherwise resolve the cause before retrying. (${refusals.join("; ") || "no bound witness recorded it"}); nothing was written`,
                 { reason: "ROTATION_ABORTED", refused: delivery.refused });
             }
             rotationInternals.delete(prepared);
             throw new IronTrellisError("WITNESS_UNAVAILABLE", false,
-              `${needEvery}: no bound witness confirmed the rotation, and whether ${delivery.unknown.map((u) => u.url).join(", ")} recorded it is unknown (${delivery.unknown.map((u) => u.message).join("; ")}); the prepared rotation is kept in ${path} and the next owner command completes or discards it`,
+              `Wait for the witnesses to answer, then run irontrellis witness sync and check the result. Do not start another rotation. No bound witness confirmed the rotation, and whether ${delivery.unknown.map((u) => u.url).join(", ")} recorded it is unknown (${delivery.unknown.map((u) => u.message).join("; ")}); the prepared rotation is kept in ${path}, and the next owner command tries to settle it`,
               { reason: "ROTATION_OUTCOME_UNKNOWN", pendingPath: path, refused: delivery.refused, unknown: delivery.unknown });
           }
           const rotated = await commitRotation(writer, prepared, record);
@@ -4559,7 +4722,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     const event = newEvent(config, "OWNER_KEYS_ROTATED", config.now(), { ownerKeys: keys,
       ...(next ? { nextKeyDigests: [ownerKeyDigest(next)] } : {}), ...(resulting ? { ownerPolicy: resulting } : {}),
       ...(options.reason === undefined ? {} : { reason: options.reason }) });
-    requireCondition(event.timestamp >= state.head.canonicalTime, "CLOCK_INVALID");
+    requireNotBeforeHead(event.timestamp, state.head);
     assertNoSuccessionBlock(state, event);
     if (!keys.some(key => signerClass(resulting, keys, key, event.timestamp) === "HUMAN"))
       throw new IronTrellisError("CONTROL_AUTHORIZATION_INVALID", false,
@@ -4574,7 +4737,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     return () => {
       batch.checkAttempt();
       if (presentOrRefuse(pendingRotationPathFor(config.historyFile))) throw new IronTrellisError("WITNESS_UNAVAILABLE", false,
-        "Reconcile the outstanding rotation before staging another.", { reason: "ROTATION_PENDING" });
+        "Reconcile the outstanding rotation before staging another.", { reason: "ROTATION_PENDING", ...keyChangeSignatures(current()) });
       return prepareRotation(options, true, { batch, scope, ...(freshOwner ? { createOwner: freshOwner.write } : {}), ...(freshNext ? { createNext: freshNext.write } : {}) });
     };
   };
@@ -4602,7 +4765,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       if ((generated || ref) && (presentOrRefuse(pending) || presentOrRefuse(final)))
         throw new IronTrellisError("KEY_EXISTS", false, "A next-key file already exists. Inspect it before committing another key.");
       if (presentOrRefuse(pendingRotationPathFor(config.historyFile)))
-        throw new IronTrellisError("WITNESS_UNAVAILABLE", false, "A prepared rotation must be reconciled first.", { reason: "ROTATION_PENDING" });
+        throw new IronTrellisError("WITNESS_UNAVAILABLE", false, "A prepared rotation must be reconciled first.", { reason: "ROTATION_PENDING", ...keyChangeSignatures(current()) });
     };
     checkFiles();
     const batch = await signControlBatch(state, head, [unsigned], authorize, "next-key commitment", scope);
@@ -4642,25 +4805,47 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
    * delivered to the witnesses (queue and key-event bundle).
    */
   const rotate = async (options: RotationOptions): Promise<OwnerKeyRotationResult> => {
+    const earlier = outstandingRotation(config.historyFile, current())?.event.id;
+    const rotated = await rotateNow(options);
+    return earlier === undefined || !recordedHere(earlier) ? rotated : Object.freeze({ ...rotated, earlierChangeEventId: earlier });
+  };
+  const recordedHere = (eventId: string): boolean => current().events.some((event) => event.id === eventId);
+  const rotateNow = async (options: RotationOptions): Promise<OwnerKeyRotationResult> => {
+    /** One command, one change: asked again under the writer lock, where nothing can complete the earlier one any more. */
+    const onlyOne = (): void => {
+      const earlier = earlierKeyChangeOf(store);
+      if (earlier !== undefined && recordedHere(earlier)) throw new EarlierKeyChangeRecorded("an earlier owner key change was completed meanwhile; nothing else was written");
+    };
     { const before = witnessBeforeWrite(store); if (before !== undefined) await before; }
 
     const scope = dispositionScope, authorize = config.authorize;
     const directoryCommit = options.commitOnly && scope && commitmentScope(scope.dispositions) && authorize?.operationDeadline !== undefined;
     const directoryReplacement = !options.commitOnly && scope && replacementScope(scope.dispositions) && authorize?.operationDeadline !== undefined;
-    // An interrupted two-phase rotation is resolved first: completed when a witness holds its head, discarded when none does.
+    // An interrupted two-phase rotation is resolved first: completed when a witness records it, discarded when every one refuses it.
     const leftover = await resolveLeftoverRotation();
     if (leftover !== undefined) {
       if (directoryCommit || directoryReplacement) throw new IronTrellisError("WITNESS_UNAVAILABLE", false,
-        "A previous rotation has an unknown witness outcome. Reconcile its sealed batch before collecting new approvals.", { reason: "ROTATION_PENDING" });
+        "A previous rotation has an unknown witness outcome. Reconcile its sealed batch before collecting new approvals.", { reason: "ROTATION_PENDING", ...keyChangeSignatures(current()) });
       if (options.emergency !== true) {
+        const detail = leftoverDetail(leftover); // with requireOnOpen a change recorded here first can lock the history (known issue 171)
         throw new IronTrellisError("WITNESS_UNAVAILABLE", false,
-          `a prepared owner key rotation (position ${leftover.head.position}) is outstanding and a bound witness did not answer whether it holds its head: retry when the witnesses answer, or rotate with --emergency to record that prepared rotation now`,
-          { reason: "ROTATION_PENDING", position: leftover.head.position, pendingPath: pendingRotationPathFor(config.historyFile) });
+          `a prepared owner key rotation (position ${leftover.head.position}) is outstanding and a bound witness did not answer whether it holds its head: retry when the witnesses answer${detail.signaturesNeeded === undefined && detail.requireOnOpen !== true ? ", or rotate with --emergency to record that prepared rotation now" : ""}`,
+          detail);
       }
-      return recordOutstanding(leftover, options);
+      // A change that only committed a next key is not the one asked for: recorded now, then the owner key is changed too.
+      const kept = keepsEveryOwnerKey(ownerKeysAt(current(), leftover.previousHead.position + 1), (leftover.event.data.ownerKeys ?? []) as readonly OwnerKey[]);
+      const goesOn = kept && options.commitOnly !== true;
+      if (!goesOn && scope?.dispositions.some((d) => !d.path.endsWith(" --emergency")) === true) throw new IronTrellisError("INVALID_INPUT", false,
+        "An earlier owner key change is unfinished and keeps the options it was prepared with. Run the command again with --emergency alone to record it now.");
+      if (!goesOn && scope !== undefined) scope.earlierOnly = leftover.event.id;
+      const recorded = await recordOutstanding(leftover, options);
+      tellOperator(`irontrellis: an earlier owner key change, prepared at position ${leftover.head.position}, is recorded now without a witness's confirmation (event ${leftover.event.id})\n`);
+      if (!goesOn) return recorded;
     }
-    const obtain = directoryCommit ? await prepareDirectoryCommitment(options, scope, authorize) :
+    onlyOne();
+    const prepare = directoryCommit ? await prepareDirectoryCommitment(options, scope, authorize) :
       directoryReplacement ? await prepareDirectoryRotation(options, scope, authorize) : () => prepareRotation(options);
+    const obtain = async (): Promise<PreparedOwnerKeyRotation> => { onlyOne(); return prepare(); };
     if (witnessSessionOf(store)?.hasBoundWitnesses === true && options.emergency !== true) return twoPhaseRotation(obtain);
     // Emergency (or no bound witness): prepare and commit under one writer lock, deliver afterwards (queue and bundle).
     const oldSigner = (() => { try { return ownerSigner(config); } catch { return undefined; } })();
@@ -4735,6 +4920,15 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     }
     return undefined;
   };
+  /**
+   * SR-3: the same recovery given again after it was recorded: its command was stopped before it said so, or `witness sync` finished it.
+   * Asked before what the witnesses lack for a NEW recovery; an alarm of a witness still comes first (`current`, and the open).
+   */
+  const recordedRecovery = (state: ReplayState, revealed: readonly Readonly<{ scheme: string; credential: string }>[]): IronTrellisError | undefined => {
+    const inForce = ownerKeysAt(state, state.head.position + 1), last = lastRecoveryOf(state), ids = revealed.map((k) => inForce.find((c) => sameKeyMaterial(c, k))?.keyId);
+    if (last === null || last.revealed.length !== ids.length || !ids.every((id) => id !== undefined && last.revealed.includes(id))) return undefined;
+    return new IronTrellisError("INVALID_INPUT", false, `this recovery is already recorded (event ${last.eventId}, position ${last.position}): ${ids.join(", ")} is in force; do not run it again`, { reason: "ALREADY_IN_FORCE", keyId: ids.join(", "), eventId: last.eventId });
+  };
   /** The input of a recovery, captured and checked before anything is read or signed. */
   const recoveryOptions = (input: OwnerRecovery) => {
     requireCondition(input !== null && typeof input === "object" && !Array.isArray(input));
@@ -4807,7 +5001,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       if (dispositionScope?.recoveredPolicyEncoding !== undefined && (!incomingPolicy || canonicalEncode(incomingPolicy) !== dispositionScope.recoveredPolicyEncoding))
         throw new IronTrellisError("INVALID_INPUT", false, "The recovery must use the owner policy declared for this disposition.");
     }
-    const witnessRefusal = recoveryWitnessRefusal(state, own, o.revealed.length);
+    const witnessRefusal = recordedRecovery(state, [...o.revealed, ...o.revealedElsewhere]) ?? recoveryWitnessRefusal(state, own, o.revealed.length);
     if (witnessRefusal !== undefined) throw witnessRefusal;
     if (planOnly) {
       // A preview only inspects (Astra's block on 874a870, the Coordinator's ruling): no reconciliation, no witness request,
@@ -4815,19 +5009,19 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       if (existsSync(pendingRotationPathFor(config.historyFile))) {
         throw new IronTrellisError("WITNESS_UNAVAILABLE", false,
           `a prepared owner key rotation is outstanding (${pendingRotationPathFor(config.historyFile)}); a preview does not reconcile it. Run the recovery without the preview (irontrellis owner recover without --dry-run), or another owner command, with the witnesses reachable: it completes or discards that rotation first. Nothing was read from the witnesses, signed or written`,
-          { reason: "ROTATION_PENDING", pendingPath: pendingRotationPathFor(config.historyFile) });
+          { reason: "ROTATION_PENDING", pendingPath: pendingRotationPathFor(config.historyFile), ...keyChangeSignatures(state), ...withoutOwnerKey() });
       }
     } else {
       { const before = witnessBeforeWrite(store); if (before !== undefined) await before; }
       // An interrupted two-phase rotation (a recovery's included) is resolved first: the witnesses are asked whether they hold it.
       const leftover = await resolveLeftoverRotation();
       if (leftover !== undefined) {
-        throw new IronTrellisError("WITNESS_UNAVAILABLE", false, `a prepared owner key rotation (position ${leftover.head.position}) is outstanding and a bound witness did not answer whether it holds its head: retry when the witnesses answer; nothing was signed`,
-          { reason: "ROTATION_PENDING", position: leftover.head.position });
+        throw new IronTrellisError("WITNESS_UNAVAILABLE", false, `a prepared owner key rotation (position ${leftover.head.position}) is outstanding and is not settled: run irontrellis witness sync when the witnesses answer, then retry; nothing was signed`,
+          leftoverDetail(leftover));
       }
       // A pure recovery under witnesses (the witness recovery signer): judged again on what the witnesses just answered, then
       // every witness must say it accepts a recovery signer, still before any signature.
-      const again = recoveryWitnessRefusal(current(), own, o.revealed.length);
+      const again = recordedRecovery(current(), [...o.revealed, ...o.revealedElsewhere]) ?? recoveryWitnessRefusal(current(), own, o.revealed.length);
       if (again !== undefined) throw again;
       const session = witnessSessionOf(store);
       if (own === undefined && session?.active === true) {
@@ -4850,13 +5044,22 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     const seen = new Set(state.ownerKeyEpochs.flatMap((e) => e.keys.map((key) => key.keyId)));
     const declared = state.ownerKeyEpochs.flatMap((e) => e.keys);
     const asKey = (s: Pick<Signer, "keyId" | "scheme" | "credential">): OwnerKey => Object.freeze({ keyId: s.keyId, scheme: s.scheme, credential: s.credential });
+    // SR-2: a next-key file only proposes its key's id (the commitment covers the key alone). As a rotation does, a proposal that
+    // another key has taken (signer ref --next writes owner:next each time) becomes the next free owner:N. An id given for a key elsewhere is kept.
+    const named: OwnerKey[] = [...declared, ...o.revealedElsewhere];
+    o = Object.freeze({ ...o, revealed: Object.freeze(o.revealed.map((signer) => {
+      const taken = named.some((key) => key.keyId === signer.keyId) && !named.some((key) => sameKeyMaterial(key, signer));
+      const used = taken ? Object.freeze({ ...signer, keyId: nextFreeOwnerKeyId(new Set(named.map((key) => key.keyId))) }) : signer;
+      named.push(asKey(used));
+      return used;
+    })) });
     const revealedKeys: readonly OwnerKey[] = Object.freeze([...o.revealed.map(asKey), ...o.revealedElsewhere.map(asKey)]);
     const revealedDigests = revealedKeys.map((key) => ownerKeyDigest(key));
     for (const [index, key] of revealedKeys.entries()) {
       if (revealedKeys.findIndex((other) => other.keyId === key.keyId) !== index || revealedDigests.indexOf(revealedDigests[index]!) !== index) {
         throw new IronTrellisError("INVALID_INPUT", false, `revealed key ${key.keyId} is given twice`, { reason: "DUPLICATE_KEY", keyId: key.keyId });
       }
-      if (currentKeys.some((c) => c.keyId === key.keyId || sameKeyMaterial(c, key))) {
+      if (currentKeys.some((c) => sameKeyMaterial(c, key))) {
         throw new IronTrellisError("INVALID_INPUT", false, `${key.keyId} is an owner key in force: a recovery reveals committed next keys (keep a current key with keepOwnerKeys)`, { reason: "ALREADY_IN_FORCE", keyId: key.keyId });
       }
       if (!committed.includes(revealedDigests[index]!)) {
@@ -4864,7 +5067,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
         throw new IronTrellisError("KEY_UNAVAILABLE", false, `a revealed key is not one of the next keys the owner keys in force committed to (its digest ${revealedDigests[index]} is not among ${committed.join(", ")})`,
           { reason: "KEY_NOT_COMMITTED", digest: revealedDigests[index], nextKeyDigests: committed });
       }
-      if (seen.has(key.keyId)) throw new IronTrellisError("INVALID_INPUT", false, `key id ${key.keyId} was already used by this history; a key id is never reused`, { reason: "KEY_ID_USED", keyId: key.keyId });
+      if (seen.has(key.keyId)) throw new IronTrellisError("INVALID_INPUT", false, `key id ${key.keyId} was already used by this history for another key; a key id is never reused: give this key another id`, { reason: "KEY_ID_USED", keyId: key.keyId });
     }
     for (const keyId of o.keep) {
       if (!currentKeys.some((key) => key.keyId === keyId)) throw new IronTrellisError("INVALID_INPUT", false, `cannot keep ${keyId}: it is not an owner key in force (current keys: ${currentKeys.map((key) => key.keyId).join(", ")})`, { reason: "NOT_IN_FORCE", keyId });
@@ -4888,7 +5091,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       }
     }
     const unsigned = newEvent(config, "OWNER_KEYS_ROTATED", config.now(), { ownerKeys, reason: o.reason, nextKeyDigests, ...(ownerPolicy === undefined ? {} : { ownerPolicy }) });
-    requireCondition(unsigned.timestamp >= head.canonicalTime, "CLOCK_INVALID");
+    requireNotBeforeHead(unsigned.timestamp, head);
     assertNoSuccessionBlock(state, unsigned);
     try { assertCapacityTransition(state, [unsigned]); } catch (error) { translate(error, "TRANSITION_REJECTED"); }
     const rule = controlRuleAt(state, unsigned, next);
@@ -5058,15 +5261,15 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     {
       const now = current();
       if (!sameHead(now.head, prepared.previousHead)) {
-        throw new IronTrellisError("HISTORY_CONFLICT", false, `the history moved since the recovery was prepared (prepared at ${prepared.previousHead.position}, now at ${now.head.position}); prepare it again and collect fresh signatures`, { prepared: prepared.previousHead, head: now.head });
+        throw new IronTrellisError("HISTORY_CONFLICT", false, `the history moved since the recovery was prepared (prepared at ${prepared.previousHead.position}, now at ${now.head.position}). ${PREPARE_AGAIN}`, { prepared: prepared.previousHead, head: now.head });
       }
       const refusal = recoveryClassificationRefusal(now.ownerKeyEpochs.at(-1)!, event);
       if (refusal !== undefined) throw refusal;
     }
     const leftover = await resolveLeftoverRotation();
     if (leftover !== undefined) {
-      throw new IronTrellisError("WITNESS_UNAVAILABLE", false, `a prepared owner key rotation (position ${leftover.head.position}) is outstanding and a bound witness did not answer whether it holds its head: retry when the witnesses answer; nothing was written`,
-        { reason: "ROTATION_PENDING", position: leftover.head.position });
+      throw new IronTrellisError("WITNESS_UNAVAILABLE", false, `a prepared owner key rotation (position ${leftover.head.position}) is outstanding and is not settled: run irontrellis witness sync when the witnesses answer, then retry; nothing was written`,
+        leftoverDetail(leftover));
     }
     // The handle signs on with a key of the new set it holds: its own key when kept, else the first revealed signer here.
     const signerAfter = inner.own !== undefined && prepared.kept.includes(inner.own.keyId) ? inner.own : inner.revealed[0];
@@ -5089,7 +5292,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
         throw new IronTrellisError("HISTORY_CONFLICT", false, "Recovery scope or pending rotation changed while collecting approvals.");
       const state = current(), head = state.head;
       if (!sameHead(head, prepared.previousHead)) {
-        throw new IronTrellisError("HISTORY_CONFLICT", false, `the history moved since the recovery was prepared (prepared at ${prepared.previousHead.position}, now at ${head.position}); prepare it again and collect fresh signatures`, { prepared: prepared.previousHead, head });
+        throw new IronTrellisError("HISTORY_CONFLICT", false, `the history moved since the recovery was prepared (prepared at ${prepared.previousHead.position}, now at ${head.position}). ${PREPARE_AGAIN}`, { prepared: prepared.previousHead, head });
       }
       const rule = controlRuleAt(state, event, head.position + 1);
       const quorum = controlQuorumFailure(event, rule);
@@ -5200,7 +5403,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
   const dryRunSuccession = async (state: ReplayState, remaining: ReturnType<typeof successionSteps>): Promise<"CHECKED"> => {
     requireOwnerKey(state, "the handover");
     const at = config.now();
-    requireCondition(at >= state.head.canonicalTime, "CLOCK_INVALID");
+    requireNotBeforeHead(at, state.head);
     let trial = forkReplayState(state);
     if (trial === undefined) {
       trial = createReplayState(state.format);
@@ -5307,10 +5510,22 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       requireCondition(Object.hasOwn(r, "root"));
       const anchor = Object.hasOwn(r, "anchor") ? { parentAuthorityId: identifier(r.anchor) } : {};
       const from = Object.hasOwn(r, "from") ? identifier(r.from) : config.owner;
-      return write("AUTHORITY_GRANTED", { grant: { ...common, scope: "ROOT", grantorId: from, rootAuthorityId: identifier(r.root), ...anchor } });
+      const root = identifier(r.root);
+      try { return await write("AUTHORITY_GRANTED", { grant: { ...common, scope: "ROOT", grantorId: from, rootAuthorityId: root, ...anchor } }); } catch (error) {
+        const outside = error instanceof IronTrellisError && error.code === "TRANSITION_REJECTED" && error.message.endsWith("prohibition not attenuated");
+        const parent = outside ? current().authorities.get(anchor.parentAuthorityId ?? root)?.grant.constraints : undefined;
+        const why = parent === undefined ? undefined : prohibitionMisses(parent, common.constraints);
+        if (!outside || why === undefined) throw error;
+        throw new IronTrellisError("TRANSITION_REJECTED", false, `${error.message}: ${why}. A global prohibition with a subject bars that agent whatever its grants say`, error.detail);
+      }
     },
     async revoke(authority) {
-      return write("AUTHORITY_REVOKED", { authorityId: identifier(authority), revokerId: config.owner });
+      const authorityId = identifier(authority);
+      { const checked = witnessChecked(); if (checked !== undefined) await checked; }
+      // A global prohibition is the policy source's (prohibit), and replay lets only that source withdraw it; everything else is withdrawn as the owner.
+      const state = current(), grant = state.authorities.get(authorityId)?.grant;
+      const revokerId = grant?.kind === "PROHIBITION" && grant.scope === "GLOBAL" ? state.genesis.globalPolicySourceId : config.owner;
+      return write("AUTHORITY_REVOKED", { authorityId, revokerId });
     },
     async appoint(input) {
       const r = record(input, ["agent", "role", "number"], ["tenure", "hookTenure", "succession"]);
@@ -5399,7 +5614,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
         state = committedStep === undefined ? current() : await afterCommit(committedStep, async () => current());
       } else if (remaining.length > 0) {
         const at = config.now();
-        requireCondition(at >= state.head.canonicalTime, "CLOCK_INVALID");
+        requireNotBeforeHead(at, state.head);
         // Validate the whole handover on a private copy-on-write fork of the cached state before the first durable step (both steps or
         // nothing); a replay only when the fork is unavailable (the next event would still be inside a migrated legacy prefix).
         const base = state.head;
@@ -5441,14 +5656,21 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       const sealFollows = committedStep ?? { eventId: lastStep.id, position: (state.eventPositionsById.get(lastStep.id) ?? state.head.position) as U53 };
       if (format2 && !state.eventPositionsById.has(sealId)) {
         // CHECKPOINT-OUTCOME-01: the seal is a checkpoint after a commit. A seal that cannot be co-signed to the policy
-        // (CONTROL_AUTHORIZATION_INVALID under `authorize`) is NO_SIGNER, never written short (A-174.2).
+        // (CONTROL_AUTHORIZATION_INVALID under `authorize`, or no signature came: missingCosignature) is reported, never
+        // written short (A-174.2); running succeed again asks for it again.
+        let unanswered: unknown;
+        // A co-signer may be waited for a long time: before its silence counts as harmless, the whole file is verified, so
+        // that a history changed meanwhile stays a finding.
+        const historyStands = (): boolean => { try { return store.verify().ok; } catch { return false; } };
         const sealed = await settleCheckpoint(sealFollows, async () => {
           if (authorize === undefined) await writeCheckpoint(`handover:${identifier(r.id)}`, sealId);
           else {
             const prepared = await prepareControl("STATE_CHECKPOINT", checkpointData(current(), `handover:${identifier(r.id)}`), sealId);
-            await submitControl(prepared, await collectAuthorizations(prepared, authorize, `handover ${identifier(r.id)} (seal)`));
+            const ask: ControlAuthorizer = async (request) => { try { return await authorize(request); } catch (error) { unanswered = error; throw error; } };
+            await submitControl(prepared, await collectAuthorizations(prepared, ask, `handover ${identifier(r.id)} (seal)`));
           }
-        }, (error) => authorize !== undefined && error instanceof IronTrellisError && error.code === "CONTROL_AUTHORIZATION_INVALID" ? "NO_SIGNER" : benignCheckpointReason(error));
+        }, (error) => authorize !== undefined && error instanceof IronTrellisError && error.code === "CONTROL_AUTHORIZATION_INVALID" ? "NO_SIGNER"
+          : (error === unanswered && historyStands() ? missingCosignature(error) : undefined) ?? benignCheckpointReason(error));
         if (isSuppression(sealed)) suppressed = sealed;
         state = await afterCommit(sealFollows, async () => current());
       }
@@ -5611,7 +5833,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
     async prepareOwnerPolicyRotation(input) {
       requireFormat2("prepareOwnerPolicyRotation");
       { const checked = witnessChecked(); if (checked !== undefined) await checked; }
-      return prepareControl("OWNER_KEYS_ROTATED", policyRotationData(current(), input));
+      return prepareControl("OWNER_KEYS_ROTATED", policyRotationData(current(), input), undefined, false);
     },
     async reconcileFencedAdmission(input, guard, mode) {
       requireFormat2("reconcileFencedAdmission");
@@ -5682,7 +5904,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
           throw new IronTrellisError("INVALID_INPUT", false, "prepareControlEvent: a rotation that changes owner keys goes through prepareOwnerKeyRotation (it stages the key files)");
         }
       }
-      return prepareControl(type, data);
+      return prepareControl(type, data, undefined, false);
     },
     async submitControlEvent(prepared, authorizations) {
       requireFormat2("submitControlEvent");
@@ -5851,6 +6073,10 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
           // sets the scope markers. Its disposition is in that same append (a covered write is either the scope's final,
           // same-append write or refused before anything is written), so the finding passes through as it is: the fallback
           // below would report the recorded disposition as not recorded and the committed write as not committed.
+          // One write is neither: a change sealed by an earlier run (`earlierOnly`). Its append holds no record of this override, so
+          // that is said beside the finding.
+          if (error instanceof EarlierKeyChangeRecorded) throw error; // the override was not used: what is recorded is an earlier change
+          if (scope.earlierOnly !== undefined && committedFinding(error)) tellOperator(`irontrellis: the earlier owner key change is recorded (event ${scope.earlierOnly}), and the record of this command's override is not. Do not run the command again: look into the finding first, then run irontrellis dispositions record --dry-run\n`);
           if (committedFinding(error) || ((lossScope || offlineScope || insecureScope) && error instanceof IronTrellisError && error.mayHaveCommitted)) throw error;
           if (scope.registration && !scope.recorded) {
             const w = scope.registration;
@@ -5888,7 +6114,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
           // A covered event written without its record would be an override with no disposition: never silent.
           const written = unrecorded();
           if (written.length > 0) {
-            throw new IronTrellisError("DISPOSITION_NOT_RECORDED", false, `${written.map((e) => `${e.type} ${e.id}`).join(", ")} ${written.length === 1 ? "was" : "were"} written, but the override's disposition was not recorded with ${written.length === 1 ? "it" : "them"}; record it with irontrellis dispositions record`, { eventIds: written.map((e) => e.id) });
+            throw recordedAlone(new IronTrellisError("DISPOSITION_NOT_RECORDED", false, `${written.map((e) => `${e.type} ${e.id}`).join(", ")} ${written.length === 1 ? "was" : "were"} written, but the override's disposition was not recorded with ${written.length === 1 ? "it" : "them"}; record it with irontrellis dispositions record`, { eventIds: written.map((e) => e.id) }), scope.earlierOnly === undefined ? undefined : result);
           }
         }
         return Object.freeze({ result, recorded: scope.recorded?.[0], recordedIds: Object.freeze([...(scope.recorded ?? [])]), coveredEventIds: Object.freeze([...scope.covered]) });
@@ -6202,9 +6428,10 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
         missing = session.headsWithoutSigner(state);
       }
       if (missing.length > 0) {
+        const now = new Set(ownerKeysAt(state, state.head.position + 1).map((key) => key.keyId)); // retiredKey: only keys that a key change retired are missing
         throw new IronTrellisError("KEY_UNAVAILABLE", false,
           `witness ${witness.url} needs head statements for position(s) ${missing.join(", ")} signed by owner keys this process does not hold (the statement for an owner key rotation head is signed by the key that rotation retired: put its <history>.owner-key.<keyId>.retired.json back beside the history); nothing was written`,
-          { positions: missing, url: witness.url });
+          { positions: missing, url: witness.url, ...(missing.every((at) => ownerKeysAt(state, at).every((key) => !now.has(key.keyId))) ? { retiredKey: true } : {}) });
       }
       const stored: StoredWitnessConfig = storedPolicyOf(normalizeWitnessPolicy({ witnesses: [witness] })).witnesses[0]!;
       // The input is checked against the policy as read now, before anything is written (applySide re-reads it to write).
@@ -6420,6 +6647,8 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
       }
       const keys = matches.map((m) => m.verifierKey);
       let eventId: string | undefined, acceptedLoss: AcceptedLossRecord | undefined, checkpoint: CheckpointSuppression | undefined;
+      const removedState = acceptLoss && dispositionScope === undefined ? session.fileState() : undefined;
+      const earlier = removedState === undefined ? undefined : recordedLossOf(removedState, keys);
       if (!acceptLoss) {
         // A witness that refused the registration (or denies one it signed) does not block its own removal; its rollback
         // evidence, or any other witness's, does.
@@ -6454,6 +6683,14 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
             throw error;
           }
         }
+      } else if (earlier !== undefined) {
+        // An earlier run recorded the owner-signed unbinding and was cut off before the side file followed it. Only that is done now:
+        // no witness is asked, no event is written, and every other witness's entry and finding stays. The result has no `eventId`.
+        refreshSigner(removedState!);
+        requireOwnerKey(removedState!, "accepting a remote witness's loss");
+        try { observedLoss = await session.observeSideEntries(keys); } catch (error) { translate(error, "READ_UNAVAILABLE"); }
+        session.acceptLoss(keys);
+        acceptedLoss = earlier;
       } else {
         // Accepting a loss: only the owner key can, only for witnesses whose own verified answer shows this copy lacks a head
         // they hold, and only those witnesses' findings are set aside; every other witness still applies to the write.
@@ -6601,7 +6838,7 @@ function attach(store: HistoryStore, config: Config): LocalOwner {
   }));
   const handle = Object.freeze(locked as unknown as LocalOwner);
   // f25 section 10: the hook's agent briefing reads this handle's hashes through the internal owner-state subpath.
-  registerOwnerState(handle, current);
+  registerOwnerState(handle, current, store);
   return handle;
 }
 
@@ -6707,7 +6944,7 @@ function creationSigner(config: Config): { signer: Signer | undefined; created: 
   if (config.signer !== undefined) return { signer: config.signer, created: undefined };
   const path = ownerKeyPathFor(config.historyFile);
   if (existsSync(path) && !config.reuseExistingKey) {
-    throw new IronTrellisError("KEY_EXISTS", false, `an owner key file already exists: ${path}; a leftover or planted key is never adopted silently (remove it, or pass reuseExistingKey to use it)`, { keyPath: path });
+    throw new IronTrellisError("KEY_EXISTS", false, `an owner key file already exists: ${path}; a leftover or planted key is never adopted silently (leave it in place and check which history uses it; for a separate new history use a fresh directory, or pass reuseExistingKey to use it)`, { keyPath: path });
   }
   if (existsSync(path) && config.ownerKeyReference !== undefined) {
     // Reused only when it names the same key: a reference is never silently replaced by another key.
@@ -6744,7 +6981,7 @@ function creationNextKey(config: Config, signer: Signer | undefined): { nextSign
     try { return { nextSigner: writeKeyReferenceFile(path, config.nextKeyReference), created: path }; } catch (error) { translate(error, "READ_UNAVAILABLE"); }
   }
   if (existsSync(path) && !config.reuseExistingKey) {
-    throw new IronTrellisError("KEY_EXISTS", false, `a next-key file already exists: ${path}; a leftover or planted key is never adopted silently (remove it, or pass reuseExistingKey to commit to it)`, { keyPath: path });
+    throw new IronTrellisError("KEY_EXISTS", false, `a next-key file already exists: ${path}; a leftover or planted key is never adopted silently (leave it in place and check which history uses it; for a separate new history use a fresh directory, or pass reuseExistingKey to commit to it)`, { keyPath: path });
   }
   try {
     if (existsSync(path)) { checkAdoptedKeyParents(path); return { nextSigner: loadNextOwnerKeyFile(path), created: undefined }; }
@@ -6754,6 +6991,7 @@ function creationNextKey(config: Config, signer: Signer | undefined): { nextSign
 
 async function createLocalOwnerWithPolicy(options: LocalOwnerOptions, adapterPolicyHash: ContentHash): Promise<LocalOwner> {
   const config = configuration(options);
+  if (config.inspect === true) throw new IronTrellisError("INVALID_INPUT", false, "inspect is a setting of openLocalOwner: a creation writes a history, so it has no read-only form");
   requireCondition(!reservedHookId(config.owner) && !reservedHookId(config.controller));
   requireCondition(config.domain.protocol === (isTrellis(config.format) ? "irontrellis" : "continuity"));
   requireCondition(config.format === LEGACY_FORMAT || config.domain.version === (config.format === TRELLIS2_FORMAT ? "2" : "1"));
@@ -6978,7 +7216,7 @@ export function createLocalReviewOwner(options: LocalOwnerOptions): Promise<Loca
  * written). Every other method refuses at once, before it reads, signs, settles or sends anything.
  */
 const READ_ONLY_METHODS: ReadonlySet<string> = new Set([
-  "previewOwnerRecovery", "ownerKeyStatus", "observe", "authorize", "why", "responsible", "survives", "handover", "capacity", "headroom", "exportView",
+  "previewOwnerRecovery", "ownerKeyStatus", "observe", "authorize", "why", "responsible", "survives", "handover", "runtimeSession", "capacity", "headroom", "exportView",
   "counterpartyState", "stateRoot", "inspectDutyPolicy", "verify", "witnessStatus", "exportHistory", "close",
 ]);
 const readOnlyHandle = (owner: LocalOwner): LocalOwner => Object.freeze(Object.fromEntries(Object.entries(owner as unknown as Record<string, unknown>).map(([name, value]) => [

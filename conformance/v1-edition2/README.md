@@ -6,8 +6,8 @@ This directory holds an unfrozen copy of the generator with the fewest changes n
 
 ```sh
 pnpm --filter @ramex-labs/irontrellis build
-node conformance/v1-edition2/generate.mjs --check     # or: pnpm conformance:check:v1-edition2
-node --test conformance/v1-edition2/test/edition.test.mjs
+node scripts/with-test-seams.mjs conformance/v1-edition2/generate.mjs --check     # with the next line: pnpm conformance:check:v1-edition2
+node scripts/with-test-seams.mjs --test conformance/v1-edition2/test/edition.test.mjs
 ```
 
 ## The changes, and nothing else

@@ -1,4 +1,4 @@
-import { publicError } from "./gateway.ts";
+import { publicError } from "./gateway-public-error.ts";
 
 /** History-level HALT (§10), distinct from a refused relay write. Keep Core's
  * existing bounded public rendering: its raw message may contain private paths. */

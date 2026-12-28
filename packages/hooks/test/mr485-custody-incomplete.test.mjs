@@ -3,7 +3,7 @@
 // signer path it could not derive was not protected. Now every decision that depends on it answers UNCHECKABLE_INPUT, with the next
 // step named. MR-486 (ruling (B)) withdrew ruling (i)'s "recommended layout" exception: a reference the hook's account cannot read is
 // incomplete whoever owns it (the hook runs as the key-holding account). Red at 2112a0b5: the Write to the custom signer path was allowed.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

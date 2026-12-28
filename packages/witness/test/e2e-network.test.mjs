@@ -430,7 +430,17 @@ test("(11) Python: a receipt from the real server verifies with `python -m iront
         assert.equal(invalid.json.status, "INVALID", `${kind}/${how}`);
       }
       assert.equal(python(file, impostor).json.status, "INVALID", `${kind}: another key with the same name`);
+      assert.deepEqual(valid.json.notCompared, ["the history file", "the witness's latest head"]);
     }
+    // AUD-7: a genuine receipt of a format-2 history, the format written today, is not judged here: no verdict, never INVALID.
+    const today = space.path("today.jsonl"), cli = cliFor(today);
+    await cli.ok(["init", "--owner", "ops"]);
+    await cli.ok(["witness", "add", server.url, "--verifier-key", server.verifierKey, "--token", server.token, "--mode", "sync"]);
+    const genuine = (await http(server.url, "GET", `/v1/histories/${historyIdOf(today)}`)).json.latest.receipt;
+    assert.equal(transparency.verifyWitnessReceipt(genuine, [server.verifierKey]).ok, true);
+    writeFileSync(space.path("today.json"), JSON.stringify(genuine));
+    const unread = python(space.path("today.json"), server.verifierKey);
+    assert.deepEqual([unread.code, unread.json.status, unread.json.code], [1, "ERROR", "UNIMPLEMENTED"]);
   } finally {
     await space.cleanup();
   }

@@ -5,7 +5,7 @@ import { RAW_STATEMENT_ABI, encodeRawStatementCall } from "./call.ts";
 import { createSingleHttpSender } from "./transport.ts";
 import { captureTransaction, unsignedDigest, verifySigned, type LegacyTransaction } from "./transaction.ts";
 import { canonicalInput, digest, fields, hash, LIMITS, need, profile, type SelectedProfile } from "./validation.ts";
-import { bindObservedTransaction, observedLegacy } from "./reconciliation.ts";
+import { bindObservedTransaction, observedLegacy, observedOtherKind } from "./reconciliation.ts";
 import type { Submission, Connector } from "./outbox.ts";
 type ReadRequest=Readonly<{chainId:string;publisher:Hex;nonce:number;transactionHash:Hex}>;
 /** Install-selected observations, not proof/caller-success hooks. Captured
@@ -45,19 +45,30 @@ export function createObservedConnector(options:Readonly<{profile:SelectedProfil
  need(Object.values(adapters).every(v=>typeof v==="function"),"READ_ADAPTER_INVALID");
  const reads=adapters as unknown as ReadAdapters,sender=createSingleHttpSender({endpoint:c.endpoint as string,fetchFn:c.fetchFn as typeof fetch});
  const observed=(status:string,transactionHash:Hex,reason:string)=>Object.freeze({status,transactionHash,reason,mode:"UNVERIFIED",dispatchAllowed:false});
+ /** The mined transaction at our nonce. Our kind is rebuilt and its signature checked. Another kind cannot be ours: it is taken from
+  * its hash, sender and nonce, once its own receipt names the same block. Anything that does not fit throws, so it stays UNKNOWN. */
+ async function minedAt(input:unknown,nonce:number,ours:Hex|undefined) {
+  const other=observedOtherKind(input,p);
+  if(other===null){const tx=observedLegacy(input,p),verified=await verifySigned(tx.transaction,tx.raw);
+   need(tx.transaction.nonce===nonce&&verified.transactionHash===tx.transactionHash,"READ_OBSERVATION_INCOMPLETE");
+   return {raw:tx.raw,transactionHash:tx.transactionHash,to:tx.transaction.to as string|null,data:tx.transaction.data,blockHash:tx.blockHash,blockNumber:tx.blockNumber};}
+  need(other.nonce===nonce&&other.transactionHash!==ours,"READ_OBSERVATION_INCOMPLETE");
+  const receipt=fields(canonicalInput(await reads.receiptByHash(Object.freeze({chainId:p.chainId,publisher:p.publisher,nonce,transactionHash:other.transactionHash})),16384),["transactionHash","blockHash","blockNumber","status"]);
+  need(receipt.transactionHash===other.transactionHash&&receipt.blockHash===other.blockHash&&receipt.blockNumber==="0x"+other.blockNumber.toString(16),"READ_OBSERVATION_INCOMPLETE");
+  return {...other,raw:null};
+ }
  async function nonceObservation(nonce:number,expected:Readonly<{raw:Hex;transactionHash:Hex}>|null) {
   const request=Object.freeze({chainId:p.chainId,publisher:p.publisher}),n=fields(canonicalInput(await reads.latestNonce(request),16384),["accountNonce","observedAt"]);
   need(isU53(n.accountNonce)&&isU53(n.observedAt),"READ_OBSERVATION_INCOMPLETE");
   if(n.accountNonce<=nonce)return {accountNonce:n.accountNonce,txAtNonce:null,bytesMatchOurs:null,includedStatementDigest:null,l1Level:null,observedAt:n.observedAt,sourceBlock:null};
-  const input=canonicalInput(await reads.minedTransactionAtNonce({...request,nonce}),131072),tx=observedLegacy(input,p),verified=await verifySigned(tx.transaction,tx.raw);
-  need(tx.transaction.nonce===nonce&&verified.transactionHash===tx.transactionHash,"READ_OBSERVATION_INCOMPLETE");
+  const tx=await minedAt(canonicalInput(await reads.minedTransactionAtNonce({...request,nonce}),131072),nonce,expected?.transactionHash);
   need(expected!==null,"READ_BYTE_BINDING_UNAVAILABLE");
   const l1=fields(canonicalInput(await reads.l1Level({transactionHash:tx.transactionHash}),16384),["level"]);need(isU53(l1.level),"READ_OBSERVATION_INCOMPLETE");
   let included:ContentHash|null=null;
-  if(tx.transaction.to===p.destination){const retained=fields(canonicalInput(await reads.retainedStatementDigest({destination:p.destination,transactionHash:tx.transactionHash}),16384),["digest"]);
+  if(tx.to===p.destination){const retained=fields(canonicalInput(await reads.retainedStatementDigest({destination:p.destination,transactionHash:tx.transactionHash}),16384),["digest"]);
    need(retained.digest===null||hash(retained.digest),"READ_OBSERVATION_INCOMPLETE");
-   if(retained.digest!==null){const call=decodeFunctionData({abi:RAW_STATEMENT_ABI,data:tx.transaction.data}),rawStatement=Buffer.from(call.args[0].slice(2),"hex");
-    need(encodeRawStatementCall(rawStatement)===tx.transaction.data&&digest(canonicalInput(rawStatement,LIMITS.statementBytes))===retained.digest,"READ_OBSERVATION_INCOMPLETE");}
+   if(retained.digest!==null){const call=decodeFunctionData({abi:RAW_STATEMENT_ABI,data:tx.data}),rawStatement=Buffer.from(call.args[0].slice(2),"hex");
+    need(encodeRawStatementCall(rawStatement)===tx.data&&digest(canonicalInput(rawStatement,LIMITS.statementBytes))===retained.digest,"READ_OBSERVATION_INCOMPLETE");}
    included=retained.digest as ContentHash|null;}
   return {accountNonce:n.accountNonce,txAtNonce:tx.transactionHash,bytesMatchOurs:expected!==null&&tx.raw===expected.raw,
    includedStatementDigest:included,l1Level:l1.level,observedAt:n.observedAt,sourceBlock:{hash:tx.blockHash,number:tx.blockNumber}};

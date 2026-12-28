@@ -11,8 +11,10 @@ An AI agent acts on authority that changes while it runs: grants are made and re
 ## 60-second quickstart
 
 ```sh
-npm install @ramex-labs/irontrellis@next   # Node ≥ 22.18, zero runtime dependencies
+npm install @ramex-labs/irontrellis@next
 ```
+
+It needs Node 22.18 or later and has zero runtime dependencies. Save this as `quickstart.mjs` and run `node quickstart.mjs`. For a `.js` or `.ts` file, run `npm pkg set type=module` first, because `npm init` writes `commonjs`.
 
 ```js
 import { createLocalOwner, createLocalDomain } from "@ramex-labs/irontrellis/local";
@@ -45,6 +47,27 @@ console.log(report.ok, report.pinnedHeadStatus, report.controlSignatures);     /
 
 Every write appends one owner-signed event to `history.jsonl` and pins the head; every question reads the captured history and executes nothing. `ALLOW` is an answer about the record, not a capability.
 
+**Your own tools.** To check, run and record the calls of a tool of your own, start with `@ramex-labs/irontrellis-managed-agents`. Its README has a complete program, from the first start to a restart. It needs a history from `createLocalAttemptOwner`, not from `createLocalOwner`.
+
+### Open it again
+
+`createLocalOwner` creates a history once: a second run of the quickstart stops with `HISTORY_EXISTS`. From then on, open the file with the domain it was created with. A new `createLocalDomain()` is refused (`PROFILE_MISMATCH`).
+
+```js
+import { openHistoryStore } from "@ramex-labs/irontrellis";
+import { openLocalOwner } from "@ramex-labs/irontrellis/local";
+
+const store = openHistoryStore("./history.jsonl");
+const { domain } = store.state().genesis;
+store.close();
+const owner = openLocalOwner({ historyFile: "./history.jsonl", domain, owner: "operations", controller: "operator", now: Date.now });
+const again = owner.authorize({ actor: "bea", action: "read", resource: "incident:42" });
+console.log(again.decision, again.evidence.code);                              // DENY REVOKED
+owner.close();
+```
+
+This example reads the domain from the file, so the check cannot fail. In your program, save the domain as JSON when you create it and open with that copy: then a history with another domain is refused.
+
 ## What it is
 
 | Part | What it is |
@@ -73,9 +96,14 @@ All write methods are `async`; all queries are synchronous; amounts are `bigint`
 
 ```js
 import { openHistoryStore, verifyHistory } from "@ramex-labs/irontrellis";
-const state = openHistoryStore("./history.jsonl").state();   // any format, no key needed
-const report = verifyHistory("./history.jsonl");             // chain, control signatures, pinned head and its attestation, anchors, anchor logs
-report.ok;                                                   // true only when report.failures is empty
+const store = openHistoryStore("./history.jsonl");  // any format, no key needed
+try {
+  console.log(store.state().head.position);         // read from the state inside this block
+} finally {
+  store.close();
+}
+const report = verifyHistory("./history.jsonl");    // chain, control signatures, pinned head and its attestation, anchors, anchor logs
+report.ok;                                          // true only when report.failures is empty
 ```
 
 `verifyHistory` reads `<history>.anchors` when it exists and any extra anchor logs you pass (`{ anchorLogs: [localAnchorLog(path)] }`), and reports pin and anchor-log problems in `failures` instead of throwing. Opening a history, by contrast, refuses it when its pin or anchor log cannot vouch for it:
@@ -95,7 +123,7 @@ Still run `verifyHistory` after a restore and on a schedule, with an anchor log 
 
 Many writes and decisions use cached state. An important exception is budget-based `OTHER` admission-lapse validation: it replays the prefix before the admission, which can itself contain earlier such closures. On some histories this can repeatedly replay nested prefixes and become very slow; the timing below does not bound that case. Preserve the original history and investigate before relying on replay latency for this workload. Opening a history performs replay; Ed25519 verification can use worker threads (`IRONTRELLIS_VERIFY_THREADS`).
 
-The format-2 engine was measured in October 2026 on a 2-vCPU virtual machine with one 10,000-event history (docs/BENCHMARKS.md):
+The format-2 engine was measured in October 2026 on a 2-vCPU virtual machine with one 10,000-event history (1.0.0-rc.2, in-process hook checks, signer latency excluded from writes; docs/BENCHMARKS.md):
 
 | Path | Measured |
 | --- | --- |
@@ -110,7 +138,7 @@ Later engine changes were not re-measured. With a KMS `signer` or a key held by 
 
 - **Session-signed writes wait for the owner.** Runtime, simulation and duty handles sign with a session key, and so do the coding-agent hook and the MCP gateway when they record refusals and effects. Such events get no owner attestation and no witness statement until the next owner write or checkpoint covers them. Meanwhile `verify` notes `PIN_ATTESTED_EARLIER`, and `UNWITNESSED_TAIL` when it asks remote witnesses.
 - **No public-chain anchors are verified.** `verifyHistory` checks that every anchored head the history records is a prefix of it, and compares the history with the anchor logs it reads. It does not verify anchors on a public chain (known issues 54, 56 and 71 in `docs/records/KNOWN-ISSUES-r4.md`); the separate anchoring tools used for the public-chain demonstration records report `TRUSTED_NODE` only, never consensus-verified.
-- **A file vouches only for itself.** `verifyHistory` takes the history id and the first owner keys from the file it checks, so a substitute history signed with other keys verifies just as cleanly; it has no option to compare them with published values yet. Open a format-2 history with the history id the owner published (`openHistoryStore(path, { historyId })` refuses any other with `HISTORY_IDENTITY_MISMATCH`) and compare `ownerKeysAt(state, 0)` with the published owner keys. The `irontrellis` command's `verify --expect-history-id` and `--expect-owner-key` do both.
+- **A file vouches only for itself.** By default `verifyHistory` takes the history id and the first owner keys from the file it checks, so a substitute history signed with other keys verifies just as cleanly. Use `verifyHistory(path, { expectHistoryId, expectOwnerKeys })` with the values the owner published. A mismatch fails with `HISTORY_ID_MISMATCH` or `OWNER_KEYS_MISMATCH`, and `identity.confirmed` is true only when both `expectHistoryId` and `expectOwnerKeys` were given and match. To read a format-2 history, give its published id to `openHistoryStore(path, { historyId })`, which refuses any other with `HISTORY_IDENTITY_MISMATCH`. The `irontrellis` command has the same check: `verify --expect-history-id` and `--expect-owner-key`.
 
 ## Documentation
 

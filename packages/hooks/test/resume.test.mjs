@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, unlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLocalDomain, createLocalOwner, keyPairFromPrivateKey, openLocalRuntime, signHashWith } from "@ramex-labs/irontrellis";
@@ -79,6 +79,24 @@ test("PreToolUse on a format-2 history resumes from the snapshot: no full replay
     assert.equal(fenced.code, "SESSION_FENCED");
     assert.match(fenced.reason, /\(epoch 1\) was fenced by a newer session of bot/);
     assert.equal(sessionStatus(openOwner(config, now), config, "unknown-host", clock).code, "SESSION_NOT_FOUND");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a key file whose session never reached the history (a session start stopped in between) is refused, and the refusal names the next step", { skip: LINUX_ACCOUNT_SKIP }, async () => {
+  const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-hook-resume-")));
+  try {
+    const history = join(dir, "history.jsonl"), domain = createLocalDomain(), now = Date.now;
+    const owner = await createLocalOwner({ historyFile: history, domain, owner: "ops", controller: "operator", now, witness: false });
+    await owner.createAgent({ id: "bot" });
+    const config = validateConfig({ history, owner: "ops", controller: "operator", domain, agentId: "bot", protocol: "claude-code", policy: { sideEffecting: [], readOnly: [] } }, join(dir, "irontrellis-hook.json"));
+    assert.equal((await admitSession(openOwner(config, now), config, "host-1", now())).admitted, true);
+    // The state such a stop leaves: the second host session's key file, without its admission.
+    const key = JSON.parse(readFileSync(sessionKeyFile(config, "host-1"), "utf8"));
+    writeFileSync(sessionKeyFile(config, "host-2"), JSON.stringify({ ...key, sessionId: "session:host-2", hostSessionId: "host-2" }) + "\n", { mode: 0o600 });
+    const status = sessionStatus(openOwner(config, now), config, "host-2", now());
+    assert.deepEqual(status, { ok: false, code: "SESSION_NOT_FOUND", reason: "the session recorded for host session host-2 (session:host-2) is not in " + history + "; start a new session" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -2,8 +2,9 @@
 // It wraps a few node:fs calls and calls syncBuiltinESMExports, so the product's own imports see the wrappers (the technique of
 // lock-create-race.test.mjs, here across processes). Configured by the W1_FSGATE environment variable (JSON):
 //   { id, observer, lockPath, statePath, clockOriginNs?, rules: [ { on, nth?, action, gate?, marker?, code? } ] }
-// It appends to the observer file (O_APPEND, one line per event): "<id> publish" after a rename onto the state file, "<id> unlock"
-// after an unlink of the lock path or a close of a descriptor opened on it, "<id> contended <call> <code>" when an exclusive
+// It appends to the observer file (O_APPEND, one line per event): "<id> publish" after a rename onto the state file, "<id> leaving"
+// just before an unlink of the lock path (Windows: before the close of a descriptor opened on it) and "<id> unlock" after it, or
+// "<id> stayed <code>" when that call failed (witness-tenures.mjs reads them), "<id> contended <call> <code>" when an exclusive
 // open or link of the lock path fails with EEXIST, EAGAIN or a sharing code.
 // Rules (each fires at most once unless `every`):
 //   on: "unlink-lock"         just before an unlinkSync of the lock path (nth: the n-th such call, default 1)
@@ -12,6 +13,9 @@
 //   on: "before-link-lock" / "after-link-lock"  around a linkSync onto the lock path (POSIX publication of a lock)
 //   on: "after-link-claim"   right after a linkSync onto a retirement claim (`<lock>.retire-<generation>`)
 //   on: "after-unlink-lock"  right after an unlinkSync of the lock path
+//   on: "before-unlock-note"  after the lock was released, before "unlock" is noted (a writer held up there has left)
+//   on: "steal-old-lock"  (the test's planted defect; action ignored) a link onto a lock that looks older than 10 s and is taken
+//                         removes that lock and links again, whoever holds it: the rule of releases up to 1.0.0-rc.3.1
 //   on: "before-write-lock"  before a writeSync to a descriptor opened on the lock path (Windows record)
 //   action: "throw" throw an error with `code` (the call is not made); with `every: true` on every matching call
 //   action: "kill"  end this process at once (SIGKILL; on Windows a forced termination), as a crash at that point
@@ -63,7 +67,18 @@ const afterPublish = (p) => { if (published && isLock(p)) { published = false; f
 const contention = (call, error) => { const code = error?.code; if (code === "EEXIST" || code === "EAGAIN" || code === "EWOULDBLOCK" || code === "EBUSY" || code === "EPERM" || code === "EACCES") note("contended " + call + " " + code); };
 
 fs.renameSync = function (from, to) { const r = real.renameSync.call(this, from, to); if (statePath !== undefined && String(to) === statePath) { note("publish"); published = true; } return r; };
-fs.unlinkSync = function (p) { afterPublish(p); if (isLock(p)) fire("unlink-lock"); const r = real.unlinkSync.call(this, p); if (isLock(p)) { note("unlock"); fire("after-unlink-lock"); } return r; };
+fs.unlinkSync = function (p) {
+  afterPublish(p);
+  if (!isLock(p)) return real.unlinkSync.call(this, p);
+  fire("unlink-lock");
+  note("leaving");
+  let r;
+  try { r = real.unlinkSync.call(this, p); } catch (error) { note("stayed " + (error?.code ?? "UNKNOWN")); throw error; }
+  fire("before-unlock-note");
+  note("unlock");
+  fire("after-unlink-lock");
+  return r;
+};
 const inexact = (s) => (config.fakeInexactLockId === true && s !== undefined && typeof s.ino === "bigint" ? Object.assign(Object.create(Object.getPrototypeOf(s)), s, { ino: s.ino | (8n << 60n) }) : s);
 fs.lstatSync = function (p, ...rest) { afterPublish(p); const s = real.lstatSync.call(this, p, ...rest); return isLock(p) ? inexact(s) : s; };
 fs.fstatSync = function (fd, ...rest) { const s = real.fstatSync.call(this, fd, ...rest); return lockFds.has(fd) ? inexact(s) : s; };
@@ -73,7 +88,13 @@ fs.linkSync = function (from, to) {
   afterPublish(to);
   if (isLock(to)) fire("before-link-lock");
   let r;
-  try { r = real.linkSync.call(this, from, to); } catch (error) { if (isLock(to)) contention("link", error); throw error; }
+  try { r = real.linkSync.call(this, from, to); } catch (error) {
+    const steal = isLock(to) && error?.code === "EEXIST" && rules.some((rule) => rule.on === "steal-old-lock") && Date.now() - real.statSync(to).mtimeMs > 10000;
+    if (!steal) { if (isLock(to)) contention("link", error); throw error; }
+    note("stole");
+    real.unlinkSync(to);
+    r = real.linkSync.call(this, from, to);
+  }
   if (isLock(to)) fire("after-link-lock");
   if (lockPath !== undefined && /\.retire-[0-9a-f]{32}$/.test(String(to)) && String(to).startsWith(lockPath)) fire("after-link-claim");
   return r;
@@ -96,5 +117,13 @@ fs.writeSync = function (fd, ...rest) {
   }
   return written;
 };
-fs.closeSync = function (fd) { const r = real.closeSync.call(this, fd); if (lockFds.delete(fd) && process.platform === "win32") note("unlock"); return r; };
+fs.closeSync = function (fd) {
+  const releases = lockFds.has(fd) && process.platform === "win32";
+  if (releases) note("leaving");
+  let r;
+  try { r = real.closeSync.call(this, fd); } catch (error) { if (releases) note("stayed " + (error?.code ?? "UNKNOWN")); throw error; }
+  lockFds.delete(fd);
+  if (releases) { fire("before-unlock-note"); note("unlock"); }
+  return r;
+};
 syncBuiltinESMExports();

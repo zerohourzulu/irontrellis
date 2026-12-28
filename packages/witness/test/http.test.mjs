@@ -524,6 +524,53 @@ test("checkpointIntervalMs batches checkpoints; every reply's checkpoint still c
   });
 });
 
+test("the machine's clock is set back an hour, or forward: the rate limits go on by elapsed time", async () => {
+  const real = Date.now;
+  let shift = 0;
+  Date.now = () => real() + shift;
+  try {
+    await withWitness({ override: { rateLimit: { perIpPerMinute: 6, perHistoryPerMinute: 600, monitoringPerIpPerMinute: 600 } } }, async ({ client }) => {
+      const ask = async () => (await client.get("/v1/witness")).status;
+      assert.equal(await ask(), 200);
+      shift = -3_600_000;
+      assert.deepEqual([await ask(), await ask(), await ask(), await ask(), await ask()], [200, 200, 200, 200, 200], "the rest of the minute's six");
+      const limited = await client.get("/v1/witness");
+      assertError(limited, 429, "RATE_LIMITED");
+      assert.ok(Number(limited.headers.get("retry-after")) <= 10, limited.headers.get("retry-after"));
+      shift = 3_600_000;
+      assert.equal(await ask(), 429, "nor does a clock set forward give tokens");
+    });
+  } finally { Date.now = real; }
+});
+
+test("a new registration whose checkpoint still waits: an answer about it carries a checkpoint that covers the registration", async () => {
+  await withWitness({ override: { checkpointIntervalMs: 1000 } }, async ({ client, handle }) => {
+    const h = await buildHistory({ name: "just-registered" }), size = handle.witness.size, nonce = Buffer.alloc(16, 7).toString("base64url");
+    const registering = client.register(h.genesis);
+    while (handle.witness.size === size) await new Promise((resolve) => setTimeout(resolve, 5));
+    const answers = await Promise.all([client.get(`/v1/histories/${h.historyId}`), client.get(`/v1/histories/${h.historyId}?nonce=${nonce}`)]);
+    assert.deepEqual(answers.map((reply) => [reply.status, reply.json.latest]), [[200, null], [200, null]]);
+    for (const reply of [...answers, await registering]) {
+      assert.ok(t.parseCheckpoint(t.openNote(reply.json.checkpoint, [handle.witness.verifierKey]).body).size > size, reply.text);
+    }
+  });
+});
+
+for (const what of ["the server", "the witness"]) test(`${what} is closed twice at once: both calls end only when the lock is released`, async () => {
+  const { existsSync } = await import("node:fs"), { dir, cleanup } = tempDir();
+  const handle = await startWitness({ dir, override: { checkpointIntervalMs: 500 } }), client = new TestClient(handle.url, handle.witness.verifierKey);
+  try {
+    const h = await buildHistory({ name: "closed-twice" }), size = handle.witness.size, pending = client.register(h.genesis);
+    while (handle.witness.size === size) await new Promise((resolve) => setTimeout(resolve, 5));
+    const close = async () => { await (what === "the server" ? handle : handle.witness).close(); return existsSync(`${dir}/server.lock`); };
+    assert.deepEqual(await Promise.all([close(), close()]), [false, false]);
+    assert.equal((await pending).status, 201, "the append under way is answered");
+  } finally {
+    await handle.close();
+    cleanup();
+  }
+});
+
 test("shutdown: in-flight appends finish; later calls get 503 INTERNAL; the lock is released", async () => {
   const { dir, cleanup } = tempDir();
   try {

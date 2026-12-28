@@ -11,9 +11,9 @@ Authority, duties and succession for AI agents.
 
 IronTrellis (formerly Continuity) records grants, revocations and duties for AI agents in a verifiable, append-only history. It explains decisions, tracks duties across agent changes and works alongside Cedar and OpenFGA.
 
-**1.0.0-rc.4, history format 2.** This release candidate adds a tool deadline for [specific installations](CHANGELOG.md#when-a-tool-check-takes-too-long) and includes the [1.0.0-rc.3.2 witness fix](CHANGELOG.md).
+**1.0.0-rc.5, history format 2.** This release candidate changes how the gateway recovers interrupted calls, how a witness accepts an owner key change and what the hooks check. Read [Before you upgrade](CHANGELOG.md#before-you-upgrade) first. [Specific installations](CHANGELOG.md#when-a-tool-check-takes-too-long) keep the tool deadline of 1.0.0-rc.4.
 
-**Upgrading means reinstalling.** On macOS and Linux, reinstall your [hook](packages/hooks/README.md#upgrade) or [Claude Code plugin](plugins/irontrellis/README.md#upgrade). Use one handler per host and physical project. A direct user installation rules out project policies for that host. Only the same plugin with one runtime pin and identical launch command can use both scopes. See [Windows limits](docs/records/KNOWN-ISSUES-r4.md).
+**Upgrading means reinstalling.** On macOS and Linux, reinstall your [hook](packages/hooks/README.md#upgrade) or [Claude Code plugin](plugins/irontrellis/README.md#upgrade). Use one handler per host and physical project. If you install the hook for your whole account, single projects cannot have their own rules for that host. The one exception is the Claude Code plugin, installed the same way in both places (one runtime pin, identical launch command). See [Windows limits](docs/records/KNOWN-ISSUES-r4.md).
 
 [Chapter 1](docs/examples/chapter-1-record.md) follows an AI assistant at a fictional company through ten working days, including a refused attempt to copy files out. The example is anchored on Etherlink mainnet. Nodes we chose report finality. Consensus-verified anchoring has a specification and some conformance vectors. Verification against independently run Tezos nodes remains unfinished and outside this release. Installation checks and passing tests do not establish production readiness, public deployment or certification.
 
@@ -71,7 +71,7 @@ On a fresh clone, `pnpm install` prints warnings like this one before the first 
 [WARN] Failed to create bin at …/packages/anchor-outbox/node_modules/.bin/irontrellis-mcp-gateway. ENOENT: no such file or directory, open '…/dist/cli.js'
 ```
 
-Continue with the build and demo. To link the Gateway commands in Anchor Outbox, run `pnpm install --frozen-lockfile --no-optimistic-repeat-install` from the repository root after building. A plain reinstall can skip the linking step.
+Continue with the build and demo. [Contributing](CONTRIBUTING.md#build-and-test) says how to link these commands.
 
 The demo ends by printing follow-up commands to ask the history questions yourself. They start as you started the demo (`node packages/cli/bin/irontrellis.mjs …` for a source build, `npx irontrellis@<version> …` from npm), with the history path quoted for the shell, ready to paste.
 
@@ -89,7 +89,7 @@ flowchart LR
     linkStyle 2,3 stroke:#E8692A,stroke-width:2px
 ```
 
-It then asks three questions, and prints commands to ask them yourself:
+It then asks three questions:
 
 | Question | Command: what it answers |
 |---|---|
@@ -107,9 +107,21 @@ The demo creates synthetic state. For a real integration, read [the operator gui
 - The execution path requires an admitted runtime session, current authority and a fixed adapter. Bind business identity and idempotency at the trusted host.
 - When an effect's outcome is unknown, investigate the original operation; creating a new operation identifier is not recovery.
 
+**For a first trial,** choose this setup:
+
+| Choice | For the trial |
+|---|---|
+| Computer | macOS or Linux, used for nothing else |
+| Agent | Claude Code with the [direct hook](packages/hooks/README.md) |
+| Grants | No shell commands |
+| Owner key | In a [signer](docs/CUSTODY.md#2-choose-a-holder) that asks a person for each signature |
+| Witness | One that [someone else runs](docs/WITNESS.md) |
+| Stopping agents | Also a way that doesn't need IronTrellis |
+| Not for the trial | The hook's default setup. It keeps the owner key on disk and is for experiments only |
+
 ## What is in this release
 
-**History format 2** includes signed runtime sessions, authority and budgets, checkpoints and export views, refusals, counterparty records, reconciliation observations, and duties with handover and disposition.
+**History format 2** includes signed runtime sessions, authority and [budgets](packages/cli/README.md#budgets), checkpoints and export views, refusals, counterparty records, reconciliation observations, and duties with handover and disposition.
 
 **Owner approval policies** set how many owner signatures a change needs: M-of-N thresholds per type of change, power reduction by effect (`PR_eff`), separation of credentials and recovery using committed next keys. The CLI collects co-signatures (`--cosign-dir`), and `irontrellis owner recover` writes a recovery rotation, with limits under remote witnesses ([owner policies](docs/reference/owner-policy.md)).
 
@@ -128,19 +140,17 @@ The demo creates synthetic state. For a real integration, read [the operator gui
 | [Policy composition](integrations/policy-composition/README.md) | Cedar/OpenFGA examples alongside native authority |
 | [Evidence integrations](integrations/protected-evidence-mcp/README.md) | Protected evidence MCP and [LangChain tools](integrations/langchain-evidence/README.md) |
 
-The Python package answers legacy and format-1 histories, and a pinned subset of format-2 test vectors, identically to TypeScript (see `conformance/python-format2-support`); for everything else in format 2 it reports `UNIMPLEMENTED`. It cannot open format-2 store files. The separate spec-only format-2 checker is advisory. Do not infer whole-format parity from a finite set of passing examples.
+The Python package reads legacy and format-1 histories and supports a subset of format-2 event arrays (see `conformance/python-format2-support`). It cannot open format-2 store files. Claude’s separate format-2 checker used cited engine code. Its results are advisory. See [Testing](docs/TESTING.md). Do not infer whole-format parity from a finite set of passing examples.
 
 ## Evidence
 
-- **Tests.** Check the [CI results](https://github.com/zerohourzulu/irontrellis/actions/workflows/ci.yml) for the commit and platform you use. The package tests and the fresh-install check run separately. The [local install check](docs/TESTING.md#run-it-yourself) also needs [Python 3.11 or later and `venv`](docs/PLATFORMS.md#1-where-it-runs). See [conformance](docs/CONFORMANCE.md) and [benchmarks](docs/BENCHMARKS.md) for the scope of each result.
-- **Lean.** Selected Lean model properties have been checked; they do not prove the entire implementation, cryptography, host or external effects. [Why we check IronTrellis with Lean](docs/FORMAL-VERIFICATION.md) says what was checked and what was not; a selection of the proof sources is in [verification/SelectLeanProofs](verification/SelectLeanProofs/), with the commands to rebuild them.
-- **Review.** [How this is built](docs/HOW-THIS-IS-BUILT.md) explains the evidence and human review process. [Historical reviews](docs/history/README.md) are preserved as dated evidence.
-
+- **Tests.** Check the [CI results](https://github.com/zerohourzulu/irontrellis/actions/workflows/ci.yml) and the macOS workflows listed beside it for the commit and platform you use. The package tests and the fresh-install check run separately. The [local install check](docs/TESTING.md#run-it-yourself) also needs [Python 3.11 or later and `venv`](docs/PLATFORMS.md#1-where-it-runs). See [conformance](docs/CONFORMANCE.md) and [benchmarks](docs/BENCHMARKS.md) for the scope of each result.
+- **Lean.** Selected Lean model properties have been checked; they do not prove the entire implementation, cryptography, host or external effects. [Why we check IronTrellis with Lean](docs/FORMAL-VERIFICATION.md) says what was checked and what was not, and where the published proofs are.
 ## Limits
 
 - **The host.** IronTrellis does not confine a hostile host, undo a dispatched effect, or turn a service report into proof of business success.
 - **Anchoring on a public chain** isn't verified by this release: `verify` checks Rekor and local anchors only, the outbox's anchor check produces no report, and the MCP gateway takes a supplied report's mode on its producer's word ([known issues 54 and 71](docs/records/KNOWN-ISSUES-r4.md)).
-- **Session-signed records** from the hook and the gateway stay unattested and unwitnessed until the owner's next write. The coding-agent hook needs the single owner key beside the history (no multi-signature or offline owner keys yet) and does not record protective-rule refusals ([SECURITY.md](SECURITY.md)).
+- **Session-signed records** from the hook and the gateway stay unattested and unwitnessed until the owner's next write. The coding-agent hook needs one owner key or signer reference beside the history (no offline or multisignature admission) and records neither allowed calls nor protective-rule refusals ([SECURITY.md](SECURITY.md)).
 
 Read the threat model for the chosen deployment and keep its trust assumptions explicit.
 

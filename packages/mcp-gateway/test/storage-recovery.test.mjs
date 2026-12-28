@@ -5,7 +5,9 @@
 // with FORMAT_READ_ONLY {STORAGE_GENERATION_REQUIRED} while status() and why() keep working.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openHistoryStore } from '@ramex-labs/irontrellis';
@@ -84,6 +86,25 @@ test('crash table: the event appended but not published refuses every call (GENE
   assert.equal((await g.run('create_incident_ticket', title)).status, 'RESPONSE_RETAINED');
 });
 
+test('recover-storage says before the start that jobs made after a restored copy are unknown and can be sent again', async (t) => {
+  const f = await demo(t), warning = /If this case was restored from a copy: jobs made after this copy was taken are unknown here and can be sent again\. Before you start the gateway, check every job since then with the provider, and enter missing revocations\. Used budget cannot be entered again: if usage is missing, stay stopped\.$/;
+  const recover = (...flags) => { const r = spawnSync(process.execPath, [fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url)), 'recover-storage', '--config', f.configFile, ...flags], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
+  rmSync(f.config.storage, { recursive: true });
+  mkdirSync(f.config.storage, { mode: 0o700 });
+  const made = recover('--new');
+  assert.equal(made.status, 'STORAGE_RECOVERED');
+  assert.match(made.notice, /^Operations this history shows as admitted have unknown outcomes/);
+  assert.match(made.notice, warning);
+  const { storageSlot: slot, storageId } = readGatewayConfig(f.configFile);
+  await f.owner.advanceStorageGeneration({ slot, storageId, reason: 'crash' });
+  const again = recover();
+  assert.equal(again.status, 'STORAGE_REPUBLISHED');
+  assert.match(again.notice, warning);
+  const nothing = recover();
+  assert.equal(nothing.status, 'STORAGE_CURRENT');
+  assert.doesNotMatch(nothing.notice, warning);
+});
+
 test('lost storage after publication: a no-flag recovery refuses GENERATION_MISMATCH (no republish); --new records a new boundary', async (t) => {
   const f = await demo(t);
   const g = await f.open();
@@ -101,6 +122,33 @@ test('lost storage after publication: a no-flag recovery refuses GENERATION_MISM
   assert.equal(recoveries(f.local.historyFile).length, count + 1);
   // The earlier admission predates the new boundary: unknown, never dispatched again.
   assert.equal((await g.run('create_incident_ticket', title)).status, 'OUTCOME_UNKNOWN');
+});
+
+test('GENERATION_MISMATCH names what differs, without its value; only a changed device number alone is explained by a restart', async (t) => {
+  const f = await demo(t), dir = f.config.storage, folder = join(f.local.historyFile, '..'), name = 'irontrellis-storage-generation.json';
+  const pair = [join(dir, name), join(folder, readdirSync(folder).find((n) => /\.attempt-storage-[0-9a-f]+\.json$/.test(n)))], written = pair.map((file) => readFileSync(file));
+  const says = () => {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url)), 'recover-storage', '--config', f.configFile], { encoding: 'utf8', timeout: 60_000 });
+    assert.equal(r.status, 2, r.stdout + r.stderr); assert.equal(r.stdout, ''); assert.match(r.stderr, /GENERATION_MISMATCH/);
+    return JSON.parse(r.stderr.trim().split('\n').at(-1));
+  };
+  const change = (values) => pair.forEach((file, i) => writeFileSync(file, JSON.stringify({ ...JSON.parse(written[i]), ...values })));
+  const count = recoveries(f.local.historyFile).length, restart = /^A restart of the machine.*restored or cloned looks the same.*Make sure.*recover-storage --config <gateway\.json> --new.*can only be reconciled/;
+  change({ directoryDevice: '987654321' });
+  const device = says();
+  assert.deepEqual([device.status, device.reason, device.errorReason], ['REFUSED', 'STORAGE_UNAVAILABLE', 'GENERATION_MISMATCH']);
+  assert.match(device.detail, /What differs: device number\./); assert.match(device.nextStep, restart); assert.doesNotMatch(JSON.stringify(device), /987654321/);
+  change({ directoryDevice: '987654321', directoryInode: '987654322' });
+  const both = says();
+  assert.match(both.detail, /What differs: device number, file number\./); assert.doesNotMatch(both.nextStep, /restart/);
+  // The same device number change where the record names another generation too: a restart doesn't explain that.
+  change({ directoryDevice: '987654321', generationId: `0x${'9'.repeat(64)}` });
+  const older = says();
+  assert.match(older.detail, /What differs: device number\./); assert.doesNotMatch(older.nextStep, /restart/);
+  pair.forEach((file, i) => writeFileSync(file, written[i]));
+  renameSync(dir, `${dir}-old`); mkdirSync(dir, { mode: 0o700 }); copyFileSync(join(`${dir}-old`, name), pair[0]);
+  assert.match(says().detail, /What differs: file number\./);
+  assert.equal(recoveries(f.local.historyFile).length, count, 'nothing was signed');
 });
 
 test('option checks: --rebind needs --new and another bound id; unknown options are refused', async (t) => {

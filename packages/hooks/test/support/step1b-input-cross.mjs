@@ -8,6 +8,7 @@ import { GUARD_EVENTS, frontIsOn } from "../../bin/guard-events.mjs";
 import { MAX_REQUEST_BYTES as cap } from "../../dist/guard-limits.js";
 import { nodeClientEntry } from "../../dist/guard-clock.js";
 import { collectGuardInput } from "../../dist/guard-input.js";
+import { rowClock } from "./row-clock.mjs";
 
 const program = resolve(process.argv[2]);
 const sha = data => createHash("sha256").update(data).digest("hex");
@@ -36,7 +37,7 @@ for (const [host,events] of Object.entries(GUARD_EVENTS)) {
       assert.equal(run.stderr.toString(),prefix + " " + mode + "\n");
       assert.equal(run.stdout.length,input.length);
       assert.equal(sha(run.stdout),expected);
-      const { budget } = nodeClientEntry(args);
+      const budget = rowClock(nodeClientEntry(args).budget); // the time of this read, not of the whole script
       const source = Readable.from([input],{objectMode:false});
       const { input:saved } = await collectGuardInput(source,budget);
       assert.equal(saved.prefixBytes,prefix);

@@ -2,12 +2,10 @@
  * Records/events and related role/termination/cursor/generation inputs are authenticated
  * upstream. Results contain individual nested/index contributions, never whole populations.
  */
-import { parseAmountString } from "./canonical.ts";
-import { controlEffect, sessionCredential } from "./events.ts";
+import { sessionCredential } from "./events.ts";
 import { EngineError } from "./errors.ts";
-import { reconciliationCursorKey } from "./state-records.ts";
-import { relayStorageRecovered, type MutableReplayState } from "./state.ts";
-import type { AuthorityGrant, AuthorityRecord, ContentHash, RoleRecord, RoleTenureRecord, RelayStateRecord } from "./types.ts";
+import type { MutableReplayState } from "./state.ts";
+import type { ContentHash, RoleRecord, RoleTenureRecord } from "./types.ts";
 import type { EntityRecord as Rec, IntentContext, PositionedEntry } from "./entity-hydration.ts";
 type S = MutableReplayState;
 type Value<M> = M extends ReadonlyMap<string, infer V> ? V : never;
@@ -56,12 +54,6 @@ export function deriveSession(r: Rec,context: EntityContext) {
   const value=Object.freeze({id,agentId,controllerId:r.controllerId as string,controlEpoch:num(r.controlEpoch,"session.controlEpoch"),credentialKeyId:r.credentialKeyId as string,credentialAddressKey:credential.key,credentialScheme:credential.scheme,admissionEventId:r.eventId as string,admissionEventPosition:position,...(r.expiresAt===null?{}:{expiresAt:num(r.expiresAt,"session.expiresAt")})});
   return Object.freeze({entry:entry(id,value,position),credentialKeyId:r.credentialKeyId as string,agentCredential:Object.freeze({agentId,key:credential.key}),agentSession:Object.freeze({agentId,sessionId:id})});
 }
-export function deriveAuthority(r: Rec,context: EntityContext): PositionedEntry<AuthorityRecord> {
-  const position=num(r.position,"authority.position"),written=context.eventAt(position,"authority").data.grant as AuthorityGrant&{constraints:Rec};
-  const constraints:Record<string,unknown>={...written.constraints};for(const key of ["maxAmount","maxCumulativeAmount"] as const)if(typeof constraints[key]==="string")constraints[key]=parseAmountString(constraints[key] as string);
-  const grant=Object.freeze({...written,constraints:Object.freeze(constraints)}) as AuthorityGrant;
-  return entry(grant.authorityId,Object.freeze({grant,grantEventId:r.eventId as string,grantEventPosition:position,...(r.revoked===true?{revocationEventId:r.revocationEventId as string,revocationEventPosition:num(r.revocationPosition,"authority.revocationPosition"),revokerId:r.revokerId as string}:{})}),position);
-}
 export function deriveNonce(key:string,r: Rec):PositionedEntry<Value<S["nonceRecords"]>> {
   const position=num(r.position,"nonce.position");return entry(key,Object.freeze({actorId:r.actorId as string,nonce:r.nonce as string,intentId:r.intentId as string,position}),position);
 }
@@ -88,46 +80,3 @@ export function deriveDuty(r: Rec,context: Pick<EntityContext,"eventAt"|"headAt"
   const dispositionValue=dispositions===null||dispositions===undefined||dispositions.length===0?undefined:Object.freeze(byPosition(dispositions).map(d=>Object.freeze({eventId:str(d.eventId,"duty.dispositions[].eventId"),position:num(d.position,"duty.dispositions[].position"),type:str(d.type,"duty.dispositions[].type") as "ATTEMPT_DUTY_DISPOSITION_RECORDED"|"ATTEMPT_DUTY_CONTEST_RECORDED",findingHash:str(d.findingHash,"duty.dispositions[].findingHash") as ContentHash})));
   return Object.freeze({entry:primary,sourceIntent:Object.freeze({intentId:record.sourceIntentId,dutyId:record.dutyId}),...(reviewValue===undefined?{}:{reviews:entry(record.dutyId,reviewValue,num(reviews[0]!.position,"duty.reviews[].position"))}),...(policyValue===undefined?{}:{policy:entry(record.dutyId,policyValue,policyValue.eventPosition)}),...(dispositionValue===undefined?{}:{dispositions:entry(record.dutyId,dispositionValue,dispositionValue[0]!.position)})});
 }
-export const deriveCounterparty=(r:Rec,firstSetPosition?:number)=>stored(r.counterpartyId as string,r,firstSetPosition);
-export const deriveRefusal=(r:Rec)=>Object.freeze({entry:entry(r.refusalId as string,r,r.position as number),latestCandidate:Object.freeze({actorId:r.actorId as string,refusalId:r.refusalId as string})});
-export const deriveEffect=(r:Rec)=>Object.freeze({entry:entry(r.effectId as string,r,r.position as number),intentId:r.intentId as string});
-export const deriveRateBatch=(r:Rec)=>entry(r.batchId as string,r,r.position as number);
-/** One relay and one possible membership; original predicate reused, never a whole-open-set build. */
-export function deriveRelay(key:string,r:Rec,consumed:boolean,generation:Rec|undefined) {
-  const chain=r as RelayStateRecord;
-  const membership=consumed||chain.status==="EXPIRED"||chain.status==="CANCELLED"?undefined:relayStorageRecovered(chain,generation===undefined?undefined:{storageId:generation.storageId as string,retired:generation.retired===true,recoveryHeadPosition:generation.recoveryHeadPosition as number})?"recovered":"open";
-  return Object.freeze({entry:entry(key,chain,chain.intentPosition),...(membership===undefined?{}:{membership})});
-}
-/** Each observation contributes cursor membership in observation order; first occurrence wins. */
-export function deriveReconciliationObservation(r:Rec,cursor:Rec|undefined) {
-  const source=r.source as Readonly<{streamId:string;eventRef:string;eventDigest:string}>,position=num(r.position,"observation.position");
-  const key=reconciliationCursorKey(str(r.reconcilerAgentId,"observation.reconcilerAgentId"),source.streamId);
-  if(cursor===undefined)throw invalid(`an observation without its reconciliation-cursor ${key}`);
-  return Object.freeze({entry:entry(r.observationId as string,r,position),source,match:r.match as {result?:unknown;position?:unknown},cursor:entry(key,cursor,position)});
-}
-
-/** A mutable-record timestamp is not original first-set order. Inject the record-store
- * joined position; absent port remains explicit, never fall back to latest r.position. */
-const stored = (key:string,r:Rec,firstSetPosition?:number) => Object.freeze({key,value:r,...(firstSetPosition===undefined?{order:"FIRST_SET_INDEX_REQUIRED" as const}:{order:"FIRST_SET_POSITION" as const,position:num(firstSetPosition,"entity.firstSetPosition")})});
-export function deriveAnchor(r:Rec) {
-  const head=r.head as {hash:ContentHash;position:number;canonicalTime:number},position=num(r.position,"anchor.position");
-  return Object.freeze({position,value:Object.freeze({head:Object.freeze({hash:head.hash,position:head.position,canonicalTime:head.canonicalTime}),anchor:r.anchor as string,eventId:r.eventId as string,eventPosition:position})});
-}
-export function deriveWitnessBinding(r:Rec,context:EntityContext) {
-  const position=num(r.boundAtPosition,"witnessBinding.boundAtPosition"),event=context.eventAt(position,"witness binding");
-  const named=(controlEffect(event.data).witnesses as readonly Rec[]).find(w=>w.verifierKey===r.verifierKey);
-  if(named===undefined)throw invalid(`witness binding ${r.verifierKey as string} is not in the event at ${position}`);
-  const registration=named.registration as (Rec&{index:number})|undefined;
-  return Object.freeze({position,value:Object.freeze({url:named.url as string,verifierKey:r.verifierKey as string,...(named.name===undefined?{}:{name:named.name as string}),...(named.allowInsecureHttp===true?{allowInsecureHttp:true as const}:{}),...(registration===undefined?{}:{registration:Object.freeze({receipt:registration as never,index:registration.index})}),eventId:event.id,eventPosition:position})});
-}
-export function deriveWitnessPolicy(r:Rec|undefined) {
-  if(r===undefined)return undefined;const value=r.policy as Rec;
-  return Object.freeze({value:Object.freeze({quorum:value.quorum as number,requireOnOpen:value.requireOnOpen as boolean,maxUnwitnessedEvents:value.maxUnwitnessedEvents as number}),position:num(r.position,"witnessPolicy.position")});
-}
-export const deriveStorageGeneration=(r:Rec,firstSetPosition?:number)=>stored(r.storageId as string,r,firstSetPosition);
-export const deriveStorageSlot=(r:Rec,firstSetPosition?:number)=>stored(r.slot as string,r,firstSetPosition);
-export const deriveRecordRetention=(r:Rec,firstSetPosition?:number)=>stored(`${r.storageId as string}@${r.effectivePosition as number}`,r,firstSetPosition);
-export const deriveOverrideDisposition=(r:Rec,firstSetPosition?:number)=>Object.freeze({entry:stored(r.intentId as string,r,firstSetPosition),coverage:Object.freeze({path:r.path as string,eventIds:r.coveredEventIds as readonly string[]})});
-export const deriveAdmissionLapse=(r:Rec,firstSetPosition?:number)=>stored(r.intentId as string,r,firstSetPosition);
-export const deriveRelayPolicy=(r:Rec|undefined)=>r as S["relayPolicy"];
-export const deriveHistoryVersion=(r:Rec|undefined)=>r as S["historyVersion"];

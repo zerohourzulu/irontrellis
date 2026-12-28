@@ -5,7 +5,7 @@ import { accessSync, constants, readFileSync, realpathSync, statSync } from "nod
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const unsupported = "HOOKS_LAUNCHER_UNSUPPORTED. IronTrellis 1.0.0-rc.4 does not include a C client. Reinstall the ordinary hook.";
+const unsupported = "HOOKS_LAUNCHER_UNSUPPORTED. IronTrellis 1.0.0-rc.5 does not include a C client. Reinstall the ordinary hook.";
 function requireCheck(ok, why) {
   if (!ok) throw new Error(why);
 }

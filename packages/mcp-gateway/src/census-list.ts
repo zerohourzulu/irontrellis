@@ -7,7 +7,6 @@
  * entry's length after it, so it can also be read backwards. */
 import {dedicatedBuffer} from '@ramex-labs/irontrellis/internal-memory/gateway';
 
-const HEX=/^[0-9a-f]{64}$/;
 const RESTS=['attempt.json','report.json','stopping.json','recovery-permit.json','recovery-used.json'] as const;
 const KINDS=['family','barrier','orphan'] as const;
 export type CensusKind=typeof KINDS[number];

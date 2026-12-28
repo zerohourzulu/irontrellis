@@ -86,7 +86,8 @@ async function heldCall({ point, kind, failOpen, withId, p, tool }) {
   let r, heldNow;
   try {
     r = await answerWithin(handle, LIMIT + START_MARGIN_MS);
-    heldNow = held(p);
+    // The host may have its answer before the worker has come to a point after "written": give the worker time to reach it.
+    for (const until = performance.now() + 30_000; (heldNow = held(p)).length === 0 && performance.now() < until;) await new Promise((ok) => setTimeout(ok, 20));
   } finally { await releaseAndSettle(p); await handle.done; }
   return { point, p, r, heldNow, before, after: writes(p), what: `S28 (${point}, ${kind}, failOpen ${failOpen ? "on" : "off"}, ${withId ? "with" : "without"} a host call id)` };
 }

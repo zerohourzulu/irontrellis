@@ -369,15 +369,22 @@ test("owner recover --dry-run only inspects (Astra's block on 874a870): with a p
   assert.deepEqual(snapshot(), files, "every file beside the history unchanged");
   assert.equal(w.state.requests.length, requests, "no witness request");
   assert.deepEqual(state(history).head, before);
-  // The real recover reconciles first (the witness holds the recovery): appended, the record gone; then next:1 is in force.
+  // The real recover finishes the earlier one (the witness holds it): appended, the record gone; and it ends there, exit 0, as
+  // owner rotate-key does. It used to go on and end with ALREADY_IN_FORCE: "failed", to an owner whose recovery had just been recorded.
   // Spawned asynchronously: the fake witness answers from this process (spawnSync would block it; the dry run above,
   // run with spawnSync, needed no answer because it sends nothing).
+  const preparedId = JSON.parse(readFileSync(pending, "utf8")).event.id;
   const real = await runAsync([...args, "--yes", "--reason", "test: real recover reconciles the outstanding recovery"]);
-  assert.notEqual(real.code, 0, "after reconciling, next:1 is in force: this recovery is refused");
-  assert.match(real.stdout, /ALREADY_IN_FORCE|in force/);
+  assert.deepEqual([real.code, real.value?.recovered, real.value?.rotated, real.value?.finishedEarlierChange, real.value?.eventId, real.value?.keyId], [0, true, undefined, true, preparedId, "next:1"], real.stdout);
+  assert.equal(state(history).events.filter((event) => event.id === preparedId).length, 1, "that recovery is on record, once");
   assert.equal(existsSync(pending), false);
   assert.equal(state(history).events.at(-1).type, "OWNER_KEYS_ROTATED");
   assert.equal(state(history).head.position, before.position + 1);
+  // A third time: nothing is left to finish, and next:1 is in force. Refused, and nothing changes.
+  const third = await runAsync([...args, "--yes", "--reason", "test: the same recovery a third time"]);
+  assert.notEqual(third.code, 0, "next:1 is in force: this recovery is refused");
+  assert.deepEqual([third.value?.error?.code, third.value?.error?.context?.reason, third.value?.error?.context?.eventId], ["INVALID_INPUT", "ALREADY_IN_FORCE", preparedId], third.stdout);
+  assert.deepEqual([state(history).head.position, existsSync(pending)], [before.position + 1, false]);
 });
 
 // ---------------------------------------------------------------- the plan before the first signature (Astra's review of 874a870; the Coordinator's ruling)

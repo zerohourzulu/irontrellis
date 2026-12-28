@@ -9,7 +9,7 @@
 // the format-2 disclosure's two extra field paths removed, per-position history and event hashes, event ids and the
 // positions next to them to the pair index, every other hash or signature alpha-renamed.
 // Budget outcomes may differ only as SPEC §9 says (a format-2 DENY with a budget code where the twin allows).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

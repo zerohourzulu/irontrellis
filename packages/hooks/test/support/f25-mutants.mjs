@@ -32,7 +32,7 @@ export const MUTANTS = {
       'const __o = persistDenial(lineContext, { class: "protective", code: guard.code });\n                const reply = protocol.replyTool(event, { verdict: "deny", reason: denyText(guard.reason, guard.code) + (__o !== undefined && !__o.recorded ? " note: this refusal could not be recorded for the next operator\'s briefing." : "") });\n                await handOver(finalize(reply)); // item 17 L4'],
   ],
   // Test 30 (store-detail): the line keeps the failure's sentence.
-  'store-detail': [[OL, 'facts = { code: f.code, ...(f.subreason === undefined ? {} : { errorReason: f.subreason }), effect: f.effect };', 'facts = { code: f.code, errorReason: f.message, effect: f.effect };']],
+  'store-detail': [[OL, 'facts = { code: f.code, ...(errorReason === undefined ? {} : { errorReason }), effect: f.effect };', 'facts = { code: f.code, errorReason: f.message, effect: f.effect };']],
   // Test 52, the base: no agent paragraph and no briefing-shown line.
   'no-agent-briefing': [[HK, 'const briefing = admission.refused === undefined ? await agentBriefing(owner, config) : undefined;', 'const briefing = undefined;']],
   // Test 52 (agent-base-from-operator): the base is the account's cursor, not this agent's last briefing-shown line.

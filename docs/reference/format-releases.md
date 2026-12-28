@@ -114,6 +114,7 @@ Such a label is outside the check.
 | `irontrellis-owner-next-key-ref/1` | a next-key reference | 1.0.0-rc.2 (first public release) |
 | `irontrellis-session-key/1` | an irontrellis-hook session key file | 1.0.0-rc.2 (first public release) |
 | `irontrellis-guard-account/1` | the Hooks account record (account.json), read by Hooks and the CLI | 1.0.0-rc.4 |
+| `irontrellis-guard-account/2` | the multi-host Hooks account record (account.json), read by Hooks and the CLI | 1.0.0-rc.5 |
 | `irontrellis-hook-config/1` | the irontrellis-hook config (irontrellis-hook.json) | 1.0.0-rc.2 (first public release) |
 | `irontrellis-hook-connector-key/1` | the irontrellis-hook connector key file | 1.0.0-rc.2 (first public release) |
 | `irontrellis-route-choice/1` | the irontrellis-hook route-choice file | 1.0.0-rc.2 (first public release) |

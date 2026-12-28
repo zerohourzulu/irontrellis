@@ -6,7 +6,7 @@
  * example), the strict reserve, a measured miss with incomplete evidence and a combined late/undecided case. Each expected
  * verdict is written here, by hand, from the rule.
  */
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 
 let precheck = () => ({ ok: false, problems: ["no precheckSampler in the bound module"] });

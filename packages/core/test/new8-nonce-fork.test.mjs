@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReplayState, forkReplayState } from '../src/state.ts';
 

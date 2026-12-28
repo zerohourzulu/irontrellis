@@ -15,8 +15,8 @@
  * bucket per history file and actor in this process, or, for a handle opened with `refusalLimiter: "history"`, the
  * history's bucket file shared by every such process, its token taken in the refusal's own locked append: refusal-counts.ts
  * `takeRefusalTokenLocked`); a skipped refusal reports `{recorded: false, reason: "COALESCED" |
- * "RATE_LIMITED"}` (A-11's one list of not-recorded reasons). The A-12.5 process-lifetime key is kept as a fast path and
- * reports `COALESCED`; `{deduplicated: true}` is withdrawn.
+ * "RATE_LIMITED"}` (A-11's one list of not-recorded reasons). A-12.5's process-lifetime key is gone:
+ * it had no end. `{deduplicated: true}` is withdrawn.
  * Idempotency: a write whose id (`refusalId`, `effectId`, the envelope digest) is already recorded with the same effect
  * returns the recorded event; a different effect under the same id is `OPERATION_CONFLICT`.
  */
@@ -302,8 +302,6 @@ export function sessionWrites(store: HistoryStore, config: Config, sessionId: st
     const attempt = signedAppendWork(...args);
     return ownPending === undefined ? attempt : ownPending(attempt);
   };
-  // A-12.5's per-handle fast path (A-23: coalescing against the history is the rule; the fast path reports COALESCED).
-  let lastRefusalKey: string | undefined;
   const policy: RefusalPolicy = config.refusalPolicy ?? REFUSAL_POLICY_DEFAULTS;
   /**
    * A-23.2 with the history's bucket (`limiter` "history"; refusal-counts.ts): before signing, whether `actorId` has a
@@ -354,7 +352,6 @@ export function sessionWrites(store: HistoryStore, config: Config, sessionId: st
       requireCondition(existing.actorId === request.actorId && existing.action === request.action && existing.resource === request.resource && existing.code === code && existing.refusalSource === source, "OPERATION_CONFLICT");
       return Object.freeze({ eventId: existing.eventId as string, head: snapshot.head });
     }
-    if (lastRefusalKey === key) return Object.freeze({ recorded: false as const, reason: "COALESCED" });
     // A-23.1: coalesce against the actor's latest refusal record in the history.
     const latest = latestRefusalOf(state, request.actorId as string);
     if (latest !== undefined && at - (latest.evaluationTime as number) < policy.coalesceMs) {
@@ -409,7 +406,6 @@ export function sessionWrites(store: HistoryStore, config: Config, sessionId: st
       if (options.countRateLimited !== false) noteRateLimited(config.historyFile, request.actorId as string, at);
       return Object.freeze({ recorded: false as const, reason: "RATE_LIMITED" });
     }
-    lastRefusalKey = key;
     noteHookRefusalAppend(refusalId);
     return hostFieldsOmitted.length === 0 ? result : Object.freeze({ ...result, hostFieldsOmitted: Object.freeze(hostFieldsOmitted) });
   };

@@ -1,5 +1,5 @@
 // MR-408 follow-up (Astra's targeted review, medium): a verify succeeds only if Core judged exactly the listed bytes.
-import { test } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { judgedMismatch } from '../dist/snapshot-judged.js';
 const row = (bytes, sha256) => ({ bytes, sha256 });

@@ -570,7 +570,7 @@ function guarded(allow = "write-file,run-shell") {
   // MR-586 addendum 9 (a): an rc.4 hook takes Claude Code's configuration folder from its account record (the value captured at
   // install, else <home>/.claude) and looks for the plugin under it (src/guard-account-reader.ts installedPlugin), never from
   // the caller's environment. The test account captures none, so on macOS the two folders are the account's own.
-  const config = MAC ? join(s.home, ".claude") : join(s.root, "claude-config"), pluginRoot = MAC ? join(config, "plugins", "cache", "irontrellis", "irontrellis", "1.0.0-rc.4") : join(s.root, "plugin-root");
+  const config = MAC ? join(s.home, ".claude") : join(s.root, "claude-config"), pluginRoot = MAC ? join(config, "plugins", "cache", "irontrellis", "irontrellis", "1.0.0-rc.5") : join(s.root, "plugin-root");
   mkdirSync(config, { recursive: true }); mkdirSync(join(pluginRoot, "scripts"), { recursive: true });
   writeFileSync(join(pluginRoot, "scripts", "launch.sh"), "# the launcher\n");
   const extra = { CLAUDE_CONFIG_DIR: config, CLAUDE_PLUGIN_ROOT: pluginRoot };
@@ -836,6 +836,12 @@ test("nested Claude Code configuration, the shell's read-only rule, package mana
   for (const command of ["npm install -g @ramex-labs/irontrellis-hooks@latest", "npm i -g left-pad", "npm uninstall @ramex-labs/irontrellis-hooks", "npm link", "pnpm add -g x", "yarn global add x", "bun remove -g x",
     "brew upgrade", "brew upgrade node", "brew uninstall node@22", "brew unlink node", "sudo npm install -g x"]) s.denied("Bash", { command }, command);
   for (const command of ["npm install", "npm i lodash", "pnpm add -D typescript", "brew install jq", "brew upgrade jq", "npm test"]) s.notProtected("Bash", { command }, command);
+  // An option with a value before the subcommand does not hide it; one that is not known is read with a value and without.
+  for (const command of ["npm --prefix /usr/local install -g x", "npm --prefix /usr/local install @ramex-labs/irontrellis-hooks", "npm --loglevel silent install -g @ramex-labs/irontrellis-hooks",
+    "npm --loglevel=silent install -g x", "pnpm -C client add -g x", "yarn --cwd client global add x", "bun --cwd client add -g x", "brew --prefix x upgrade node", "npm --some-option x install -g y", "npm -g --some-option install x",
+    "npm install --prefix client"]) s.denied("Bash", { command }, command);
+  for (const command of ["npm --loglevel silent test", "npm --prefix client run build", "pnpm -C client build", "yarn --cwd client test", "npm --prefix client install", "npm --prefix ../irontrellis-site install", "npm --silent run link",
+    "pnpm --filter web run global", "pnpm -w run link", "npm --some-option x run build", "npm --workspace web install lodash", "brew --verbose install jq"]) s.notProtected("Bash", { command }, command);
   // P2: Monitor runs commands; an MCP tool that moves or deletes may not take a folder holding a guarded path.
   s.denied("Monitor", { command: "rm -rf .claude" }, "Monitor");
   s.denied("mcp__fs__move_file", { source: s.project, destination: join(s.root, "moved") }, "an MCP move of the project");
@@ -1285,7 +1291,7 @@ function launchAccount() {
 /** A package folder with one launcher file; returns the launcher's physical path. The version is the one launch.sh line 139 requires. */
 function launcherPackage(root, folder, name, source, bin = "bin", file = "irontrellis-hook.mjs") {
   const dir = join(root, folder); mkdirSync(join(dir, bin), { recursive: true });
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0-rc.4" }) + "\n");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0-rc.5" }) + "\n");
   writeFileSync(join(dir, bin, file), source);
   return join(realpathSync(dir), bin, file);
 }
@@ -1844,7 +1850,7 @@ test("post5-10 F4: init and choose 2 print a few plain lines by default (the war
     const state = esc(join(s.home, ".irontrellis", "projects"));
     assert.match(lines[1], new RegExp(`^Its history and keys are in ${state}\\\\[0-9a-f]{16}\\\\, outside the project: back that folder up separately\\.$`));
     assert.ok(r.stdout.includes(`repo:${project}`), "the grant's resource names the project");
-    assert.match(r.stderr, new RegExp(`^\\nWarnings \\(irontrellis doctor '?${state}\\\\[0-9a-f]{16}\\\\history\\.jsonl'? explains them; --verbose shows every note\\):\\n {2}- Same OS user: `));
+    assert.match(r.stderr, new RegExp(`^These names stay in the history for good; [^\\n]+\\nchoose 2 cannot set the connector's name\\. [^\\n]+\\n\\nWarnings \\(irontrellis doctor '?${state}\\\\[0-9a-f]{16}\\\\history\\.jsonl'? explains them; --verbose shows every note\\):\\n {2}- Same OS user: `));
     assert.match(r.stdout, /\nPublish these where readers can check them independently of this file:\n/);
     t.diagnostic("Windows: full paths, no ~ (the home is shortened only for a POSIX shell)");
     return;
@@ -1854,7 +1860,7 @@ test("post5-10 F4: init and choose 2 print a few plain lines by default (the war
   assert.match(r.stdout, new RegExp(` --resources repo:${project.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} --expires`));
   assert.ok(!r.stdout.replace(/ --resources repo:\S+/, "").includes(`${s.home}/`), "no full home path but the grant's resource");
   assert.doesNotMatch(r.stdout, /config .* written and verified|plugin runtime/, "the steps are behind --verbose");
-  assert.match(r.stderr, /^\nWarnings \(irontrellis doctor ~\/\.irontrellis\/projects\/[0-9a-f]{16}\/history\.jsonl explains them; --verbose shows every note\):\n {2}- Same OS user: the agent runs as you, so it could read the owner key; here IronTrellis is a tripwire, not a boundary\.\n {2}- The next owner key is on this machine, beside the owner key: move it offline, or it cannot protect a rotation\.\n$/);
+  assert.match(r.stderr, /^These names stay in the history for good; [^\n]+\n\nWarnings \(irontrellis doctor ~\/\.irontrellis\/projects\/[0-9a-f]{16}\/history\.jsonl explains them; --verbose shows every note\):\n {2}- Same OS user: the agent runs as you, so it could read the owner key; here IronTrellis is a tripwire, not a boundary\.\n {2}- The next owner key is on this machine, beside the owner key: move it offline, or it cannot protect a rotation\.\n$/);
   assert.match(r.stdout, /\nPublish these where readers can check them independently of this file:\n/);
   const v = sandbox();
   const verbose = v.run(["choose", "2", "--verbose"]);

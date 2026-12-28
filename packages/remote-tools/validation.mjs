@@ -10,7 +10,20 @@ export const REFERENCE_TOOLS = Object.freeze([
   {id:'document.read',action:'read-document',resource:'document:synthetic',fields:{}},
   {id:'incident.note',action:'record-note',resource:'case:incident',fields:{note:'text'}},
 ]);
-const equal=(a,b)=>core.canonicalEncode(a)===core.canonicalEncode(b);
+
+const told=new Set();
+/** A money budget deducts only the field that projection.amount names. Say once per tool when an amount field has none: nothing is refused. */
+function tellUncountedAmounts(contractId,definitions) {
+  const unit=definitions.find(x=>x.projection?.amount)?.projection.unit??'EUR';
+  for(const {id,fields,projection} of definitions) {
+    const names=Object.keys(fields).filter(name=>fields[name]==='amount'),key=contractId+' '+id;
+    if(names.length===0||projection?.amount||told.has(key))continue;
+    told.add(key);
+    process.emitWarning(`remote tool ${JSON.stringify(id)}: no amount is passed on for its amount field ${names.map(name=>JSON.stringify(name)).join(', ')}, so money budgets deduct nothing for its calls. `+
+      `To count it, add to this tool: projection: ${JSON.stringify({amount:names[0],unit,...projection})} (unit is your own name for what is counted). A budget with a --metric other than amount does not count it: declare the budget without --metric. `+
+      'This changes the contract ID: finish open operations first, then change the destination and its callers together.');
+  }
+}
 
 /** Application-selected contracts; no model-generated schema or resolver code. */
 export function createToolRegistry(input) {
@@ -47,6 +60,7 @@ export function createToolRegistry(input) {
   requireCondition(new Set(definitions.filter(x=>x.projection?.amount).map(x=>x.projection.unit)).size<=1,'MIXED_AMOUNT_UNITS');
   for(const tool of definitions)if(tool.compensates)requireCondition(definitions.some(x=>x.id===tool.compensates.tool&&!x.compensates),'INVALID_COMPENSATION');
   const contractId=core.hashCanonical({version:'continuity-tool-contract/1',serviceId,account,tools:definitions},'sha256');
+  tellUncountedAmounts(contractId,definitions);
   const capture=(input)=>{
     const operation=record(input,['intentId','tool','arguments','businessKey','contractId']);
     const intentId=identifier(operation.intentId),toolId=identifier(operation.tool),businessKey=identifier(operation.businessKey);
@@ -94,4 +108,10 @@ export function createToolRegistry(input) {
         submissionFingerprint:admission.adapterIdentity.submissionFingerprint});
     },
   });
+}
+/** Asks a history's witnesses when a policy requires their answer before a reading and the last one has run out; undefined otherwise. */
+export function confirmed(store) {
+  let required;
+  try {required=store.witnessStatus()?.checkRequired;} catch {return undefined;} // the reading that follows gives the refusal
+  return required===true?store.checkWitnesses():undefined;
 }

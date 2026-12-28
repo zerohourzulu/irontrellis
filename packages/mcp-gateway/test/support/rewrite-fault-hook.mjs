@@ -45,7 +45,7 @@ if(fault==='before-copy'||fault==='swap-file'||fault==='swap-directory'){
 if(fault==='verify-rewrite')WALK.between=stage=>{if(stage==='semantic'){delete WALK.between;mutate(stage);}};
 if(['after-copy','pin-after-copy','anchor-after-copy'].includes(fault)){
   globalThis.__mem52PostCopy=()=>mutate('after record copy',history+({'after-copy':'','pin-after-copy':'.head','anchor-after-copy':'.anchors'}[fault]));
-  registerHooks({load(url,ctx,next){const loaded=next(url,ctx);if(!url.endsWith('/mcp-gateway/dist/operations.js'))return loaded;
+  registerHooks({load(url,ctx,next){const loaded=next(url,ctx);if(!url.endsWith('/mcp-gateway/dist/operations-snapshot.js'))return loaded;
     const src=Buffer.from(loaded.source).toString(),site=/const copyCollectionEntries\s*=/g;
     assert.equal([...src.matchAll(site)].length,1);return {...loaded,source:src.replace(site,'globalThis.__mem52PostCopy(); const copyCollectionEntries =')};}});
 }
@@ -100,7 +100,7 @@ if(fault==='copy-control'||fault==='copy-control-mutant'){
     }})();
   };
   if(fault==='copy-control-mutant')registerHooks({load(url,ctx,next){
-    const r=next(url,ctx);if(!url.endsWith('/mcp-gateway/dist/operations.js'))return r;
+    const r=next(url,ctx);if(!url.endsWith('/mcp-gateway/dist/operations-snapshot.js'))return r;
     const s=Buffer.from(r.source).toString(),site=/h\.bytes === opened\.identity\.bytes && h\.sha256 === opened\.identity\.sha256/g;
     assert.equal([...s.matchAll(site)].length,1);
     return {...r,source:s.replace(site,'true')};

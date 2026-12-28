@@ -92,10 +92,11 @@ test("H2 packed boundary: real relay rows and exact opaque capability inventorie
         assert.equal(Object.isFrozen(shared), true);
         assert.equal(shared.witnessReadRequired(), false);
         assert.equal(shared.renewWitness(), undefined);
+        assert.equal(shared.witnessExpiring(), undefined);
         assert.equal(shared.priorWitnessOutcome({code:'WITNESS_UNAVAILABLE', detail:{reason:'NOT_CHECKED'}}), undefined);
         const witnessed = await shared.inspectWitnessedOperation('intent:none');
         assert.ok(Object.isFrozen(witnessed) && Object.isFrozen(witnessed.facts));
-        assert.deepEqual(Reflect.ownKeys(shared).sort(), ['close','facts','historyHashAt','inspectOperationLocked','inspectOperationStatus','inspectRelayLog','inspectWitnessedOperation','operationFacts','permission','prepareWitness','priorWitnessOutcome','recording','renewWitness','run','withCurrentVersionGate','withPackState','witnessReadRequired']);
+        assert.deepEqual(Reflect.ownKeys(shared).sort(), ['close','facts','historyHashAt','inspectOperationLocked','inspectOperationStatus','inspectRelayLog','inspectWitnessedOperation','operationFacts','permission','prepareWitness','priorWitnessOutcome','recording','renewWitness','run','withCurrentVersionGate','withPackState','witnessExpiring','witnessReadRequired']);
         // rc3-integ-01: the packed version gate passes only a boolean and returns nothing (direct refusal checks are in core's execution-pool test).
         let gateSeen; assert.equal(shared.withCurrentVersionGate((gate) => { gateSeen = typeof gate; }), undefined); assert.equal(gateSeen, 'boolean');
         // rc.3 B3-S1-PACKCLOSE-01: the pack at close lends the CURRENT state and this store's history path to synchronous host
@@ -158,6 +159,7 @@ test("H2 packed boundary: real relay rows and exact opaque capability inventorie
       await assert.rejects(recording.actor.recordRefusal({}), {code:'READ_UNAVAILABLE'});
       assert.throws(() => shared.witnessReadRequired(), {code:'READ_UNAVAILABLE'});
       assert.throws(() => shared.renewWitness(), {code:'READ_UNAVAILABLE'});
+      assert.throws(() => shared.witnessExpiring(), {code:'READ_UNAVAILABLE'});
       assert.throws(() => shared.priorWitnessOutcome({}), {code:'READ_UNAVAILABLE'});
       await assert.rejects(shared.inspectWitnessedOperation('intent:none'), {code:'READ_UNAVAILABLE'});
       console.log('packed real relay rows, inventories shared16/connector5/step3/operator3/runtime11, no raw-store escape: PASS');

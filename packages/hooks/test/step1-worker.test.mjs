@@ -179,7 +179,7 @@ for (const [mode, order, what] of S9_IN_DELIVERY) {
 }
 
 // Astra 20261215T055241Z: exit 2 alone is not a block on every host. Codex 0.163.0's PreToolUse blocks on exit 2 only with a
-// nonblank standard error (empty: "failed", not blocked); the INSTALLED entry's wrapper (protect.ts hostHookWrapper) supplies
+// nonblank standard error (empty: "failed", not blocked); the INSTALLED entry's wrapper (hook-wrappers.ts hostHookWrapper) supplies
 // the reason. The same invalidation during the delivery, no byte of the answer out, through a bare invocation and through the
 // installed Codex entry (/bin/sh -c <the installed command>, as Codex runs it): the bare front leaves 2 with an empty standard
 // error (so the bare invocation is no block on Codex, and none is claimed for it); the installed entry gives 2 and a reason.

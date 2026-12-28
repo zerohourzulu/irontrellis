@@ -1,5 +1,5 @@
 // MR-539 addendum 03. A framed request through the real selector and client wait. No I/O.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import test from "node:test";
 import { frontIsOn } from "../bin/guard-events.mjs";
 import { ColdGuard, handBackLine } from "../dist/guard-handback.js";

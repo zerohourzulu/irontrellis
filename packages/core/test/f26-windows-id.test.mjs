@@ -1,6 +1,6 @@
 // MR-280, MR-281 (B2, SPEC-F26B-03): Windows file ids. The helper's packing check (mirrored here) on the measured ReFS rows,
 // its contrasts, the helper text's own constants, and the in-process rule per filesystem fact.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -82,6 +82,6 @@ test("B2: every in-process consumer reaches the Windows id rule only through win
   assert.deepEqual(consumers, [
     "core/src/adapters/packet-executor.ts", "core/src/custody/profile.ts", "core/src/dispositions.ts", "core/src/entity-runtime.ts", "core/src/operator-records.ts",
     "core/src/platform.ts", "core/src/rotation-pending.ts", "core/src/windows-rotation.ts", "core/src/witness-state-lock.ts", "core/src/witness-state.ts", "mcp-evidence/src/config.ts", "mcp-gateway/src/access-policy.ts",
-    "mcp-gateway/src/data.ts", "mcp-gateway/src/operations.ts",
+    "mcp-gateway/src/data.ts", "mcp-gateway/src/operations-lease.ts",
   ], "the consumers this rule covers (a new one is named here)");
 });

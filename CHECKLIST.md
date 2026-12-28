@@ -1,6 +1,6 @@
 # Release checklist
 
-Follow this checklist to publish IronTrellis (formerly Continuity) 1.0.0-rc.4. The eleven npm packages, witness container image and two MCP Registry entries share the release version. The Python verifier keeps its own version, `1.0.0rc1`. Section D covers the later move to 1.0.0.
+Follow this checklist to publish IronTrellis (formerly Continuity) 1.0.0-rc.5. The eleven npm packages, witness container image and two MCP Registry entries share the release version. The Python verifier keeps its own version, `1.0.0rc1`. Section D covers the later move to 1.0.0.
 
 Pushing a version tag starts two GitHub workflows. `release.yml` publishes the npm packages and a GitHub release. `docker-witness.yml` publishes the witness image. After the remaining files are uploaded, start **Release assets check** manually (step 12). The other manual steps cover decisions (section 0), identity and accounts (sections A and B), checks before tagging, local Python packaging, MCP Registry uploads and cleanup (section C).
 
@@ -150,7 +150,7 @@ Squash-merging through the GitHub UI produces commits authored by the PR author 
 flowchart TD
   tag["Push the tag v<version>"]
   subgraph sgVerify["verify job"]
-    v1["One version everywhere, matching the tag, with complete release notes"] --> v2["Build, lint and check-pack"]
+    v1["The tag's commit is on main. One version everywhere, matching the tag, with complete release notes"] --> v2["Build, lint and check-pack"]
     v2 --> v3["Pack every publishable package once, and record SHA512SUMS"]
     v3 --> v4["verify-install installs and runs exactly those tarballs"]
     v4 --> v5["Generate and check the manifest, then add its checksum and the verifier checksums to SHA512SUMS"]
@@ -172,7 +172,7 @@ flowchart TD
 
 The install check in the verify job is `scripts/verify-install.mjs --tarballs`. The publish step runs `npm publish <file>.tgz --provenance --access public --tag …`, after checking each tarball's sha512 against the verified list. Provenance needs `id-token: write` (already in the workflow) and a public repository. Publishing uses npm trusted publishing (OIDC): each package's trusted publisher on npmjs.com names this repository, `release.yml` and the `npm` environment, and no npm token is stored or used. The attestation links the tarball to the exact commit and workflow run, and `npm audit signatures` verifies it on the consumer's side. Publishing from a laptop would produce no attestation; do not.
 
-Tag the release commit on `main`. Keep `main` at that commit until you start **Release assets check** in step 12.
+Tag the release commit on `main`. Keep `main` at that commit until you start **Release assets check** in step 12. The verify job of `release.yml` and the publish job of `docker-witness.yml` stop if the tag's commit is not on `main`. This catches a mistake. It doesn't stop someone who may create `v*` tags, because GitHub runs the workflow file of the tagged commit.
 
 ```sh
 node scripts/check-versions.mjs            # <version> everywhere
@@ -215,7 +215,7 @@ Do not unpublish them: existing installs and the evaluation's reproduction scrip
 **The witness container image.** The same `v*` tag starts the [witness image workflow](.github/workflows/docker-witness.yml).
 
 1. The workflow builds `ghcr.io/zerohourzulu/irontrellis-witness` for `linux/amd64` and `linux/arm64`. It loads the `linux/amd64` image locally for a smoke test.
-2. The publish job pushes both builds with SLSA provenance and an SBOM. It runs in the `ghcr` environment with `packages: write` and `id-token: write`.
+2. The publish job pushes both builds with SLSA provenance and an SBOM. It runs in the `ghcr` environment with `packages: write` and `id-token: write`. It builds without the caches that other runs can write.
 3. The job signs the image index by digest with cosign (keyless, GitHub OIDC) and verifies the signature.
 4. It pulls the `linux/amd64` image by the published index digest and smoke-tests it. The workflow does not smoke-test `linux/arm64`.
 
@@ -280,12 +280,16 @@ In this order. Each step is a command or a yes/no; a "no" stops the release.
    node scripts/check-coherence.mjs
    ```
 
+   Before the push, check that `NPM_INTEGRITY` in the publish job of [`release.yml`](.github/workflows/release.yml) holds the sha512 of the npm version named beside it. `scripts/require-ci-result.mjs` (below) refuses a missing or malformed value. It can't recognize a wrong one, which makes the publish job refuse after the tag is already public. Take the value from `npm view npm@<that version> dist.integrity` and compare it with the hash of the tarball, downloaded on a second machine: `openssl dgst -sha512 -binary <file> | openssl base64 -A`. Change both values together.
+
+   Before the push, run `pnpm check:workflows` on a machine whose `python3` has PyYAML. GitHub does not start a workflow file it cannot read.
+
    On a stock Ubuntu 24.04 machine, `pnpm verify:install` first needs the `python3.12-venv` package: run `apt install python3.12-venv` as root, or with `sudo` ([docs/PLATFORMS.md](docs/PLATFORMS.md), section 1).
 
-   Wait for [CI](.github/workflows/ci.yml) to finish on the release commit pushed to `main`. Check every job and matrix combination. For 1.0.0-rc.4, only `windows (node 24)` and `windows (node 22)` may report `failure`. Record the reason for each failure. Every other job must succeed. A missing, skipped or canceled job stops the release. The overall result must be `failure` if either Windows job fails and `success` otherwise.
+   Wait for [CI](.github/workflows/ci.yml) and the three macOS workflows beside it (`ci-macos-24.yml`, `ci-macos-22.yml` and `ci-macos-install.yml`) to finish on the release commit pushed to `main`. Then run `node scripts/require-ci-result.mjs --commit <the full commit id>` in a clone. It reads all four results from GitHub and exits 0 only if every required job and step passed on that commit and `NPM_INTEGRITY` is a well-formed sha512. Do not tag the release if it exits with anything else. Check every job and matrix combination. Only `windows (node 24)` and `windows (node 22)` may report `failure`. Record the reason for each failure. Every other job must succeed. A missing, skipped, canceled or still waiting job or workflow stops the release. The overall result of `ci.yml` must be `failure` if either Windows job fails and `success` otherwise. The macOS workflows must each end in `success`.
 
    - Check the Node 24 and 22 suites on Linux, macOS and Windows. On Linux, verify the steps for asynchronous-only signers and two OS users on both Node versions.
-   - Check `verify install` on Linux and macOS with Node 24 and 22.18.0.
+   - Check `verify install` on Linux and macOS with Node 24 and 22.18.0. On macOS, one job runs both versions one after the other.
    - On Linux, check both Python-only jobs (3.11 and 3.13), Vault Transit, the full-scale Core test, the quick benchmark and commit identity. For commit identity, record the number of commits checked or the reason the check was skipped (section A).
 
    The `engines` field is `>=22.18.0`. Do not claim Node 26 support until it is in the matrix.
@@ -322,7 +326,7 @@ In this order. Each step is a command or a yes/no; a "no" stops the release.
    .wheel-check/bin/python -m pip show irontrellis
    ```
 
-   Confirm that `pip show` reports `1.0.0rc1`. Keep the full `pnpm verify:install` check in step 4, including the source distribution. These local checks do not publish Python packages. Handle any future PyPI release separately from 1.0.0-rc.4. For a separately approved Python release, verify the SHA-256 hashes of both artifacts before upload, use a trusted publisher or project-scoped credentials and try TestPyPI first. The clean-machine check in section D still applies.
+   Confirm that `pip show` reports `1.0.0rc1`. Keep the full `pnpm verify:install` check in step 4, including the source distribution. These local checks do not publish Python packages. Handle any future PyPI release separately from 1.0.0-rc.5. For a separately approved Python release, verify the SHA-256 hashes of both artifacts before upload, use a trusted publisher or project-scoped credentials and try TestPyPI first. The clean-machine check in section D still applies.
 
 7. **MCP Registry.** Before tagging, check both entries against the table. `check-versions` compares each server name and version with its package manifest and checks the npm references it finds. Confirm that each `server.json` includes the npm package below at the release version, uses `stdio` and requires `--config` with a file path.
 

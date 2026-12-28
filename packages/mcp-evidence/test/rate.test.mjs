@@ -1,6 +1,6 @@
 // GATEWAY-RATE-01: the evidence server's stdin guard bounds the message rate, not the session's total: at most 1,024 frames
 // in any 60 s. A long session of ordinary calls passes; a flood is refused (INPUT_REFUSED), as before.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { guardedInput } from "../dist/guard.js";

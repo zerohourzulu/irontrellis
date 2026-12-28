@@ -2,7 +2,7 @@
 // must equal the from-scratch RFC 6962 MTH (`transparency/merkle.ts rootOf`, an independent implementation) after any
 // sequence of insertions, updates and deletions; the per-position roots computed lazily (undo lists) must equal the
 // root of the record set derived from scratch at that position; forks read the base and never touch it.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import * as seamsLive from "#test-seams";
 import { createHash, randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
@@ -99,6 +99,57 @@ test("interior-node hashing (4-lane WebAssembly SIMD, node:crypto fallback) equa
       seamsLive.useNodeCryptoForTests(false);
     }
   }
+});
+
+/** Hashes `count` random nodes and compares each digest with node:crypto's own. */
+const hashesRight = (count, what) => {
+  const children = randomBytes(64 * count), got = Buffer.alloc(32 * count);
+  nodes.hashNodes(count, (i, memory, offset) => children.copy(memory, offset, 64 * i, 64 * i + 64), (i, memory, offset) => memory.copy(got, 32 * i, offset, offset + 32));
+  for (let i = 0; i < count; i += 1) {
+    const expected = createHash("sha256").update(Buffer.from([1])).update(children.subarray(64 * i, 64 * i + 64)).digest();
+    assert.ok(got.subarray(32 * i, 32 * i + 32).equals(expected), `${what}: node ${i} of ${count}`);
+  }
+};
+/** Runs `work` with a fresh choice of engine and WebAssembly's Instance replaced by `instance(real)`; answers how many were built. */
+const withInstance = (instance, work) => {
+  const real = WebAssembly.Instance;
+  let built = 0;
+  WebAssembly.Instance = function Instance(module, imports) { built += 1; return instance(new real(module, imports)); };
+  seamsLive.useNodeCryptoForTests(false);
+  try { work(() => built); } finally { WebAssembly.Instance = real; seamsLive.useNodeCryptoForTests(false); }
+};
+
+test("the WebAssembly engine is built only once a process has asked for SIMD_FROM_NODES nodes; the digests are right below, at and above it", () => {
+  const limit = nodes.SIMD_FROM_NODES;
+  for (const [first, then] of [[limit - 1, 1], [limit - 1, 2], [1, limit]]) withInstance((made) => made, (built) => {
+    hashesRight(first, "below");
+    assert.equal(built(), 0, `${first} nodes: node:crypto hashes them`);
+    hashesRight(then, "at or above");
+    assert.equal(built(), 1, `${first} + ${then} nodes: built once`);
+    hashesRight(5, "after");
+    assert.equal(built(), 1, "and kept");
+  });
+  withInstance((made) => made, (built) => { hashesRight(limit, "at once"); assert.equal(built(), 1, "the limit in one call"); });
+  // The state root over the same limit, against the independent implementation.
+  for (const n of [limit - 1, limit, limit + 1, 2 * limit + 2]) withInstance((made) => made, () => {
+    const leaves = Array.from({ length: n }, (_v, i) => leafOfNumber(`s${i}`));
+    assert.equal(new RecordTree(leaves.slice()).root(), scratch(leaves), `${n} leaves`);
+  });
+});
+
+test("the self-test runs before the first use: an engine with one wrong lane is never used, and node:crypto hashes instead", () => {
+  let runs = 0;
+  const oneWrongLane = (made) => ({ exports: { memory: made.exports.memory, run(src, dst, groups) {
+    runs += 1;
+    made.exports.run(src, dst, groups);
+    new Uint8Array(made.exports.memory.buffer)[dst + 32] ^= 1;
+  } } });
+  withInstance(oneWrongLane, (built) => {
+    hashesRight(nodes.SIMD_FROM_NODES + 3, "after a failed self-test");
+    assert.equal(built(), 1);
+    assert.equal(runs, 1, "only the self-test ran it");
+    assert.equal(nodes.nodeHasherKind(), "node-crypto");
+  });
 });
 
 /** The root of a state's record set derived from scratch (every record re-derived, leaves re-hashed, the independent MTH). */

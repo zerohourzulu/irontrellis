@@ -10,7 +10,7 @@
 //   * c2sp.org/tlog-checkpoint (C2SP/C2SP tlog-checkpoint.md, main): the example.com/behind-the-sofa checkpoint.
 // Copyright and licences: golang/mod, Copyright 2019 The Go Authors, BSD-style licence; C2SP specifications, CC BY 4.0
 // (see THIRD-PARTY-NOTICES.md). Everything else is generated at run time.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 

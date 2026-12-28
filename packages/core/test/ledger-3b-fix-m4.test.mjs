@@ -13,7 +13,7 @@
 // Red on the parent (M1 commit): OFF-* leave 16,384 bytes of slabs and a later scope uses the pooled slab; 3A-POOL leaves
 // the disposition CLOSING with no recorded error and a repeated close returns success; 3A-AUDIT-POOL throws the pool error
 // in place of the audit error.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 import {SlabPool} from '../src/slab-pool.ts';

@@ -128,7 +128,7 @@ test("T19 reconcile-fenced (a fenced, undispatched admission): refused, then rai
   try { assert.equal((await g.run("create_incident_ticket", { title: "Synthetic barrier ticket" })).status, "DELAYED"); } finally { await g.close(); }
   await f.owner.advanceEpoch({ agent: "worker", from: 1, to: 2 });
   await f.owner.close();
-  bothPaths(f, "irontrellis-mcp-ops reconcile-fenced", ["reconcile-fenced", "--config", f.configFile, "--operation", operationId], (v) => v.status === "NOT_DISPATCHED_AUTHORITY_LAPSED");
+  bothPaths(f, "irontrellis-mcp-ops reconcile-fenced", ["reconcile-fenced", "--config", f.configFile, "--operation", operationId, "--provider-shows-no-call"], (v) => v.status === "NOT_DISPATCHED_AUTHORITY_LAPSED");
 });
 
 test("T19 a --config that is not a regular file gives no restart; T24 the operations command and the CLI refuse in one message text", async (t) => {

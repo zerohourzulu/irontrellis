@@ -13,6 +13,7 @@ import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addend
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
 import { tracked } from "./support/tmp.mjs";
+import { inWords, measured, stallOf } from "./helpers/machine-time.mjs";
 
 const core = await import("../src/index.ts");
 const { createLocalDomain, createLocalOwner, openLocalRuntime, openHistoryStore, replay, rateCountsOf, pendingRateCounts, rateCountPendingPathFor, flushRateCounts, runningRateCount, RATE_COUNT_PENDING_VERSION } = core;
@@ -314,7 +315,11 @@ test("a 2.2 genesis declares refusalAccountingVersion; 2.2 is the default for a 
   assert.equal("refusalAccountingVersion" in g.state().genesis.versions, false);
 });
 
-test("a drain counts only final answers: a write that outlasts the deadline is kept in the spool and never counted (no double count)", async (t) => {
+// Invalid when the second write never started and a measured stall of the disk alone explains why the drain's 40 ms were over.
+// The normal figures are fixed: always 10 calls in the whole drain, and the most they took, 14 ms.
+// Source: 20 quiet runs, 10 on each of Node 22.23.5 and 24.19.0, local disk, 24 December 2026, in ms: 13 11 10 14 10 10 11 13 11 12 on 22, 14 11 10 10 10 12 10 11 11 13 on 24.
+const DRAIN_DISK = { calls: 10, ms: 14 };
+test("a drain counts only final answers: a write that outlasts the deadline is kept in the spool and never counted (no double count)", (t) => measured(t, async (t, m) => {
   const f = await setup(t);
   const { drainRefusalSpool, refusalSpoolPathFor, REFUSAL_SPOOL_VERSION } = core;
   const entry = (n) => JSON.stringify({ version: REFUSAL_SPOOL_VERSION, refusalId: `refusal:drain:${n}`, attemptedAt: Date.now() - 1000, request: { actorId: "bea", action: "read", resource: `spooled:${n}` } });
@@ -327,14 +332,18 @@ test("a drain counts only final answers: a write that outlasts the deadline is k
     return input.refusalId === "refusal:drain:1" ? Promise.resolve(answer) : new Promise((resolve) => setTimeout(() => resolve(answer), 150));
   } };
   const report = { deadlineReached: false, writeStillRunning: false };
+  const drainStart = performance.now();
   await drainRefusalSpool(f.h, writes, "bea", () => Date.now(), () => false, { deadlineMs: 40, report });
+  const drainMs = performance.now() - drainStart, disk = m.disk.between(drainStart, drainStart + drainMs), started = seen.length;
+  t.diagnostic(`the drain started ${started} of 3 writes and took ${drainMs.toFixed(0)} ms; in it ${inWords(disk)}`);
+  m.invalidIf(() => started < 2 && drainMs >= 40 && drainMs - stallOf(disk, DRAIN_DISK) < 40 ? `the drain has 40 ms and took ${drainMs.toFixed(0)}, and in it ${inWords(disk)}` : undefined);
   await new Promise((resolve) => setTimeout(resolve, 250)); // the late answer has arrived
   assert.equal(report.writeStillRunning, true);
   assert.ok(seen.every((o) => o?.countRateLimited === false), "the drain writes with countRateLimited: false");
   assert.equal(runningRateCount(f.h, "bea"), 1, "only the answer within the deadline is counted");
   const kept = readFileSync(refusalSpoolPathFor(f.h), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).refusalId);
   assert.deepEqual(kept.sort(), ["refusal:drain:2", "refusal:drain:3"], "the outlasted and the unreached entries stay spooled");
-});
+}));
 
 test("the writer counts a RATE_LIMITED answer by default and not with countRateLimited: false", async (t) => {
   const f = await setup(t);

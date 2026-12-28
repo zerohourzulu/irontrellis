@@ -153,6 +153,8 @@ const sameDomain = (a: TrellisDomain, b: TrellisDomain): boolean => a.protocol =
 
 /** At most this many EQUIVOCATION entries are recorded per history (and at most one per position). */
 export const MAX_EQUIVOCATIONS_PER_HISTORY = 64;
+/** Once a history has this many, a conflict signed by a retired owner key is answered from the cap (decided here, not in the replay: older logs may hold more). */
+export const MAX_EQUIVOCATIONS_BY_RETIRED_KEYS = 32;
 
 const sameRef = (a: Readonly<{ hash: string; position: number }> | null, b: Readonly<{ hash: string; position: number }> | undefined): boolean =>
   a !== null && b !== undefined && a.hash === b.hash && a.position === b.position;
@@ -322,7 +324,9 @@ export function decideHead(state: WitnessState, historyId: ContentHash, body: un
       const repeat = entry.kind === "EQUIVOCATION" && canonical(entry.second) === canonical(signed);
       return reject(409, "EQUIVOCATION", message, { receipt: recorded, latest: true, ...(repeat ? {} : { capped: true }) });
     }
-    if (history.equivocations >= MAX_EQUIVOCATIONS_PER_HISTORY && history.lastEquivocationIndex !== undefined) {
+    // A key the last rotation retired fills only its share: the rest stays for conflicts signed by a key in force.
+    const inForce = history.epochs.at(-1)!.keys.some((key) => key.keyId === signed.keyId);
+    if (history.equivocations >= (inForce ? MAX_EQUIVOCATIONS_PER_HISTORY : MAX_EQUIVOCATIONS_BY_RETIRED_KEYS) && history.lastEquivocationIndex !== undefined) {
       return reject(409, "EQUIVOCATION", message, { receipt: history.lastEquivocationIndex, latest: true, capped: true });
     }
     const entry = Object.freeze({
@@ -431,11 +435,28 @@ function rotationTimeProblem(history: HistoryState, event: unknown, previousHead
       return `a statement of the rotation's head names canonicalTime ${String(head.canonicalTime)}, not the rotation's timestamp ${computed.canonicalTime}`;
     }
   }
+  const held = retimedHead(history, event, previousHead, eventHead);
+  return held === undefined ? null : `the head held at ${eventHead.position} names canonicalTime ${held.canonicalTime}, not the rotation's timestamp ${computed.canonicalTime}`;
+}
+/** The head held at the rotation's position with the rotation's own hash and another canonicalTime than the rotation's timestamp (format 2), else `undefined`. */
+function retimedHead(history: HistoryState, event: unknown, previousHead: HeadRef, eventHead: HeadRef): HeldHead | undefined {
+  if (history.format !== TRELLIS2_FORMAT) return undefined;
+  const computed = recoveryHeadOf(previousHead, event);
   const held = history.heads.get(eventHead.position);
-  if (held !== undefined && held.hash === eventHead.hash && held.canonicalTime !== computed.canonicalTime) {
-    return `the head held at ${eventHead.position} names canonicalTime ${held.canonicalTime}, not the rotation's timestamp ${computed.canonicalTime}`;
-  }
-  return null;
+  return computed !== undefined && held !== undefined && held.hash === eventHead.hash && held.canonicalTime !== computed.canonicalTime ? held : undefined;
+}
+/**
+ * Whether a supersede may replace `retimed` (`retimedHead`): its statement is not the rotation's, and the witness could not
+ * know that before the rotation arrived, so it is a foreign head like any other a retired key signed there. Only when the
+ * supersede starts at a head `last` held before it, and never when a key the rotation keeps signed it. Live and in the
+ * replay alike; every other head with the wrong time still makes the rotation invalid (`rotationTimeProblem`).
+ */
+function chainReplacesRetimed(history: HistoryState, retimed: HeldHead, event: unknown, last: HeadRef | null, lookup: EntryLookup): boolean {
+  const start = last === null ? undefined : history.heads.get(last.position);
+  const keys = (event as { data?: { ownerKeys?: unknown } }).data?.ownerKeys;
+  if (start === undefined || start.hash !== last!.hash || start.index >= retimed.index || !Array.isArray(keys)) return false;
+  const { keyId } = storedStatement(lookup, retimed.index);
+  return !keys.some((key) => (key as { keyId?: unknown } | null)?.keyId === keyId);
 }
 function recoveryStatementProblem(history: HistoryState, event: Record<string, unknown>, previousHead: HeadRef, eventHead: HeadRef, signed: unknown, key: OwnerKey, name: string): Decision | null {
   if (history.format !== TRELLIS2_FORMAT) return reject(400, "RECOVERY_SIGNER_FORMAT", `${name}: a statement by a recovery signer (a key the rotation reveals) is accepted only for a format-2 history`);
@@ -474,9 +495,26 @@ const recoveryHeadEntry = (historyId: ContentHash, signed: unknown, event: Recor
 type Attachment = Readonly<{ name: "statement" | "chain"; signed: unknown; key: OwnerKey | undefined }>;
 
 /**
+ * The latest head, when recording this rotation at its held head `held` without a chain would leave it the latest although
+ * the rotation retires the key that signed it; else `undefined`. A recorded rotation is only answered with its receipt, so
+ * the owner's chain could no longer replace that head: the witness asks for the chain instead (docs/reference/witness-protocol.md
+ * §9.2 rule 5). `undefined` as well where no chain can replace it (a rotation that is not pre-rotated, or no head held
+ * before the rotation's): there recording it at least ends the use of the retired key.
+ */
+function retiredLatestAfter(history: HistoryState, held: HeldHead, verdict: RotationVerification, lookup: EntryLookup): HeldHead | undefined {
+  const { latest } = history;
+  if (!verdict.ok || !verdict.preRotated || latest === undefined || latest.index <= held.index) return undefined;
+  const { keyId } = storedStatement(lookup, latest.index);
+  if (verdict.epochs.at(-1)!.keys.some((key) => key.keyId === keyId)) return undefined; // a key the rotation kept: the owner's own head
+  for (const head of history.heads.values()) if (head.index < held.index) return latest;
+  return undefined;
+}
+
+/**
  * A key event with a statement or chain by a recovery signer (SCOPING-02 §2–§3, SCOPING-03): every attachment is checked
  * (a recovery-signed one by `recoveryStatementProblem`, any other as before), then
- *  - the witness holds the recovery's head already: the key event is bound to it (ROTATED, as today);
+ *  - the witness holds the recovery's head already, and no head by a key the recovery retires is the latest after it: the
+ *    key event is bound to it (ROTATED, as today); with such a head after it, the cases below decide;
  *  - its latest head is `previousHead`: one version-2 HEAD leaf (the statement, or the chain on a retry after a supersede
  *    whose HEAD leaf was lost);
  *  - it holds `previousHead` and heads after it (a thief's): a recovery-signed `chain` supersedes them (SUPERSEDED, then
@@ -493,7 +531,7 @@ function decideRecoveryKeyEvent(state: WitnessState, history: HistoryState, requ
   const appended = (entries: readonly WitnessEntry[], superseded = false): Decision =>
     Object.freeze({ status: 201, receipt: "appended", epochs: true, latest: true, ...(superseded ? { superseded: "first" as const } : {}), append: Object.freeze({ entries: Object.freeze(entries) }) });
   const held = history.heads.get(eventHead.position);
-  if (held !== undefined && held.hash === eventHead.hash) {
+  if (held !== undefined && held.hash === eventHead.hash && retimedHead(history, event, previousHead, eventHead) === undefined && retiredLatestAfter(history, held, verdict, context.lookup) === undefined) {
     return appended([Object.freeze({
       version: WITNESS_ENTRY_VERSION, kind: "ROTATED", historyId, rotation: event, previousHead: Object.freeze({ hash: previousHead.hash, position: previousHead.position }),
       rotationHead: Object.freeze({ hash: eventHead.hash, position: eventHead.position }), receivedAt: context.now,
@@ -704,7 +742,11 @@ export function decideKeyEvent(state: WitnessState, historyId: ContentHash, body
   const timeProblem = rotationTimeProblem(history, event, previousHead, eventHead, [request.statement, request.chain]);
   // A statement with the wrong time is an invalid statement (as on the recovery-signer path); a held head with the
   // wrong time makes the key event itself invalid.
-  if (timeProblem !== null) return reject(400, timeProblem.startsWith("a statement") ? "INVALID_STATEMENT" : "KEY_EVENT_INVALID", timeProblem);
+  // One exception, for a chain that replaces that held head like any other a retired key signed (docs/reference/witness-protocol.md §9.2 rule 7).
+  const retimed = retimedHead(history, event, previousHead, eventHead);
+  const replacesRetimed = timeProblem !== null && !timeProblem.startsWith("a statement") && retimed !== undefined && validateSignedHeadStatement(request.chain) === null &&
+    chainReplacesRetimed(history, retimed, event, (request.chain as SignedHeadStatement).statement.previous, context.lookup);
+  if (timeProblem !== null && !replacesRetimed) return reject(400, timeProblem.startsWith("a statement") ? "INVALID_STATEMENT" : "KEY_EVENT_INVALID", timeProblem);
   const current = history.epochs.at(-1)!;
   if (eventHead.position < current.fromPosition) {
     return reject(400, "KEY_EVENT_INVALID", `the witness already records owner keys in force from position ${current.fromPosition}; a rotation at ${eventHead.position} is out of order`);
@@ -717,6 +759,8 @@ export function decideKeyEvent(state: WitnessState, historyId: ContentHash, body
     if (verdict.notJudged === "T2") return reject(409, "KEY_EVENT_HEAD_UNKNOWN", `${verdict.reason}; submit the statement for previousHead (position ${previousHead.position}) first`);
     return reject(400, "KEY_EVENT_INVALID", verdict.reason);
   }
+  // Only a pre-rotated rotation supersedes: for any other the held head keeps the rotation invalid.
+  if (timeProblem !== null && !verdict.preRotated) return reject(400, "KEY_EVENT_INVALID", timeProblem);
   // The witness recovery signer: an attachment signed by a key the rotation reveals takes its own path, with every check.
   const delivered: Attachment[] = [];
   for (const [name, signed] of [["statement", request.statement], ["chain", request.chain]] as const) {
@@ -738,11 +782,16 @@ export function decideKeyEvent(state: WitnessState, historyId: ContentHash, body
 
   const latest = history.latest;
   const held = history.heads.get(eventHead.position);
-  const holdsEventHead = held !== undefined && held.hash === eventHead.hash;
+  const holdsEventHead = held !== undefined && held.hash === eventHead.hash && retimed === undefined;
   // The witness holds the event head: the key event is bound to it. With a chain, only when nothing conflicts after it.
   // Its attachments verified above (the epochs and owner approval policy at eventHead, so a bundle stays importable after
   // later rotations). Nothing new is stored: the held statement stays, only ROTATED is appended.
-  if (holdsEventHead && (request.chain === undefined || sameRef(eventHead, latest))) return appendAll([]);
+  // Without one, never past a later head by a key this rotation retires: the chain has to replace it first.
+  if (holdsEventHead && (request.chain === undefined || sameRef(eventHead, latest))) {
+    const retired = retiredLatestAfter(history, held, verdict, context.lookup);
+    if (retired === undefined) return appendAll([]);
+    return reject(409, "STALE_PREVIOUS", `the witness's latest head (position ${retired.position}) comes after this rotation's head and is signed by an owner key the rotation retires: nothing was recorded; send the rotation again with its chain (the statement of the rotation's head whose previous is the last good head this witness held before it), which replaces the later heads (irontrellis witness sync does this)`, { latest: true });
+  }
   if (!holdsEventHead) {
     // The event head is delivered in this request: the statement (or the chain) must extend the latest head (docs/reference/witness-protocol.md §9.2 rule 3).
     for (const [name, signed] of [["statement", request.statement], ["chain", request.chain]] as const) {
@@ -951,7 +1000,9 @@ export function applyEntry(state: WitnessState, entry: unknown, index: number, o
       const detachedSupersede = rotationHeadProblem(history, rotation, value.previousHead, value.rotationHead);
       if (detachedSupersede !== null) return `supersede: ${detachedSupersede}`;
       const retimedSupersede = rotationTimeProblem(history, rotation, value.previousHead, value.rotationHead, [value.chain]);
-      if (retimedSupersede !== null) return `supersede: ${retimedSupersede}`;
+      const replaced = retimedHead(history, rotation, value.previousHead, value.rotationHead);
+      // The one held head with the wrong time a supersede may replace: the rotation's own hash, as the live decision has it.
+      if (retimedSupersede !== null && (replaced === undefined || retimedSupersede.startsWith("a statement") || !chainReplacesRetimed(history, replaced, rotation, last, options.lookup))) return `supersede: ${retimedSupersede}`;
       const recoverySigner = recoverySignerOf(history, rotation, value.chain, chainHead);
       if (recoverySigner !== undefined && !sameRef(value.chain.statement.previous, value.previousHead)) {
         return "supersede: a chain by a recovery signer must extend the rotation's previousHead (RECOVERY_SUPERSEDE_GAP: the last good head must be previousHead)";

@@ -1,7 +1,7 @@
 // MR-485 item 3 (Astra at 2112a0b5): hooks route.ts choiceProtection (the unconfigured route, file tools) compared lexical
 // spellings when where a path leads was unknown (realpathLoose and physicalPath give the path as written). An unknown resolution now
 // refuses UNCHECKABLE_INPUT. Red at 2112a0b5: a Write whose path could not be resolved was allowed.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

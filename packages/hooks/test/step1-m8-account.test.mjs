@@ -3,7 +3,7 @@
  * answer must not count as seen within the answer bound, and a look must count only by its own time against the observation
  * window. Timestamps only, either side of each boundary; no hook process. t0 = 0, answer bound 1,000 ms, window 500 ms.
  */
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { m8Account } from "./support/step1-m8-account.mjs";
 

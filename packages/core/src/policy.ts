@@ -26,6 +26,7 @@ export type PolicyRequest = Readonly<{
   amount?: bigint;
   counterparty?: string;
 }>;
+/** One policy's answer for one `identity` and `requestHash`; an ALLOW is not Core's approval (see `evaluatePolicy`). */
 export type PolicyDecision = Readonly<{ identity: string; requestHash: ContentHash; decision: "ALLOW" | "DENY" | "ERROR"; diagnostics: readonly string[] }>;
 export type PolicyEvidence = Readonly<{ request: PolicyRequest; result: PolicyDecision; evaluatedAt: number }>;
 export type AdditionalPolicy = Readonly<{
@@ -57,6 +58,10 @@ async function bounded<T>(work: Promise<T>, controller: AbortController): Promis
 /**
  * `beforeRecord` (execution.ts) runs synchronously after the evaluation and before the host audit `record` starts: it throws
  * to refuse (RUNTIME_NOT_CURRENT when the session expired during the evaluation), and then nothing is recorded.
+ *
+ * An ALLOW is this one policy's answer for its `identity` and `requestHash`. It is not Core's approval, it reserves nothing,
+ * and it does not hold the session or the history still while the call is awaited. Before acting, check both again: give the
+ * policy to an execution handle as `additionalPolicy`, whose `run` decides again after the policy has answered.
  */
 export async function evaluatePolicy(policy: AdditionalPolicy, fields: Omit<PolicyRequest, "identity" | "requestHash">, now: () => number, beforeRecord?: () => void): Promise<PolicyEvidence> {
   const body = captureData({ ...fields, identity: policy.identity }) as Omit<PolicyRequest, "requestHash">;

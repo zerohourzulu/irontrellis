@@ -2,7 +2,7 @@
 
 IronTrellis (formerly Continuity) keeps a checkable record of who may act for whom, and which duties survive when an AI agent is replaced. The owner's key signs every change to who may act, so where that key lives matters: an agent that can read it can sign as the owner.
 
-A command signer moves the key out of IronTrellis's process. IronTrellis starts a separate program to sign, and that program reaches a key IronTrellis cannot read: in another user's file, or in a cloud KMS. The three programs here are examples for IronTrellis's `command` signer ([docs/CUSTODY.md §6](../../docs/CUSTODY.md#6-command-signers)).
+With a command signer, IronTrellis starts a separate program to sign and doesn't receive the private key. That program reaches the key: in a file, which another user should own, or in a cloud KMS. Protect any other copy of the key. The three programs here are examples for IronTrellis's `command` signer ([docs/CUSTODY.md §6](../../docs/CUSTODY.md#6-command-signers)).
 
 ## How IronTrellis calls a signer
 
@@ -48,6 +48,8 @@ irontrellis init --history history.jsonl --owner-key-ref owner-1.owner-key-ref.j
 ```
 
 In order, these print the key's public key; write a key reference that names the signer and holds no secret; ask the signer for one signature over a random challenge and verify it, writing nothing; and create a history whose owner key the signer holds.
+
+**Move the next key away.** Even with a KMS key, `init` writes the next owner key as a plain private file, `history.jsonl.owner-next-key.json`. Whoever holds it can take over the history. Move it offline before an agent runs, or keep it elsewhere from the start with `--next-public-key` or `--next-key-ref` ([Where owner keys live](../../docs/CUSTODY.md)).
 
 ## Keep the signer private
 

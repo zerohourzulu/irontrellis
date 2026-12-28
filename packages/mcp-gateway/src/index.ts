@@ -24,7 +24,7 @@ export type { GatewayConfigFile, LoadedConfig } from "./config.ts";
 export { createDemoCase, HOUR } from "./demo.ts";
 export type { DemoCase, DemoOptions } from "./demo.ts";
 export * from "./anchor-profile/index.ts";
-export { LIVE_ANCHOR_CHAIN } from "./anchor-barrier.ts";
+export { LIVE_ANCHOR_CHAIN, archiveAnchorReports } from "./anchor-barrier.ts";
 export type { LiveAnchoringOptions, ResumeHorizon, AnchorInstanceObservation } from "./anchor-barrier.ts";
 
 // Explicit partial query adapter: full normative identity/memory/ordinary handoff remains separate.

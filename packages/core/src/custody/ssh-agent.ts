@@ -141,18 +141,23 @@ const defaultConnector: AgentConnector = (path) => netConnect(path);
  */
 const connector: AgentConnector = (path) => (ownSeam(AGENT_CONNECTOR, "connector") ?? defaultConnector)(path);
 
+/** SSH_AUTH_SOCK when it can be used. On Windows only a named pipe (\\.\pipe\…) can: Node opens nothing else there, and Git Bash sets a socket file of its own agent. */
+const usableAgentSocket = (value: string | null | undefined, platform: NodeJS.Platform): string | undefined =>
+  value && (platform !== "win32" || /^[\\/]{2}[^\\/]+[\\/]pipe[\\/]/i.test(value)) ? value : undefined;
 /**
- * Where the agent is: the reference's `socket`, else `SSH_AUTH_SOCK`, else (Windows) the OpenSSH pipe. `undefined` when
+ * Where the agent is: the reference's `socket`, else a usable `SSH_AUTH_SOCK`, else (Windows) the OpenSSH pipe. `undefined` when
  * there is none (POSIX without SSH_AUTH_SOCK).
  */
 export function agentSocketPath(spec: Readonly<Record<string, unknown>>, env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = ownSeam(AGENT_CONNECTOR, "platform") ?? process.platform): string | undefined {
   if (typeof spec.socket === "string" && spec.socket !== "") return spec.socket;
   const settings = hookAccountSettings();
-  const fromEnv = settings ? settings.agentSocket : env.SSH_AUTH_SOCK;
-  if (fromEnv) return fromEnv;
+  const fromEnv = usableAgentSocket(settings ? settings.agentSocket : env.SSH_AUTH_SOCK, platform);
+  if (fromEnv !== undefined) return fromEnv;
   return platform === "win32" ? WINDOWS_AGENT_PIPE : undefined;
 }
 
+/** The hint for the default pipe on Windows: the service that serves it is off until an administrator turns it on. */
+const AGENT_SERVICE_HINT = " (is the agent running? the Windows service ssh-agent is off until an administrator turns it on, in PowerShell opened as administrator: Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent)";
 const failed = (message: string, detail: Readonly<Record<string, unknown>>): EngineError => new EngineError("SIGNER_FAILED", message, { signer: "ssh-agent", ...detail });
 
 /** One agent conversation: requests are written in order, each answer is one framed message. Closed by `close()`. */
@@ -170,7 +175,7 @@ class AgentConversation {
     this.#socket.on("data", (chunk: Buffer) => this.#receive(chunk));
     this.#socket.on("error", (error: NodeJS.ErrnoException) => {
       const code = error.code;
-      const hint = code === "ENOENT" || code === "ECONNREFUSED" ? " (is the agent running? check SSH_AUTH_SOCK or the reference's socket)" : "";
+      const hint = code === "ENOENT" || code === "ECONNREFUSED" ? (label.endsWith(WINDOWS_AGENT_PIPE) ? AGENT_SERVICE_HINT : " (is the agent running? check SSH_AUTH_SOCK or the reference's socket)") : "";
       this.#fail(failed(`cannot talk to ${label}: ${code ?? "an error"}${hint}`, { reason: "UNREACHABLE", ...(code === undefined ? {} : { cause: code }) }));
     });
     this.#socket.on("close", () => this.#fail(failed(`${label} closed the connection before answering`, { reason: "CLOSED" })));
@@ -302,7 +307,7 @@ export const SSH_AGENT_BACKEND: SignerBackend = Object.freeze({
   kind: "ssh-agent",
   parse: parseSpec,
   describe(spec: SignerSpec): string {
-    return typeof spec.socket === "string" ? "ssh-agent at the socket the key reference names" : `ssh-agent at $SSH_AUTH_SOCK${process.env.SSH_AUTH_SOCK ? ` (${process.env.SSH_AUTH_SOCK})` : process.platform === "win32" ? ` (default ${WINDOWS_AGENT_PIPE})` : " (not set here)"}`;
+    return typeof spec.socket === "string" ? "ssh-agent at the socket the key reference names" : `ssh-agent at $SSH_AUTH_SOCK${usableAgentSocket(process.env.SSH_AUTH_SOCK, process.platform) !== undefined ? ` (${process.env.SSH_AUTH_SOCK})` : process.platform === "win32" ? ` (default ${WINDOWS_AGENT_PIPE})` : " (not set here)"}`;
   },
   ownerDescription(spec: SignerSpec): string {
     return typeof spec.socket === "string" ? `ssh-agent at ${spec.socket}` : this.describe(spec);
@@ -315,7 +320,7 @@ export const SSH_AGENT_BACKEND: SignerBackend = Object.freeze({
     // MR-493: the key id and public key the reference names are not shown here (the caller may not have matched them to a history).
     if (path === undefined) throw failed("no ssh-agent for the key the key reference names: SSH_AUTH_SOCK is not set here and the reference names no socket", { reason: "NO_AGENT" });
     // MR-491: a socket the reference names is never shown (in a message or the detail); SSH_AUTH_SOCK's is the environment's.
-    const label = typeof spec.socket === "string" ? "the ssh-agent the key reference names" : "the ssh-agent at SSH_AUTH_SOCK";
+    const label = typeof spec.socket === "string" ? "the ssh-agent the key reference names" : path === WINDOWS_AGENT_PIPE ? `the ssh-agent at ${path}` : "the ssh-agent at SSH_AUTH_SOCK";
     const conversation = new AgentConversation(path, typeof spec.timeoutMs === "number" ? spec.timeoutMs : DEFAULT_AGENT_TIMEOUT_MS, label);
     try {
       const identities = parseIdentities(await conversation.request(SSH_AGENTC_REQUEST_IDENTITIES, Buffer.alloc(0)), label);

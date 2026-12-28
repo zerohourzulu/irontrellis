@@ -233,3 +233,22 @@ test('editions: a 2.1 genesis naming E4–E6 and a 2.0 genesis naming E7–E9 ar
   for(const e of ['E4','E5','E6']){const r=main.replay(rebuilt({},main.ADAPTER_POLICY_HASHES[e],true));assert.deepEqual([r.status,r.code,r.position],['REJECTED','EVENT_DATA_INVALID',0],`2.1 with ${e}`);}
   for(const e of ['E7','E8','E9']){const r=main.replay(rebuilt({queryEnvelopeVersion:'continuity-query-envelope/0.2'},main.ADAPTER_POLICY_HASHES[e],false));assert.deepEqual([r.status,r.code,r.position],['REJECTED','EVENT_DATA_INVALID',0],`2.0 with ${e}`);}
 });
+
+// A checkpoint transfer that did not finish must not stay active at the destination: it would refuse every later one (TRANSFER_CONFLICT).
+for(const [name,lost] of [['one lost request',1],['a connection that stays down for two requests',2]])
+  test(`a transfer broken off by ${name} does not block the next operation`,async t=>{
+    const s=await setup(t),real=globalThis.fetch;let calls=0;
+    t.mock.method(globalThis,'fetch',(...input)=>{calls++;return calls>1&&calls<=1+lost?Promise.reject(new TypeError('fetch failed')):real(...input);}); // the first request is checkpoint-begin
+    const first=await s.executor.run(s.request);assert.equal(first.execution.invocation.status,'OUTCOME_UNKNOWN');assert.equal(first.serviceReport,null);
+    const second=await s.executor.run({...s.request,operationId:'job:2',businessKey:'case:2'});
+    assert.equal(second.execution.invocation.status,'SUBMITTED');assert.equal(s.destination.inspect().effects.length,1);
+  });
+test('a transfer refused at its commit does not block the checkpoint that the owner then attests',async t=>{
+  const s=await setup(t,{headAuthenticationPolicy:'REQUIRE_OWNER'});
+  assert.equal((await s.executor.run(s.request)).execution.invocation.status,'OUTCOME_UNKNOWN');
+  await s.owner.checkpoint({checkpointId:'strict:owner'});assert.equal(await state(s.checkpoint()),'CHECKPOINTED');
+});
+test('two operations started at the same time both run',async t=>{
+  const s=await setup(t),runs=await Promise.all([s.executor.run(s.request),s.executor.run({...s.request,operationId:'job:2',businessKey:'case:2'})]);
+  assert.deepEqual(runs.map(run=>run.execution.invocation.status),['SUBMITTED','SUBMITTED']);assert.equal(s.destination.inspect().effects.length,2);
+});

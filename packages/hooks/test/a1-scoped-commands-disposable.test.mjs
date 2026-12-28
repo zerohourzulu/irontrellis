@@ -70,7 +70,7 @@ const STATUS_NO_MATCH = "IronTrellis: no matching installation\n";
  * (src/guard-account-reader.ts:99 and :102). Both end in the catch of src/cli.ts:607.
  */
 const STATUS_UNVERIFIED = "IronTrellis: installation unverified\n";
-/** src/protect.ts:1241 installedWrapper startup(): the Codex wrapper's one line (finish(), :1242: any exit but 0 and 2). */
+/** src/hook-wrappers.ts installedWrapper startup(): the Codex wrapper's one line (finish(): any exit but 0 and 2). */
 const NO_ANSWER = "IronTrellis could not confirm a hook answer. The call is refused. [HOOK_NO_ANSWER] Have the operator run irontrellis doctor in their own terminal before retrying.\n";
 /** src/guard-account.ts:17 CLAUDE_ENTRY_SHA256: the SHA-256 of the entry script install writes for Claude Code (src/guard-account-publish.ts:318-319 and :360 check the same). */
 const CLAUDE_ENTRY_SHA256 = "6c2d8d6a85185b610a6e8bcd4aba93e7b83a78b555642709596f31b9f00dc4d1";
@@ -79,8 +79,8 @@ const PROJECT_ENTRY = "--entry=1.project";
 /**
  * A Claude Code PreToolUse deny, whole (src/protocols/claude-code.ts:105-106: exit 2, nothing on standard output, DENY_LEAD (:55,
  * a newline) and the reason on standard error; src/cli.ts:308 ends it with a newline; hook.test.mjs:84-96 reads the same form).
- * The reason for a write to the project's irontrellis-hook.json: src/hook.ts:461 denyText (:981) around src/protect.ts:2004, the
- * reference being the first PROTECTED_STRINGS name the path holds (src/protect.ts:73 and :566: "irontrellis-hook.json", in quotes).
+ * The reason for a write to the project's irontrellis-hook.json: src/hook.ts:461 denyText (:981) around src/protect.ts protectionOrIncomplete, the
+ * reference being the first PROTECTED_STRINGS name the path holds (src/protect.ts targetReference: "irontrellis-hook.json", in quotes).
  */
 const DENY_HOOK_FILE = "\nIronTrellis · DENY: protected: the tool input references \"irontrellis-hook.json\"; IronTrellis state is for the operator, not the agent (PROTECTED_PATH)\n";
 /** src/cli.ts:397-401 choose --status for a recorded project hook entry; "files" from src/guard-account-publish.ts:450 ("match") or :451 ("unverified"). */
@@ -225,17 +225,17 @@ test("A1 d877c745 (hook.test.mjs \"KI 60/61: the Codex and Cursor wrappers turn 
       const found = handlers(p.row.settings, event).filter((h) => h.command.includes(" " + real.launcher + " " + agent + " " + event + " "));
       assert.equal(found.length, 1, p.row.settings + ": one account entry for " + event);
       const command = found[0].command;
-      // src/protect.ts:1283-1306 accountHostProgram (GUARD_EXEC_PREFIX: src/guard-entry.ts:23-27): one command string, "exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /bin/sh -c '<wrapper>' <node> <launcher> <host> <event> --entry=<token>".
+      // src/hook-wrappers.ts accountHostProgram (GUARD_EXEC_PREFIX: src/guard-entry.ts:23-27): one command string, "exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /bin/sh -c '<wrapper>' <node> <launcher> <host> <event> --entry=<token>".
       assert.ok(command.startsWith("exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /bin/sh -c '"), event + ": the fixed environment and shell: " + command.slice(0, 80));
-      // src/protect.ts:1294 (tail) and :1305-1306: after the quoted wrapper, the runtime, the launcher, the host, the event and entryArgument("project"), each as written (shellQuote, :1424, leaves these words bare).
+      // src/hook-wrappers.ts accountHostProgram (tail and args): after the quoted wrapper, the runtime, the launcher, the host, the event and entryArgument("project"), each as written (src/shell-quote.ts shellQuote leaves these words bare).
       assert.ok(command.endsWith("' " + real.node + " " + real.launcher + " " + agent + " " + event + " " + PROJECT_ENTRY), event + ": the runtime, the launcher, the host, the event, the entry word: " + command.slice(-200));
       assert.equal(command.split(" " + real.launcher + " ").length, 2, "the launcher is named once");
       return command.replace(" " + real.launcher + " ", () => " " + standIn + " ");
     };
     const host = (event) => { const r = spawnSync("/bin/sh", ["-c", entry(event)], { cwd: p.dir, env: { PATH: "/usr/bin:/bin", HOME: real.home }, input: "{}", encoding: "utf8", timeout: 60_000 }); return { status: r.status, stdout: r.stdout, stderr: r.stderr }; };
-    // A guard event: any exit but 0 and 2 is a refusal (src/protect.ts:1242 installedWrapper finish(): "*) startup" for Codex, "*) exit 2" elsewhere).
+    // A guard event: any exit but 0 and 2 is a refusal (src/hook-wrappers.ts installedWrapper finish(): "*) startup" for Codex, "*) exit 2" elsewhere).
     assert.deepEqual(host(guardEvent), { status: 2, stdout: "", stderr: wantStderr }, agent + " " + guardEvent + ": a guard that exits 7");
-    // Another event (src/protect.ts:1263): the wrapper's last words are "exec <fixed environment> <node> <launcher> ...": the exit is passed through unchanged.
+    // Another event (src/hook-wrappers.ts installedWrapper, its last line): the wrapper's last words are "exec <fixed environment> <node> <launcher> ...": the exit is passed through unchanged.
     assert.equal(host(otherEvent).status, 7, agent + " " + otherEvent + ": passed through unchanged");
   };
   arm("codex", "PreToolUse", "SessionStart", NO_ANSWER);
@@ -375,14 +375,16 @@ test("A1 6bce7bed (route.test.mjs \"post5-10 F4: init and choose 2 print a few p
   assert.equal(plain.code, 0, plain.stderr);
   // The state folder init uses: <IRONTRELLIS_HOME>/projects/<the first 16 hex of sha256(project path)> (src/state-paths.ts:27-28 defaultStateDir, :36-39 initHistoryPath).
   const stateDir = (at) => join(at.ith, "projects", createHash("sha256").update(at.dir, "utf8").digest("hex").slice(0, 16));
-  // src/cli.ts:265 and :269 initCommand, the account platform's lines (short: src/protect.ts:1426-1427 homeShort).
+  // src/cli.ts:265 and :269 initCommand, the account platform's lines (short: src/shell-quote.ts homeShort).
   assert.equal(plain.stdout.split("\n")[0], "Prepared " + short(p.dir) + " for Claude Code. Run install before using the hooks.", "the first line");
   assert.equal(plain.stdout.split("\n")[1], "Its history and keys are in " + short(stateDir(p)) + "/, outside the project: back that folder up separately.", "the second line, ~ for the home");
   // src/cli.ts:249 (the command), :275 (the two lines: init prints no --dry-run, so "repeat with --write" is its sentence) and :290 ("next:").
   assert.ok(plain.stdout.includes("\nnext:\n  irontrellis-hook install claude-code --scope project --dir " + p.dir + "\n  # Review the preview, then repeat with --write in your own terminal.\n"), "the scoped install command and what to do with it: " + plain.stdout);
   assert.doesNotMatch(plain.stdout, /install claude-code --write|plugin route|choose/, "no rc.3 install line, no route talk");
-  // src/cli.ts:271: an empty line, the heading (the history as src/protect.ts:1442-1445 shellPath writes it), one line for each note, a final newline.
-  const warned = plain.stderr.split("\n"), notes = warned.slice(2, -1);
+  // src/cli.ts initCommand (beforeHistoryWrite): what stays in the history, one line, before anything is written.
+  // src/cli.ts:271: an empty line, the heading (the history as src/shell-quote.ts shellPath writes it), one line for each note, a final newline.
+  const [stays, ...warned] = plain.stderr.split("\n"), notes = warned.slice(2, -1);
+  assert.ok(stays.startsWith("These names stay in the history for good; "), "what stays comes first: " + plain.stderr);
   assert.deepEqual([warned[0], warned[1], warned.at(-1)], ["", "Warnings (irontrellis doctor " + short(join(stateDir(p), "history.jsonl")) + " explains them; --verbose shows every note):", ""], "the warnings: the heading, word for word: " + plain.stderr);
   assert.ok(notes.length >= 3 && notes.every((n) => /^  - [^\n]+$/.test(n)), "the warnings, one line each: " + plain.stderr);
   // The notes init always gives for a new history on an account platform (src/setup.ts:253, :338, :443-444); others depend on the account's settings files and its receipt folder.
@@ -416,7 +418,7 @@ test("A1 baf19770 (route.test.mjs \"MR-481 item 3: install reads Claude Code's E
   const on = JSON.stringify({ disableAllHooks: false }), off = JSON.stringify({ disableAllHooks: true });
   mkdirSync(claude, { recursive: true });
   assertPreview(dryRun(p), p, "no settings file switches hooks off");
-  // src/guard-account-publish.ts:186-203 hostState: the user, project and local files in that order (src/protect.ts:1101-1102);
+  // src/guard-account-publish.ts:186-203 hostState: the user, project and local files in that order (src/guarded-paths.ts claudeSettingsFiles);
   // the last file that holds disableAllHooks decides (:197-200); check(!disabled) (:203).
   writeFileSync(project, off);
   assertRefused(dryRun(p), NOT_VERIFIED, "the project file switches every hook off");
@@ -496,7 +498,7 @@ test("A1 ed8c87dc (mr465-plugin-shell.test.mjs \"MR-473 POSIX contrast: /bin/sh,
   const status = p.run(["choose", "--status"]);
   assert.deepEqual([status.code, status.stderr, status.stdout], [0, "", statusRecorded("match")]);
   assert.equal(p.run(["statusline"]).stdout, STATUS_RECORDED);
-  // The entry script the install wrote for Claude Code (src/protect.ts:1268-1279 claudeEntryScript; src/guard-entry.ts:23-27 GUARD_EXEC_PREFIX): #!/bin/sh, then the fixed environment and /bin/sh; byte for byte the script of this release.
+  // The entry script the install wrote for Claude Code (src/hook-wrappers.ts claudeEntryScript; src/guard-entry.ts:23-27 GUARD_EXEC_PREFIX): #!/bin/sh, then the fixed environment and /bin/sh; byte for byte the script of this release.
   const script = readFileSync(join(real.guard, "claude-entry"), "utf8");
   assert.ok(script.startsWith("#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /bin/sh -c '"), "the entry script: " + script.slice(0, 90));
   assert.equal(createHash("sha256").update(script).digest("hex"), CLAUDE_ENTRY_SHA256, "the entry script is the one this release approves");

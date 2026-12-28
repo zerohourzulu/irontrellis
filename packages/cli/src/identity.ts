@@ -8,7 +8,7 @@ import { inputPathExists, readInputFileSync, resolveInputPath } from "@ramex-lab
 import { readTrustedFile } from "./trusted-file.ts";
 import {
   RECORD_CHAIN_VERSION, historyIdentityOf, identityCredentials, identityMismatches, identityReport, openHistoryStore, parsePublicKey,
-  type ExpectedIdentity, type HistoryIdentity, type IdentityMismatch, type OwnerKey,
+  type ExpectedIdentity, type HistoryIdentity, type IdentityMismatch, type OwnerKey, type OwnerKeyEpoch,
 } from "@ramex-labs/irontrellis";
 import { UsageError, list, str, type OptionSpec, type Parsed } from "./args.ts";
 import { withFields } from "./refusal-text.ts";
@@ -29,9 +29,13 @@ export type IdentityView = Readonly<{
   ownerKeys: readonly string[] | null;
   expected: Readonly<{ historyId: string | null; ownerKeys: readonly string[] | null }>;
   mismatches: readonly Mismatch[];
+  /** Given with the right history id: the given keys that are not first keys but later owner keys of this history, when that is all that differs. */
+  laterOwnerKeys?: readonly LaterOwnerKey[];
   /** verify: the HISTORY_CHANGED line when the file changed between the identity read and the verification. */
   changed?: string;
 }>;
+
+export type LaterOwnerKey = Readonly<{ key: string; fromPosition: number }>;
 
 const HISTORY_ID = /^0x[0-9a-fA-F]{64}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -78,16 +82,16 @@ const credentialsOf = (keys: readonly OwnerKey[]): readonly string[] => identity
 export const afterIdentityForVerify = (): void => { ownSeam(IDENTITY, "afterIdentity")?.(); };
 
 /** One read-only open (no remote witness): the identity, and the head hashes to place a head on this file's chain. */
-function readFile(path: string): Readonly<{ identity: Identity; hashes: readonly string[] }> {
+export function readIdentity(path: string): Readonly<{ identity: Identity; epochs: readonly OwnerKeyEpoch[]; hashes: readonly string[] }> {
   const store = openHistoryStore(path, { inspect: true, witness: false });
   try {
     const state = store.state();
-    return { identity: historyIdentityOf(state), hashes: state.eventHistoryHashes };
+    return { identity: historyIdentityOf(state), epochs: state.ownerKeyEpochs, hashes: state.eventHistoryHashes };
   } finally { store.close(); }
 }
 
 /** The identity a history file states (read-only, no remote witness). Throws what the open throws for a damaged file. */
-export const identityOfFile = (path: string): Identity => readFile(path).identity;
+export const identityOfFile = (path: string): Identity => readIdentity(path).identity;
 
 /**
  * After the verification: a `HISTORY_CHANGED` failure line when the file is no longer the one whose identity was checked
@@ -96,8 +100,8 @@ export const identityOfFile = (path: string): Identity => readFile(path).identit
  */
 export function changedSince(path: string, first: Identity, head: Readonly<{ hash: string; position: number }> | undefined): string | undefined {
   ownSeam(IDENTITY, "beforeRecheck")?.();
-  let again: ReturnType<typeof readFile>;
-  try { again = readFile(path); } catch (error) {
+  let again: ReturnType<typeof readIdentity>;
+  try { again = readIdentity(path); } catch (error) {
     return `HISTORY_CHANGED: the file could not be read again after the verification (${error instanceof Error ? error.message : String(error)}), so the identity checked first may not be the verified file's`;
   }
   if (again.identity.historyId !== first.historyId) return `HISTORY_CHANGED: the history id changed during the verification: ${first.historyId} was checked, the file now has ${again.identity.historyId}`;
@@ -125,17 +129,29 @@ export function identityOfView(genesisEventHash: string, epochs: readonly Readon
 /** Each part that was given and does not match; the key sets are compared as sets (core's comparison). */
 export const mismatchesOf = (expected: Expected, found: Identity): readonly Mismatch[] => identityMismatches(expected, found);
 
+/**
+ * After a planned key change the owner's present key is not a first key. With the right history id given, and when every given key
+ * that is not a first key is a later owner key by this history's own signed key changes: those keys. Undefined otherwise.
+ */
+export function laterOwnerKeys(expected: Expected | undefined, found: Identity | undefined, epochs: readonly OwnerKeyEpoch[]): readonly LaterOwnerKey[] | undefined {
+  if (expected?.ownerKeys === undefined || expected.historyId === undefined || expected.historyId !== found?.historyId.toLowerCase()) return undefined;
+  const others = expected.ownerKeys.filter((key) => !found.ownerKeys.includes(key));
+  const later = others.flatMap((key) => epochs.filter((e) => credentialsOf(e.keys).includes(key)).slice(0, 1).map((e) => ({ key, fromPosition: e.fromPosition })));
+  return others.length > 0 && later.length === others.length ? later : undefined;
+}
+
 /** `found` parts are null when not established (an unreadable file, or keys of a view that did not verify). */
-export function identityView(expected: Expected | undefined, found: Readonly<{ historyId: string | null; ownerKeys: readonly string[] | null }> | undefined, mismatches: readonly Mismatch[], changed?: string): IdentityView {
+export function identityView(expected: Expected | undefined, found: Readonly<{ historyId: string | null; ownerKeys: readonly string[] | null }> | undefined, mismatches: readonly Mismatch[], changed?: string, later?: readonly LaterOwnerKey[]): IdentityView {
   const report = identityReport(expected, found, mismatches);
   return {
-    ...(changed === undefined ? {} : { changed }),
+    ...(changed === undefined ? {} : { changed }), ...(later === undefined ? {} : { laterOwnerKeys: later }),
     ...report, confirmed: changed === undefined && report.confirmed,
   };
 }
 
 /** The closing sentence on what the identity rests on. */
 export function identityCaveat(v: IdentityView): string {
+  if (v.laterOwnerKeys !== undefined) return `The history id is the one you gave. ${v.laterOwnerKeys.map((k) => `${k.key} is a later owner key in this file (from position ${k.fromPosition})`).join("; ")}, not one of its first owner keys. Ask the history's owner for the first owner keys: a key change does not change them.`;
   if (v.mismatches.length > 0) return "This is not the history you named: its identity differs from the values you gave.";
   if (v.changed !== undefined) return "The file changed while it was being verified, so the identity checked first may not be the verified file's: nothing it states is established. Verify a copy nothing else writes to.";
   if (v.confirmed) return "The history id and the first owner keys match the values you gave from outside the file.";

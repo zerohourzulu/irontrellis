@@ -1,6 +1,6 @@
 // Genuine native Q-fault consumer controls, not the complete five-by-condition matrix.
 // Existing offline privileged reports are synthetic; no external chain/VM qualification.
-import test, { after } from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';

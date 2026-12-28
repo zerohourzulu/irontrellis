@@ -29,10 +29,10 @@ function render(error, json) {
   return json ? JSON.parse(stdout).error : stderr;
 }
 
-async function beforePreparation(t, mixed) {
+async function beforePreparation(t, mixed, timing) {
   const { history, cosignDir } = await twoOfTwo(t, { versionSet: "2.3", nextKey: false });
   const { owner, reader } = await openWriter({ history, command, cosignDir, json: true },
-    { dir: cosignDir, deadline: Date.now() - 1, monotonicDeadline: performance.now() - 1 });
+    { dir: cosignDir, ...(timing ?? { deadline: Date.now() - 1, monotonicDeadline: performance.now() - 1 }) });
   try {
     const head = owner.observe().head;
     const choices = [disposition("owner commit-next-key --reset-policy", "1")];
@@ -83,4 +83,16 @@ test("mixed owner commands stay INVALID_INPUT even when the directory deadline h
   assert.equal(output.code, "INVALID_INPUT");
   assert.deepEqual(output.context, error.detail);
   assert.match(render(error, false), /INVALID_INPUT \[MIXED_PATHS\]/);
+});
+
+test("a fractional Core deadline stays INVALID_INPUT in JSON and text", async t => {
+  const error = await beforePreparation(t, false, { deadline: Date.now() + 60_000.5, monotonicDeadline: performance.now() + 60_000 });
+  assert.deepEqual(error.detail, { reason: "COSIGN_DEADLINE_INVALID" });
+  assert.deepEqual(codeOf(error), { code: "INVALID_INPUT", detail: error.message, context: error.detail });
+  const output = render(error, true);
+  assert.equal(output.code, "INVALID_INPUT");
+  assert.deepEqual(output.context, error.detail);
+  const text = render(error, false);
+  assert.match(text, /INVALID_INPUT \[COSIGN_DEADLINE_INVALID\]/);
+  assert.doesNotMatch(text + JSON.stringify(output), /COSIGN_TIMEOUT|DEADLINE_PASSED|deadline passed|--cosign-timeout/);
 });

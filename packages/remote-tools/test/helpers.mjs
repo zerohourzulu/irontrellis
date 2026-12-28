@@ -10,13 +10,13 @@ import { tracked } from "./support/tmp.mjs";
 
 export const code=expected=>error=>error.code===expected||error.message===expected;
 let historyNumber=0;
-export async function setup(t,{versionSet,createOwner=createLocalAttemptOwner,tools=remote.REFERENCE_TOOLS,hooks,historyName,headAuthenticationPolicy='COORDINATOR_AUTHENTICATED',serviceId:configuredServiceId,registryAccount='synthetic',destinationFactory=remote.createCooperativeDestination,destinationConfig={}}={}){
+export async function setup(t,{sideFileWitness=false,versionSet,createOwner=createLocalAttemptOwner,tools=remote.REFERENCE_TOOLS,hooks,historyName,headAuthenticationPolicy='COORDINATOR_AUTHENTICATED',serviceId:configuredServiceId,registryAccount='synthetic',destinationFactory=remote.createCooperativeDestination,destinationConfig={}}={}){
   const dir=realpathSync(tracked(mkdtempSync(join(tmpdir(),'irontrellis-cooperative-')))),directory=join(dir,'destination');mkdirSync(directory,{mode:0o700});
   const coordinator=generateKeyPairSync('ed25519'),provider=generateKeyPairSync('ed25519');
   const serviceId=configuredServiceId??('destination:'+randomUUID());let clock=100;
   const registry=remote.createToolRegistry({serviceId,account:registryAccount,tools}),account=generateKeyPair('ed25519','key:bea');
   const local={historyFile:join(dir,'history.jsonl'),domain:createLocalDomain(),owner:'operations',controller:'operator',now:()=>clock,
-    session:'session:bea',signHash:signHashWith(account),witness:false,...(versionSet===undefined?{}:{versionSet})};
+    session:'session:bea',signHash:signHashWith(account),...(sideFileWitness?{}:{witness:false}),...(versionSet===undefined?{}:{versionSet})};
   const owner=await createOwner(local);
   await owner.createAgent({id:'bea'});await owner.createRole({id:'operator'});
   await owner.appoint({agent:'bea',role:'operator',tenure:'shift:1',number:1});

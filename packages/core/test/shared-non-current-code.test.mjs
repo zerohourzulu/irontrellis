@@ -101,3 +101,30 @@ test("A-38.4 nonCurrentSessionCode is about the session only: a current session 
   await f.shared.close();
   assert.throws(() => recording.nonCurrentSessionCode({ action: "read", resource: "incident:42" }), (e) => e.code === "READ_UNAVAILABLE");
 });
+
+test("A-52.2: a session of a migrated prefix without an end date is not current: permission() refuses as a call does, and the refusal code is SESSION_EXPIRED (the grants allow)", async (t) => {
+  const { FORMAT1_TEST_TOOLING } = await import("../src/internal-format1.ts");
+  const { openHistoryStore } = await import("../src/store.ts");
+  const { loadOwnerKeyFile, signControlEvent } = await import("../src/signer.ts");
+  const directory = tracked(mkdtempSync(join(tmpdir(), "irontrellis-noncurrent-old-")));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const source = join(directory, "format1.jsonl"), historyFile = join(directory, "history.jsonl"), now = () => 1000;
+  const old = { format: core.TRELLIS_FORMAT, [FORMAT1_TEST_TOOLING]: true }, pair = generateKeyPair("ed25519", "key:old");
+  const writer = await core.createLocalAttemptOwner({ historyFile: source, domain: core.createLocalDomain(old), owner: "operations", controller: "operator", now, ...old });
+  await writer.createAgent({ id: "bea" });
+  await writer.grant({ id: "read", to: "bea", actions: ["read"], resources: ["incident:42"], expiresAt: GRANT_EXPIRES });
+  writer.close();
+  // The owner API asks for an end date in every format; a format-1 record may lack it, so the admission is signed and appended here.
+  const signer = loadOwnerKeyFile(`${source}.owner-key.json`), format1 = openHistoryStore(source, { signer, witness: false, readOnlyFormats: false, [FORMAT1_TEST_TOOLING]: true });
+  format1.append(await signControlEvent(signer, { id: "event:old", type: "RUNTIME_SESSION_ADMITTED", timestamp: 1000, data: { sessionId: "session:old", agentId: "bea", controllerId: "operator",
+    controlEpoch: 1, credentialKeyId: "key:old", credentialScheme: pair.scheme, credentialPublicKey: pair.credential } }, format1.state().genesis.domain, format1.head(), "sha256"));
+  format1.close();
+  assert.deepEqual((await core.migrateHistory({ source, target: historyFile, now })).sessionsWithoutExpiry, ["session:old"]);
+  const store = openHistoryStore(historyFile, { inspect: true, witness: false }), domain = store.state().genesis.domain;
+  store.close();
+  const shared = await openGatewaySharedCore({ historyFile, domain, owner: "operations", controller: "operator", now, witness: false, session: "session:old", signHash: signHashWith(pair) });
+  t.after(() => shared.close().catch(() => {}));
+  const request = { action: "read", resource: "incident:42" };
+  const answer = await (async () => shared.permission(request))().then((p) => p.decision, (e) => e.code);
+  assert.deepEqual([answer, shared.recording().nonCurrentSessionCode(request)], ["RUNTIME_NOT_CURRENT", "SESSION_EXPIRED"]);
+});

@@ -6,6 +6,7 @@ import { classifyRelayWrite, relayAnchoredProposal, relayCallDecision, relayCode
 import { GatewayError, check, codeOf, data, exact, type HashAlgorithm } from "./data.ts";
 import { checkStorageGeneration, type StorageBinding } from "./storage-generation.ts";
 import { h2Await } from "./h2-trace.ts";
+import { operatorLine } from "./operator-output.ts";
 import { observeRelayHost } from "./history-read-observation.ts";
 import type { RecordReadFacts, RecordReadSelector, RelayHostFacts } from "@ramex-labs/irontrellis/adapter";
 import type { RecordReadOperation, RetainedRequestReader } from "./retained-request.ts";
@@ -34,7 +35,7 @@ export function relayLiveReasons(now: () => number) {
         if (oldest !== undefined) entries.delete(oldest);
       }
       entries.set(intentId, Object.freeze({ liveReason, liveReasonAt }));
-      process.stderr.write(`irontrellis-mcp: relay ${intentId}: ${liveReason}\n`);
+      operatorLine(`irontrellis-mcp: relay ${intentId}: ${liveReason}\n`);
     },
     forget(intentId: string) { entries.delete(intentId); },
     read(intentId: string): RelayLiveReason { return entries.get(intentId) ?? Object.freeze({ liveReason: null, liveReasonAt: null }); },
@@ -206,7 +207,7 @@ export function createRelayBinding(input: Readonly<{
         const result = await expire(writer, record.intentId, operation), refusal = stop("EXPIRED", result);
         if (refusal !== undefined) {
           if (ownIntent === record.intentId && !(result.kind === "REFUSED" && ["RELAY_CLOSED", "RELAY_NOT_PENDING"].includes(result.code))) return refusal;
-          if (result.kind === "COMMITTED" || result.kind === "UNKNOWN") process.stderr.write(`irontrellis-mcp: relay ${record.intentId}: ${refusal.reason}\n`);
+          if (result.kind === "COMMITTED" || result.kind === "UNKNOWN") operatorLine(`irontrellis-mcp: relay ${record.intentId}: ${refusal.reason}\n`);
         }
       }
       if (read.overdueNext === null) { cursor = null; return undefined; }
@@ -260,7 +261,7 @@ export function createRelayBinding(input: Readonly<{
         return decide(context, writer, operation);
       return stop("ANCHORED", anchored);
     },
-    describe(reason: string) { return relayCodeMessage("call", reason); },
+    describe(reason: string, maybeSent = false) { return relayCodeMessage("call", reason, maybeSent); },
   });
 }
 export type RelayBinding = ReturnType<typeof createRelayBinding>;

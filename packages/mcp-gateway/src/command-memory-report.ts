@@ -3,13 +3,8 @@ export {finishCommandMemoryReport} from "@ramex-labs/irontrellis/internal-memory
  * only after facts close. This module does not certify measurement coverage. */
 import {captureData} from "@ramex-labs/irontrellis/internal-memory/gateway";
 import {EngineError} from "@ramex-labs/irontrellis/internal-memory/gateway";
-const ordinary = ['events','admissions','historyBytes'] as const;
-const bounded = [...ordinary,'stateRecords','migratedPrefixEvents','indexEntries','plannedPositions','largestBody',
- 'tables','bodiesInMemory','buffers','staging','commandTables','eventCacheLineBytes','hydratedBodyBytes','pinnedBodyBytesPeak',
- 'residentPopulationBodyBytes','commandListEntries','workFileLiveBytes','workFileAppendedBytes','workFileLength','workFileCompactions'] as const;
 const unsupported = ():never => {throw new EngineError('READ_UNAVAILABLE','PROJECTION_UNSUPPORTED',{reason:'PROJECTION_UNSUPPORTED',field:'memory'});};
 const safe = (n:unknown):number => typeof n==='number' && Number.isSafeInteger(n) && n>=0 && !Object.is(n,-0) ? n : unsupported();
-const add = (a:number,b:number) => safe(a+b);
 const mul = (a:number,b:number) => safe(a*b);
 const completedRss=new WeakMap<object,number>();
 /** Internal caller invokes only after its mandatory cleanup has returned successfully. */

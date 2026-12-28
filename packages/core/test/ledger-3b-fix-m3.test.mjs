@@ -9,7 +9,7 @@
 // Red on the parent (M2 commit): on the stage-3A ledger the first scope's 4 MiB store and payload stay alive after the
 // scope and after close (the provider closures share withScratchSlots' context); the closed pool's slab stays alive until
 // a later audit refreshes the provider's snapshot.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import v8 from 'node:v8';
 import vm from 'node:vm';

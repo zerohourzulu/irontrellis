@@ -10,7 +10,7 @@
  *   pnpm --filter @ramex-labs/irontrellis build
  *   node conformance/v2-version-set-2-4/generate.mjs            # write
  *   node conformance/v2-version-set-2-4/generate.mjs --check    # exit 1 when a fresh generation differs from the files
- *   node conformance/run.mjs --suite v2-version-set-2-4 --adapter conformance/adapters/node.mjs
+ *   node scripts/with-test-seams.mjs conformance/run.mjs --suite v2-version-set-2-4 --adapter conformance/adapters/node.mjs
  *
  * Deterministic: fixed seeds (MANIFEST.json `keys`), fixed ids and generation ids, a counter for event ids and a fixed
  * clock. The expectations are this engine's own answers (packages/core/dist); they are not acceptance.

@@ -1,5 +1,5 @@
 // Next 25. Exercise only the private translations and the existing in-memory H2 trace.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { h2Trace } from "../../core/test/support/seams-live.mjs";
 import { coreBeforeInvokeReason } from "../../core/src/before-invoke-failure.ts";

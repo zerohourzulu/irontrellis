@@ -1,3 +1,4 @@
+import { SetOperations } from "./set-operations.ts";
 /** Private component only: authenticated read ports + touched-key COW drafts.
  * Base stays stable during a synchronous trial. No durable/cache/commit writer is accepted.
  */
@@ -71,10 +72,10 @@ export class MapOverlay<K,V,B=V> implements Map<K,V> {
   delta(){this.#life.check();return {cleared:this.#cleared,deleted:this.#deleted.values(),changed:this.#changed.entries(),added:this.#added.entries()};}
   stats():Readonly<{replacedOrProjected:number;added:number;deletedBase:number;cleared:boolean}>{this.#life.check();return Object.freeze({replacedOrProjected:this.#changed.size,added:this.#added.size,deletedBase:this.#deleted.size,cleared:this.#cleared});}
 }
-export class SetOverlay<T> implements Set<T> {
+export class SetOverlay<T> extends SetOperations<T> implements Set<T> {
   readonly [Symbol.toStringTag]="Set";
   readonly #map:MapOverlay<T,T>;
-  constructor(base:SetRead<T>,life?:Life){this.#map=new MapOverlay({get size(){return base.size;},has:v=>base.has(v),get:v=>base.has(v)?v:undefined,keys:()=>base.values()},undefined,life);}
+  constructor(base:SetRead<T>,life?:Life){super();this.#map=new MapOverlay({get size(){return base.size;},has:v=>base.has(v),get:v=>base.has(v)?v:undefined,keys:()=>base.values()},undefined,life);}
   get size():number{return this.#map.size;}
   has(value:T):boolean{return this.#map.has(value);}
   add(value:T):this{this.#map.set(value,value);return this;}

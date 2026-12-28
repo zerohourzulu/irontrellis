@@ -60,7 +60,9 @@ export function sshKeygen(dir, name, comment = name) {
  */
 export async function startSshAgent(t, dir) {
   const socket = join(dir, "agent.sock");
-  const child = spawn(SSH_AGENT, ["-a", socket, "-D"], { stdio: ["ignore", "ignore", "pipe"] });
+  // Nobody to ask, for the agent as for ssh-add: on a machine with a desktop it would open a window and wait for a person.
+  const alone = { ...process.env, SSH_ASKPASS: "/nonexistent", SSH_ASKPASS_REQUIRE: "never", DISPLAY: "", WAYLAND_DISPLAY: "" };
+  const child = spawn(SSH_AGENT, ["-a", socket, "-D"], { stdio: ["ignore", "ignore", "pipe"], env: alone });
   let exited = false;
   child.on("exit", () => { exited = true; });
   t.after(() => { if (!exited) child.kill("SIGKILL"); });
@@ -74,7 +76,7 @@ export async function startSshAgent(t, dir) {
     if (Date.now() > deadline) throw new Error("timed out waiting for the ssh-agent socket to accept a connection");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  const env = { ...process.env, SSH_AUTH_SOCK: socket, SSH_ASKPASS: "/nonexistent", SSH_ASKPASS_REQUIRE: "never", DISPLAY: "" };
+  const env = { ...alone, SSH_AUTH_SOCK: socket };
   const ssh = (args) => {
     const result = spawnSyncBounded(SSH_ADD, args, { encoding: "utf8", env }, 60_000);
     if (result.status !== 0) throw new Error(`ssh-add ${args.join(" ")} failed: ${result.stderr}`);
@@ -105,9 +107,10 @@ export const localSocketPath = (dir, name) => process.platform === "win32" ? `\\
  * "ok" (real signatures), "wrong-signature" (a valid signature by another key), "flipped" (one bit off), "malformed"
  * (a 10-byte signature), "rsa-type" (the signature labelled rsa-sha2-512), "silent" (never answers a sign request),
  * "refuse" (SSH_AGENT_FAILURE). `requests` records every sign request's data. `signatureType` (MR-496): the algorithm name the
- * sign answer carries, in place of the behaviour's ("ssh-ed25519", or "rsa-sha2-512" for "rsa-type").
+ * sign answer carries, in place of the behaviour's ("ssh-ed25519", or "rsa-sha2-512" for "rsa-type"). `listen` false: no
+ * socket; the test hands `server` a connection itself (server.emit("connection", stream)).
  */
-export async function startFakeAgent(t, dir, { keys = [], behaviour = "ok", name = "fake.sock", signatureType } = {}) {
+export async function startFakeAgent(t, dir, { keys = [], behaviour = "ok", name = "fake.sock", signatureType, listen = true } = {}) {
   const socket = localSocketPath(dir, name);
   const requests = [];
   const other = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, 7)]), format: "der", type: "pkcs8" });
@@ -141,6 +144,7 @@ export async function startFakeAgent(t, dir, { keys = [], behaviour = "ok", name
       }
     });
   });
+  if (!listen) return { socket, requests, server };
   await new Promise((resolve) => server.listen(socket, resolve));
   t.after(() => new Promise((resolve) => server.close(() => resolve())));
   return { socket, requests, server };

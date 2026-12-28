@@ -2,7 +2,7 @@
 // class and its code, or a Node system error's code and errno; never a name or code an arbitrary error (a custom store, an
 // adapter) carries, since those can hold operator data. It reads own data properties only (a getter is never called) and never
 // throws, so a post-effect failure still returns its reconciliation result.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { causeOf } from "../src/coordinators.ts";
 import { EngineError } from "../src/errors.ts";

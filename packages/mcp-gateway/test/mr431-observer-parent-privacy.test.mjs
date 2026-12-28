@@ -2,7 +2,7 @@
 // comparison runs (never skipped) and a group-readable folder is still refused; where the product's ownerOnlyModeEnforced()
 // is false (Windows) the comparison is skipped, its premise (no process.getuid, synthesised 0o666 bits) is checked instead,
 // and the skip carries a reason that AT110 turns into a counted skipped subtest.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { join } from 'node:path';

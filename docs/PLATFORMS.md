@@ -6,7 +6,7 @@ The short version: Linux and macOS are the documented development and CI targets
 
 ## 1. Where it runs
 
-| Platform | Status | CI jobs defined in `.github/workflows/ci.yml` |
+| Platform | Status | CI jobs, defined in `.github/workflows/ci.yml` (macOS: `ci-macos-*.yml`) |
 |---|---|---|
 | Linux | A documented development and CI target | `ubuntu-latest` with Node 24 and 22; the install check also on Node 22.18.0 |
 | macOS | A documented development and CI target | `macos-latest` with Node 24 and 22; the install check also on Node 22.18.0 |
@@ -20,6 +20,8 @@ The last column lists jobs, not passes: check a release's CI results before call
 | Python 3.11 or later | Only the frozen Python verifier |
 
 Each package's own manifest and installed-platform checks are authoritative.
+
+On an older Node.js these commands say “IronTrellis requires Node 22.18.0 or later.” and stop. `irontrellis` exits with 1. `irontrellis-mcp-gateway`, `irontrellis-mcp-ops` and `irontrellis-evidence` exit with 2.
 
 **A stock Ubuntu 24.04 image needs one extra package for the install check.** The install check (`pnpm verify:install`) builds the Python package in fresh virtual environments, and a stock Ubuntu 24.04 image lacks the module that creates them. Without it, the Python step fails ("ensurepip is not available") and the steps after it are skipped. Install the package first, as root or with `sudo`:
 
@@ -42,15 +44,15 @@ Network shares and cloud-synchronized folders don't provide the locking and roll
 
 ## 3. Windows: ACLs instead of modes, and full paths
 
-On Linux and macOS, IronTrellis refuses secret files that other users can read. On Windows, it neither checks for this exposure nor refuses the file. You must protect owner keys and other secrets with access control lists (ACLs).
+On Linux and macOS, IronTrellis refuses owner keys, gateway keys, a `--session-key` file and a Vault token file that other users can read. It still uses the hook's session and connector keys and a witness token kept beside the history; `irontrellis doctor` warns about those (`SECRET_FILE_MODE`). On Windows, it neither checks for this exposure nor refuses the file. You must protect owner keys and other secrets with access control lists (ACLs).
 
 | | Linux and macOS | Windows |
 |---|---|---|
-| A secret file other users can read | Refused by IronTrellis | Not detected; the directory's ACL must prevent it |
+| A secret file other users can read | Refused, or a warning by `doctor` (above) | Not detected; the directory's ACL must prevent it |
 | A command's work file (`snapshot`, `verify`, `inspect`) | Mode 0600 in a 0700 folder of this user; no name while it holds data | In a folder IronTrellis restricts to you, administrators and the system with `icacls.exe`, and checks; no name while it holds data |
 | Flushing a snapshot's folders to disk | Done | Not done; NTFS journals folder changes |
 | The account `snapshot`, `verify` and `inspect` run as | Any | A user account, a virtual service account (`NT SERVICE\<name>`), an application pool identity, LOCAL SERVICE or NETWORK SERVICE; any other (SYSTEM, for example) is refused with `EACCOUNT` |
-| Publishing a witnessed key rotation | A rename by IronTrellis | A rename by Windows PowerShell from `System32`, approved by an administrator: `irontrellis windows approve-helper --history <file>` in a terminal opened as administrator; on a local NTFS disk only |
+| Publishing a witnessed key rotation with dispositions | A rename by IronTrellis | A rename by Windows PowerShell from `System32`, approved by an administrator: `irontrellis windows approve-helper --history <file>` in a terminal opened as administrator; on a local NTFS disk only |
 
 - **Set folder ACLs before creating secrets** so files inherit them. [Check access](reference/operator-integrations-platforms.md#windows-specific-contracts) as the service account.
 - **Deny the agent's account access to owner credentials.**
@@ -59,13 +61,15 @@ On Linux and macOS, IronTrellis refuses secret files that other users can read. 
 
 The approval is a record that an administrator knew about and allowed the helper, not a security control: the helper runs with the user's own rights and does only what that user could do. ([Details](reference/operator-integrations-platforms.md#windows-specific-contracts).)
 
+**What to protect on Windows.** IronTrellis doesn't check who can read or change its files there. Give each folder only to the accounts that need it: [the list](reference/operator-integrations-platforms.md#what-to-protect-on-windows).
+
 **Other Windows differences**
 
-- **Restart in place.** Linux and macOS commands restart once with heap flags. Windows lacks `process.execve`. A large history can cause an owner write to fail with `OWNER_WRITE_HEAP_TOO_SMALL`. The message gives the required `NODE_OPTIONS`.
+- **Restart in place.** On Linux, some commands that write restart once with a larger heap limit ([which ones](OPERATOR.md#54-heap-for-large-histories)). macOS and Windows commands do not. A large history can cause an owner write to fail with `OWNER_WRITE_HEAP_TOO_SMALL`. The message gives the required `NODE_OPTIONS`.
 - **Cgroup limits**, read on Linux only; **FIFOs** and **`/dev/fd`** do not exist.
 - **Symbolic links.** Creating a link requires write access to the folder and either administrator rights or developer mode. On Windows, IronTrellis can read several files through symbolic links that it refuses on Linux and macOS. It can also write through a link to the log of rendered refusals.
 
-### Windows package limits in 1.0.0-rc.4
+### Windows package limits
 
 | Package | Windows behavior |
 | --- | --- |

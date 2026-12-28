@@ -1,4 +1,4 @@
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import { checkPreviews } from "./support/account-previews.mjs";
 
 test("cursor project previews leave the Mac account and handlers unchanged", {

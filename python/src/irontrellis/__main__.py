@@ -9,14 +9,16 @@ Every decision reads captured data; nothing here executes anything.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import sys
 import time
 from typing import Any
 
 from .authority import AUTHORIZATION_VERSION, authorize_state
-from .canonical import BigInt, json_loads, to_plain
-from .events import Format2Unsupported
+from .canonical import MAX_SAFE_INTEGER, BigInt, is_identifier, json_loads, to_plain
+from .events import UNKNOWN_EVENT_FORMAT, Format2Unsupported
 from .replay import replay
 from .store import StoreError, load_events, replay_history
 from .survives import derive_survives
@@ -36,6 +38,12 @@ def _utf8_output() -> None:
                 pass
 
 
+# What an accepting answer did not compare, said in the answer itself (python/README.md, "It does not detect truncation").
+VERIFY_NOT_COMPARED = ["the head note (<history>.head)", "the anchor log (<history>.anchors)", "the remote witnesses", "the published history id", "the published first owner keys",
+                       "a newer copy: a history cut short is ACCEPTED too"]
+RECEIPT_NOT_COMPARED = ["the history file", "the witness's latest head"]
+
+
 def _emit(value: Any) -> None:
     sys.stdout.write(json.dumps(to_plain(value), indent=2, ensure_ascii=False) + "\n")
 
@@ -52,7 +60,12 @@ def _replayed(path: str) -> tuple[Any, dict[str, Any]]:
         facts = {"store": {"format": stored.format, "records": len(stored.record_hashes), "lastRecordHash": stored.record_hashes[-1] if stored.record_hashes else None}}
     facts["replayMilliseconds"] = round((time.perf_counter() - started) * 1000, 1)
     if not result.accepted:
-        _emit({"status": "REJECTED", "code": result.code, "position": result.position, "reason": result.reason, **facts})
+        # An event format this package does not know: no verdict, so not a rejection (the library keeps the engine's answer).
+        unknown = result.code == "UNSUPPORTED_VERSION" and result.position == 0 and str(result.reason).endswith(UNKNOWN_EVENT_FORMAT)
+        # The advice for a rejection: a version to support, an input that is no history at all (no position), or a refused event.
+        advice = "UNSUPPORTED_VERSION" if result.code == "UNSUPPORTED_VERSION" else "INVALID_HISTORY" if result.position is None else "HISTORY_REJECTED"
+        added = {**({"error": row(advice)["sentence"]} if unknown else {}), **added_keys(advice)}
+        _emit({"status": "ERROR" if unknown else "REJECTED", "code": result.code, "position": result.position, "reason": result.reason, **added, **facts})
         sys.exit(1)
     return result, facts
 
@@ -66,12 +79,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
         # Same code as the TypeScript core's synchronous verify: the history names remote witnesses this check did not ask.
         notes.append(f"REMOTE_WITNESS_NOT_CONSULTED: {len(bound)} remote witness(es) are bound in this history but were not asked: this verifier does not speak "
                      "the witness protocol, so a restored older copy is not ruled out; verify with the witnesses (irontrellis verify) for that")
+    chain = {"chain": "OK"} if facts["store"] is not None else {"chain": "NOT_CHECKED", "chainReason": "events replayed; an array of events has no store records to check"}
     format2 = {} if result.state_root is None else {"stateRoot": result.state_root, "projectionHead": result.projection_head}
     _emit({
-        "status": "ACCEPTED", "format": state.format, "head": state.head, "eventCount": result.event_count, "chain": "OK", **format2,
+        "status": "ACCEPTED", "format": state.format, "head": state.head, "eventCount": result.event_count, **chain, **format2,
         "agents": sorted(state.agents), "authorities": len(state.authorities), "anchors": [{"head": a.head, "anchor": a.anchor, "eventId": a.event_id} for a in state.anchors],
         # The owner-signed policy minimum the newest binding records ({quorum, requireOnOpen, maxUnwitnessedEvents}; null without one).
-        "witnessBindings": bound, "witnessPolicyMinimum": bound_policy_of(state), "notes": notes,
+        "witnessBindings": bound, "witnessPolicyMinimum": bound_policy_of(state), "notes": notes, "notCompared": VERIFY_NOT_COMPARED,
         **facts,
     })
     return 0
@@ -108,6 +122,9 @@ def cmd_survives(args: argparse.Namespace) -> int:
     if result.state_root is not None:
         raise Format2Unsupported("survives")
     at = args.at if args.at is not None else state.head["canonicalTime"]
+    if not is_identifier(args.agent) or abs(at) > MAX_SAFE_INTEGER:  # the checks of survives_portable: an invalid question gets no answer
+        _emit({"established": False, "code": "INVALID_INPUT", **facts})
+        return 2
     if at < state.head["canonicalTime"]:
         _emit({"established": False, "code": "CAUSAL_TIME_INVALID", **facts})
         return 2
@@ -145,11 +162,16 @@ def cmd_verify_receipt(args: argparse.Namespace) -> int:
             receipt = document["latest"]["receipt"]
     result = verify_witness_receipt(receipt, args.verifier_key)
     if not result["ok"]:
+        if "unsupported" in result:
+            raise Format2Unsupported(result["unsupported"])
+        if result["reason"] == "NOTE_UNVERIFIED" and result["message"].startswith("INVALID_KEY: "):  # the caller's key, not the receipt
+            _emit({"status": "ERROR", "code": "INVALID_INPUT", "error": f"--verifier-key: {result['message']}", **added_keys("INVALID_INPUT")})
+            return 1
         _emit({"status": "INVALID", "reason": result["reason"], "message": result["message"]})
         return 1
     checkpoint = result["checkpoint"]
     _emit({"status": "VALID", "index": result["index"], "checkpoint": {"origin": checkpoint["origin"], "size": checkpoint["size"], "root": encode_base64(checkpoint["root"])},
-           "verifiedBy": result["verifiedBy"], "entry": _entry_summary(receipt["entry"])})
+           "verifiedBy": result["verifiedBy"], "entry": _entry_summary(receipt["entry"]), "notCompared": RECEIPT_NOT_COMPARED})
     return 0
 
 
@@ -179,7 +201,19 @@ def main(argv: list[str] | None = None) -> int:
     receipt.add_argument("--verifier-key", action="append", required=True, metavar="VKEY",
                          help="a trusted witness verifier key <name>+<hash>+<key> (repeatable)")
     receipt.set_defaults(run=cmd_verify_receipt)
-    args = parser.parse_args(argv)
+    given = sys.argv[1:] if argv is None else argv
+    shown = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(shown):
+            args = parser.parse_args(given)
+    except SystemExit as stop:
+        # Beside another argument, --help may be a value that a script passes on, and exit 0 would read as the command's own answer.
+        if stop.code in (0, None) and len(given) > (1 if given[0].startswith("-") else 2):
+            sys.stderr.write(shown.getvalue() + "\nnothing was done: --help stands alone or directly after the command. "
+                             "A value that begins with \"-\" goes in one word with its option (--option=value) or after \"--\".\n")
+            raise SystemExit(2) from None
+        sys.stdout.write(shown.getvalue())
+        raise
     _utf8_output()
     try:
         return args.run(args)

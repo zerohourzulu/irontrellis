@@ -300,7 +300,7 @@ test("f25 test 22: one line per hook refusal class (P3), written after a byte-id
     const ahead = openLocalOwner({ historyFile: historyOf(q), domain: c.domain, owner: c.owner, controller: c.controller, now: () => Date.now() + 600_000 });
     try { await ahead.createAgent({ id: "from-the-future" }); } finally { ahead.close(); }
     // The reply names how far ahead the head is, which differs by the milliseconds between the two runs; the rest is compared.
-    const { base, real, baseAdded, added } = twin(q, (m) => { const r = toolCall(q, "Bash", { command: "npm test" }, { mutant: m, id: "toolu_22g" }); return { ...r, stderr: r.stderr.replace(/dated \d+ ms ahead/, "dated N ms ahead") }; });
+    const { base, real, baseAdded, added } = twin(q, (m) => { const r = toolCall(q, "Bash", { command: "npm test" }, { mutant: m, id: "toolu_22g" }); return { ...r, stderr: r.stderr.replace(/(dated [^,]+, )\d+ ms ahead/, "$1N ms ahead") }; });
     sameReply(real, base, "reader-clock");
     assert.match(real.stderr, /CLOCK_AHEAD_OF_READER/);
     assert.equal(baseAdded.length, 0, "reader-clock: contrast (base): no line");
@@ -609,4 +609,32 @@ test("f25 test 54: the paragraph cannot change admission: a build that fails, or
       assert.notEqual(thrown.code, 0, "contrast agent-briefing-throws: a failure exit");
     }
   }
+});
+
+// ---------------------------------------------------------------- the operator's reason for unreadable input (after 1.0.0-rc.4)
+test("f25 input reasons: five kinds of unusable hook input get one and the same reply, and each its own errorReason in the operator's line, with nothing of the input in it; a stream that cannot be read is not covered here", ACCOUNT_ROWS, () => {
+  const p = project(), CANARY = "cnry" + randomBytes(6).toString("hex");
+  assert.equal(start(p, "s1").code, 0);
+  const good = ev["claude-code"].tool(p, "Bash", { command: "ls" }, "s1", "toolu_reason"), text = JSON.stringify(good), { session_id: _dropped, ...nameless } = good;
+  const inputs = {
+    INPUT_NOT_UTF8: Buffer.concat([Buffer.from(text.slice(0, -1) + ',"' + CANARY + '":"'), Buffer.from([0xff, 0xfe]), Buffer.from('"}')]),
+    INPUT_NOT_JSON: text.slice(0, -1) + ',"' + CANARY,
+    INPUT_NOT_OBJECT: JSON.stringify([CANARY]),
+    MISSING_SESSION_ID: JSON.stringify({ ...nameless, extra: CANARY }),
+    INVALID_EVENT: JSON.stringify({ ...good, tool_name: undefined, extra: CANARY }),
+  };
+  let first;
+  for (const [reason, stdin] of Object.entries(inputs)) {
+    const before = lines(p).length, r = run(p, ["claude-code", "PreToolUse"], { stdin });
+    assert.equal(r.code, 2, reason + ": the blocking exit: " + r.stderr);
+    assert.equal(r.stdout, "", reason + ": nothing on standard output");
+    assert.ok(r.stderr.includes("The hook input could not be read."), reason + ": " + r.stderr);
+    first ??= r; sameReply(r, first, reason + ": the host is told the same");
+    assert.ok(!(r.stdout + r.stderr).includes(reason), reason + ": the reason is the operator's alone");
+    const line = oneLine(lines(p).slice(before), { kind: "refusal", scope: {}, operation: "tool", code: "HOOK_INPUT_INVALID", class: "malformed-input", errorReason: reason, effect: "none", agentId: undefined, hostSession: undefined }, reason);
+    assert.ok(!JSON.stringify(line).includes(CANARY), reason + ": nothing of the input is kept");
+  }
+  const before = lines(p).length;
+  assert.equal(run(p, ["claude-code", "PreToolUse"], { stdin: text }).code, 0, "control: the same event, whole, is decided");
+  assert.equal(lines(p).slice(before).filter((l) => l.body.class === "malformed-input").length, 0);
 });

@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { constants } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { HISTORY_REJECTED_STEP } from "./history-reader-text.ts";
 export { printable };
 import {
   accountWords, lineEndingAt, printable, localTime, nowMs, operatorSeams, readOperatorStore, trace,
@@ -37,13 +38,21 @@ export type HistoryView = Readonly<{
   events: ArrayLike<Readonly<{ id: string; type: string; timestamp: number; data: Readonly<Record<string, unknown>> }>>;
   eventHistoryHashes: ArrayLike<string>;
   head: Readonly<{ position: number; hash: string; canonicalTime: number }>;
+  /** The replayed state's own maps, when the view is one: they show which admitted calls have no outcome, however long the history is. */
+  intentAdmissions?: ReadonlyMap<string, Readonly<{ intentId: string; actorId: string; admissionEventPosition: number }>>;
+  intentConsumptions?: Readonly<{ has(id: string): boolean }>; admissionLapses?: Readonly<{ has(id: string): boolean }>;
+  intentOutcomeStates?: ReadonlyMap<string, Readonly<{ terminal?: unknown }>>;
+  /** The recorded permissions and prohibitions, when the reader holds them: a withdrawal names only the id of what it ends. */
+  authorities?: Readonly<{ get(id: string): Readonly<{ grant: Readonly<{ kind: string }> }> | undefined }>;
 }>;
 export type KnownIssue = Readonly<{ id: number; title: string; status: "open" | "by-design" | "partly-resolved" | "resolved"; readFirst?: boolean; audience?: readonly string[] }>;
 export type KnownIssues = Readonly<{ version: string; release: string; source?: Readonly<{ path: string; sha256: string }>; entries: readonly KnownIssue[] }>;
 export type CursorFinding = "OK" | "NO_CURSOR" | "SHORTER" | "DIFFERENT" | "OTHER_HISTORY" | "NOT_CHECKED";
 export type ItemSource = "history" | "store" | "side-file" | "release";
 export type BriefingItem = {
-  kind: string; at?: string; source: ItemSource; position?: number; positions?: [number, number]; eventId?: string; eventType?: string; signer?: string;
+  kind: string; at?: string; source: ItemSource; position?: number; positions?: [number, number]; eventId?: string; eventType?: string; signer?: string; actions?: readonly string[];
+  /** Set on an AUTHORITY_GRANTED or AUTHORITY_REVOKED item that records or withdraws a prohibition, not a permission. */
+  prohibition?: true;
   account?: AccountRef; surface?: string; operation?: string; code?: string; errorReason?: string; effect?: string; count?: number; isNew?: boolean;
   nextStep?: string; claims?: AccountRef; comment?: { present: boolean; length: number }; asRecordedHere?: boolean;
   /** text-only fields, never in JSON (section 8): the sentence and an override's comment. */
@@ -96,6 +105,15 @@ const DECISION_TYPES: Readonly<Record<string, string>> = Object.freeze({
   RECORD_RETENTION_POLICY_SET: "A retention policy was set", STATE_CHECKPOINT: "A checkpoint was made", ADMISSION_LAPSE_RECORDED: "An admission lapse was recorded",
   ATTEMPT_DUTY_POLICY_ACTIVATED: "A duty policy was activated", ANCHOR_RECORDED: "An anchor was recorded",
 });
+/** The same two event types also record and withdraw a prohibition; only the record's kind tells it from a permission. */
+const PROHIBITION_DECISIONS: Readonly<Record<string, string>> = Object.freeze({ AUTHORITY_GRANTED: "A prohibition was recorded", AUTHORITY_REVOKED: "A prohibition was withdrawn" });
+const isProhibition = (view: HistoryView, e: HistoryView["events"][number]): boolean => {
+  const grant = e.type === "AUTHORITY_GRANTED" ? e.data.grant as { kind?: unknown } | undefined
+    : e.type === "AUTHORITY_REVOKED" && typeof e.data.authorityId === "string" ? view.authorities?.get(e.data.authorityId)?.grant : undefined;
+  return grant?.kind === "PROHIBITION";
+};
+/** What a briefing leaves out, said wherever it says what is open: an empty list is not "nothing is open" (trial walk W4). */
+const NOT_LOOKED_AT = "duties, unanswered calls, sessions, permissions or capacity: see irontrellis status, and irontrellis handover <agent> for each agent.";
 /** Kinds of ordinary work: not listed, counted in the header only (section 8). */
 const KNOWN_ORDINARY = new Set(["GENESIS", "TRANSACTION_INTENT_DECLARED", "TRANSACTION_INTENT_ADMITTED", "TRANSACTION_INTENT_CONSUMED", "TRANSACTION_OUTCOME_OBSERVED", "EFFECT_RECORDED",
   "COUNTERPARTY_RECEIPT_RECORDED", "RECONCILIATION_OBSERVED", "RELAY_INTENT_RECORDED", "RELAY_RESULT_RECORDED", "OBLIGATION_RECORDED", "RECEIPT_COMMITTED"]);
@@ -117,6 +135,8 @@ const readTextFile = (path: string, limit = 4 * 1024 * 1024): string | undefined
 };
 const exists = (path: string): boolean => fs.lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 const SEP = "|";
+/** How many different actions of one agent's refused requests a briefing names; the rest are "and others". */
+const REFUSED_ACTIONS_NAMED = 3;
 /** C1, M3: the store files an acknowledgement read, with the byte count read through and the last line's hash (or its
  * first hex digits). The compact form is "dirs" (the folders, once) and "files": [folder index, name, bytes, hash prefix];
  * the older form, objects with a path, is still read. */
@@ -199,7 +219,7 @@ function witnessAlarms(historyPath: string): BriefingItem[] {
 function sideFileItems(historyPath: string): Readonly<{ attention: BriefingItem[]; open: BriefingItem[] }> {
   const attention: BriefingItem[] = [...witnessAlarms(historyPath)], open: BriefingItem[] = [];
   if (exists(historyPath + ".rotation.incomplete")) attention.push({ kind: "rotation-fence", source: "side-file", code: "ROTATION_BATCH_INCOMPLETE", sentence: "The history is quarantined: a key rotation did not finish, and writes are refused.", nextStep: "irontrellis inspect rotation-batch", key: "rotation-fence" });
-  if (exists(historyPath + ".rotation.pending.json")) open.push({ kind: "rotation-pending", source: "side-file", code: "ROTATION_PENDING", sentence: "A key rotation is prepared and waits for its witnesses. Writes are refused until it is finished or cancelled.", nextStep: "irontrellis owner status", key: "rotation-pending" });
+  if (exists(historyPath + ".rotation.pending.json")) open.push({ kind: "rotation-pending", source: "side-file", code: "ROTATION_PENDING", sentence: "A key rotation is prepared and waits for its witnesses. Writes are refused until it is finished or cancelled.", nextStep: "irontrellis witness sync", key: "rotation-pending" });
   if (exists(historyPath + ".migrated")) open.push({ kind: "read-only", source: "side-file", code: "FORMAT_READ_ONLY", sentence: "The history is read only: it was migrated to a new file.", nextStep: "irontrellis status", key: "read-only-migrated" });
   const spool = historyPath + ".refusals.spool";
   try {
@@ -215,8 +235,25 @@ function sideFileItems(historyPath: string): Readonly<{ attention: BriefingItem[
 const refusalSentence = (r: ReadLine, b: Record<string, unknown>): string => {
   const op = printable(b.operation, 60) || "a command", code = printable(b.code, 64) || "an unknown code", reason = printable(b.errorReason, 64);
   void r;
-  return printable(r.line.surface, 40) + " " + op + " was refused for {{who}}: " + code + (reason === "" ? "" : " [" + reason + "]") + ".";
+  return printable(r.line.surface, 40) + " " + op + (b.effect === "possible" ? " ended without a known result for {{who}}: " : b.effect === "recorded" ? " was carried out, with an error, for {{who}}: " : " was refused for {{who}}: ") + code + (reason === "" ? "" : " [" + reason + "]") + "."
+    + (b.effect === "possible" ? " It may have been carried out." : "");
 };
+/** "Open now": the admitted calls that have no outcome in the history. One of them may be running just now. */
+function callsWithoutOutcome(view: HistoryView, agentId: string | undefined): BriefingItem | undefined {
+  let count = 0, oldest: Readonly<{ intentId: string; actorId: string; admissionEventPosition: number }> | undefined;
+  const agents = new Set<string>();
+  for (const a of view.intentAdmissions?.values() ?? []) {
+    if ((agentId !== undefined && a.actorId !== agentId) || view.intentConsumptions?.has(a.intentId) === true || view.admissionLapses?.has(a.intentId) === true || view.intentOutcomeStates?.get(a.intentId)?.terminal !== undefined) continue;
+    count += 1; agents.add(a.actorId);
+    if (oldest === undefined || a.admissionEventPosition < oldest.admissionEventPosition) oldest = a;
+  }
+  if (oldest === undefined) return undefined;
+  const at = view.events[oldest.admissionEventPosition]?.timestamp, agent = printable(oldest.actorId, 64);
+  return { kind: "calls-without-outcome", source: "history", count, position: oldest.admissionEventPosition, signer: oldest.actorId, key: "calls-without-outcome",
+    sentence: (count === 1 ? "1 call was admitted and has" : count.toLocaleString("en-US") + " calls were admitted and have") + " no outcome in the history. " + (count === 1 ? "It is " : "The oldest is ") + printable(oldest.intentId, 200) + " of agent " + agent + (at === undefined ? "" : ", from " + localTime(at))
+      + (agents.size > 1 ? "; " + (agents.size - 1) + " more agent" + (agents.size === 2 ? " has" : "s have") + " such calls" : "") + ". A call that is running now counts too. Any other may have been carried out: look at its destination before it is made again.",
+    nextStep: "irontrellis survives " + agent };
+}
 const F24_REFUSAL_KINDS = new Set(["refused", "declined-or-unanswered-at-windows-prompt", "refused-no-session", "unanswered", "unavailable"]);
 const F24_APPROVAL_KINDS = new Set(["approved-once", "approved-always", "revoked"]);
 /** Builds a briefing (section 8). Bounded by section 13; reads the store once. */
@@ -303,7 +340,7 @@ export function buildBriefing(input: BuildInput): Built {
   let classifyFrom = start;
   if (eventsInRange > bound) { classifyFrom = head - bound + 1; bounds.push("events:" + (classifyFrom - start)); }
   trace("history-classify", String(head - classifyFrom + 1));
-  const requestRefused = new Map<string, { count: number; first: number; last: number; agent: string; code: string }>();
+  const requestRefused = new Map<string, { count: number; first: number; last: number; agent: string | undefined; code: string; actions: string[]; moreActions: boolean }>();
   const refusalIdsInRange = new Set<string>();
   let unknownKinds = 0;
   for (let p = classifyFrom; p <= head; p += 1) {
@@ -312,18 +349,24 @@ export function buildBriefing(input: BuildInput): Built {
     if (e === undefined) continue;
     const at = iso(e.timestamp);
     if (e.type === "REQUEST_REFUSED") {
-      const agent = typeof (e.data.request as { agentId?: unknown } | undefined)?.agentId === "string" ? String((e.data.request as { agentId: string }).agentId) : "an agent";
+      // The record names the refused agent as request.actorId (events.ts, REQUEST_REFUSED). One item per agent and code, however
+      // many actions were tried: an agent that varies its actions cannot push another agent's refusals off the list.
+      const request = e.data.request as { actorId?: unknown; action?: unknown } | undefined;
+      const agent = typeof request?.actorId === "string" ? request.actorId : undefined, action = typeof request?.action === "string" ? request.action : undefined;
       const code = typeof e.data.code === "string" ? e.data.code : "REQUEST_REFUSED";
       if (typeof e.data.refusalId === "string") refusalIdsInRange.add(e.data.refusalId);
-      const k = agent + SEP + code, g = requestRefused.get(k);
-      if (g === undefined) requestRefused.set(k, { count: 1, first: p, last: p, agent, code }); else { g.count += 1; g.last = p; }
+      const k = JSON.stringify([agent ?? null, code]);
+      let g = requestRefused.get(k);
+      if (g === undefined) requestRefused.set(k, g = { count: 1, first: p, last: p, agent, code, actions: [], moreActions: false }); else { g.count += 1; g.last = p; }
+      if (action !== undefined && !g.actions.includes(action)) { if (g.actions.length < REFUSED_ACTIONS_NAMED) g.actions.push(action); else g.moreActions = true; }
       continue;
     }
     if (e.type === "REFUSALS_RATE_LIMITED") { refusals.push({ kind: "refusals-rate-limited", source: "history", at, position: p, eventId: e.id, eventType: e.type, ...(typeof e.data.count === "number" ? { count: e.data.count } : {}), sentence: "Refusals past the rate limit were counted and signed (position " + p.toLocaleString("en-US") + ")." }); continue; }
     if (e.type === "OWNER_KEYS_ROTATED") { rotations.push({ kind: "owner-keys-rotated", source: "history", at, position: p, eventId: e.id, eventType: e.type, sentence: "Owner keys rotated (position " + p.toLocaleString("en-US") + ")." }); continue; }
     const label = DECISION_TYPES[e.type];
     if (label !== undefined) {
-      const item: BriefingItem = { kind: e.type.toLowerCase().replace(/_/g, "-"), source: "history", at, position: p, eventId: e.id, eventType: e.type, sentence: label + " (position " + p.toLocaleString("en-US") + ")." };
+      const prohibition = isProhibition(view, e);
+      const item: BriefingItem = { kind: e.type.toLowerCase().replace(/_/g, "-"), source: "history", at, position: p, eventId: e.id, eventType: e.type, ...(prohibition ? { prohibition } : {}), sentence: (prohibition ? PROHIBITION_DECISIONS[e.type] : label) + " (position " + p.toLocaleString("en-US") + ")." };
       if (e.type === "OVERRIDE_DISPOSITION_RECORDED") {
         const reason = typeof e.data.reason === "string" ? e.data.reason : "";
         item.sentence = "Override used: " + printable(e.data.path, 60) + ", " + printable(e.data.outcome, 30).toLowerCase() + " (position " + p.toLocaleString("en-US") + ").";
@@ -335,7 +378,9 @@ export function buildBriefing(input: BuildInput): Built {
     }
     if (!KNOWN_ORDINARY.has(e.type) && !/^[A-Z_]+$/.test(e.type)) unknownKinds += 1;
   }
-  for (const g of requestRefused.values()) refusals.push({ kind: "request-refused", source: "history", code: g.code, count: g.count, signer: g.agent, positions: [g.first, g.last], sentence: (g.count === 1 ? "1 request" : g.count + " requests") + " of agent " + printable(g.agent, 64) + " were refused under the grants (" + g.code + ", positions " + g.first.toLocaleString("en-US") + " to " + g.last.toLocaleString("en-US") + ")." });
+  for (const g of requestRefused.values()) refusals.push({ kind: "request-refused", source: "history", code: g.code, count: g.count, ...(g.agent === undefined ? {} : { signer: g.agent }), ...(g.actions.length === 0 ? {} : { actions: g.actions.map((a) => printable(a, 64)) }), positions: [g.first, g.last], sentence: (g.count === 1 ? "1 request" : g.count + " requests") + " of " + (g.agent === undefined ? "an agent the record does not name" : "agent " + printable(g.agent, 64))
+    + (g.actions.length === 0 ? "" : " for " + (g.actions.length === 1 && !g.moreActions ? "the action " : "the actions ") + g.actions.map((a) => printable(a, 64)).join(", ") + (g.moreActions ? " and others" : ""))
+    + (g.count === 1 ? " was" : " were") + " refused under the grants (" + g.code + ", positions " + g.first.toLocaleString("en-US") + " to " + g.last.toLocaleString("en-US") + ")." });
   // Store items (section 8): new since the cursor's byte counts, or within the first window.
   const cursorFiles = new Map<string, number>();
   if (base !== undefined) for (const f of cursorFilesOf(base.line.body)) cursorFiles.set(f.path, cutFiles.has(f.path) ? 0 : f.bytes);
@@ -392,6 +437,8 @@ export function buildBriefing(input: BuildInput): Built {
   const side = sideFileItems(input.historyPath);
   attention.push(...side.attention);
   open.push(...side.open);
+  const without = callsWithoutOutcome(input.view, input.agentId);
+  if (without !== undefined) open.push(without);
   // B1: a rollback another operator accepted (the pin's rollbackAcceptedAt and previousPin), since the base.
   const pin = readJsonFile(input.historyPath + ".head") as { rollbackAcceptedAt?: unknown; previousPin?: { position?: unknown; head?: { position?: unknown } } } | undefined;
   if (pin !== undefined && pin !== null && typeof pin.rollbackAcceptedAt === "number" && pin.rollbackAcceptedAt >= baseAt) {
@@ -409,13 +456,13 @@ export function buildBriefing(input: BuildInput): Built {
   // Sums (section 8): the same kind more than 5 times is one line with a count.
   const sum = (list: BriefingItem[]): BriefingItem[] => {
     const byKind = new Map<string, BriefingItem[]>();
-    for (const i of list) { const k = i.kind + SEP + (i.source === "store" ? accountWords(i.account) + (i.code ?? "") : ""); byKind.set(k, [...(byKind.get(k) ?? []), i]); }
+    for (const i of list) { const k = i.kind + SEP + (i.prohibition === true ? "prohibition" : "") + SEP + (i.source === "store" ? accountWords(i.account) + (i.code ?? "") : ""); byKind.set(k, [...(byKind.get(k) ?? []), i]); }
     const out: BriefingItem[] = [];
     for (const group of byKind.values()) {
       if (group.length <= 5 || group[0]!.source !== "history" || group[0]!.kind === "override-disposition-recorded") { out.push(...group); continue; }
       const first = group[0]!, last = group[group.length - 1]!;
-      out.push({ kind: first.kind, source: first.source, count: group.length, ...(first.eventType === undefined ? {} : { eventType: first.eventType }), positions: [first.position ?? 0, last.position ?? 0], ...(last.at === undefined ? {} : { at: last.at }),
-        sentence: (DECISION_TYPES[first.eventType ?? ""] ?? first.kind) + ": " + group.length + " times (positions " + (first.position ?? 0).toLocaleString("en-US") + " to " + (last.position ?? 0).toLocaleString("en-US") + ")." });
+      out.push({ kind: first.kind, source: first.source, count: group.length, ...(first.eventType === undefined ? {} : { eventType: first.eventType }), ...(first.prohibition === undefined ? {} : { prohibition: first.prohibition }), positions: [first.position ?? 0, last.position ?? 0], ...(last.at === undefined ? {} : { at: last.at }),
+        sentence: ((first.prohibition === true ? PROHIBITION_DECISIONS : DECISION_TYPES)[first.eventType ?? ""] ?? first.kind) + ": " + group.length + " times (positions " + (first.position ?? 0).toLocaleString("en-US") + " to " + (last.position ?? 0).toLocaleString("en-US") + ")." });
     }
     return out;
   };
@@ -534,7 +581,7 @@ export function briefingText(b: Briefing, options: TextOptions = {}): string {
   const total = b.attention.length + b.open.length + b.decisions.length + b.rotations.length + b.refusals.length;
   const kiNew = b.knownIssues.new.length;
   if (total === 0 && kiNew === 0 && b.since.kind === "acknowledged") {
-    L.push("", "Nothing has happened in this history since you last signed in (" + localTime(Date.parse(b.since.at ?? b.generatedAt)) + "), and nothing is open.");
+    L.push("", "Nothing has happened in this history since you last signed in (" + localTime(Date.parse(b.since.at ?? b.generatedAt)) + "), and nothing on this briefing's list is open. It does not look at " + NOT_LOOKED_AT);
   } else {
     const section = (title: string, items: BriefingItem[], mark: string, limit: number, key: string): void => {
       L.push("", title + " (" + items.length + ")");
@@ -549,7 +596,7 @@ export function briefingText(b: Briefing, options: TextOptions = {}): string {
         if (i.code !== undefined && i.source !== "store") text += " [" + i.code + (i.errorReason === undefined ? "" : " " + i.errorReason) + "]";
         L.push(...wrap(text, "  " + mark + " "));
         if (i.commentText !== undefined) L.push(...wrap("Comment: \"" + i.commentText + "\"", "      "));
-        const next = row?.next ?? i.nextStep;
+        const next = row !== undefined && i.code === "INVALID_HISTORY" && i.errorReason === "HISTORY_REJECTED" ? HISTORY_REJECTED_STEP : row?.next ?? i.nextStep;
         if (next !== undefined) L.push(...wrap("Next: " + next, "      "));
       }
       const more = items.length - Math.min(items.length, limit) + (b.omitted[key] ?? 0);
@@ -557,12 +604,13 @@ export function briefingText(b: Briefing, options: TextOptions = {}): string {
     };
     section("Needs attention", b.attention, "!", ATTENTION_TEXT_LIMIT, "attention");
     section("Open now", b.open, "-", SECTION_TEXT_LIMIT, "open");
+    L.push(...wrap("This list does not look at " + NOT_LOOKED_AT, "    "));
     section("Decisions", b.decisions, "-", SECTION_TEXT_LIMIT, "decisions");
     section("Key rotations", b.rotations, "-", SECTION_TEXT_LIMIT, "rotations");
     section("Refusals", b.refusals, "-", SECTION_TEXT_LIMIT, "refusals");
     L.push("");
-    if (b.since.kind === "first" && (b.knownIssues.readFirst?.length ?? 0) > 0) L.push(...wrap("Known issues to read first: " + b.knownIssues.readFirst!.slice(0, 10).map((k) => k.id + " " + printable(k.title, 80)).join("; ") + ".", ""));
-    L.push(...wrap("Known issues of IronTrellis " + b.knownIssues.release + ", as shipped: " + b.knownIssues.open + " open" + (kiNew > 0 ? "; " + kiNew + " new or changed since you last looked" : "") + ". irontrellis brief --known-issues lists all open ones.", ""));
+    if (b.since.kind === "first") L.push("Known issues of IronTrellis " + b.knownIssues.release + ": irontrellis brief --known-issues");
+    else L.push(...wrap("Known issues of IronTrellis " + b.knownIssues.release + ", as shipped: " + b.knownIssues.open + " open" + (kiNew > 0 ? "; " + kiNew + " new or changed since you last looked" : "") + ". irontrellis brief --known-issues lists all open ones.", ""));
     if (b.acknowledgements.length > 0) {
       L.push("");
       for (const a of b.acknowledgements) L.push(...wrap("Also seen by: " + (noNames ? "an operator" : writerWords({ account: a.account, ...(a.claims === undefined ? {} : { claims: a.claims }) })) + ", " + localTime(Date.parse(a.at)) + ", through position " + n(a.position) + (a.logon === "ssh" ? ", signed in over ssh" : "") + (a.terminal === false ? ", by a command run without a terminal" : "") + ".", ""));

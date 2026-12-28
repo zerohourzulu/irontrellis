@@ -4,7 +4,7 @@
  * GUARD_EVENTS in packages/hooks/bin/guard-events.mjs). The CLI does not depend on the hooks package, so the copy is kept
  * equal by this test.
  */
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { INSTALLED_TIMEOUTS } from "../dist/doctor.js";
 

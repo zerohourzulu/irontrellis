@@ -13,7 +13,7 @@ const OPS = fileURLToPath(new URL('../dist/ops-cli.js', import.meta.url));
 const OBSERVER = new URL('./support/config-close-observer.mjs', import.meta.url).href;
 const DATA = new URL('../dist/data.js', import.meta.url).href;
 const CONFIG = new URL('../dist/config.js', import.meta.url).href;
-const OPERATIONS = new URL('../dist/operations.js', import.meta.url).href;
+const OPERATIONS = new URL('../dist/operations-relay.js', import.meta.url).href;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const encode = value => JSON.stringify(value, null, 2) + '\n';
 

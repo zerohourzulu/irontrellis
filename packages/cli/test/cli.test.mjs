@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { spawnSyncBounded } from "./support/bounded-child.mjs"; // MR-475 addendum: bounded, the hang named
 import { runBounded } from "./support/bounded-child.mjs";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, realpathSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,11 @@ const json = (args, options) => {
 const runAsync = (args, options = {}) => runBounded(process.execPath, [BIN, ...args], { env: { ...process.env, NO_COLOR: "1", ...options.env } })
   .then(({ code, stdout, stderr }) => ({ code, stdout, stderr }));
 const ok = (r, message) => assert.equal(r.code, 0, `${message ?? "expected exit 0"}\n${r.stdout}\n${r.stderr}`);
+/** --help or --version beside another argument: the help on stderr, nothing on stdout, exit 2. */
+const notDone = (r, usage) => {
+  assert.equal(r.code, 2, r.stdout + r.stderr); assert.equal(r.stdout, "");
+  assert.match(r.stderr, usage); assert.match(r.stderr, /\nnothing was done: --help and --version stand alone\./);
+};
 
 const tempDir = (t) => {
   const dir = tracked(mkdtempSync(join(tmpdir(), "irontrellis-cli-")));
@@ -52,6 +57,8 @@ test("the scenario through the CLI: init → structure → grants → decisions 
   const dir = tempDir(t), history = join(dir, "history.jsonl");
   const env = { IRONTRELLIS_HISTORY: history };
 
+  // init's history is for the hook and this command line; a gateway refuses it (PROFILE_MISMATCH), so init must not send its id there.
+  assert.match(run(["init", "--history", join(dir, "said.jsonl")]).stdout, /set it as "historyId" in the hook's config\)/);
   const init = json(["init", "--owner", "operations", "--controller", "operator", "--max-events", "200"], { env });
   ok(init);
   assert.equal(init.value.format, "irontrellis-event/2");
@@ -297,7 +304,7 @@ test("verify fails on a missing pin; --allow-unpinned accepts it; --accept-rollb
   assert.equal(reader.value.error.code, "ROLLBACK_DETECTED");
   assert.equal(reader.value.error.context.reason, "PIN_MISSING");
   // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
-  assert.match(reader.value.error.message, /pinned head file is missing; .*verify --accept-rollback/);
+  assert.match(reader.value.error.message, /pinned head file is missing; .*Leave the pin unchanged until that is settled: docs\/OPERATOR\.md/);
   assert.match(reader.value.error.fields.pinPath, /\.head$/);
   assert.equal(json(["revoke", "g1"], { env }).value.error.code, "ROLLBACK_DETECTED");
 
@@ -395,6 +402,101 @@ const forgeUnattestedPin = (history, keep) => {
   const head = core.openHistoryStore(history, { inspect: true }).head();
   writeFileSync(`${history}.head`, `${JSON.stringify({ version: "irontrellis-pinned-head/1", ...head, recordHash: JSON.parse(kept.at(-1)).recordHash, pinnedAt: Date.now() })}\n`);
 };
+
+test("grant, delegate, prohibit and revoke name the cause of a refusal where the history shows it, and the next step for it", async (t) => {
+  const dir = tempDir(t), history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  const grant = (id, to, ...extra) => ["grant", id, "--to", to, "--actions", "read", "--resources", "docs", "--expires", "+1h", ...extra];
+  for (const args of [["init"], ["agent", "create", "bea"], ["agent", "create", "cy"], grant("read-docs", "bea"), grant("kept", "bea"), ["revoke", "read-docs"]]) ok(json(args, { env }));
+  const before = readFileSync(history);
+  const used = [grant("read-docs", "bea"), grant("kept", "cy"), ["prohibit", "kept", "--actions", "read", "--resources", "docs", "--global"]];
+  const cases = [
+    ...used.map((args) => [args, "NAME_ALREADY_USED", /never used twice/, /a name that was never used/]),
+    [grant("new", "bob"), "AGENT_UNKNOWN", /no agent of the name given with --to/, /irontrellis agent create/],
+    [["delegate", "new", "--parent", "kpet", "--from", "bea", "--to", "cy", "--actions", "read", "--resources", "docs", "--expires", "+1h"], "PERMISSION_UNKNOWN", /name given with --parent/, /irontrellis handover <agent>/],
+    [["revoke", "read-dosc"], "PERMISSION_UNKNOWN", /no permission or prohibition of the name given/, /irontrellis handover <agent>/],
+    [["revoke", "read-docs"], "ALREADY_WITHDRAWN", /already withdrawn, and stays withdrawn/, /irontrellis handover <agent>/],
+  ];
+  for (const [args, reason, sentence, next] of cases) {
+    const r = json(args, { env });
+    assert.equal(r.code, 1, args.join(" "));
+    assert.equal(r.value.error.code, "TRANSITION_REJECTED");
+    assert.equal(r.value.error.context.reason, reason, args.join(" "));
+    assert.match(r.value.error.message, sentence);
+    assert.match(r.value.error.message, /^The history's rules refuse this event .+; nothing was written\.$/);
+    assert.match(r.value.error.nextStep, next);
+  }
+  // Contrast: a cause the history does not show by a name (more than the parent allows) keeps the general refusal.
+  const wide = json(["delegate", "wide", "--parent", "kept", "--from", "bea", "--to", "cy", "--actions", "read,write", "--resources", "docs", "--expires", "+1h"], { env });
+  assert.equal(wide.value.error.code, "TRANSITION_REJECTED");
+  assert.equal(wide.value.error.context.reason, undefined);
+  assert.match(wide.value.error.nextStep, /irontrellis status/);
+  assert.deepEqual(readFileSync(history), before, "every one was refused with nothing written");
+  // The command the next step names lists what is in force, by name.
+  const listed = run(["handover", "bea"], { env }).stdout;
+  assert.match(listed, /kept/);
+  assert.doesNotMatch(listed, /read-docs/);
+});
+
+test("session admit --new-key: a wrong --expires makes no key file, and a refused admission names the one it made", async (t) => {
+  const dir = tempDir(t), env = { IRONTRELLIS_HISTORY: join(dir, "h.jsonl") }, keyFile = join(dir, "s.key.json");
+  ok(json(["init"], { env }));
+  ok(json(["agent", "create", "bot"], { env }));
+  const admit = (agent, epoch, expires) => json(["session", "admit", "s", "--agent", agent, "--epoch", epoch, "--key", "k", "--new-key", keyFile, "--expires", expires], { env });
+  assert.equal(admit("bot", "1", "tomorrow").value.error.code, "USAGE");
+  assert.ok(!existsSync(keyFile), "a wrong --expires: no key file is made");
+  for (const [agent, epoch] of [["nobody", "1"], ["bot", "5"]]) {
+    const refused = admit(agent, epoch, "+1h");
+    assert.equal(refused.value.error.code, "TRANSITION_REJECTED");
+    assert.equal(refused.value.error.fields.keyFile, keyFile, "the refusal names the file that was made");
+    unlinkSync(keyFile);
+  }
+  const admitted = admit("bot", "1", "+1h");
+  ok(admitted);
+  assert.equal(admitted.value.keyFile, keyFile);
+});
+
+test("verify --accept-rollback says that the file was re-pinned only when it was", async (t) => {
+  const dir = tempDir(t), history = join(dir, "h.jsonl"), head = `${history}.head`, env = { IRONTRELLIS_HISTORY: history };
+  const accept = (...extra) => run(["verify", "--accept-rollback", "--reason", "test: what the re-pin line says", ...extra], { env });
+  const NOTHING = /--accept-rollback: nothing was re-pinned; the remote witnesses were NOT asked/, DONE = /--accept-rollback: the file was re-pinned as it is, with the owner key; the remote witnesses were NOT asked/;
+  ok(json(["init"], { env }));
+  ok(json(["agent", "create", "bea"], { env }));
+  const pin = readFileSync(head);
+  const other = accept("--expect-history-id", `0x${"ab".repeat(32)}`);
+  assert.equal(other.code, 1);
+  assert.match(other.stdout, NOTHING);
+  const healthy = accept();
+  ok(healthy);
+  assert.match(healthy.stdout, NOTHING, "a pin that is right is left as it is");
+  assert.deepEqual(readFileSync(head), pin);
+  // An anchor log that cannot be read is never accepted: verify fails, and the missing pin stays missing.
+  unlinkSync(head);
+  mkdirSync(`${history}.anchors`);
+  const unreadable = accept();
+  assert.equal(unreadable.code, 1);
+  assert.match(unreadable.stdout, NOTHING);
+  assert.ok(!existsSync(head));
+  rmSync(`${history}.anchors`, { recursive: true });
+  const done = accept();
+  ok(done);
+  assert.match(done.stdout, DONE);
+  assert.ok(existsSync(head));
+  // The accepted rollback stays recorded in the pin; a second run has nothing to do and says so.
+  assert.match(accept().stdout, NOTHING);
+});
+
+test("verify --accept-rollback refuses a wrong --log-origin, --log-key, --tsa-chain or --witness before it re-pins anything", async (t) => {
+  const dir = tempDir(t), history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  ok(json(["init"], { env }));
+  ok(json(["agent", "create", "bea"], { env }));
+  unlinkSync(`${history}.head`);
+  for (const extra of [["--log-origin", "log.example"], ["--log-key", "not-a-key"], ["--tsa-chain", join(dir, "none.pem")], ["--witness", "not-a-key"]]) {
+    const r = json(["verify", "--accept-rollback", "--reason", "test: a wrong option stops before the re-pin", ...extra], { env });
+    assert.equal(r.code, 1, extra[0]);
+    assert.ok(r.value.error !== undefined && r.value.report === undefined, r.stdout);
+    assert.ok(!existsSync(`${history}.head`), `${extra[0]}: nothing was re-pinned`);
+  }
+});
 
 test("R1: every reader refuses a truncated history with an unattested pin; writers and repin refuse; --accept-rollback re-pins", async (t) => {
   const dir = tempDir(t), history = join(dir, "h.jsonl");
@@ -551,7 +653,8 @@ test("writes retry under a held lock, parallel writers take turns, and an unrele
   // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
   assert.equal(busy.value.error.fields.lockPath, busy.value.error.context.lockPath);
   assert.ok(!busy.value.error.message.includes(busy.value.error.context.lockPath), busy.value.error.message);
-  assert.match(busy.value.error.message, /retried 5 times, and nothing was written/);
+  assert.match(busy.value.error.message, /gave up after 15 seconds, and nothing was written/);
+  assert.equal(busy.value.error.nextStep, "Run the command again: another writer changed the history, or held its writer lock, while it ran.", "a held lock is not a changed history");
   const busyHuman = run(["agent", "create", "alex"], { env });
   // MR-190/MR-185 (f22, the Coordinator's rulings 2026-11-29T18:20:32Z): the row's text, not Core's message; the path is a named field.
   assert.match(busyHuman.stderr, new RegExp(`^error: HISTORY_CONFLICT — Another process holds the history's writer lock \\(pid ${process.pid}`));
@@ -614,6 +717,8 @@ test("input errors name the argument and the limit; engine refusals carry the en
   writeFileSync(keyFile, "{}");
   const exists = json(["session", "admit", "s1", "--agent", "bea", "--epoch", "1", "--key", "k1", "--expires", "+1h", "--new-key", keyFile], { env });
   assert.equal(exists.value.error.code, "FILE_EXISTS");
+  const left = run(["session", "admit", "s1", "--agent", "bea", "--epoch", "1", "--key", "k1", "--expires", "+1h", "--new-key", keyFile], { env });
+  assert.match(left.stderr, /If an earlier session admit made it and the session was not recorded, remove the file or name another one/);
 });
 
 test("init refuses an existing owner key unless --reuse-existing-key", (t) => {
@@ -766,6 +871,29 @@ test("migrate re-records the legacy handover fixture; the archive keeps answerin
   assert.equal(planStatus.value.phase, "FENCED");
   assert.equal(planStatus.value.verified, true);
   assert.match(run(["migrate", "--status", `${target}.migration-plan.json`]).stdout, /FENCED  /);
+  // The migration stays done when the new history is used; no answer advises to remove one of its files.
+  ok(json(["--history", target, "agent", "create", "bea"]));
+  const inUse = json(["migrate", "--status", `${target}.migration-plan.json`]);
+  ok(inUse);
+  assert.deepEqual([inUse.value.phase, inUse.value.verified, inUse.value.problems, inUse.value.next], ["FENCED", true, [], planStatus.value.next]);
+  const lost = tempDir(t);
+  cpSync(dir, lost, { recursive: true });
+  const gone = join(lost, "migrated.jsonl"), lostStatus = () => json(["migrate", "--status", `${gone}.migration-plan.json`]).value;
+  rmSync(gone);
+  const fencedNext = lostStatus();
+  assert.equal(fencedNext.verified, false);
+  assert.match(fencedNext.next, /^stop and change nothing: the fence shows .*Do not run migrate again/);
+  assert.match(fencedNext.next, /irontrellis --history .*migrated\.jsonl verify/);
+  rmSync(join(lost, "handover-history.jsonl.migrated"));
+  copyFileSync(join(lost, "handover-history.jsonl"), gone);
+  const pinnedNext = lostStatus();
+  assert.match(pinnedNext.next, /^stop and change nothing: the pin shows/);
+  rmSync(`${gone}.head`);
+  const strayNext = lostStatus();
+  assert.equal(strayNext.verified, false);
+  assert.match(strayNext.next, /^run the same irontrellis migrate command again: /);
+  assert.ok(strayNext.next.includes(`move aside ${strayNext.target}, ${strayNext.target}.state (do not delete them)`), strayNext.next);
+  for (const { next } of [fencedNext, pinnedNext, strayNext]) assert.doesNotMatch(next, /\(or remove/);
   // Each further migration case needs its own (unfenced) copy of the source.
   let copies = 0;
   const fresh = () => { const copy = join(dir, `source-${(copies += 1)}.jsonl`); copyFileSync(source, copy); return copy; };
@@ -843,6 +971,11 @@ test("migrate re-records the legacy handover fixture; the archive keeps answerin
 
 // ------------------------------------------------------------------ help, errors, environment
 
+test("the README's command table names every command", () => {
+  const rows = readFileSync(new URL("../README.md", import.meta.url), "utf8").split("| group | commands |")[1].split("\n\n")[0];
+  assert.deepEqual([...COMMANDS, demo].map((c) => c.name).filter((name) => !rows.includes(`\`${name}\``)), []);
+});
+
 test("--help works for every command and the command list is complete", () => {
   const all = [...COMMANDS, demo];
   const expected = [
@@ -875,6 +1008,107 @@ test("--help works for every command and the command list is complete", () => {
   }
   assert.equal(run([]).code, 0);
   assert.match(run(["--version"]).stdout, /^irontrellis \d+\.\d+\.\d+/);
+});
+
+test("status says how many of the grants nobody revoked are expired or not yet valid", (t) => {
+  const env = { IRONTRELLIS_HISTORY: join(tempDir(t), "history.jsonl") };
+  ok(run(["init"], { env })); ok(run(["agent", "create", "bea"], { env }));
+  const grant = (id, ...times) => ok(run(["grant", id, "--to", "bea", "--actions", "read", "--resources", id, ...times], { env }), id);
+  grant("open", "--expires", "+2h");
+  assert.equal("grantsOutsideTheirTime" in json(["status"], { env }).value, false);
+  assert.doesNotMatch(run(["status"], { env }).stdout, /expired or not yet valid/);
+  grant("short", "--expires", "+1h");
+  const at = new Date(Date.now() + 90 * 60_000).toISOString();
+  assert.equal(json(["authorize", "--actor", "bea", "--action", "read", "--resource", "short", "--at", at], { env }).value.decision, "DENY");
+  const later = json(["status", "--at", at], { env }).value;
+  assert.deepEqual([later.counts["grants live"], later.grantsOutsideTheirTime], [2, 1]);
+  assert.match(run(["status", "--at", at], { env }).stdout, /grants live counts every grant nobody revoked: 1 of them is expired or not yet valid/);
+});
+
+test("--help and --version stand alone: beside another argument the command does not run, the help goes to stderr and the exit code is 2", (t) => {
+  const history = join(tempDir(t), "history.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  ok(run(["init"], { env }));
+  const before = readFileSync(history);
+  notDone(run(["agent", "create", "bot", "--version"], { env }), /usage: irontrellis agent create/);
+  assert.deepEqual(readFileSync(history), before, "nothing was recorded");
+  assert.match(json(["--version"]).value.irontrellis, /^\d+\.\d+\.\d+/);
+  const first = run(["--json", "--version"]);
+  ok(first);
+  assert.deepEqual(JSON.parse(first.stdout), json(["--version"]).value);
+  assert.match(run(["--no-color", "--help"]).stdout, /usage: irontrellis <command>/);
+  notDone(run(["agent", "create", "--version", "--help"]), /usage: irontrellis agent create/);
+  notDone(run(["--version", "--history", "x"]), /usage: irontrellis <command>/);
+  for (const word of ["--help", "-h"]) {
+    const alone = run(["agent", "create", word]);
+    ok(alone); assert.match(alone.stdout, /usage: irontrellis agent create/);
+  }
+});
+
+test("a value that an agent chose never gives exit 0 for a command whose exit code is an answer: --help and --version in every place", (t) => {
+  const history = join(tempDir(t), "history.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  ok(run(["init"], { env })); ok(run(["agent", "create", "bot"], { env }));
+  const before = readFileSync(history), honest = ["--actor", "bot", "--action", "read", "--resource", "doc"];
+  const denied = run(["authorize", ...honest], { env });
+  assert.equal(denied.code, 2, "guard: the request is denied"); assert.match(denied.stdout, /DENY/);
+  for (const value of ["--help", "--version", "--help=true", "--version=true"]) {
+    for (const at of [1, 3, 5]) {
+      const args = honest.with(at, value);
+      notDone(run(["authorize", ...args], { env }), /usage: irontrellis authorize/);
+      notDone(run(["--json", "authorize", ...args], { env }), /usage: irontrellis authorize/);
+      // In one word it is the value: the command answers.
+      const word = run(["authorize", ...honest.slice(0, at - 1), `${honest[at - 1]}=${value}`, ...honest.slice(at + 1)], { env });
+      assert.equal(word.code, 2); assert.match(word.stdout, /DENY/); assert.doesNotMatch(word.stderr, /nothing was done/);
+    }
+    for (const args of [["authorize", ...honest, value], ["why", ...honest.with(5, value)], ["verify", "--expect-history-id", value], ["verify", "--history", value], ["export", "verify", value, "--expect-history-id", "x"],
+      ["export", "verify", "view.json", value], ["checkpoint", "verify", "--history", value], ["anchor", "verify", "--log-key", value], ["status", "--history", value], ["witness", "status", "--history", value],
+      ["brief", "--exit-status", value], ["doctor", history, value], ["doctor", "--support", value], ["revoke", value, "--reason", "x"], ["agent", "terminate", value, "--reason", "x"]])
+      notDone(run(args, { env }), /usage: irontrellis /);
+    // Behind a "--" it is a plain word, for --help as for --version: no help, and the command's own answer.
+    const word = run(["agent", "terminate", "--reason", "x", "--", value], { env });
+    assert.notEqual(word.code, 0); assert.doesNotMatch(word.stdout + word.stderr, /usage: irontrellis agent terminate|nothing was done/);
+  }
+  assert.deepEqual(readFileSync(history), before, "nothing was recorded");
+});
+
+test("--version behind a \"--\" is a plain word: the command runs; a \"--\" that is an option's value ends nothing", (t) => {
+  const history = join(tempDir(t), "history.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  ok(run(["init"], { env }));
+  const before = readFileSync(history);
+  notDone(run(["agent", "create", "bot", "--cosign-dir", "--", "--version"], { env }), /usage: irontrellis agent create/);
+  assert.deepEqual(readFileSync(history), before, "nothing was recorded");
+  const word = run(["agent", "create", "--", "--version"], { env });
+  ok(word);
+  assert.doesNotMatch(word.stdout, /^irontrellis \d+\.\d+/);
+  assert.notDeepEqual(readFileSync(history), before, "the agent named --version was recorded");
+});
+
+test("status and capacity show the state records beside the limit that the owner declared, and only then", (t) => {
+  const dir = tempDir(t);
+  const [limited, plain] = ["limited", "plain"].map((name) => ({ IRONTRELLIS_HISTORY: join(dir, `${name}.jsonl`) }));
+  ok(run(["init", "--max-state-records", "5"], { env: limited }));
+  ok(run(["init"], { env: plain }));
+  for (const id of ["ann", "bea"]) ok(run(["agent", "create", id], { env: limited }));
+  const { stateRecords, mode } = json(["capacity"], { env: limited }).value;
+  assert.ok(stateRecords >= 5);
+  assert.equal(mode, "CONTROL_ONLY");
+  assert.match(run(["status"], { env: limited }).stdout, new RegExp(`capacity +CONTROL_ONLY · \\d+ of unlimited · ${stateRecords} of 5 state records\\n`));
+  assert.match(run(["capacity"], { env: limited }).stdout, new RegExp(`state records +${stateRecords} of 5\\n`));
+  assert.match(run(["status"], { env: plain }).stdout, /capacity +OPEN · \d+ of unlimited\n/);
+  assert.doesNotMatch(run(["capacity"], { env: plain }).stdout, /state records/);
+  assert.match(run(["capacity"], { env: limited }).stdout, /\nCapacity is a point-in-time observation; it never grants authority\. Revocations and terminations are always admitted below the hard limit; lifecycle records of declared jobs also pass a full event budget, not a full record limit\.\n/);
+});
+
+test("--help after the first word of two-word commands lists them; without --help that word stays an unknown command", () => {
+  for (const [word, member] of [["signer", "signer ref"], ["witness", "witness add"], ["owner", "owner rotate-key"]]) {
+    const help = run([word, "--help"]);
+    assert.deepEqual([help.code, help.stderr], [0, ""], word);
+    for (const c of COMMANDS.filter((c) => c.name.startsWith(word + " "))) assert.ok(help.stdout.includes("  " + c.name + " "), c.name);
+    assert.ok(help.stdout.includes("  " + member + " ") && !/^ {2}(grant|init) /m.test(help.stdout), help.stdout);
+    const bare = run([word]);
+    assert.equal(bare.code, 1);
+    assert.match(bare.stderr, /^error: UNKNOWN_COMMAND /);
+  }
+  assert.match(run(["bogus", "--help"]).stderr, /^error: UNKNOWN_COMMAND /);
 });
 
 test("errors: exit 1, `error: CODE — sentence` on stderr, one JSON document with --json", () => {
@@ -1102,4 +1336,27 @@ test("owner rotate-key: records the rotation, swaps the key file, later writes a
   assert.equal(refused.value.error.code, "FORMAT_READ_ONLY");
   // init has no option that writes an older format (A-9).
   assert.equal(json(["init", "--legacy", "--history", join(dir, "never.jsonl")]).value.error.code, "USAGE");
+});
+
+test("unappoint says at once that a running session keeps its permissions, and the printed commands stop it and appoint the agent again", (t) => {
+  const history = join(tempDir(t), "history.jsonl"), at = (...args) => json([...args, "--history", history]);
+  for (const args of [["init"], ["agent", "create", "alex"], ["role", "create", "reviewer"], ["appoint", "alex", "--role", "reviewer", "--tenure", "shift:1", "--number", "1"]]) ok(at(...args));
+  for (const [id, epoch] of [["s:1", "1"], ["s:2", "2"]]) {
+    if (epoch === "2") ok(at("epoch", "advance", "alex", "--from", "1", "--to", "2"));
+    ok(at("session", "admit", id, "--agent", "alex", "--epoch", epoch, "--key", `key:${epoch}`, "--expires", "+1d", "--new-key", `${history}.key-${epoch}`));
+  }
+  const ended = at("unappoint", "alex", "--role", "reviewer", "--tenure", "shift:1");
+  ok(ended);
+  assert.match(ended.stderr, /NOTICE: this ends the role, not the agent's permissions\. A session that is already running can still make the calls its grants allow.*To stop it now: irontrellis epoch advance alex --from <n> --to <n\+1>/);
+  // The report that the notice names shows <n>: the epoch of the session that is still current.
+  const sessions = () => run(["handover", "alex", "--history", history]).stdout.split("\n").filter((line) => /^ {2}s:\d /.test(line));
+  assert.deepEqual(sessions().map((line) => [/· epoch (\d+) ·/.exec(line)?.[1], !line.includes("not current")]), [["1", false], ["2", true]]);
+  ok(at("epoch", "advance", "alex", "--from", "2", "--to", "3"));
+  assert.ok(sessions().every((line) => line.includes("not current")), "no session is left");
+  const again = /until you appoint it again: irontrellis appoint (\S+) --role (\S+) --tenure <new id> --number (\d+)$/m.exec(ended.stderr);
+  assert.notEqual(again, null, ended.stderr);
+  const refused = at("unappoint", "alex", "--role", "reviewer", "--tenure", "shift:1");
+  assert.equal(refused.code, 1);
+  assert.doesNotMatch(refused.stderr, /this ends the role/, "nothing was ended: nothing is said");
+  ok(at("appoint", again[1], "--role", again[2], "--tenure", "shift:2", "--number", again[3]));
 });

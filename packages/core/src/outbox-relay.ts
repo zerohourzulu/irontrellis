@@ -18,26 +18,26 @@ export type RelayAnchoredDecision = Readonly<{ kind: "WRITE"; input: Readonly<{ 
 export type RelayWriteClassification = Readonly<{ kind: "COMMITTED"; eventId: string; finding: string }> | Readonly<{ kind: "UNKNOWN"; eventId: string | null }> | Readonly<{ kind: "REFUSED"; code: string }> | Readonly<{ kind: "MOVED" }>;
 export type RelayCodeUse = "queue" | "call" | "command" | "write";
 export type RelayStorageState = "RECOVERED" | "CURRENT" | "OTHER" | "UNVERIFIED" | "UNKNOWN";
-export type RelayQueueInput = Readonly<{ relay?: RelayRecord; admission?: RelayAdmissionData; policy: RelayPolicyData | null; now: number; storageState: RelayStorageState; attemptPresent: boolean | null; liveReason?: string | null; liveReasonAt?: number | null }>;
+export type RelayQueueInput = Readonly<{ relay?: RelayRecord; admission?: RelayAdmissionData; policy: RelayPolicyData | null; now: number; storageState: RelayStorageState; attemptPresent: boolean | null; sendTrace?: boolean; liveReason?: string | null; liveReasonAt?: number | null }>;
 export type RelayQueueRow = Readonly<{ intentId: string; status: RelayStateRecord["status"] | "UNREGISTERED"; held: boolean; reasonCode: string; reason: string; nextStep: string; target: string | null; expiresAt: number | null; remainingMs: number | null; seq: number | null; lastRecordPosition: number | null; lastEventId: string | null; admissionPosition: number; storageId: ContentHash | null; storageState: RelayStorageState; attemptPresent: boolean | null; liveReason: string | null; liveReasonAt: number | null; remedies: readonly Readonly<{ name: string; command: string }>[]; remedyNote: string | null }>;
 
 type CodeText = Readonly<{ message: string; nextStep: string }>;
 const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>>> = {
   "queue": {
     "WAITING_ANCHOR": {
-      "message": "Waiting for the anchoring service to attest this call's admission. Nothing has been sent.",
+      "message": "This call waits for the anchoring service to attest its admission. This machine has no record that it was sent.",
       "nextStep": "No action needed. To stop it, cancel. To pause it, hold. To give it more time, reschedule."
     },
     "DEADLINE_PASSED": {
-      "message": "The anchor did not arrive before the deadline. Nothing has been sent, and nothing will be unless the deadline is moved.",
+      "message": "This call's anchor did not arrive before the deadline. The call will not be sent from here unless the deadline is moved. That works only until the gateway closes the call for good, at its next start or at the next call of any job; so reschedule before that. This machine has no record that it was sent.",
       "nextStep": "Cancel it, hold it, or reschedule to give it more time. Holding does not extend the deadline."
     },
     "HELD": {
-      "message": "An operator put this call on hold. Nothing will be sent while it is held. The deadline is still running.",
+      "message": "An operator put this call on hold. Nothing will be sent while it is held. The deadline is still running. This machine has no record that it was sent.",
       "nextStep": "Release it to let it continue, or cancel it."
     },
     "ANCHORED_NOT_STARTED": {
-      "message": "The anchor arrived and was recorded. The call has not been sent yet.",
+      "message": "This call has its anchor, and the history records that. This machine has no record that it was sent.",
       "nextStep": "Run the call again to send it once. To stop it instead, cancel or hold."
     },
     "DISPATCH_STARTED": {
@@ -45,15 +45,15 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
       "nextStep": "Run the same call again to see its recorded outcome, or inspect with irontrellis-mcp-ops inspect --config <gateway.json>."
     },
     "ANCHOR_EXPIRED": {
-      "message": "The anchor did not arrive in time. The call was not sent and will not be.",
-      "nextStep": "If the work is still wanted, start it as a new operation."
+      "message": "The anchor did not arrive in time. The call will not be sent from here. This machine has no record that it was sent.",
+      "nextStep": "Check with the service the call goes to. If the work was not done and is still wanted, start it as a new operation."
     },
     "CANCELLED": {
-      "message": "An operator cancelled this call before it was sent. It will not be sent.",
-      "nextStep": "If the work is still wanted, start it as a new operation."
+      "message": "An operator cancelled this call. It will not be sent from here. This machine has no record that it was sent.",
+      "nextStep": "Check with the service the call goes to. If the work was not done and is still wanted, start it as a new operation."
     },
     "WAIT_NOT_REGISTERED": {
-      "message": "This call was admitted, but the gateway stopped before it recorded the wait for the anchor. Nothing has been sent.",
+      "message": "This call was admitted, but the gateway stopped before it recorded the wait for the anchor. This machine has no record that it was sent.",
       "nextStep": "Run the call again. The gateway records the wait and continues."
     },
     "STORAGE_RECOVERED": {
@@ -62,7 +62,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "ATTEMPT_UNKNOWN": {
       "message": "This view cannot see whether the call has been sent, so it does not offer commands.",
-      "nextStep": "Run relay-queue --config <gateway.json>."
+      "nextStep": "Run irontrellis-mcp-ops relay-queue --config <gateway.json>."
     },
     "STORAGE_OTHER": {
       "message": "This call's wait is tied to different attempt storage than this configuration uses, or this configuration's storage folder is not the one the call was prepared in, so this view does not offer commands.",
@@ -78,15 +78,15 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "STORAGE_RECOVERED_LISTED": {
       "message": "Some calls were waiting when the attempt storage was recovered. They are not in this list, and this machine cannot tell whether they were sent.",
-      "nextStep": "List them with relay-queue --recovered."
+      "nextStep": "List them with irontrellis-mcp-ops relay-queue --config <gateway.json> --recovered."
     },
     "STORAGE_UNAVAILABLE": {
       "message": "The attempt storage folder could not be matched to the history. Until that is put right the gateway sends nothing and this view offers no commands.",
-      "nextStep": "Base's step for the storage reason, printed with it."
+      "nextStep": "Check the directory, storage ID and slot in gateway.json against the operator's record of this case. Run irontrellis-mcp-ops inspect --config <gateway.json> and resolve any storage refusal before running irontrellis-mcp-ops relay-queue --config <gateway.json> again."
     },
     "RELAY_OPERATOR_SIGNER_REQUIRED": {
       "message": "The relay policy names no operator session, so operator commands are switched off. Nothing was signed.",
-      "nextStep": "The owner sets a relay policy that names an operator session."
+      "nextStep": "The owner sets a relay policy that names an operator session. No irontrellis command does that: it is the library call setRelayPolicy on the owner handle."
     },
     "RELAY_CHAIN_FULL": {
       "message": "This call has been rescheduled or held too many times. Nothing was written.",
@@ -104,11 +104,11 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_STATE_CHANGED": {
       "message": "Another writer changed this call's record at the same moment, three times in a row. Nothing was written.",
-      "nextStep": "Run relay-queue --operation <id> and decide again from what it shows."
+      "nextStep": "Ask the operator to check the relay queue for this operation, and decide again from what it shows."
     },
     "RELAY_WRITER_REQUIRED": {
       "message": "The gateway has no connector session, which the relay needs to sign its records.",
-      "nextStep": "Add connector to the gateway configuration."
+      "nextStep": "Give the gateway its connector session: \"connector\" in gateway.json, or the option connectorSigner where a program of yours calls createGateway."
     },
     "READ_UNAVAILABLE": {
       "message": "The history refused this write (READ_UNAVAILABLE). Nothing was written.",
@@ -119,27 +119,27 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
       "nextStep": "Run irontrellis verify, then relay-queue --operation <id>, and decide again from what they show."
     },
     "COMMITTED_WITH_FINDING": {
-      "message": "The relay record was written, and a check after the write found a problem. Nothing was dispatched.",
-      "nextStep": "Check the finding and inspect relay-queue --operation <id>. Resolve the finding before resuming the same call."
+      "message": "The relay record was written, and a check after the write found a problem. This run dispatched nothing.",
+      "nextStep": "Check the finding and ask the operator to check the relay queue for this operation. Resolve the finding before resuming the same call."
     },
     "WRITE_UNCONFIRMED": {
-      "message": "The relay write could not be confirmed. Its record may or may not be in the history. Nothing was dispatched.",
-      "nextStep": "Verify the history and inspect relay-queue --operation <id> before resuming the same call."
+      "message": "The relay write could not be confirmed. Its record may or may not be in the history. This run dispatched nothing.",
+      "nextStep": "Verify the history and ask the operator to check the relay queue for this operation before resuming the same call."
     },
     "WAITING_ANCHOR": {
-      "message": "Waiting for the anchoring service to attest this call's admission. Nothing has been sent.",
+      "message": "This call waits for the anchoring service to attest its admission. This machine has no record that it was sent.",
       "nextStep": "No action needed. To stop it, cancel. To pause it, hold. To give it more time, reschedule."
     },
     "DEADLINE_PASSED": {
-      "message": "The anchor did not arrive before the deadline. Nothing has been sent, and nothing will be unless the deadline is moved.",
+      "message": "This call's anchor did not arrive before the deadline. The call will not be sent from here unless the deadline is moved. That works only until the gateway closes the call for good, at its next start or at the next call of any job; so reschedule before that. This machine has no record that it was sent.",
       "nextStep": "Cancel it, hold it, or reschedule to give it more time. Holding does not extend the deadline."
     },
     "HELD": {
-      "message": "An operator put this call on hold. Nothing will be sent while it is held. The deadline is still running.",
+      "message": "An operator put this call on hold. Nothing will be sent while it is held. The deadline is still running. This machine has no record that it was sent.",
       "nextStep": "Release it to let it continue, or cancel it."
     },
     "ANCHORED_NOT_STARTED": {
-      "message": "The anchor arrived and was recorded. The call has not been sent yet.",
+      "message": "This call has its anchor, and the history records that. This machine has no record that it was sent.",
       "nextStep": "Run the call again to send it once. To stop it instead, cancel or hold."
     },
     "DISPATCH_STARTED": {
@@ -147,15 +147,15 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
       "nextStep": "Run the same call again to see its recorded outcome, or inspect with irontrellis-mcp-ops inspect --config <gateway.json>."
     },
     "ANCHOR_EXPIRED": {
-      "message": "The anchor did not arrive in time. The call was not sent and will not be.",
-      "nextStep": "If the work is still wanted, start it as a new operation."
+      "message": "The anchor did not arrive in time. The call will not be sent from here. This machine has no record that it was sent.",
+      "nextStep": "Check with the service the call goes to. If the work was not done and is still wanted, start it as a new operation."
     },
     "CANCELLED": {
-      "message": "An operator cancelled this call before it was sent. It will not be sent.",
-      "nextStep": "If the work is still wanted, start it as a new operation."
+      "message": "An operator cancelled this call. It will not be sent from here. This machine has no record that it was sent.",
+      "nextStep": "Check with the service the call goes to. If the work was not done and is still wanted, start it as a new operation."
     },
     "WAIT_NOT_REGISTERED": {
-      "message": "This call was admitted, but the gateway stopped before it recorded the wait for the anchor. Nothing has been sent.",
+      "message": "This call was admitted, but the gateway stopped before it recorded the wait for the anchor. This machine has no record that it was sent.",
       "nextStep": "Run the call again. The gateway records the wait and continues."
     },
     "STORAGE_RECOVERED": {
@@ -163,23 +163,23 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
       "nextStep": "Check with the service the call goes to. If the work was not done and is still wanted, start it as a new operation."
     },
     "RELAY_CANCELLED": {
-      "message": "An operator cancelled this call before it was sent.",
-      "nextStep": "Start a new operation if the work is still wanted."
+      "message": "An operator cancelled this call. It will not be sent from here. This machine has no record that it was sent.",
+      "nextStep": "Check with the service the call goes to. If the work was not done and is still wanted, start it as a new operation."
     },
     "RELAY_HELD": {
-      "message": "An operator put this call on hold.",
+      "message": "An operator put this call on hold. This machine has no record that it was sent.",
       "nextStep": "Ask the operator to release it, then run the call again."
     },
     "RELAY_NOT_ANCHORED": {
-      "message": "The history has no record that the anchor arrived for this call, so it was not sent.",
-      "nextStep": "Run the call again, through a gateway that has the relay switched on. If this repeats, run relay-queue --operation <id> and check the row."
+      "message": "The history has no record that the anchor arrived for this call, so this run did not send it.",
+      "nextStep": "Run the call again, through a gateway that has the relay switched on. If this repeats, ask the operator to check the relay queue for this operation."
     },
     "RELAY_STORAGE_MISMATCH": {
-      "message": "This call's wait is tied to different attempt storage than this gateway uses, or this gateway's storage folder is not the one the call was prepared in. Nothing was sent.",
+      "message": "This call's wait is tied to different attempt storage than this gateway uses, or this gateway's storage folder is not the one the call was prepared in. This run sent nothing.",
       "nextStep": "Run the call through the gateway that took it: the storage id is the one the queue row shows, and the folder is the one that gateway was using. If this is that folder and files are missing from it, record that with irontrellis-mcp-ops recover-storage --config <gateway.json> --new."
     },
     "ANCHORED_ADMISSION_MISSING": {
-      "message": "The history no longer holds the admission this call's anchor record points to. Nothing was sent.",
+      "message": "The history no longer holds the admission this call's anchor record points to. This run sent nothing.",
       "nextStep": "Verify the history (irontrellis verify). Do not rerun the call until the history is explained."
     },
     "REPORT_HEAD_BEFORE_ADMISSION": {
@@ -187,7 +187,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
       "nextStep": "Wait for a later anchor report and run the call again."
     },
     "REPORT_HEAD_MISMATCH": {
-      "message": "The anchor report describes a history that is not this one at that point. Nothing was sent.",
+      "message": "The anchor report describes a history that is not this one at that point. This run sent nothing.",
       "nextStep": "Verify the history and the anchoring profile. Do not rerun until explained."
     },
     "RELAY_TARGET_MISMATCH": {
@@ -210,7 +210,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_UNKNOWN_INTENT": {
       "message": "This operation has no recorded wait for an anchor.",
-      "nextStep": "Run relay-queue --config <gateway.json> to list what is waiting. If the operation shows as not registered, run the call again first."
+      "nextStep": "Run irontrellis-mcp-ops relay-queue --config <gateway.json> to list what is waiting. If the operation shows as not registered, run the call again first."
     },
     "RELAY_CLOSED": {
       "message": "This wait is already closed (expired or cancelled). Nothing was written.",
@@ -222,7 +222,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_HOLD_STATE": {
       "message": "The call is already in the hold state you asked for. Nothing was written.",
-      "nextStep": "Check the row with relay-queue --operation <id>."
+      "nextStep": "Check the row with irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id>."
     },
     "RELAY_CHAIN_FULL": {
       "message": "This call has been rescheduled or held too many times. Nothing was written.",
@@ -242,7 +242,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_COMMAND_ID_REUSED": {
       "message": "This command id was already used for a different command on this call. Nothing was written.",
-      "nextStep": "Use a new command id. To see what the old one recorded, run relay-queue --operation <id>."
+      "nextStep": "Use a new command id. To see what the old one recorded, run irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id>."
     },
     "RELAY_COMMAND_ID_INVALID": {
       "message": "The command id must be a short identifier (letters, digits and : . _ @ / + -, at most 128 characters). Nothing was written.",
@@ -266,7 +266,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_STATE_CHANGED": {
       "message": "Another writer changed this call's record at the same moment, three times in a row. Nothing was written.",
-      "nextStep": "Run relay-queue --operation <id> and decide again from what it shows."
+      "nextStep": "Run irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id> and decide again from what it shows."
     },
     "DISPATCH_STARTED": {
       "message": "The call was sent, or sending had begun. Nothing was written.",
@@ -282,11 +282,11 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_OPERATOR_SIGNER_REQUIRED": {
       "message": "The relay policy names no operator session, so operator commands are switched off. Nothing was signed.",
-      "nextStep": "The owner sets a relay policy that names an operator session."
+      "nextStep": "The owner sets a relay policy that names an operator session. No irontrellis command does that: it is the library call setRelayPolicy on the owner handle."
     },
     "RELAY_WRITER_REQUIRED": {
       "message": "The gateway has no connector session, which the relay needs to sign its records.",
-      "nextStep": "Add connector to the gateway configuration."
+      "nextStep": "Give the gateway its connector session: \"connector\" in gateway.json, or the option connectorSigner where a program of yours calls createGateway."
     },
     "RELAY_VERSION_REQUIRED": {
       "message": "The relay needs a history at version set 2.4.",
@@ -310,11 +310,11 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "COMMITTED_WITH_FINDING": {
       "message": "The record was written (its id is given), and a check after the write found a problem.",
-      "nextStep": "Look at the finding, then run relay-queue --operation <id>. There is no need to repeat the command; a repeat would write nothing."
+      "nextStep": "Look at the finding, then run irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id>. There is no need to repeat the command; a repeat would write nothing."
     },
     "WRITE_UNCONFIRMED": {
       "message": "The write could not be confirmed. The record may or may not be in the history.",
-      "nextStep": "Run the same command line again, with the same command id. It is recorded at most once: the answer says whether the first one was written. If others may have acted meanwhile, look first with relay-queue --operation <id>."
+      "nextStep": "Run the same command line again, with the same command id. It is recorded at most once: the answer says whether the first one was written. If others may have acted meanwhile, look first with irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id>."
     },
     "OTHER_REFUSAL": {
       "message": "The history refused this write (<code>). Nothing was written.",
@@ -324,7 +324,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
   "write": {
     "RELAY_UNKNOWN_INTENT": {
       "message": "This operation has no recorded wait for an anchor.",
-      "nextStep": "Run relay-queue --config <gateway.json> to list what is waiting. If the operation shows as not registered, run the call again first."
+      "nextStep": "Run irontrellis-mcp-ops relay-queue --config <gateway.json> to list what is waiting. If the operation shows as not registered, run the call again first."
     },
     "RELAY_CLOSED": {
       "message": "This wait is already closed (expired or cancelled). Nothing was written.",
@@ -336,7 +336,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_HOLD_STATE": {
       "message": "The call is already in the hold state you asked for. Nothing was written.",
-      "nextStep": "Check the row with relay-queue --operation <id>."
+      "nextStep": "Check the row with irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id>."
     },
     "RELAY_CHAIN_FULL": {
       "message": "This call has been rescheduled or held too many times. Nothing was written.",
@@ -356,7 +356,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_COMMAND_ID_REUSED": {
       "message": "This command id was already used for a different command on this call. Nothing was written.",
-      "nextStep": "Use a new command id. To see what the old one recorded, run relay-queue --operation <id>."
+      "nextStep": "Use a new command id. To see what the old one recorded, run irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id>."
     },
     "RELAY_COMMAND_ID_INVALID": {
       "message": "The command id must be a short identifier (letters, digits and : . _ @ / + -, at most 128 characters). Nothing was written.",
@@ -380,7 +380,7 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_STATE_CHANGED": {
       "message": "Another writer changed this call's record at the same moment, three times in a row. Nothing was written.",
-      "nextStep": "Run relay-queue --operation <id> and decide again from what it shows."
+      "nextStep": "Run irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id> and decide again from what it shows."
     },
     "DISPATCH_STARTED": {
       "message": "The call was sent, or sending had begun. Nothing was written.",
@@ -396,11 +396,11 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "RELAY_OPERATOR_SIGNER_REQUIRED": {
       "message": "The relay policy names no operator session, so operator commands are switched off. Nothing was signed.",
-      "nextStep": "The owner sets a relay policy that names an operator session."
+      "nextStep": "The owner sets a relay policy that names an operator session. No irontrellis command does that: it is the library call setRelayPolicy on the owner handle."
     },
     "RELAY_WRITER_REQUIRED": {
       "message": "The gateway has no connector session, which the relay needs to sign its records.",
-      "nextStep": "Add connector to the gateway configuration."
+      "nextStep": "Give the gateway its connector session: \"connector\" in gateway.json, or the option connectorSigner where a program of yours calls createGateway."
     },
     "RELAY_VERSION_REQUIRED": {
       "message": "The relay needs a history at version set 2.4.",
@@ -416,11 +416,11 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
     },
     "COMMITTED_WITH_FINDING": {
       "message": "The record was written (its id is given), and a check after the write found a problem.",
-      "nextStep": "Look at the finding, then run relay-queue --operation <id>. There is no need to repeat the command; a repeat would write nothing."
+      "nextStep": "Look at the finding, then run irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id>. There is no need to repeat the command; a repeat would write nothing."
     },
     "WRITE_UNCONFIRMED": {
       "message": "The write could not be confirmed. The record may or may not be in the history.",
-      "nextStep": "Run the same command line again, with the same command id. It is recorded at most once: the answer says whether the first one was written. If others may have acted meanwhile, look first with relay-queue --operation <id>."
+      "nextStep": "Run the same command line again, with the same command id. It is recorded at most once: the answer says whether the first one was written. If others may have acted meanwhile, look first with irontrellis-mcp-ops relay-queue --config <gateway.json> --operation <id>."
     },
     "OTHER_REFUSAL": {
       "message": "The history refused this write (<code>). Nothing was written.",
@@ -429,9 +429,20 @@ const codeData: Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>
   }
 };
 export const RELAY_CODES = Object.freeze(Object.fromEntries(Object.entries(codeData).map(([use, table]) => [use, Object.freeze(Object.fromEntries(Object.entries(table).map(([code, value]) => [code, Object.freeze(value)])))]))) as Readonly<Record<RelayCodeUse, Readonly<Record<string, CodeText>>>>;
-export function relayCodeMessage(use: RelayCodeUse, code: string): CodeText {
+const NO_RECORD = "This machine has no record that it was sent.", MAYBE_SENT = "It may already have been sent.";
+/** After the end of a wait the catalog's own next step already begins at the service. */
+const ENDED: ReadonlySet<string> = new Set(["ANCHOR_EXPIRED", "CANCELLED", "RELAY_CANCELLED"]);
+/** Names the owner's command only, not its options: an agent may read this, and the command tells the owner what a second send needs. */
+const SERVICE_FIRST = "Check with the service the call goes to before anything else. Then the owner can run irontrellis-mcp-ops reconcile-fenced --config <gateway.json> --operation <id>.";
+/** A relay entry says nothing about an earlier send: it may have been written after the call was sent. Each text that says "no record" has a
+ * second form, for a machine that has a trace of a send or can't look. That form never says "no action needed" or "run the call again". */
+const maybeSentTexts = Object.freeze(Object.fromEntries((["queue", "call"] as const).map((use) => [use, Object.freeze(Object.fromEntries(Object.entries(RELAY_CODES[use])
+  .filter(([, text]) => text.message.includes(NO_RECORD))
+  .map(([code, text]) => [code, Object.freeze({ message: text.message.replace(NO_RECORD, MAYBE_SENT), nextStep: ENDED.has(code) ? text.nextStep : SERVICE_FIRST })])))]))) as Readonly<Record<"queue" | "call", Readonly<Record<string, CodeText>>>>;
+export function relayCodeMessage(use: RelayCodeUse, code: string, maybeSent = false): CodeText {
   requireCondition(Object.hasOwn(RELAY_CODES, use), "INVALID_INPUT");
   const table = RELAY_CODES[use];
+  if (maybeSent && (use === "call" || use === "queue") && Object.hasOwn(maybeSentTexts[use], code)) return maybeSentTexts[use][code]!;
   return (Object.hasOwn(table, code) ? table[code] : undefined) ?? Object.freeze({ message: `The history refused this write (${code}). Nothing was written.`, nextStep: table.OTHER_REFUSAL!.nextStep });
 }
 const reasonCodes: Readonly<Record<string, string>> = Object.freeze({ VERSION_SET: "RELAY_VERSION_REQUIRED", RELAY_ADMISSION: "ANCHORED_ADMISSION_MISSING", RELAY_CHAIN: "RELAY_UNKNOWN_INTENT", RELAY_HOLD: "RELAY_HOLD_STATE", RELAY_DEADLINE: "RELAY_DEADLINE_INVALID", RELAY_DISPATCHED: "DISPATCH_STARTED", RELAY_STORAGE: "STORAGE_UNAVAILABLE", RELAY_STORAGE_RECOVERED: "STORAGE_RECOVERED", PRECONDITION_REQUIRED: "INVALID_INPUT", COMMAND_ID_REQUIRED: "INVALID_INPUT", RELAY_STORAGE_REQUIRED: "INVALID_INPUT", RELAY_COMMAND_ID_REUSED: "RELAY_COMMAND_ID_REUSED", RELAY_POLICY_REQUIRED: "RELAY_POLICY_REQUIRED", RELAY_SIGNER: "RELAY_SIGNER", RELAY_CHAIN_EXISTS: "RELAY_CHAIN_EXISTS", RELAY_CLOSED: "RELAY_CLOSED", RELAY_NOT_PENDING: "RELAY_NOT_PENDING", RELAY_CHAIN_FULL: "RELAY_CHAIN_FULL", RELAY_STORAGE_MISMATCH: "RELAY_STORAGE_MISMATCH" });
@@ -580,7 +591,8 @@ export function relayQueueRow(input: RelayQueueInput): RelayQueueRow | undefined
   }
   const intentId = r?.intentId ?? a!.intentId;
   const remedies = names.map(name => ({ name, command: `irontrellis-mcp-ops relay-${name} --config <gateway.json> --operation ${intentId} --command-id <new-id> ${name === "reschedule" ? "--expires-at <time>" : "--reason <identifier>"} --operator-session <session> --operator-key <file>` }));
-  const text = relayCodeMessage("queue", reasonCode);
+  // "No record" is said only by a view that looked here and found neither an attempt nor another trace of a send, in the folder or in the history.
+  const text = relayCodeMessage("queue", reasonCode, r?.dispatchEvidence === true || !(storageState === "CURRENT" && attempt === false && input.sendTrace === false));
   return captureData({ intentId, status: r?.status ?? "UNREGISTERED", held: r?.held ?? false, reasonCode, reason: text.message, nextStep: text.nextStep,
     target: r?.target ?? null, expiresAt: r?.expiresAt ?? null, remainingMs: r?.status === "PENDING" ? Math.max(0, r.expiresAt - now) : null,
     seq: r?.seq ?? null, lastRecordPosition: r?.lastPosition ?? null, lastEventId: r?.lastEventId ?? null, admissionPosition: r?.anchoredPosition ?? a!.position,

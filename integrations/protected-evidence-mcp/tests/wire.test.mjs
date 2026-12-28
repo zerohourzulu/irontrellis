@@ -83,3 +83,15 @@ test('format-2 launch configuration rejects segmented history and unknown legacy
  }
  assert.deepEqual(readdirSync(config.outputDirectory),[]);
 });
+
+// KNOWN-ISSUES 85, as in packages/mcp-evidence/test/repeat-unknown.test.mjs: an unresolved repeat must not look like success.
+test('a repeat whose original outcome is still unknown is a tool error; a repeat of a submitted one is not',async t=>{
+ const {InMemoryTransport}=await import('@modelcontextprotocol/client'),{createGatewayServer}=await import('../server.mjs');
+ for(const [status,isError] of [['OUTCOME_UNKNOWN',true],['SUBMITTED',false]]){
+  const [near,far]=InMemoryTransport.createLinkedPair(),client=new Client({name:'irontrellis-wire-test',version:'1'});
+  const gateway=createGatewayServer({resource:'incident:42',async collect(){return {result:{status:'RECONCILIATION_ONLY',result:{status}},packet:{status:'PACKET_NOT_VERIFIED'}};}});
+  await gateway.connect(far);await client.connect(near);t.after(async()=>{await client.close();await gateway.close();});
+  const answer=await call(client);assert.equal(answer.isError,isError);
+  assert.deepEqual([answer.structuredContent.status,answer.structuredContent.disposition],['RECONCILIATION_ONLY',status]);
+ }
+});

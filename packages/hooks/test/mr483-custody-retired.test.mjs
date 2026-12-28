@@ -1,8 +1,8 @@
-// MR-483 item 4 (the core premise re-check; BUILDER row signer.ts:136): hooks protect.ts custodyOf read the retired owner key files
+// MR-483 item 4 (the core premise re-check; BUILDER row signer.ts:136): hooks custody-paths.ts custodyOf read the retired owner key files
 // with retiredOwnerKeyFilesFor, which answers [] when the history's folder cannot be listed; custody then declared nothing for the
 // retired keys, and their signer paths (an ssh-agent socket, a Vault token) went unprotected. Now listed strictly: a folder that
 // cannot be listed leaves custody unknown, so every custody rule applies. Red at a0ef71ee: no rule applied.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";

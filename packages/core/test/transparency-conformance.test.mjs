@@ -1,7 +1,7 @@
 // The TypeScript runner for conformance/transparency/vectors.json (witness wire
 // formats): every vector is re-checked against the core sources. The Python
 // verifier runs the same file (see conformance/transparency/README.md).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 

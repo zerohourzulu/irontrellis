@@ -5,7 +5,7 @@
 // The swap here: the side file's name is a link to a file outside the profile when the owner opens the history (the read that
 // gives the policy and its token), and is replaced by an ordinary file inside the profile before the write that registers (where
 // this account cannot make a file link, the rule's profile-folder seam moves instead; see the test).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";

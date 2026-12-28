@@ -1,7 +1,8 @@
 /** Exact final44bad owner/CLI machinery extracted from the Root's actual d5e16 probe. No product imports.
  * final44b-v2 (MR-414, 6 Dec 2026): a new edition of final44b-v1, which stays as it is for the earlier bindings. The one change
  * is the state loan's renewal rule (withPackState): one renewal at its start, plus at most one renewOnceAfterEntryExpiry in the
- * catch of its boundary entry, before the state is lent (MR-413 site 7). Everything else is v1's, byte for byte. */
+ * catch of its boundary entry, before the state is lent (MR-413 site 7). Everything else is v1's, byte for byte,
+ * but for the files: the command modules that were split from operations.ts are named where they are now, so the 38 selections are 40. */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parse, noAcquisition, declarationsOf, observeWork, astRecord, assertSemanticBindings }
@@ -87,16 +88,16 @@ function ownerChecks(ts, texts) {
        calls(ts, work, 'types.isPromise').length === 1 && calls(ts, work, 'Promise.prototype.then.call').length === 1, 'loan lifetime/reentry/native-Promise refusal');
   need(find(ts, work, n => ts.isTryStatement(n) && n.finallyBlock && text(n.finallyBlock) === '{inspecting=false;}').length === 1, 'loan inspecting clears in finally');
 
-  const bind = top(gw + 'operations.ts', 'bindOwnedHistory');
+  const bind = top(gw + 'operations-pack.ts', 'bindOwnedHistory');
   need(calls(ts, bind, 'canonicalPath').length === 1 && args(calls(ts, bind, 'canonicalPath')[0]).join('|') === 'config.historyFile', 'actual canonical path binding');
   // 09f moves the owned lease/canonical/publication units into this helper.
-  const checked = top(gw + 'operations.ts', 'packUnitsChecked');
+  const checked = top(gw + 'operations-pack.ts', 'packUnitsChecked');
   const checkedBind = one(calls(ts, checked, 'bindOwnedHistory'), 'packChecked canonical binding');
   const packed = one(calls(ts, checked, 'packStorage'), 'one packStorage');
   const checkedLease = leaseRoles(checked, packed, 'packChecked').direct;
   need(checkedLease.pos < checkedBind.pos && checkedBind.pos < packed.pos && args(checkedBind).join('|') === 'config|historyPath', 'lease/canonical binding precedes pack');
   need(args(one(calls(ts, checked, 'requireStorageGeneration'), 'pack generation'))[0] === 'historyPath', 'pack generation uses opened canonical path');
-  const checkedWrapper = top(gw + 'operations.ts', 'packChecked');
+  const checkedWrapper = top(gw + 'operations-pack.ts', 'packChecked');
   const closeBudgetCall = one(calls(ts, checkedWrapper, 'withCloseBudget'), 'one checked close budget');
   const budgetWork = closeBudgetCall.arguments[1];
   need(args(closeBudgetCall)[0] === 'budget.deadline' && ts.isArrowFunction(budgetWork) &&
@@ -120,7 +121,7 @@ function ownerChecks(ts, texts) {
   need(text(top(gw + 'seams-inert.ts', 'CLOSE_BUDGET').initializer) === 'Object.freeze(Object.create(null))' &&
        text(top('packages/mcp-gateway/test/support/seams-live.mjs', 'CLOSE_BUDGET').initializer) === '{}', 'explicit default inert/live close-budget origins');
   need(text(top(gw + 'pack.ts', 'packStorage').body) === '{if(ctx.deadline===undefined||closeBudgetActive())returnpackUnits(ctx);returnwithCloseBudget(ctx.deadline,()=>packUnits(ctx));}', 'pack uses existing budget without resetting it');
-  const prove = top(gw + 'operations.ts', 'provePackedAtOpen');
+  const prove = top(gw + 'operations-pack.ts', 'provePackedAtOpen');
   const proving = one(calls(ts, prove, 'withPackState'), 'proof state loan').arguments[0];
   need(ts.isArrowFunction(proving) && proving.parameters.map(p => text(p.name)).join('|') === 'state|historyPath', 'proof callback exact two arguments');
   const proofBind = one(calls(ts, proving, 'bindOwnedHistory'), 'proof canonical binding');
@@ -128,7 +129,7 @@ function ownerChecks(ts, texts) {
   const proofLease = leaseRoles(proving, proofCall, 'proof').direct;
   need(proofLease.pos < proofBind.pos && proofBind.pos < proofCall.pos, 'proof lease/canonical before namespace work');
   need(args(one(calls(ts, proving, 'requireStorageGeneration'), 'proof generation'))[0] === 'historyPath', 'proof generation uses opened canonical path');
-  const closePack = top(gw + 'operations.ts', 'packAtCloseWithLease');
+  const closePack = top(gw + 'operations-pack.ts', 'packAtCloseWithLease');
   const closeWork = one(calls(ts, closePack, 'withPackState'), 'close state loan').arguments[0];
   need(ts.isArrowFunction(closeWork) && closeWork.parameters.map(p => text(p.name)).join('|') === 'state|historyPath' &&
        calls(ts, closeWork, 'packChecked').length === 1 && args(calls(ts, closeWork, 'packChecked')[0]).at(-1) === 'historyPath', 'close exact own-state/path delegation');
@@ -196,7 +197,7 @@ function executableRecord(ts, path, source) {
 }
 
 export function evaluateCurrentOwnerClosure(ts, texts, selections) {
-  need(selections.proposedSelections.length === 38 && selections.moduleExecutableRecords.length === 1, 'explicit final38 plus whole CLI record');
+  need(selections.proposedSelections.length === 40 && selections.moduleExecutableRecords.length === 1, 'explicit final40 plus whole CLI record');
   const semantic = ownerChecks(ts, texts);
   const records = selections.proposedSelections.map(s => astRecord(ts, s.path, texts.get(s.path), s));
   const executable = selections.moduleExecutableRecords.map(s => executableRecord(ts, s.path, texts.get(s.path)));

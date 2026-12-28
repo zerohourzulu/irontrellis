@@ -5,7 +5,7 @@
 // engine's own pre-check were removed. Inside a speculative replay (crypto/parallel-verify.ts) the OpenSSL call is
 // deferred to the pool and answered optimistically, so there the engine's pre-check is the only thing between the
 // input and `true`: those cases are asserted inside `speculate` too (answer false, nothing queued).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import * as seamsLive from "#test-seams";
 import assert from "node:assert/strict";
 

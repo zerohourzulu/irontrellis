@@ -1,5 +1,5 @@
 // L7, independent of the held-worker suites. No processes or fixture files.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import { EVENT_WAIT_SENTENCES } from "../dist/failure-text.js";
 import assert from "node:assert/strict";
 import { FRAME_MAX_BYTES, parseFrame, replyOf, sessionOpening, sessionEnding, sessionFrame, takeFrames, FRONT_CODES, hostFormProblem, sessionFrontError, validSessionReply } from "../dist/front.js";

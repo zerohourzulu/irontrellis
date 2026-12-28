@@ -40,3 +40,18 @@ def test_nested_identifier_precedence(legacy_histories, v1_histories, event_type
         assert result.code == expected, (history_format, field, len(value.encode("utf-8")))
         if expected == "INVALID_INPUT":
             assert result.reason.startswith(f"$.data.{field}:")
+
+
+@pytest.mark.parametrize(("event_type", "field"), [("DEPLOYMENT_INITIALIZED", "canonicalLineageId"), ("PRINCIPAL_CREATED", "principalId")])
+@pytest.mark.parametrize("history_format", [LEGACY_FORMAT, TRELLIS_FORMAT])
+def test_an_undeclared_field_beside_an_over_long_identifier(legacy_histories, v1_histories, event_type, field, history_format):
+    """KI 75, as packages/core/src/events.ts: with both faults, format 1 names the undeclared field, legacy the limit."""
+    history = legacy_histories["first-look"] if history_format == LEGACY_FORMAT else v1_histories["handover-v1"]
+    position = next(i for i, event in enumerate(history) if event["type"] == event_type)
+    event = deepcopy(history[position])
+    event["data"][field] = "a" * 300
+    assert validate_event(event, history_format, position).code == "INVALID_INPUT"
+    event["data"]["note"] = "x"
+    result = validate_event(event, history_format, position)
+    assert result.code == ("INVALID_INPUT" if history_format == LEGACY_FORMAT else "EVENT_DATA_INVALID")
+    assert result.reason.startswith(f"$.data.{field if history_format == LEGACY_FORMAT else 'note'}:")

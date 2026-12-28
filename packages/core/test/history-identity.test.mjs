@@ -62,6 +62,20 @@ test("KNOWN-ISSUES 69: verifyHistory confirms the published history id and first
   }
 });
 
+// The package's README said that verifyHistory has no option for this; it has had both since 1.0.0-rc.3.
+test("KNOWN-ISSUES 69: the README's limit \"a file vouches only for itself\" names the options that compare the identity, and they do what it says", async (t) => {
+  const h = await history(t), substitute = await history(t);
+  const options = { allowUnpinned: true };
+  assert.equal(verifyHistory(substitute.historyFile, options).ok, true, "without expected values a substitute verifies just as cleanly");
+  const refused = verifyHistory(substitute.historyFile, { ...options, expectHistoryId: h.id, expectOwnerKeys: h.keys });
+  assert.deepEqual([refused.ok, refused.identity.mismatches.map((m) => m.code)], [false, ["HISTORY_ID_MISMATCH", "OWNER_KEYS_MISMATCH"]]);
+  assert.equal(verifyHistory(h.historyFile, { ...options, expectHistoryId: h.id, expectOwnerKeys: h.keys }).identity.confirmed, true);
+  const limit = readFileSync(new URL("../README.md", import.meta.url), "utf8").split("\n").filter((line) => line.startsWith("- **A file vouches only for itself.**"));
+  assert.equal(limit.length, 1);
+  assert.doesNotMatch(limit[0], /no option/);
+  for (const word of ["`expectHistoryId`", "`expectOwnerKeys`", "`HISTORY_ID_MISMATCH`", "`OWNER_KEYS_MISMATCH`", "`identity.confirmed`"]) assert.ok(limit[0].includes(word), word);
+});
+
 /** Every file beside the history whose name starts with its name (the pin `<history>.head` and the side files), with its sha256. */
 const sideFiles = (historyFile) => {
   const dir = dirname(historyFile), base = basename(historyFile);

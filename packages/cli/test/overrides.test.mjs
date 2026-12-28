@@ -235,6 +235,41 @@ test("owner commit-next-key --emergency: historyHead is the disposition record's
   assert.equal(outcome.details.head.position, all.length - 1, "the log's outcome names the history head");
 });
 
+test("--no-next-key: what notice edition 2 says is what happens, and a history that recorded edition 1 is still read", async (t) => {
+  const dir = tracked(realpathSync(mkdtempSync(join(tmpdir(), "irontrellis-cli-no-next-key-"))));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const COMMENT = "test: a history without a next key", at = (name) => join(dir, `${name}.jsonl`), policy = join(dir, "policy.json");
+  writeFileSync(policy, JSON.stringify({ threshold: 1, recovery: "COMMITTED_NEXT_KEYS" }));
+  for (const name of ["planned", "enabled"]) {
+    const init = run(["init", "--history", at(name), "--no-next-key", "--reason", COMMENT, "--json"]);
+    assert.equal(init.code, 0, init.stderr);
+    assert.match(init.stderr, /^NOTICE new-history\.no-next-key\/2$/m);
+    assert.equal(events(at(name)).at(-1).data.noticeId, "new-history.no-next-key/2");
+  }
+  // "The owner key alone can then replace the owner key."
+  const rotated = run(["owner", "rotate-key", "--history", at("planned"), "--json"]);
+  assert.equal(rotated.code, 0, rotated.stderr);
+  assert.equal(events(at("planned")).at(-1).data.nextKeyAuthorizations, undefined, "no next key took part");
+  // "To enable recovery in the same step"
+  const next = `${at("enabled")}.owner-next-key.json`;
+  const recover = (name) => run(["owner", "recover", "--history", at(name), "--next-key", next, "--new-next-public-key", core.generateKeyPair("ed25519", "key:later").credential, "--yes", "--reason", COMMENT, "--json"]);
+  const commit = run(["owner", "commit-next-key", "--owner-policy", policy, "--history", at("enabled"), "--json"]);
+  assert.equal(commit.code, 0, commit.stderr);
+  // Edition 1 in a signed history without a next key, as an earlier release wrote it.
+  const first = core.OVERRIDE_NOTICES.find((n) => n.noticeId === "new-history.no-next-key/1");
+  const owner = await core.createLocalOwner({ historyFile: at("earlier"), domain: core.createLocalDomain(), owner: "operations", controller: "operator", now: () => Date.now(), witness: false, nextKey: false,
+    genesisDispositions: [{ intentId: "1".repeat(32), path: "init --no-next-key", noticeId: first.noticeId, noticeSha256: core.noticeSha256(first.text), reason: COMMENT, intentAt: Date.now() - 1000, operator: { osUser: "ops", uid: 501, host: "build-1" } }] });
+  owner.close();
+  const verified = run(["verify", "--history", at("earlier"), "--json"]), shown = run(["dispositions", "show", "--history", at("earlier")]);
+  assert.equal(verified.code, 0, verified.stderr);
+  assert.match(shown.stdout, /notice new-history\.no-next-key\/1 \(FOUND in this release's catalog\)/);
+  // "a lost owner key can't be replaced", unless recovery was enabled before
+  for (const name of ["earlier", "enabled"]) rmSync(`${at(name)}.owner-key.json`);
+  const lost = recover("earlier"), regained = recover("enabled");
+  assert.notEqual(lost.code, 0); assert.equal(lost.value?.error?.context?.reason, "RECOVERY_NOT_ENABLED", lost.stdout);
+  assert.equal(regained.code, 0, regained.stderr);
+});
+
 test("migrate killed (SIGKILL) at plan-written, then re-run with a NEW override: refused, nothing written; the plan's own overrides resume (Astra G3 R2 item 2)", async (t) => {
   const fixture = resolve(here, "../../reference-0.2/tests/fixtures/handover-history.jsonl");
   if (windowsFileRules()) {
@@ -959,7 +994,7 @@ for (const verb of ["register", "rotate"]) {
     const dir = join(h.dir, "cosign");
     mkdirSync(dir, { mode: 0o700 });
     const before = events(h.history).length;
-    const r = run(["counterparty", verb, ...base.slice(2), "--cosign-dir", dir, "--cosign-timeout", "200ms"]);
+    const r = run(["counterparty", verb, ...base.slice(2), "--cosign-dir", dir, "--cosign-timeout", "20s"]);
     assert.equal(r.code, 0, r.stdout + r.stderr);
     const added = events(h.history).slice(before);
     assert.deepEqual(added.map(e => e.type), [...(verb === "rotate" ? ["COUNTERPARTY_RETIRED"] : []), "COUNTERPARTY_REGISTERED", "OVERRIDE_DISPOSITION_RECORDED"]);

@@ -16,6 +16,12 @@
  * exit 1 when the tests passed; a nonzero test exit is kept). Absent before and after is fine. The real home is read from this
  * process's own environment before any test runs: USERPROFILE on Windows (what os.homedir() reads there), HOME on POSIX (else
  * os.homedir()). IRONTRELLIS_TEST_REAL_HOME_FOR_GUARD_SELFTEST replaces it, for the guard's own self-test only.
+ * A login that is not the account's own (TEST_LOGIN_DIFFERS, exit 1 before any test): on Linux, a process that root started for
+ * another account (runuser, su, sudo -u) keeps root's login number, and the product then takes the account's own home from the
+ * account database, whatever HOME and IRONTRELLIS_HOME say. The tests' records would go into the real ~/.irontrellis, and rows
+ * about them turn red one by one. So the run stops here with one sentence. Root itself is not stopped (some rows need root), and
+ * a machine without login numbers (a container, a service) is not either.
+ * IRONTRELLIS_TEST_LOGIN_FOR_GUARD_SELFTEST replaces the number, for the guard's own self-test only.
  * Receipt (optional): with IRONTRELLIS_GUARD_RECEIPT_DIR set to a folder (made if absent), each run also writes one small JSON
  * file there, guard-receipt-<ms>-<pid>-<random>.json, for its before and its after record of that home: whether it was present,
  * how many regular files it held, how many of them were over the hashing limits above, and ONE sha256 over the files in path
@@ -30,6 +36,20 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+
+/** The login number of this process on Linux; undefined when there is none, or none can be read. */
+function loginNumber() {
+  if (process.platform !== "linux") return undefined;
+  let text = process.env.IRONTRELLIS_TEST_LOGIN_FOR_GUARD_SELFTEST;
+  if (text === undefined) { try { text = readFileSync("/proc/self/loginuid", "utf8").trim(); } catch { return undefined; } }
+  return /^\d+$/.test(text) && text !== "4294967295" ? Number(text) : undefined;
+}
+const login = loginNumber(), account = process.geteuid?.();
+if (login !== undefined && account !== 0 && login !== account) {
+  process.stderr.write(`TEST_LOGIN_DIFFERS: this run belongs to account ${account}, but its login is account ${login} (started through runuser, su or sudo), so none of the tests ran. `
+    + "Their records would go into the account's real ~/.irontrellis. Log in as the account itself (ssh) and start the tests there.\n");
+  process.exit(1);
+}
 
 const REAL_HOME = process.env.IRONTRELLIS_TEST_REAL_HOME_FOR_GUARD_SELFTEST
   || (process.platform === "win32" ? process.env.USERPROFILE || homedir() : process.env.HOME || homedir());
@@ -86,7 +106,9 @@ if (process.getuid?.() === 0) chmodSync(testTmp, 0o711);
 // one gets its own folder beside the temp folder (not inside it, so a test's records are not leftovers), removed at the end.
 const testHome = process.env.IRONTRELLIS_HOME === undefined || process.env.IRONTRELLIS_HOME === "" ? mkdtempSync(join(tmpdir(), "ith-")) : undefined;
 const env = { ...process.env, IRONTRELLIS_CACHE_TMPDIR: process.env.IRONTRELLIS_CACHE_TMPDIR || tmpdir(), TMPDIR: testTmp, TMP: testTmp, TEMP: testTmp,
-  ...(testHome === undefined ? {} : { IRONTRELLIS_HOME: testHome }) };
+  ...(testHome === undefined ? {} : { IRONTRELLIS_HOME: testHome }),
+  // The marker scripts/test-runner-only.mjs asks for; with-test-seams.mjs has set its own.
+  IRONTRELLIS_TEST_RUN: process.env.IRONTRELLIS_TEST_RUN || "with-tmp-guard-v1" };
 
 /** What the run left behind: each top-level entry, with a count and the first names of a folder's contents. Throws when
  * the folder itself cannot be read: the caller turns that into a failed run, never into "nothing left". */

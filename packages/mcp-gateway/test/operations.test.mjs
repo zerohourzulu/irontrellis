@@ -4,8 +4,8 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, readFileSync, readdirSync
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { anchorHead, loadOwnerKeyFile, localAnchorLog, openHistoryStore, ownerKeyPathFor } from "@ramex-labs/irontrellis";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { EngineError, anchorHead, loadOwnerKeyFile, localAnchorLog, openHistoryStore, ownerKeyPathFor } from "@ramex-labs/irontrellis";
 import { setup } from "./fixtures.mjs";
 import { acquireHostLease, recoverDeadHost, inspectCase, packCase, snapshotCase, verifySnapshot, revokeAuthority } from "../dist/operations.js";
 import { createGateway } from "../dist/gateway.js";
@@ -217,7 +217,7 @@ test("the ops CLI has --help, revoke, inspect by --config, and bounded refusals"
   assert.equal(unknown.status, 2);
   // MR-173 (f22 step 3, G5): the generic ops form gains its sentence, effect and next step (keys added, none renamed).
   assert.deepEqual(JSON.parse(unknown.stderr.trim().split("\n").at(-1)), { status: "REFUSED", reason: "UNKNOWN_AUTHORITY",
-    detail: "The command refused (UNKNOWN_AUTHORITY). Nothing was revoked.", nextStep: "Check the authority id with irontrellis status, then run revoke again." });
+    detail: "The command refused (UNKNOWN_AUTHORITY). Nothing was revoked.", nextStep: "Find the authority id with irontrellis handover <agent>, which lists the permissions of an agent, then run revoke again." });
   const bad = ops("frobnicate", "--storage", f.config.storage);
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /Usage/);
@@ -302,6 +302,17 @@ test("snapshot into a directory whose parent is not 0700 says why", { skip: proc
   // authored detail names none.
   assert.match(line.detail, /^the snapshot's parent directory: the directory has mode 0755; it must be owner-only \(0700\)/);
   assert.match(line.path, /shared$/);
+});
+
+test("snapshot into a directory whose parent is missing or open to others: the next step speaks of that folder, not of the record directory", async (t) => {
+  const f = await fixture(t), open = join(f.root, "open"), cases = [[join(f.root, "absent"), /does not exist/]];
+  mkdirSync(open, { mode: 0o755 }); chmodSync(open, 0o755);
+  if (process.platform !== "win32") cases.push([open, /has mode 0755/]); // Windows has no modes: only the missing folder there
+  for (const [parent, why] of cases) {
+    const line = JSON.parse(ops("snapshot", "--config", f.configFile, "--directory", join(parent, "snapshot")).stderr.trim().split("\n").at(-1));
+    assert.equal(line.reason, "STORAGE_UNAVAILABLE"); assert.match(line.detail, why);
+    assert.match(line.nextStep, /^The folder that is to hold the snapshot must be there/); assert.doesNotMatch(line.nextStep, /record directory/);
+  }
 });
 
 test("operator tools accept valid histories above 8 MiB; legacy size limits and bounded invalid-line refusals remain distinct", async (t) => {
@@ -431,4 +442,48 @@ test("B3 stage 1 (spec r3 §15.3, §15.4): after a pack, inspect counts packed/ 
   assert.equal(snapshotCase({ ...f.location, directory, configFile: f.configFile }).packedFiles, 2);
   const verified = verifySnapshot(directory);
   assert.deepEqual([verified.format, verified.packedIndexes, verified.packedOperations], [2, 1, 1]);
+});
+
+test("--help beside another argument of irontrellis-mcp-ops may be a value that a script passes on: exit 2, and nothing is done", () => {
+  // Beside another argument it may be a value that a script passes on: exit 2, and nothing is done.
+  for (const value of ["--help", "-h"]) for (const args of [["verify", "--directory", value], ["verify", "--directory", "d", value], ["revoke", "--history", "h", "--authority", value]]) {
+    const r = ops(...args);
+    assert.deepEqual([r.status, r.stdout], [2, ""], args.join(" ")); assert.match(r.stderr, /\n\{"status":"REFUSED","reason":"USAGE","detail":"--help stands alone or directly after the command\. Nothing was /);
+  }
+});
+
+// UNR-2: the guide promised a report with `rollback: true`; a history behind its pin gets no report at all.
+test("inspect refuses a history cut back behind its pin, and the guide says so", async (t) => {
+  const f = await fixture(t), history = f.local.historyFile;
+  assert.equal(ops("inspect", "--config", f.configFile).status, 0);
+  const pinned = openHistoryStore(history).pinnedHead().position;
+  writeFileSync(history, readFileSync(history, "utf8").split("\n").slice(0, pinned).join("\n") + "\n", { mode: 0o600 });
+  const r = ops("inspect", "--config", f.configFile), answer = JSON.parse(r.stderr.trim().split("\n").at(-1));
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /ROLLBACK_DETECTED/);
+  assert.deepEqual([answer.status, answer.reason, answer.errorReason, answer.pinnedPosition, answer.headPosition], ["REFUSED", "ROLLBACK_DETECTED", "BEHIND_PIN", pinned, pinned - 1]);
+  assert.throws(() => inspectCase(f.location), (e) => e?.code === "ROLLBACK_DETECTED");
+  const guide = readFileSync(new URL("../docs/OPERATIONS.md", import.meta.url), "utf8");
+  assert.equal(guide.includes("`rollback: true`"), false);
+  assert.match(guide, /behind its pin, `inspect` gives no report and refuses with `ROLLBACK_DETECTED`/);
+});
+
+// INS-1: the preload changes the history's time during the look, as a call admitted by a running gateway does.
+test("inspect beside a writer refuses in words of its own: run it again, not a snapshot with every writer stopped", async (t) => {
+  const step = "A running gateway that takes a call during the look causes this: run inspect again. If it happens every time, pause the calls or stop the gateway first, and make sure no restore, copy, backup or sync tool is working on the case.";
+  const f = await fixture(t), writer = join(f.root, "writer.mjs");
+  writeFileSync(writer, `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; const open = fs.opendirSync; let n = 0;
+    fs.opendirSync = (...a) => { fs.utimesSync(${JSON.stringify(f.local.historyFile)}, ++n, n); return open(...a); }; syncBuiltinESMExports();`);
+  const r = spawnSync(process.execPath, ["--import", pathToFileURL(writer).href, OPS, "inspect", "--config", f.configFile], { encoding: "utf8" });
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /WALK_CHANGED/);
+  assert.deepEqual(JSON.parse(r.stderr.trim().split("\n").at(-1)), { status: "REFUSED", reason: "WALK_CHANGED",
+    detail: "A file of the case changed while inspect read it. Nothing was reported.", nextStep: step });
+  // What a call during the replay gives, and most often does: the same step; a snapshot keeps its own.
+  const { publicRefusalDiagnostic } = await import("../dist/snapshot-public-error.js"), conflict = new EngineError("HISTORY_CONFLICT", "changed", { reason: "CHANGED_DURING_RUN" });
+  assert.equal(publicRefusalDiagnostic(conflict, "inspect").nextStep, step);
+  assert.match(publicRefusalDiagnostic(conflict, "snapshot").nextStep, /^Make sure no gateway/);
+  assert.equal(ops("inspect", "--config", f.configFile).status, 0, "again, with nobody writing");
 });

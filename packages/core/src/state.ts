@@ -1169,7 +1169,9 @@ export function foreignCredentialMembership<T>(s:ReplayState,identify:(key:Reado
     for(const session of values(s.runtimeSessions))if(identify({scheme:session.credentialScheme,credential:session.credentialAddressKey})===value)return true;
     for(const record of values(s.counterparties))for(const key of (record as CounterpartyRecord).keys)if(identify(key)===value)return true;
     return false;
-  },entries:unavailable,keys:unavailable,values:unavailable,forEach:unavailable,[Symbol.iterator]:unavailable});
+  },entries:unavailable,keys:unavailable,values:unavailable,forEach:unavailable,[Symbol.iterator]:unavailable,
+    union:unavailable,intersection:unavailable,difference:unavailable,symmetricDifference:unavailable,
+    isSubsetOf:unavailable,isSupersetOf:unavailable,isDisjointFrom:unavailable});
 }
 export const foreignCredentialIds = (s: ReplayState): ReadonlySet<string> => foreignCredentialMembership(s,credentialId);
 /**

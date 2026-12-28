@@ -4,11 +4,13 @@ import { linkSync, unlinkSync, renameSync, opendirSync, lstatSync } from 'node:f
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import type { ContentHash, HistoryHead } from '@ramex-labs/irontrellis';
-import { check, codeOf, data, durableCreate, exact, isPrivateMode, privateDirectory, readPrivate, same, syncDirectory, syncPrivateFileAndDirectory } from './data.ts';
-import { dispatchPaths, dispatchStarted, type AttemptPresent } from './dispatch-files.ts';
+import { check, codeOf, data, durableCreate, exact, isPrivateMode, privateDirectory, readPrivate, same, syncDirectory } from './data.ts';
+import { barrierRecordPresent, dispatchPaths, dispatchStarted, replyPresent, type AttemptPresent } from './dispatch-files.ts';
 
 export type RecoveryPermit = Readonly<{ version:'irontrellis-mcp-recovery-permit/1'; operationId:string; historyId:ContentHash;
  admissionEventId:string; admissionHead:HistoryHead; approvedHead:HistoryHead; generation:string; expiresAt:number }>;
+/** How long a permit is valid from the moment it is given. */
+export const PERMIT_VALID_MS=15*60*1000;
 const hash=(x:unknown):boolean=>typeof x==='string'&&/^0x[0-9a-f]{64}$/.test(x);
 function valid(x:unknown):RecoveryPermit {
  const p=data<RecoveryPermit>(x);exact(p,['version','operationId','historyId','admissionEventId','admissionHead','approvedHead','generation','expiresAt']);
@@ -18,7 +20,11 @@ function valid(x:unknown):RecoveryPermit {
  return p;
 }
 function names(storage:string,operationId:string){const stem=basename(dispatchPaths(storage,operationId).attempt).replace(/\.attempt\.json$/,'');return {permit:join(storage,stem+'.recovery-permit.json'),used:join(storage,stem+'.recovery-used.json')};}
-export function recoveryPermitPresent(storage:string,operationId:string):boolean {const n=names(storage,operationId);return dispatchStarted(n.permit)||dispatchStarted(n.used);}
+export function recoveryPermitPresent(storage:string,operationId:string):boolean {return dispatchStarted(names(storage,operationId).permit)||usedRecoveryPermitPresent(storage,operationId);}
+/** Whether a permit of this operation was used. That happens only after the attempt was made, so without the attempt file it shows that a send had begun. */
+export function usedRecoveryPermitPresent(storage:string,operationId:string):boolean {return dispatchStarted(names(storage,operationId).used);}
+/** What an earlier call leaves beside the file of the attempt: its barrier record, the owner's permit that it used, or the kept reply. */
+export function tracePresent(storage:string,operationId:string):boolean {return barrierRecordPresent(storage,operationId)||usedRecoveryPermitPresent(storage,operationId)||replyPresent(storage,operationId);}
 /** Under the case history's exclusive writer lock, discard only orphaned,
  * owner-private single-link regular files with the exact generated renewal name.
  * An incomplete write can be empty, so parsing its contents is not required. */
@@ -35,7 +41,9 @@ function cleanupRenewalTemps(storage:string):void {
   }
  } finally {try { directory.closeSync(); } finally { if(removed)syncDirectory(storage); }}
 }
-export function createRecoveryPermit(storage:string,input:RecoveryPermit,now:number,present:AttemptPresent):void {
+/** Only on the owner's word for one more send (--allow-possible-second-send). An unused permit that is there is always replaced: the gateway
+ * counts a permit from before its last send as old, so one that kept its time would be refused although the owner has just said yes. */
+export function createRecoveryPermit(storage:string,input:RecoveryPermit,_now:number,present:AttemptPresent):void {
  privateDirectory(storage);const p=valid(input),n=names(storage,p.operationId);
  check(!present(p.operationId)&&!dispatchStarted(n.used),'DISPATCH_STARTED');
  let existed=false;try{durableCreate(n.permit,p);}catch(e){if(codeOf(e)!=='EEXIST')throw e;existed=true;}
@@ -44,8 +52,8 @@ export function createRecoveryPermit(storage:string,input:RecoveryPermit,now:num
   const {expiresAt:_old,approvedHead:_oldHead,...oldBinding}=existing,{expiresAt:_new,approvedHead:_newHead,...newBinding}=p;
   check(same(oldBinding,newBinding),'ADMISSION_MISMATCH');
   cleanupRenewalTemps(storage);
-  if(existing.expiresAt<=now||!same(existing.approvedHead,p.approvedHead)){const temp=join(storage,'.recovery-permit-'+randomUUID()+'.tmp'); try { durableCreate(temp,p); renameSync(temp,n.permit); syncDirectory(storage); } finally { try { unlinkSync(temp); } catch(e) { if(codeOf(e)!=='ENOENT') throw e; } } existing=valid(readPrivate(n.permit));check(same(existing,p),'ADMISSION_MISMATCH');}
-  else {syncPrivateFileAndDirectory(n.permit);check(same(valid(readPrivate(n.permit)),existing),'ADMISSION_MISMATCH');}
+  const temp=join(storage,'.recovery-permit-'+randomUUID()+'.tmp'); try { durableCreate(temp,p); renameSync(temp,n.permit); syncDirectory(storage); } finally { try { unlinkSync(temp); } catch(e) { if(codeOf(e)!=='ENOENT') throw e; } }
+  existing=valid(readPrivate(n.permit));check(same(existing,p),'ADMISSION_MISMATCH');
  } else { check(same(existing,p),'ADMISSION_MISMATCH'); cleanupRenewalTemps(storage); }
 }
 /** B2 packing (B2-PACKING-06 §2.1.4): the used permit, validated exactly as a permit is; the caller checks its binding. */

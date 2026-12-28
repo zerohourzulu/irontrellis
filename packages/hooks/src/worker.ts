@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { RouteValue } from "./hook.ts";
 import { HELPERS_PER_ROUTE, WORKERS_PER_ROUTE, frontIsOn, isGuardEvent, sessionWaitOf } from "../bin/guard-events.mjs";
-import { FRAME_VERSION, frame, sessionFrame, frontReasonText, frontRefusal, helperSlotName, readSlot, releaseSlot, republish, routeOf, slotName, workersDir, type FrontCode, type Slot, PUBLICATION_LOCK_WAIT_MS, readSmallFile, monoNowMs, latchExpiry, markRecording, recordingMarkStart, recordingMarkTiming, ownStartIdentity, lookPredecessors, waitNoted, CALL_WAIT_ALLOWANCE_MS, bothClocksLeft, type Look } from "./front.ts";
+import { FRAME_VERSION, frame, sessionFrame, helperSlotName, readSlot, releaseSlot, republish, routeOf, slotName, workersDir, type FrontCode, type Slot, PUBLICATION_LOCK_WAIT_MS, readSmallFile, monoNowMs, latchExpiry, markRecording, recordingMarkStart, recordingMarkTiming, ownStartIdentity, lookPredecessors, waitNoted, CALL_WAIT_ALLOWANCE_MS, bothClocksLeft, type Look } from "./front.ts";
 import { readRegularFile } from "./paths.ts";
 import { handedOver, setHandOverGate, startStopClock, stopRequested } from "./handover.ts";
 import { HookError } from "./hook-error.ts";
@@ -439,6 +439,3 @@ async function runHelper(nonce: string, rest: string[]): Promise<never> {
   } finally { releaseSlot(owned.path, nonce); }
   process.exit(0);
 }
-
-/** For tests and the doctor: the text of a front refusal as the host shows it. */
-export const frontRefusalText = (code: FrontCode): string => frontReasonText(frontRefusal(code));

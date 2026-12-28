@@ -2,7 +2,7 @@
 // build does not support end to end) refuses every event, HOOK_ACCOUNT_UNSUPPORTED, and failOpen never applies. A host itself
 // started through sudo (SUDO_COMMAND names the shell or the host, not this launcher) is not refused. Red at 4a5722c1: there was no
 // guard (the hook answered from the other account's view).
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict"; import { withLinuxAccountSkip } from "./support/linux-account-skip.mjs";
 const hook = await import("../dist/hook.js");
 const { PROTOCOLS } = await import("../dist/protocols/index.js");

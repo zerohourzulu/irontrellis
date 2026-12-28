@@ -1,7 +1,7 @@
 // Event schema differential tests: every closed schema and its rejection code
 // against the reference engine's standalone validator, plus adapter editions
 // and the format-1 additions.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";

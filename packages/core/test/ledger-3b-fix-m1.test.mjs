@@ -11,7 +11,7 @@
 // Red on the parent (92a155a): SETTLE throws the observer's error instead of READ_FIRST and the second pool keeps its
 // 4,096-byte chunk after another frame; UNPIN throws the unpin error, the page pin stays set and the following command
 // takes a pinned fallback for every page it adds.
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 import {SlabPool,PageChunkPool,pageChunksPinned,unpinPageChunks} from '../src/slab-pool.ts';

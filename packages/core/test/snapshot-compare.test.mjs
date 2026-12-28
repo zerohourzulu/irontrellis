@@ -1,5 +1,5 @@
 // Opt-in optimization for a fresh checkpoint resume. Keep the normal scanner and root builder as independent oracles.
-import assert from "node:assert/strict";
+import "../../../scripts/test-runner-only.mjs"; import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { canonicalEncode, replay, stateRecordsOf } from "../src/index.ts";

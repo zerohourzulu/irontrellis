@@ -1,5 +1,5 @@
 // Test the same selector and response bytes used by the candidate. All inputs are in memory.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { frontIsOn } from "../bin/guard-events.mjs";
 import { ColdGuard, handBackLine, readHandBack } from "../dist/guard-handback.js";

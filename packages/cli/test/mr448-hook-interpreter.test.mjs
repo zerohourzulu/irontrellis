@@ -1,9 +1,9 @@
 // MR-448 (Astra's HIGH at 53bffaed): on Windows a Claude Code hook entry is the hook route only when its program is the
-// Node.js running the check (hooks protect.ts hookInterpreterRefusal; doctor.ts holds the same text). Each negative case
+// Node.js running the check (hooks/src/hook-wrappers.ts hookInterpreterRefusal; doctor.ts holds the same text). Each negative case
 // leaves the hook unverified, with its own reason, and the route (hooks route.ts hookRoute), doctor (claudeRoutes) and
 // install (setup.ts checkHookPaths) agree on it. On a POSIX host the win32 branch runs with process.platform reporting
 // "win32"; on Windows natively (the copies are plain files there too). POSIX keeps its route as before (the contrast).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

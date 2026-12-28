@@ -182,6 +182,13 @@ const operatorHeapOption = (tokens: readonly string[]): string | undefined => {
  * hook, the gateway's ops command and the gateway server. True when this process runs with --lite-mode in effect (the command line or NODE_OPTIONS) on Node < 24.
  */
 export const LITE_MODE_REFUSAL_CODE = "NODE_LITE_MODE_UNSUPPORTED";
+/** The hook's entry has the same check (scripts/hook-host-writer.mjs): one floor for every command, the packages' own "engines". */
+export const NODE_FLOOR = "22.18.0";
+/** What a command says on a Node below the floor, or undefined. The start modules call it first: core itself does not load there. */
+export function nodeTooOld(version: string = process.versions.node): string | undefined {
+  const [major = 0, minor = 0] = version.split(".").map(Number);
+  return major < 22 || (major === 22 && minor < 18) ? `IronTrellis requires Node ${NODE_FLOOR} or later. This is Node ${version}.` : undefined;
+}
 export const LITE_MODE_SENTENCE = "Node 22 with --lite-mode can't run IronTrellis safely: its network client needs WebAssembly, which that mode turns off.";
 export const LITE_MODE_NEXT_STEP = "Remove --lite-mode or use Node 24.";
 export const LITE_MODE_REFUSAL = LITE_MODE_SENTENCE + " " + LITE_MODE_NEXT_STEP;

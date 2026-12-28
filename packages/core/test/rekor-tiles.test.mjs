@@ -1,7 +1,7 @@
 // Rekor part (d): consistency proofs derived from tiles (C2SP tlog-tiles, RFC 9162 §2.1.4). The live fixture is Astra's
 // read-only capture of 4 Nov 2026 (H1-CONSISTENCY-PROOF-01): two production checkpoints and the five tiles her fetcher
 // used. This derivation must ask for exactly those tiles, give her 23-node proof, and verify against both signed roots.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";

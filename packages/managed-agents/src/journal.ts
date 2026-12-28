@@ -55,6 +55,31 @@ function privateMode(stat: Stats) {
   )
     throw Error("JOURNAL_PERMISSIONS");
 }
+/** The bound on a wait for the journal's lock. A program holds it for one small write, never while it waits for anything. */
+const JOURNAL_LOCK_WAIT_MS = 2_000;
+/**
+ * Takes the journal's lock, a folder. Two programs may share one journal (the old edition beside the new one), so a lock that
+ * is there is waited for, up to the bound. One left by a stopped program is never taken over: the refusal names it. The wait is
+ * synchronous, because one of the writes is made under the history's writer lock. That order is the only one: whoever holds the
+ * journal's lock asks for no other lock.
+ */
+function takeLock(lock: string): void {
+  const deadline = performance.now() + JOURNAL_LOCK_WAIT_MS;
+  for (let waits = 0; ; waits++) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+      return;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      if (performance.now() >= deadline)
+        throw Object.assign(
+          Error(`JOURNAL_LOCKED: ${lock} is there: another program is writing to this journal, or one stopped while it was. If no program uses the journal, remove that folder`),
+          { code: "JOURNAL_LOCKED" },
+        );
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(2 ** waits, 20));
+  }
+}
 export class RecoveryJournal {
   readonly path: string;
   constructor(
@@ -90,7 +115,7 @@ export class RecoveryJournal {
   private lock<T>(fn: () => T): T {
     this.directory();
     const lock = this.path + ".lock";
-    mkdirSync(lock, { mode: 0o700 });
+    takeLock(lock);
     try {
       return fn();
     } finally {

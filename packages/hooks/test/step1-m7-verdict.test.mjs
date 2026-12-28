@@ -6,7 +6,7 @@
  * Late only on a measured miss; in time only when every upper bound is inside; otherwise inconclusive, never a pass. A
  * required record that is missing, dropped or from another process makes the trial invalid; nothing defaults.
  */
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const load = async () => { try { return await import("./support/step1-m7-verdict.mjs"); } catch (error) { assert.fail("no M7 verdict module: " + error.code); } };

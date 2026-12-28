@@ -1,12 +1,17 @@
 // Exercise the production maps, record store and replay transition with one event cached.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, openSync, closeSync} from 'node:fs';
+import {readFileSync, openSync, closeSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {packedItemFacts} from '../src/packed-item-facts.ts';
 import {successionCandidates} from '../src/replay-event-positions.ts';
 import {createOrdinaryReplayState, forkReplayStatePrivate} from '../src/state.ts';
 import {applyEvent} from '../src/replay.ts';
-import {evidenceFor} from '../src/authority.ts';
+import {evidenceFor, authorizeState} from '../src/authority.ts';
+import {createLocalDomain, createLocalOwner, openLocalOwner} from '../src/owner.ts';
+import {generateKeyPair} from '../src/crypto/suites.ts';
+import {tracked} from './support/tmp.mjs';
 import {installEntityRuntime, entityRuntime} from '../src/entity-runtime.ts';
 import {OwnerMemoryLedger} from '../src/owner-memory-ledger.ts';
 import {lifecycleAuthorizationHash} from '../src/session-auth.ts';
@@ -165,6 +170,75 @@ test('accepted grants and revocations leave no authority changes for the next ev
   reads.length = 0;
   query();
   assert.deepEqual(reads, [], 'the next query reread the accepted revocation');
+});
+
+// Every record that narrows a permission, and the passing of a grant's end date: the decision right after it, on the bounded
+// owner that applied it (asked before too, so its authority memo is in use), on a second bounded owner opened afterwards,
+// and on two ordinary owner handles of the same file. A memo that misses a revocation or a prohibition turns these rows red.
+test('the decision directly after each narrowing sees it, on the same bounded owner and on a second one', async t => {
+  const dir = tracked(mkdtempSync(join(tmpdir(),'irontrellis-narrow-')));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const config = {historyFile:join(dir,'history.jsonl'), domain:createLocalDomain(), owner:'operations', controller:'operator', now:() => 100, witness:false};
+  const writer = await createLocalOwner(config);
+  t.after(() => writer.close());
+  // One agent per case: among several refused grants of one agent the leading reason goes by a fixed order, not by the call.
+  for (const id of ['bea','carl','dora','erik','finn','gina','heir']) await writer.createAgent({id});
+  for (const [agent,role] of [['bea','reviewer'],['carl','lead']]) {
+    await writer.createRole({id:role});
+    await writer.appoint({agent,role,tenure:role+':1',number:1});
+  }
+  await writer.declareSuccession({id:'rule:carl',from:'carl',to:'heir',role:'lead'});
+  await writer.admitRuntime({session:'session:1',agent:'bea',epoch:1,key:'key:1',credential:generateKeyPair('ed25519','key:1').credential,expiresAt:9000});
+  const grant = (id,to,extra={}) => writer.grant({id,to,actions:['read'],resources:['file:'+id],expiresAt:9000,...extra});
+  await grant('revoked','gina');
+  await grant('parent','carl',{delegable:1});
+  await writer.delegate({id:'child',from:'carl',to:'erik',parent:'parent',actions:['read'],resources:['file:parent'],expiresAt:9000});
+  await grant('lead','carl',{delegable:1});
+  await writer.delegate({id:'led',from:'carl',to:'dora',parent:'lead',actions:['read'],resources:['file:lead'],expiresAt:9000});
+  await grant('barred','bea');
+  await grant('rooted','bea',{delegable:1});
+  await grant('ended','finn',{expiresAt:500});
+  await grant('fenced','bea');
+  const other = openLocalOwner(config);
+  t.after(() => other.close());
+  const bounded = replayThrough(t,writer.exportHistory(),writer.exportHistory().length);
+  const ask = (state,actor,file,at,session) => {
+    const {decision,code,failingAuthorityId,failures} = authorizeState(state,{expectedHistoryHead:state.head, domain:state.genesis.domain, policyVersion:state.genesis.policyVersion,
+      rootRecognitionPolicy:state.genesis.rootRecognitionPolicy, request:{actorId:actor,action:'read',resource:'file:'+file,claimedAt:at}, evaluationTime:at, consequential:session,
+      ...(session ? {binding:{runtimeSessionId:'session:1',credentialKeyId:'key:1',controlEpoch:1,roleId:'reviewer',roleTenureId:'reviewer:1',runtimeSignature:'0x'+'00'.repeat(64)}} : {})});
+    return decision === 'ALLOW' ? 'ALLOW' : [decision,code,failingAuthorityId ?? failures?.[0]?.failingAuthorityId ?? null].join(' ');
+  };
+  const rows = [
+    ['revocation', () => writer.revoke('revoked'), ['gina','revoked',100], 'ALLOW', 'DENY REVOKED revoked'],
+    ['revocation of the parent', () => writer.revoke('parent'), ['erik','parent',100], 'ALLOW', 'DENY REVOKED parent'],
+    ['prohibition, global', () => writer.prohibit({id:'no-barred',actions:['read'],resources:['file:barred'],subject:'bea',global:true,expiresAt:9000}), ['bea','barred',100], 'ALLOW', 'DENY PROHIBITED no-barred'],
+    ['prohibition, inside a root', () => writer.prohibit({id:'no-rooted',actions:['read'],resources:['file:rooted'],subject:'bea',root:'rooted',expiresAt:9000}), ['bea','rooted',100], 'ALLOW', 'DENY PROHIBITED no-rooted'],
+    ['termination of the grantor', () => writer.terminate({agent:'carl',succession:'rule:carl',role:'lead',tenure:'lead:1'}), ['dora','lead',100], 'ALLOW', 'DENY NO_AUTHORITY lead'],
+    ['epoch advance', () => writer.advanceEpoch({agent:'bea',from:1,to:2}), ['bea','fenced',100,true], 'DENY INTENT_REQUIRED ', 'DENY SESSION_FENCED '],
+  ];
+  const seen = [];
+  for (const [name,narrow,[actor,file,at,session=false],before,after] of rows) {
+    const answer = state => ask(state,actor,file,at,session);
+    seen.push([name,'before',bounded.rt.read(() => answer(bounded.state)),before]);
+    if (!session) for (const handle of [writer,other]) assert.equal(handle.authorize({actor,action:'read',resource:'file:'+file},{at}).decision,'ALLOW',name);
+    const known = bounded.state.events.length;
+    await narrow();
+    const input = writer.exportHistory();
+    assert.ok(input.length > known,name);
+    input.slice(known).forEach(bounded.apply);
+    const second = replayThrough(t,input,input.length);
+    seen.push([name,'same bounded owner',bounded.rt.read(() => answer(bounded.state)),after]);
+    seen.push([name,'second bounded owner',second.rt.read(() => answer(second.state)),after]);
+    if (!session) for (const [label,handle] of [['same handle',writer],['second handle',other]]) {
+      const {decision,evidence} = handle.authorize({actor,action:'read',resource:'file:'+file},{at});
+      seen.push([name,label,[decision,evidence.code,evidence.failingAuthorityId ?? evidence.failures?.[0]?.failingAuthorityId ?? null].join(' '),after]);
+    }
+  }
+  // No record: the end date passes, and the same owners are asked at the last moment inside it and at the first one after it.
+  for (const [at,expected] of [[499,'ALLOW'],[500,'DENY EXPIRED ended']]) seen.push(['expiry','at '+at,bounded.rt.read(() => ask(bounded.state,'finn','ended',at,false)),expected]);
+  // The terminated agent itself.
+  seen.push(['termination','of the actor',bounded.rt.read(() => ask(bounded.state,'carl','lead',100,false)),'DENY AGENT_INACTIVE ']);
+  assert.deepEqual(seen.map(([name,where,got]) => [name,where,got]), seen.map(([name,where,,expected]) => [name,where,expected]));
 });
 
 test('extending the authority memo skips the previous consumption and receipt', t => {

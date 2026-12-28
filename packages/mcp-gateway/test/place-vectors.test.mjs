@@ -1,7 +1,7 @@
 // The shared place vectors (packages/core/test/fixtures/place-vectors.json): the gateway host lease's placeMatches gives the verdict
 // each case names, as the core lock's does (place-vectors.test.mjs in core). placeMatches is private to operations.ts: it reaches this
 // test only through the HOST_LEASE test seam ("exposePlaceMatches"), never a public export.
-import { test } from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HOST_LEASE } from "./support/seams-live.mjs";

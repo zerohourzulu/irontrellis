@@ -1,4 +1,4 @@
-import test from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createReplayState } from '../src/state.ts';
 import { carryIn, usageKey } from '../src/budgets.ts';

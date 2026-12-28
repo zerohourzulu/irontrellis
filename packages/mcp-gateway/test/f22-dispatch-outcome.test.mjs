@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IronTrellisError } from "@ramex-labs/irontrellis";
 import { setup } from "./fixtures.mjs";
-import { createGateway, publicError } from "../dist/gateway.js";
+import { createGateway, publicError, ATTEMPT_PRESENT_NOTICE, PER_CALL_UNKNOWN_NOTICE } from "../dist/gateway.js";
 import { GatewayError } from "../dist/data.js";
 import { tracked } from "./support/tmp.mjs";
 
@@ -23,7 +23,7 @@ async function fixture(t, options = {}) {
   return {
     ...f, dir,
     calls: (kind) => (existsSync(join(dir, kind + ".calls.jsonl")) ? readFileSync(join(dir, kind + ".calls.jsonl"), "utf8").trim().split("\n").length : 0),
-    async open() { const g = await createGateway({ ...f.config, local: f.local }); gateways.push(g); return g; },
+    async open(change = {}) { const g = await createGateway({ ...f.config, ...change, local: f.local }); gateways.push(g); return g; },
   };
 }
 /** The dispatched form: not "Nothing", the call reached the upstream tool, and a step that does not ask for the call again. */
@@ -60,6 +60,70 @@ test("H2: an upstream that answers an image is refused UNSUPPORTED_RESULT after 
   assertDispatched(r, "UNSUPPORTED_RESULT", "image answer");
   assert.equal(f.calls("tickets"), 1, "the upstream saw exactly one call");
   assert.equal(existsSync(join(f.dir, "ticket-1.json")), true, "the ticket was made");
+});
+
+for (const [label, report] of [["one text of 5,000 bytes", { part: "x".repeat(5000) }], ["a number with a fraction", { score: 0.5 }]]) test(`H2: an upstream that answers ${label} is refused UNSUPPORTED_RESULT after the ticket was made: the reply was the trouble, not the request`, async (t) => {
+  const f = await fixture(t);
+  writeFileSync(join(f.dir, "tickets.control.json"), JSON.stringify({ report }), { mode: 0o600 });
+  const g = await f.open();
+  const r = await g.run("create_incident_ticket", { title: "made once" });
+  assertDispatched(r, "UNSUPPORTED_RESULT", label);
+  assert.doesNotMatch(JSON.stringify(r), /request was not valid/, JSON.stringify(r));
+  assert.equal(f.calls("tickets"), 1, "the upstream saw exactly one call");
+  assert.equal(existsSync(join(f.dir, "ticket-1.json")), true, "the ticket was made");
+});
+
+test("H2: two calls side by side on one connection: each answer names the cause of its own reply", async (t) => {
+  const f = await fixture(t), g = await f.open(), control = (value) => writeFileSync(join(f.dir, "tickets.control.json"), JSON.stringify(value), { mode: 0o600 });
+  control({ report: { part: "x".repeat(5000) }, delay: 2000 });
+  const slow = g.run("create_incident_ticket", { title: "first" });
+  while (f.calls("tickets") === 0) await new Promise((r) => setTimeout(r, 20)); // the server has read its control file for this call
+  control({ report: Object.fromEntries([1, 2, 3, 4, 5].map((n) => ["part" + n, "x".repeat(3500)])) });
+  let slowDone = false; void slow.then(() => { slowDone = true; });
+  assertDispatched(await g.run("create_incident_ticket", { title: "second" }), "RESPONSE_LIMIT", "the second call");
+  assert.equal(slowDone, false, "the first call was still under way");
+  assertDispatched(await slow, "UNSUPPORTED_RESULT", "the first call");
+  assert.equal(f.calls("tickets"), 2);
+});
+
+test("H2 contrast: the same text or number in the request is INVALID_INPUT, nothing was dispatched, and the upstream saw no call", async (t) => {
+  const f = await fixture(t);
+  const g = await f.open();
+  for (const input of [{ title: "x".repeat(5000) }, { title: 0.5 }]) {
+    const r = await g.run("create_incident_ticket", input);
+    assert.deepEqual([r.status, r.reason, r.outcome], ["REFUSED", "INVALID_INPUT", "Nothing was dispatched."], JSON.stringify(r));
+  }
+  assert.equal(f.calls("tickets"), 0);
+});
+
+// The recorded ways (an exactly-once job, and per-call with recordCalls) keep OUTCOME_UNKNOWN: the call was sent. The answer names why no reply
+// was kept, from a closed list, and shows nothing of what the server said.
+const SAID = "PRIVATE-WORDS-OF-THE-SERVER";
+const REPLIES = [
+  ["17 KiB in five strings", { report: Object.fromEntries([1, 2, 3, 4, 5].map((n) => ["part" + n, SAID + "x".repeat(3500)])) }, "RESPONSE_LIMIT"],
+  ["one text of 5,000 bytes", { report: { part: SAID + "x".repeat(5000) } }, "UNSUPPORTED_RESULT"],
+  ["an image", { invalidOutput: true }, "UNSUPPORTED_RESULT"],
+  ["no answer in time", { delay: 20_000 }, "UPSTREAM_TIMEOUT"],
+  ["a JSON-RPC error", { protocolError: true }, "UPSTREAM_UNAVAILABLE"],
+  ["the server ends", { crash: true }, "UPSTREAM_UNAVAILABLE"],
+  ["a frame over 64 KiB", { oversized: true }, "UPSTREAM_INVALID_FRAME"],
+];
+for (const [mode, options] of [["a job", { mode: "exactly-once" }], ["a recorded per-call call", { recordCalls: true }]]) test(`${mode} whose reply can't be kept: the outcome stays unknown, and the answer names the cause`, async (t) => {
+  for (const [label, control, reason] of REPLIES) await t.test(label, async (t) => {
+    const f = await fixture(t, options);
+    writeFileSync(join(f.dir, "tickets.control.json"), JSON.stringify(control), { mode: 0o600 });
+    const g = await f.open(control.delay === undefined ? {} : { timeoutMs: 1000 }), r = await g.run("create_incident_ticket", { title: "made once" }), text = JSON.stringify(r);
+    assert.deepEqual([r.status, r.reason, r.notice], ["OUTCOME_UNKNOWN", reason, mode === "a job" ? ATTEMPT_PRESENT_NOTICE : PER_CALL_UNKNOWN_NOTICE], text);
+    assert.doesNotMatch(text, /PRIVATE-WORDS|Header mismatch|Nothing was dispatched/, text);
+    assert.equal(f.calls("tickets"), 1, "the upstream saw exactly one call");
+    if (mode === "a job") { assert.equal((await g.run("create_incident_ticket", { title: "made once" })).status, "OUTCOME_UNKNOWN"); assert.equal(f.calls("tickets"), 1, "never sent again"); }
+  });
+});
+
+test("an unrecorded call without an answer in time has the same reason as a recorded one", async (t) => {
+  const f = await fixture(t); writeFileSync(join(f.dir, "tickets.control.json"), JSON.stringify({ delay: 20_000 }), { mode: 0o600 });
+  const g = await f.open({ timeoutMs: 1000 }), r = await g.run("create_incident_ticket", { title: "made once" });
+  assert.deepEqual([r.status, r.reason, r.recorded], ["OUTCOME_UNKNOWN", "UPSTREAM_TIMEOUT", false], JSON.stringify(r)); assert.equal(f.calls("tickets"), 1);
 });
 
 test("H2: a failure to record the upstream's answer after forwarding (HISTORY_CONFLICT at gateway/await-041) never says nothing was dispatched nor asks for the call again", async (t) => {

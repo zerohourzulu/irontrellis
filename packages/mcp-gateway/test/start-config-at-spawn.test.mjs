@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,3 +50,22 @@ for (const [label, change] of [
     assert.equal(existsSync(join(storage, "gateway-host.lock.json")), false, "no lease taken");
   });
 }
+
+test("a missing gateway.json, key file or connector key file is named in the refusal (its label, never its path), at a start and by irontrellis-mcp-ops", async (t) => {
+  const f = await caseFixture(t), OPS = fileURLToPath(new URL("../dist/ops-cli.js", import.meta.url));
+  const last = (args, said) => { const r = spawnSync(process.execPath, args, { input: "", encoding: "utf8", timeout: 60_000 }); assert.equal(r.status, 2, r.stderr); assert.equal(r.stdout, ""); assert.ok(r.stderr.includes('"detail":' + JSON.stringify(said).slice(0, -1)), r.stderr); return JSON.parse(r.stderr.trim().split("\n").pop()); };
+  const missing = (path, label, args) => {
+    renameSync(path, path + ".aside");
+    try {
+      const said = `${label} could not be used: it does not exist (ENOENT).`, line = last(args, said);
+      assert.equal(line.errorReason, "ENOENT", JSON.stringify(line));
+      assert.ok(line.detail.startsWith(said), line.detail);
+      assert.ok(!line.detail.includes(f.directory), "no path in the detail");
+    } finally { renameSync(path + ".aside", path); }
+  };
+  const start = [CLI, "--config", f.configFile];
+  missing(f.configFile, "gateway.json", start);
+  missing(f.config.keyFile, "The key file (keyFile)", start);
+  missing(f.config.connector.keyFile, "The connector key file (connector.keyFile)", start);
+  missing(f.configFile, "gateway.json", [OPS, "inspect", "--config", f.configFile]);
+});

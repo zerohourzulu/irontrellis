@@ -1,5 +1,5 @@
 // Synthetic metadata only. Never access setup files, history or keys.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { fileIdentity, matchesSetup, recordNames, separateFromSessions } from "../dist/guard-setup.js";

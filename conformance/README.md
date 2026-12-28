@@ -11,7 +11,7 @@ Install and build the workspace, then run one suite against this repository's en
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-node conformance/run.mjs --suite v2-g3 --adapter conformance/adapters/node.mjs
+node scripts/with-test-seams.mjs conformance/run.mjs --suite v2-g3 --adapter conformance/adapters/node.mjs
 ```
 
 The runner prints one line per suite, then a reminder of what the result is worth:
@@ -85,14 +85,16 @@ A history verifies under one profile only, and the engine never retries the othe
 
 ```sh
 pnpm build                                   # the node adapter imports packages/core/dist
-node conformance/run.mjs --adapter conformance/adapters/node.mjs                 # legacy suite (the default)
-node conformance/run.mjs --suite all --adapter conformance/adapters/node.mjs     # legacy and v1 (pnpm test:conformance)
+node scripts/with-test-seams.mjs conformance/run.mjs --adapter conformance/adapters/node.mjs                 # legacy suite (the default)
+node scripts/with-test-seams.mjs conformance/run.mjs --suite all --adapter conformance/adapters/node.mjs     # legacy and v1 (pnpm test:conformance)
+node scripts/with-test-seams.mjs conformance/run.mjs --suite v2-owner-policy --adapter conformance/adapters/node.mjs   # a format-2 suite, by name
 node conformance/run.mjs --suite all --adapter conformance/adapters/python.py    # legacy and v1, Python engine
 node conformance/run.mjs --suite v1 -- node my-adapter.mjs                       # any command after --
-node conformance/run.mjs --suite v2-owner-policy --adapter conformance/adapters/node.mjs   # a format-2 suite, by name
 pnpm test:conformance:all                    # node + python on legacy and v1, reference on legacy
 pnpm test:conformance:format2                # five standard format-2 suites plus two supplements
 ```
+
+Of the adapters, only `adapters/node.mjs` needs `scripts/with-test-seams.mjs`: some cases use the engine's test settings, which load only under it. Three frozen pages show the command without it: `legacy/ADAPTER.md`, `legacy/README.md` and `v2/README.md`. The legacy runner takes it as `python3 -B conformance/legacy/run.py -- node scripts/with-test-seams.mjs conformance/adapters/node.mjs`.
 
 `--suite all` runs legacy and v1 only. Run a format-2 suite by name. The CI adapter loop selects `v2`, `v2-g3`, `v2-regenerated`, `v2-owner-policy` and `v2-human-attestation`. The local command `pnpm test:conformance:format2` also runs `v2-renamed-literals` and `v2-version-set-2-4`. Run the administrative supplement separately with `--suite v2-admin-horizon`.
 
@@ -168,7 +170,8 @@ Most vector sets here are either frozen or reproduced by a generator, and each o
 | `v1/` and the count table above | `pnpm conformance:check` (`node scripts/check-v1-conformance.mjs`) | Passes only when every `v1/` file has its `FROZEN.sha256` hash and edition 2 (`v1-edition2/generate.mjs --check`, version set 2.0) regenerates them. The frozen generator itself is not run: it can no longer run under the current default version set ([known issue 19](../docs/records/KNOWN-ISSUES-r4.md)) |
 | `v2-g3/` | Its generator, run with a build of the previous release candidate's core | See [v2-g3/README.md](v2-g3/README.md) |
 | `v2-admin-horizon/` | `node conformance/v2-admin-horizon/generate.mjs --check` | [Replay and diagnostic checks](v2-admin-horizon/README.md) |
-| `v2-regenerated/`, `v2-owner-policy/`, `v2-human-attestation/` | `node conformance/<suite>/generate.mjs --check` | |
+| `v2-regenerated/` | `node scripts/with-test-seams.mjs conformance/v2-regenerated/generate.mjs --check` | |
+| `v2-owner-policy/`, `v2-human-attestation/` | `node conformance/<suite>/generate.mjs --check` | |
 | `v2-renamed-literals/` | `pnpm conformance:check:v2-renamed-literals` | Checks the version set 2.1 supplement |
 | `v2-version-set-2-4/` | `pnpm conformance:check:v2-version-set-2-4` | Checks the version set 2.4 supplement |
 | Every `v2-<name>/` suite | `node scripts/check-suite-index.mjs` | Each suite's `INDEX.sha256` lists every file in it (sha256sum format, sorted by path, itself excluded), so its sha256 pins the whole suite: vectors, expected results, histories and generator. Part of `pnpm lint` and CI. After a deliberate regeneration, run it with `--write` and commit the new index. The frozen `v2/` is pinned by `v2/FROZEN.sha256` |

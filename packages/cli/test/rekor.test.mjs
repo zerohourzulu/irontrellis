@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { fakeRekorV2, fakeWitness } from "../../core/test/helpers/fake-rekor.mjs";
 import { fakeTsa } from "../../core/test/helpers/fake-tsa.mjs";
 import { tracked } from "./support/tmp.mjs";
+import { printedAnchorCompletion } from "./support/anchor-advice.mjs";
+import { expectedWord, runPrinted } from "./support/printed-command.mjs";
 import { ownerOnlyModeEnforced } from "@ramex-labs/irontrellis/platform";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -260,7 +262,8 @@ test("journal-loss recovery with the journal named through a linked parent folde
 });
 
 test("an accepted Rekor POST with a lost response keeps its original override open", async t => {
-  const dir = tempDir(t), history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
+  // The resolved folder: the advice names the journal by its resolved path (on macOS the temporary folder is behind a link).
+  const dir = realpathSync(tempDir(t)), history = join(dir, "h.jsonl"), env = { IRONTRELLIS_HISTORY: history };
   ok(await json(["init", "--no-next-key", "--reason", "test local receipt loss"], env));
   const log = fakeRekorV2({ origin: "lost-response.irontrellis.test" });
   const key = join(dir, "log.pem");
@@ -290,21 +293,22 @@ test("an accepted Rekor POST with a lost response keeps its original override op
   const intent = view.value.logs.flatMap(l => l.intents).find(i => i.path === "anchor --allow-remote");
   assert.equal(intent.outcome, null);
   assert.equal(intent.anchorReceipt, undefined);
-  const command = `anchor --complete ${intent.intentId} --archived-entry <file>`;
-  assert.ok(failed.stderr.includes(command), failed.stderr);
-  assert.ok(failed.value.error.message.includes(command));
+  // The printed command, each word quoted by this platform's rule, with the archive's path in the placeholder. It is run below.
+  const file = join(dir, "log-archive.json");
+  const printedIn = message => printedAnchorCompletion(message, { attempt: intent.intentId, history, journal: history + ".dispositions.jsonl", archive: file });
+  const printed = printedIn(failed.value.error.message);
+  assert.equal(printedIn(failed.stderr).line, printed.line);
   assert.equal(failed.value.error.context.attempt, intent.intentId);
   // A pre-fix dispatch has the same armed journal line, with no history-side reference.
   rmSync(history + ".anchor-pending.json");
   const retry = await json([...args, "--disposition-log", join(dir, "different-log")], env);
   assert.equal(retry.value?.error?.code, "ANCHOR_ATTEMPT_PENDING", retry.stdout);
-  assert.ok(retry.value.error.message.includes(command));
-  assert.ok(retry.value.error.message.includes("anchor --abandon " + intent.intentId));
+  assert.equal(printedIn(retry.value.error.message).line, printed.line);
+  assert.ok(retry.value.error.message.includes("anchor --abandon " + expectedWord(intent.intentId)));
   assert.equal(log.requests.length, 1, "no request on the refused retry");
 
   assert.deepEqual(readFileSync(history), before);
-  const file = join(dir, "log-archive.json");
-  const complete = ["anchor", "--complete", intent.intentId, "--archived-entry", file];
+  const complete = printed.argv;
   assert.notEqual((await json(complete, env)).code, 0);
   const other = structuredClone(archive);
   other.entry.logIndex = Number(other.entry.logIndex) + 1;
@@ -323,8 +327,10 @@ test("an accepted Rekor POST with a lost response keeps its original override op
   assert.deepEqual(readFileSync(history), before);
   ok(await json(["anchor"], env));
   writeFileSync(file, JSON.stringify(archive));
-  const recovered = await json(complete, env);
-  ok(recovered);
+  // Through this platform's shell, as a reader would paste it: it names the history itself.
+  const pasted = runPrinted(printed.runnable + " --json", { env: { ...process.env, NO_COLOR: "1", IT_NODE: process.execPath, IT_BIN: BIN }, define: { irontrellis: "bin" } });
+  assert.equal(pasted.status, 0, pasted.stdout + pasted.stderr);
+  const recovered = { value: JSON.parse(pasted.stdout) };
   assert.equal(recovered.value.completedFromReceipt, true);
   assert.equal(recovered.value.rekor.logIndex, Number(archive.entry.logIndex));
   const completed = readFileSync(history);

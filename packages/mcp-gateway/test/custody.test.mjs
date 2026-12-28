@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { keyReference, keyReferenceText, openHistoryStore, ownerKeyPathFor, verifyHistory } from "@ramex-labs/irontrellis";
+import { keyReference, keyReferenceText, loadOwnerKeyFile, openHistoryStore, ownerKeyPathFor, verifyHistory } from "@ramex-labs/irontrellis";
 import { setup } from "./fixtures.mjs";
 import { revokeAuthority } from "../dist/operations.js";
 import { createGateway } from "../dist/gateway.js";
@@ -79,9 +79,20 @@ process.stdout.write(JSON.stringify({ signature: sign(null, Buffer.from(r.messag
   assert.deepEqual([answer.status, answer.written, answer.authorityId], ["WRITTEN_UNATTESTED", true, "read"]);
   assert.match(answer.detail, /IS recorded/);
   assert.equal(count(), before + 2);
+  // Asked again while the pin still trails the revocation: ALREADY_REVOKED, with the step that is still open.
+  const trailing = await revokeAuthority({ historyFile: f.local.historyFile, authority: "read" });
+  assert.equal(trailing.status, "ALREADY_REVOKED");
+  assert.match(trailing.nextStep ?? "", /does not attest it yet.*Run irontrellis repin/);
   // The signer works again: both are already revoked, and nothing more is written.
   unlinkSync(decline);
   assert.equal(existsSync(decline), false);
   assert.equal((await revokeAuthority({ historyFile: f.local.historyFile, authority: "write" })).status, "ALREADY_REVOKED");
   assert.equal(count(), before + 2);
+  // repin attests the head: no step is left.
+  const store = openHistoryStore(f.local.historyFile, { signer: loadOwnerKeyFile(keyPath) });
+  store.repin();
+  await store.flush();
+  store.close();
+  const settled = await revokeAuthority({ historyFile: f.local.historyFile, authority: "read" });
+  assert.deepEqual([settled.status, settled.nextStep], ["ALREADY_REVOKED", undefined]);
 });

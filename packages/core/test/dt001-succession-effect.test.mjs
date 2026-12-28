@@ -5,7 +5,7 @@
 // else its longest prefix that replays), each succession record equals canonical(signedControlEffect(data)) of its declaring
 // event and carries none of the authorization fields. Only the format-2 suites v2-regenerated and v2-owner-policy hold
 // succession records; legacy has no histories folder here, and the others declare none (step 5d P2-8 pins the counts).
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 

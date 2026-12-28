@@ -1,5 +1,5 @@
 // Offline H8 observations, measured from the same client origin. No timer or transport starts.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { GuardWait, GUARD_WAIT_MS } from "../dist/guard-wait.js";
 import { declines } from "../dist/guard-handback-wire.js";

@@ -14,7 +14,7 @@ export type AccessBinding = Readonly<{ bindingId: string; subject: string; clien
 export type AccessIdentity = Readonly<{ issuer: string; subject: string; clientId: string; bindingId: string; tokenId: string }>;
 export type AccessPolicyDefinition = Readonly<{ version: 1; issuer: string; bindings: readonly AccessBinding[] }>;
 export interface AccessPolicy {
-  /** True only for an approved, undenied identity; any failure answers false. */
+  /** True only for an approved identity that is not denied at this moment; any failure answers false. Ask again for every request. */
   isActive(identity: unknown): boolean;
   /** Deny every token for one assignment; a refreshed login cannot undo it. */
   revokeBinding(bindingId: string): void;

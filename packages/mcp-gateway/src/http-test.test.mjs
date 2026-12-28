@@ -1,4 +1,4 @@
-import {test} from 'node:test';
+import "../../../scripts/test-runner-only.mjs"; import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {request as httpRequest} from 'node:http';
 import {writeFileSync,readFileSync,readdirSync} from 'node:fs';

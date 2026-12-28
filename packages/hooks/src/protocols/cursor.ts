@@ -134,7 +134,7 @@ export const cursor: Protocol = Object.freeze({
   defaultPolicy: () => ({
     sideEffecting: [
       { tool: "Shell", action: "run-shell", resource: "repo:${project}" },
-      // MR-478: the lower-case spelling of Cursor's shell tool (protect.ts SHELL_TOOLS) is a run-shell too, never unmapped.
+      // MR-478: the lower-case spelling of Cursor's shell tool (shell-words.ts SHELL_TOOLS) is a run-shell too, never unmapped.
       { tool: "shell", action: "run-shell", resource: "repo:${project}" },
       { tool: "Write", action: "write-file", resource: "repo:${project}" },
       { tool: "Edit", action: "write-file", resource: "repo:${project}" },

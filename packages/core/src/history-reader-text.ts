@@ -78,6 +78,9 @@ const REASON_SET: ReadonlySet<string> = new Set(INVALID_HISTORY_REASONS);
 /** MR-352: the operator's next step for INTERNAL_INVARIANT (the CLI, error-output.ts; the ops commands, refusal-complete.ts). The MCP
  * client keeps the generic step. */
 export const INTERNAL_INVARIANT_STEP = "Report this as a bug in IronTrellis, giving the code INTERNAL_INVARIANT; keep the history file unchanged.";
+/** The next step for INVALID_HISTORY {HISTORY_REJECTED}: a library that can't check Ed25519 signatures gives this refusal for a true
+ * history, and other causes give it too, so a copy is verified on another computer before anything is put in its place. */
+export const HISTORY_REJECTED_STEP = "Stop writers. Keep the original and its side files. Verify a private copy on another trusted computer with the same release. If results differ, check the software and signature support. Compare the history ID and latest head with independent records before restoring or restarting. If uncertain, stay stopped and ask the maintainers.";
 /** MR-346: the one helper a passed-on reason goes through (an inner refusal's reason, a parameter): the value when it is a
  * code of the closed set, else READER_FAILURE. The repo guard (test/invalid-history-closed-codes.test.mjs) accepts a reason
  * that is not a literal of the set only through this function. */

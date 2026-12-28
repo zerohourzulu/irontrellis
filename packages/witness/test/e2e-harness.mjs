@@ -151,7 +151,12 @@ export async function checkpointOf(server) {
 export async function entriesOf(server) {
   const { size } = await checkpointOf(server);
   const all = [];
-  for (let start = 0; start < size; start += 1000) all.push(...(await http(server.url, "GET", `/v1/entries?start=${start}&end=${Math.min(size, start + 1000)}`)).json.entries);
+  // A page can be shorter than asked for: the next one starts after the entries this one held.
+  while (all.length < size) {
+    const page = (await http(server.url, "GET", `/v1/entries?start=${all.length}&end=${Math.min(size, all.length + 1000)}`)).json.entries;
+    if (page.length === 0) throw new Error(`the witness gave no entries from ${all.length} of ${size}`);
+    all.push(...page);
+  }
   return all;
 }
 

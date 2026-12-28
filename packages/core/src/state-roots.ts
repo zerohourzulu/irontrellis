@@ -140,7 +140,7 @@ export class RecordTree {
  * node engine (crypto/sha256-nodes.ts); a contiguous range is copied in and out in one piece.
  */
 function hashLevel(leaves: readonly Uint8Array[], below: Buffer | undefined, level: Buffer, marked: readonly number[], start: number, count: number): void {
-  const e = nodeEngine();
+  const e = nodeEngine(marked.length + count - start);
   const children = (j: number, at: number): void => {
     if (below === undefined) { e.memory.set(leaves[2 * j]!, at); e.memory.set(leaves[2 * j + 1]!, at + 32); } else below.copy(e.memory, at, 64 * j, 64 * j + 64);
   };

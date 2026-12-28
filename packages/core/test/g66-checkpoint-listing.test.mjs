@@ -1,4 +1,4 @@
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { checkpointPolicyListings } from "../src/owner-policy.ts";
 const key = (keyId, value) => ({ keyId, scheme: "eip191-personal-sign-keccak256", credential: `0x${value.repeat(40)}` });

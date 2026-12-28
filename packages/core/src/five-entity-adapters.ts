@@ -1,3 +1,4 @@
+import { SetOperations } from "./set-operations.ts";
 import {EngineError} from './errors.ts';
 import {PAGED_LOGICAL_FIELD} from "./paged-logical-field.ts";
 /** Isolated source-specific adapters; no validated-State/Facts or operator admission. */
@@ -56,10 +57,10 @@ class FieldMap<K extends Kind> implements Map<string,Values[K]> {
   [Symbol.iterator](){return this.entries();}
   forEach(fn:(value:Values[K],key:string,map:Map<string,Values[K]>)=>void,thisArg?:unknown){for(const [key,value]of this)fn.call(thisArg,value,key,this);}
 }
-class IndexedSet implements Set<string> {
+class IndexedSet extends SetOperations<string> implements Set<string> {
   readonly [Symbol.toStringTag]="Set";readonly [PAGED_LOGICAL_FIELD]=true;
   readonly check:()=>void;readonly port:AdapterPorts['credentialKeys'];
-  constructor(check:()=>void,port:AdapterPorts['credentialKeys']){this.check=check;this.port=port;}
+  constructor(check:()=>void,port:AdapterPorts['credentialKeys']){super();this.check=check;this.port=port;}
   get size(){return this.port.size();}has(v:string){return this.port.has(v);}
   add(v:string):this{this.check();this.port.add(v);return this;}delete(v:string){this.check();return this.port.delete(v);}
   clear():never{return fail('CREDENTIAL_CLEAR_UNSUPPORTED');}

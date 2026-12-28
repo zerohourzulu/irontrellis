@@ -171,7 +171,8 @@ export const CONTROL_EVENT_TYPES: ReadonlySet<EventType> = readonlySet<EventType
 ]);
 /**
  * The power-reducing types of the G1 header (A-22.3, A-24.1): written at `max(now, head.canonicalTime)` by the owner API
- * (reported as CLOCK_BEHIND_HEAD), and never refused by MAX_UNWITNESSED.
+ * (reported as CLOCK_BEHIND_HEAD), and never refused by MAX_UNWITNESSED. For an AUTHORITY_REVOKED both hold only when it
+ * reduces power by its effect (owner-policy.ts `writerExempt`).
  */
 export const POWER_REDUCING_TYPES: ReadonlySet<EventType> = readonlySet<EventType>([
   "AUTHORITY_REVOKED", "CONTROL_EPOCH_ADVANCED", "AGENT_TERMINATED", "AGENT_UNAPPOINTED", "BUDGET_UPDATED", "BUDGET_CLOSED", "COUNTERPARTY_RETIRED", "WITNESSES_UNBOUND",

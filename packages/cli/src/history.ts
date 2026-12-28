@@ -9,7 +9,7 @@ import { heapRefusal } from "@ramex-labs/irontrellis/internal-memory/heap-start"
 import { OVERRIDE_PLAN, TEST_ENV } from "#test-seams";
 import { ownSeam } from "./seam-read.ts";
 import { ownToken, withFields } from "./refusal-text.ts";
-import { closeSync as f25Close, constants as f25Constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync as f25Open, readlinkSync, realpathSync, rmSync, writeFileSync, writeSync as f25Write, type BigIntStats } from "node:fs";
+import { closeSync as f25Close, constants as f25Constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync as f25Open, readlinkSync, realpathSync, rmSync, statSync, writeFileSync, writeSync as f25Write, type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -17,27 +17,17 @@ import {
   historyUpgradePlan, EngineError, IronTrellisError, capacityOf, observeState, openHistoryStore, openLocalOwner, publicQueryDisclosure, replay, responsibleState, whyState, loadOwnerKeyFile, ownerKeyPathFor,
   type Action, type ActionRequest, type CapacityReport, type ConsequentialBinding, type Signer, type HistoryStore, type LocalOwner, type Observation, type ReplayState, type ResponsibleQueryResult,
   type WhyQueryResult,
-  checkWitnessesBeforeRegistration,
+  checkWitnessesBeforeRegistration, minimumWitnessPolicy, setOperatorOutput, type RemoteWitnessConfig,
 } from "@ramex-labs/irontrellis";
+import { rotationCompletingCheck } from "@ramex-labs/irontrellis/internal-operator";
 import { InputError, UsageError, flag, type OptionSpec, type Parsed } from "./args.ts";
 import { askOnTerminal, recoveryWarning, upgradeLines } from "./upgrade-notice.ts";
-import { WRITE_RETRIES } from "./messages.ts";
+import { WRITE_WAIT_SECONDS } from "./messages.ts";
 import { checkCosignDir, cosignTimeoutMs, directoryAuthorizer } from "./cosign.ts";
-import type { CliCodeArg } from "./cli-codes.ts";
 import { computedCliCode } from "./cli-codes.ts";
+import { CliError } from "./cli-error.ts";
 
-/** A command-level failure with a stable code; the message is the plain sentence, `context` the machine-readable detail. */
-export class CliError extends Error {
-  readonly code: string;
-  readonly context: unknown;
-  /** f22 step 6 (MR-194): a closed literal (CliCode) or a computedCliCode() site the scan lists. */
-  constructor(code: CliCodeArg, message?: string, context?: unknown) {
-    super(message ?? code);
-    this.name = "CliError";
-    this.code = code;
-    this.context = context;
-  }
-}
+export { CliError };
 
 /**
  * The early refusal (A; the Coordinator's rulings 20261122T235436Z and 20261123T015117Z, and SPEC-HEAP-SELF-RAISE-05): an owner
@@ -92,7 +82,7 @@ const canonicalNow = (path: string): string | undefined => { try { return realpa
  * (witness-client.ts checkpoint() and history(): GET /v1/checkpoint, GET /v1/histories/<id>?nonce=…); the in-memory
  * signature is the anchor's head attestation when the history moves between its first check and the signing call (the
  * re-check before target.submit refuses the send); the ceremony is the anchor disclosure's (cosign.ts
- * collectAnchorDisclosure; commands.ts anchorOnce marks it superseded, after quorum before the submission and, when the wait
+ * collectAnchorDisclosure; anchor-commands.ts anchorOnce marks it superseded, after quorum before the submission and, when the wait
  * ends without quorum, in collection's finally path; a mark it cannot write is ANCHOR_DISCLOSURE_SUPERSEDE_FAILED). Called only where a planned operation reaches its
  * authoritative target (the writer's reader and handle, the anchor's checks, the loss removal's inspection and recovery
  * handle), never for unrelated reads: with a plan in scope the target must be the planned one, or OVERRIDE_HISTORY_MOVED.
@@ -247,6 +237,33 @@ export async function withContinuityDirectoryCopy<T>(path: string, check: (file:
 /** How long a command that opens the store itself (anchor, repin) waits for another writer's lock. */
 export const LOCK_WAIT_MS = 1500;
 
+/** Refuse a path without a history. A folder this user may not enter is not a missing history (existsSync says false for both). */
+export function refuseMissing(path: string): void {
+  if (existsSync(path)) return;
+  const denied = accessDenied(path);
+  if (denied !== undefined) throw new EngineError("READ_UNAVAILABLE", `the history cannot be examined (${denied}); nothing was done`, { path, cause: denied });
+  throw withFields(new CliError("HISTORY_NOT_FOUND", "no history at the path given"), { history: path });
+}
+/** EACCES or EPERM when this user may not look at the path, else undefined. */
+export function accessDenied(path: string): string | undefined {
+  try { statSync(path); return undefined; } catch (error) { const code = ownToken(error, "code"); return code === "EACCES" || code === "EPERM" ? code : undefined; }
+}
+
+/** What the operator's minimum witness policy (IRONTRELLIS_WITNESS_POLICY) asks for and this history's witnesses cannot give. */
+export function unmetWitnessMinimum(store: Pick<HistoryStore, "witnessStatus">): string | undefined {
+  const asked = minimumWitnessPolicy(), count = store.witnessStatus()?.policy.witnesses.length ?? 0;
+  if (asked === undefined || (count > 0 && (asked.quorum ?? 1) <= count)) return undefined;
+  if (count > 0) return `IRONTRELLIS_WITNESS_POLICY asks for quorum ${asked.quorum}, and this history has only ${count} remote witness${count === 1 ? "" : "es"}: ${count} ${count === 1 ? "witness" : "witnesses"} must hold the head for it to count as witnessed. A read checks a different threshold for each required group`;
+  const demands = [...(asked.requireOnOpen === true ? ["requireOnOpen"] : []), ...(asked.quorum === undefined ? [] : [`quorum ${asked.quorum}`]), ...(asked.maxUnwitnessedEvents === undefined ? [] : [`maxUnwitnessedEvents ${asked.maxUnwitnessedEvents}`])];
+  return demands.length === 0 ? undefined : `IRONTRELLIS_WITNESS_POLICY asks for ${demands.join(", ")}, and no remote witness is configured for this history: nothing of this is checked. Name the witnesses in that file, or bind one with irontrellis witness add`;
+}
+let minimumSaid = false;
+/** Said once in a command, on standard error: a demand that nobody can meet must not look met. */
+export function noteUnmetWitnessMinimum(store: Pick<HistoryStore, "witnessStatus">): void {
+  const unmet = minimumSaid ? undefined : unmetWitnessMinimum(store);
+  if (unmet !== undefined) { minimumSaid = true; writeStderr(`WARNING: ${unmet}.\n`); }
+}
+
 /**
  * Open for reading: works for every profile and both formats; needs no owner
  * key. A pin problem (rollback, missing or malformed pin, a pin without a valid
@@ -256,9 +273,9 @@ export const LOCK_WAIT_MS = 1500;
  * bad UTF-8, a broken chain) is INVALID_HISTORY with the store's reason;
  * HISTORY_EMPTY is only for a file that holds no bytes at all.
  */
-export async function openReader(g: Global, options: Readonly<{ signer?: Signer; lockTimeoutMs?: number; pendingWitness?: Readonly<{ url: string; verifierKey: string }> } & ReadRelaxation> = {}): Promise<Reader> {
+export async function openReader(g: Global, options: Readonly<{ signer?: Signer; lockTimeoutMs?: number; pendingWitness?: Readonly<{ url: string; verifierKey: string }>; ownerCommand?: Readonly<{ adds?: RemoteWitnessConfig }> } & ReadRelaxation> = {}): Promise<Reader> {
   const path = historyPath(g);
-  if (!existsSync(path)) throw withFields(new CliError("HISTORY_NOT_FOUND", "no history at the path given"), { history: path });
+  refuseMissing(path);
   if (options.allowUnpinned === true) readNotes.push("the pin check was skipped (--allow-unpinned): the file was not compared with a pinned head, so a copy cut back to an earlier head reads as it is; nothing can be written with this option");
   if (options.noWitness === true) readNotes.push("the witness check was skipped (--no-witness): no remote witness was asked whether this head is the latest");
   // A Continuity 0.3 directory store, or the marker its migration left in place of the old file, opens read only at its manifest head.
@@ -271,16 +288,20 @@ export async function openReader(g: Global, options: Readonly<{ signer?: Signer;
     });
   // A history whose witness policy says requireOnOpen is read only after the remote witnesses confirmed it (ROLLBACK_DETECTED otherwise).
   const witnessStatus = store.witnessStatus();
+  if (options.noWitness !== true) noteUnmetWitnessMinimum(store);
   const target = options.pendingWitness;
   const configured = target && witnessStatus?.policy.witnesses.some(w => w.url === target.url);
   if (witnessStatus?.checkRequired && (!configured || witnessStatus.policy.requireOnOpen)) {
-    if (!target) await store.checkWitnesses();
+    if (!target) await store.checkWitnesses(options.ownerCommand === undefined ? {}
+      : rotationCompletingCheck({ signer: () => ownKeyOf(store.path), ...(options.ownerCommand.adds === undefined ? {} : { given: options.ownerCommand.adds }) }));
     else {
       try { await checkWitnessesBeforeRegistration(store, target.url, target.verifierKey); }
       catch (error) {
         store.close();
-        if (configured && error instanceof EngineError && error.code === "WITNESS_UNAVAILABLE" &&
-            (error.detail as { reason?: string })?.reason === "UNREACHABLE")
+        // Only a witness that did not answer. A refusal that lists no error (every witness answered, and one is left out for a remembered
+        // head refusal) and ROTATION_PENDING keep their own sentence: restoring the connection would not help.
+        const why = error instanceof EngineError ? error.detail as { reason?: string; errors?: readonly unknown[] } | undefined : undefined;
+        if (configured && error instanceof EngineError && error.code === "WITNESS_UNAVAILABLE" && why?.reason === "UNREACHABLE" && why.errors?.length !== 0)
           throw new CliError("WITNESS_UNAVAILABLE", "The configured witness could not confirm the current history. Restore its connection and retry the change. No registration was sent.", { reason: "UNREACHABLE" });
         throw error;
       }
@@ -293,6 +314,11 @@ export async function openReader(g: Global, options: Readonly<{ signer?: Signer;
   openedHistory.path = reader.path; openedHistory.state = reader.state;
   return reader;
 }
+
+/** What checkpoint verify and anchor verify did not compare. */
+export const NOT_COMPARED: readonly string[] = Object.freeze(["the published history id", "the published first owner keys", "a newer copy"]);
+export const notComparedLine = (r: Reader): string => `Not compared with: ${NOT_COMPARED.join(", ")}.${r.store.witnessStatus()?.policy.requireOnOpen === true ?
+  " A required witness check can use a cached answer. This result does not rule out a newer copy." : ""}`;
 
 /** A retry or a second open in one command must not ask the operator twice. */
 const offersShown = new WeakSet<Global>();
@@ -428,6 +454,7 @@ export function queryAt(r: Reader, g: Global, position: number | undefined, inte
 export function profileOf(state: ReplayState): { owner: string; controller: string | undefined } {
   const principal = state.events[1];
   const owner = principal?.type === "PRINCIPAL_CREATED" ? String(principal.data.principalId) : undefined;
+  if (principal === undefined) throw new CliError("INVALID_HISTORY", undefined, { creationOnly: true });
   if (owner === undefined) throw new CliError("INVALID_HISTORY", "the history has no principal at position 1");
   const created = state.events.find((event) => event.type === "AGENT_CREATED");
   return { owner, controller: created === undefined ? undefined : String(created.data.controllerId) };
@@ -439,9 +466,12 @@ export function profileOf(state: ReplayState): { owner: string; controller: stri
  * owner). The owner key file next to the history signs control events.
  */
 export type Writer = { owner: LocalOwner; reader: Reader; ownerId: string; controllerId: string };
-export async function openWriter(g: Global, cosign: ReturnType<typeof cosignOf> = cosignOf(g), pendingWitness?: Readonly<{ url: string; verifierKey: string }>): Promise<Writer> {
+export async function openWriter(g: Global, cosign: ReturnType<typeof cosignOf> = cosignOf(g), pendingWitness?: Readonly<{ url: string; verifierKey: string }>, adds?: RemoteWitnessConfig): Promise<Writer> {
   refuseOwnerWriteHeap(historyPath(g), g.command);
-  const reader = await openOwnerReader(g, pendingWitness === undefined ? {} : { pendingWitness });
+  setOperatorOutput((line) => { writeStderr(line); }, { onlyIfNone: true }); // Core's lines for the operator: this command's own standard error
+  // An owner command completes an interrupted key change the witnesses already hold (witness-operations.md §7.1), and registers the history
+  // with a witness bound while it was away (§6.1; `adds`: the one witness add names, with its token); a question does neither.
+  const reader = await openOwnerReader(g, pendingWitness === undefined ? { ownerCommand: adds === undefined ? {} : { adds } } : { pendingWitness });
   // A Continuity 0.3 directory store is read through a temporary copy; nothing is ever written to it.
   if (isContinuityDirectoryHistory(reader.path)) {
     throw withFields(new CliError("FORMAT_READ_ONLY", "the history is a Continuity 0.3 directory store, which this release reads but does not write", { reason: "CONTINUITY_0_3" }), { history: reader.path });
@@ -474,7 +504,9 @@ export function writerProfile(g: Global, state: ReplayState): Readonly<{ ownerId
   return Object.freeze({ ownerId, controllerId: g.controller ?? process.env.IRONTRELLIS_CONTROLLER ?? profile.controller ?? ownerId });
 }
 /** The key id of the owner key file beside the history (its own signature counts for itself), when it can be read. */
-const ownKeyIdOf = (historyFile: string): string | undefined => { try { return loadOwnerKeyFile(ownerKeyPathFor(historyFile)).keyId; } catch { return undefined; } };
+const ownKeyIdOf = (historyFile: string): string | undefined => ownKeyOf(historyFile)?.keyId;
+/** The owner key file beside the history, or its reference to a key held elsewhere (which is not asked for anything here). */
+function ownKeyOf(historyFile: string): Signer | undefined { try { return loadOwnerKeyFile(ownerKeyPathFor(historyFile)); } catch { return undefined; } }
 /** --cosign-dir and --cosign-timeout, checked once per command: the directory is safe, and one deadline covers the whole command. */
 export function cosignOf(g: Global): Readonly<{ dir: string; deadline: number; monotonicDeadline: number }> | undefined {
   if (g.cosignDir === undefined) {
@@ -490,28 +522,30 @@ export function cosignOf(g: Global): Readonly<{ dir: string; deadline: number; m
 const retryable = (error: unknown): boolean =>
   (error instanceof IronTrellisError && error.code === "HISTORY_CONFLICT") || (error instanceof EngineError && (error.code === "STORE_BUSY" || error.code === "STORE_CONFLICT"));
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-/** Backoff before retry `n` (0-based): 50, 100, 200, 400, 800 ms, each plus up to 50 ms of jitter. */
-const BACKOFF_MS = 50;
+/** Pause before retry `n` (0-based): 50, 100, then 200 ms, each plus up to 50 ms of jitter. */
+const BACKOFF_MS = 50, BACKOFF_CAP_MS = 200;
 
 /**
- * Runs a write, and runs it again (up to `WRITE_RETRIES` times, with
- * exponential backoff) while it fails with HISTORY_CONFLICT or STORE_BUSY:
- * parallel writers take turns instead of failing. Every attempt
- * re-reads the history. When the retries run out, the last failure is reported
- * with its lock path, when a lock was held.
+ * Runs a write, and runs it again while it fails with HISTORY_CONFLICT or
+ * STORE_BUSY, until `WRITE_WAIT_SECONDS` after the first refusal: parallel
+ * writers take turns instead of failing (a stop must not lose to an agent that
+ * writes without pause). Every attempt re-reads the history. When the time is
+ * over, the last failure is reported with its lock path, when a lock was held.
  */
 export async function withRetry<T>(write: () => Promise<T>): Promise<T> {
+  let deadline: number | undefined;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await write();
     } catch (error) {
       if (!retryable(error)) throw error;
-      if (attempt >= WRITE_RETRIES) {
+      deadline ??= performance.now() + WRITE_WAIT_SECONDS * 1000;
+      if (performance.now() >= deadline) {
         const { code, context } = codeOf(error);
         // MR-190: the retry's own text only (Core's message, with its lock path, never leaves; the context keeps the facts).
-        throw new CliError(computedCliCode(code === "STORE_CONFLICT" ? "HISTORY_CONFLICT" : code), `the command gave up after ${WRITE_RETRIES} retries`, context);
+        throw new CliError(computedCliCode(code === "STORE_CONFLICT" ? "HISTORY_CONFLICT" : code), `the command gave up after ${WRITE_WAIT_SECONDS} seconds`, { ...(context as object | undefined), gaveUpAfterSeconds: WRITE_WAIT_SECONDS });
       }
-      await pause(BACKOFF_MS * 2 ** attempt + Math.floor(Math.random() * BACKOFF_MS));
+      await pause(Math.min(BACKOFF_MS * 2 ** attempt, BACKOFF_CAP_MS) + Math.floor(Math.random() * BACKOFF_MS));
     }
   }
 }
@@ -524,10 +558,10 @@ export async function withRetry<T>(write: () => Promise<T>): Promise<T> {
  * unreachable witness leaves the statement queued in `<history>.witness.json`
  * (`irontrellis witness sync` submits it later).
  */
-export const write = <T>(g: Global, run: (w: Writer) => Promise<T>, cosign = cosignOf(g), pendingWitness?: Readonly<{ url: string; verifierKey: string }>): Promise<T> => {
+export const write = <T>(g: Global, run: (w: Writer) => Promise<T>, cosign = cosignOf(g), pendingWitness?: Readonly<{ url: string; verifierKey: string }>, adds?: RemoteWitnessConfig): Promise<T> => {
   // With --cosign-dir there is no automatic retry: a retry would prepare a new event and ask the co-signers again.
   const once = async (): Promise<T> => {
-    const w = await openWriter(g, cosign, pendingWitness);
+    const w = await openWriter(g, cosign, pendingWitness, adds);
     const result = await run(w);
     try {
       await submitQueued(w.owner);
@@ -542,10 +576,11 @@ export const write = <T>(g: Global, run: (w: Writer) => Promise<T>, cosign = cos
 /**
  * The write landed; only the signature after it failed (SIGNER_FAILED, KEY_UNAVAILABLE): a code, context and exit status
  * of its own (WRITTEN_UNATTESTED, exit 4), so that no script mistakes a recorded event for one that was not written.
+ * Witness evidence found only after the write is COMMITTED_WITH_FINDING with the event's id, when the result names one.
  * `undefined` for any other error. Used by `write()` and by the commands that append without it (init, anchor,
  * witness remove --accept-loss).
  */
-export function writtenUnattested(error: unknown, result: unknown, options: Readonly<{ committedOnly?: boolean }> = {}): CliError | undefined {
+export function writtenUnattested(error: unknown, result: unknown, options: Readonly<{ committedOnly?: boolean }> = {}): CliError | IronTrellisError | undefined {
   // Conditional owner commands may only have flushed an earlier queued statement. Do not say this command wrote.
   if (result !== null && typeof result === "object" && (result as { written?: unknown }).written === false) return undefined;
   // The owner API raises IronTrellisError; the store (anchor's locked append) raises EngineError, a separate class.
@@ -565,6 +600,15 @@ export function writtenUnattested(error: unknown, result: unknown, options: Read
   }
   // A caller that cannot tell an append happened (init: Core reports a post-append pin failure as a committed finding) maps only that.
   if (options.committedOnly === true) return undefined;
+  // Witness evidence found only after the append (an async witness answered now, not before the write): the event is recorded all the same.
+  if ((error instanceof IronTrellisError || error instanceof EngineError) && (error.code === "ROLLBACK_DETECTED" || error.code === "WITNESS_SPLIT_VIEW")) {
+    const eventId = recordedEventId(result);
+    if (eventId === undefined) return undefined;
+    const reason = (error.detail as { reason?: unknown } | null | undefined)?.reason;
+    return new IronTrellisError("COMMITTED_WITH_FINDING", true, undefined, {
+      committed: true, eventId, step: "the witness submission", finding: { code: error.code, ...(typeof reason === "string" ? { reason } : {}) },
+    });
+  }
   if (!((error instanceof IronTrellisError || error instanceof EngineError) && (error.code === "SIGNER_FAILED" || error.code === "KEY_UNAVAILABLE"))) return undefined;
   const written = result as { eventId?: unknown; head?: unknown } | undefined;
   // MR-190: no Core message as text; the row sentence says it, the detail carries the facts.
@@ -572,6 +616,14 @@ export function writtenUnattested(error: unknown, result: unknown, options: Read
     written: true, ...(typeof written?.eventId === "string" ? { eventId: written.eventId } : {}), ...(written?.head === undefined ? {} : { head: written.head }),
     cause: { code: error.code, ...(error.detail !== null && typeof error.detail === "object" ? { detail: error.detail } : {}) },
   });
+}
+
+/** An event the write's result says it recorded: its own, the last of a group, or the one inside an override's or a command's own result. */
+function recordedEventId(value: unknown): string | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  const { eventId, eventIds, result, results } = value as Readonly<Record<string, unknown>>;
+  const own = eventId ?? (Array.isArray(eventIds) ? eventIds.at(-1) : undefined);
+  return typeof own === "string" ? own : recordedEventId(result) ?? (Array.isArray(results) ? recordedEventId(results.at(-1)) : undefined);
 }
 
 /**
@@ -650,3 +702,16 @@ let heavy: Heavy | undefined;
 export const loadBriefingCommands = async (): Promise<Heavy> => heavy ??= await import("./briefing-commands.ts");
 /** P2: the CLI's refusal writer, once loaded (cli.ts loads it before writing a refusal). */
 export const loadedBriefingCommands = (): Heavy | undefined => heavy;
+
+/**
+ * After a lost answer people run a command again, and the rules refuse the second one without a cause. Where the history shows that
+ * the name is there already, the refusal says so (`kind`: what it is). Any other cause keeps the refusal as it is. As commands.ts
+ * authorityCause does for permissions: the read comes after the refusal, and names are never freed.
+ */
+export const alreadyRecorded = (g: Global, kind: string, found: (state: ReplayState) => boolean) => async (error: unknown): Promise<never> => {
+  const detail = error instanceof IronTrellisError && error.code === "TRANSITION_REJECTED" && error.mayHaveCommitted !== true ? error.detail as { code?: unknown; reason?: unknown } | undefined : undefined;
+  if (detail?.code !== "TRANSITION_INVALID" || detail.reason !== undefined) throw error;
+  let there: boolean;
+  try { there = found((await openReader(g)).state); } catch { throw error; }
+  throw there ? new IronTrellisError("TRANSITION_REJECTED", false, undefined, { ...detail, reason: "ALREADY_RECORDED", kind }) : error;
+};

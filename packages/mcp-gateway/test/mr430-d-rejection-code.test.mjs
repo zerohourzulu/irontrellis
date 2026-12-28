@@ -4,7 +4,7 @@
 // of another shape. Red at e26674cd: a shaped value outside the set (GRANT_DENIED, NOT_A_REPLAY_CODE) left as rejectionCode.
 // Core's codes today: 27, none with a digit or any character outside [A-Z_], none longer than 40 characters, so the old shape
 // test dropped none of them; its fault was the values it let through.
-import assert from 'node:assert/strict';
+import "../../../scripts/test-runner-only.mjs"; import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {EngineError} from '../../core/src/errors.ts';

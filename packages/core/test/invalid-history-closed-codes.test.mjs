@@ -9,7 +9,7 @@
 // Each must give detail.reason as a string literal in INVALID_HISTORY_REASONS, a conditional whose every arm is one, or a value
 // passed through Core's one helper closedReason(x) (history-reader-text.ts: x when it is in the set, else READER_FAILURE).
 // The set is the public errorReason set for INVALID_HISTORY and is listed in docs/reference/REFUSALS.md with its meanings.
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

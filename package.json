@@ -32,6 +32,7 @@
     "check:versions": "node scripts/check-versions.mjs",
     "check:pack": "node scripts/check-pack.mjs",
     "check:coherence": "node scripts/check-coherence.mjs",
+    "check:workflows": "python3 -I scripts/check-workflows.py",
     "check:frozen": "node scripts/check-frozen-vectors.mjs",
     "check:suite-index": "node scripts/check-suite-index.mjs",
     "check:test-asserts": "node scripts/check-test-asserts.mjs",

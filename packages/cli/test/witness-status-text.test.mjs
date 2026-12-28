@@ -1,4 +1,4 @@
-import test from "node:test";
+import "../../../scripts/test-runner-only.mjs"; import test from "node:test";
 import assert from "node:assert/strict";
 import { Lines, style } from "../dist/output.js";
 import { renderWitnessStatus } from "../dist/render.js";
@@ -11,7 +11,7 @@ function statusText(refusal, remote) {
     ...(name === "first" && refusal !== undefined ? { headRefused: refusal } : {}),
   }));
   const status = {
-    statePath: "history.witness.json", keyRotations: 0, commitmentRotations: 0,
+    statePath: "history.witness.json", keyRotations: 0, commitmentRotations: 0, policyRotations: 0,
     policy: { witnesses, mode: "async", quorum: 1, maxUnwitnessedEvents: 1000 },
     witnessedPosition: null, pending: [], witnesses,
   };
@@ -47,6 +47,46 @@ test("witness status retains the position without printing free-form or unbounde
 
 test("witness status without a remembered refusal has no refusal warning", () => {
   const text = statusText(undefined);
-  assert.match(text, /^WITNESSED  history\n/);
+  // Nothing was asked here, so the headline claims nothing (the Coordinator's ruling of 25 December 2026; it said WITNESSED).
+  assert.match(text, /^WITNESSES_NOT_ASKED  history\n/);
   assert.doesNotMatch(text, /HEAD_REFUSED|irontrellis witness sync/);
+});
+
+// The headline said WITNESSED whatever the witnesses answered. It now names the finding, with the codes verify uses.
+function headline(remoteStatus, { local = {}, held = [{ position: 5 }] } = {}) {
+  const witnesses = held.map((_, i) => ({ name: "w" + i, url: `https://w${i}.invalid`, verifierKey: "key-" + i, source: "network", registered: true, bound: true, pendingRotations: null }));
+  const remote = remoteStatus === undefined ? undefined : held.map((latest, i) => ({
+    url: `https://w${i}.invalid`, verifierKey: "key-" + i, bound: true, status: remoteStatus, receiptVerified: true, consistent: remoteStatus !== "SPLIT_VIEW", latest,
+  }));
+  const status = {
+    statePath: "history.witness.json", keyRotations: 0, commitmentRotations: 0, policyRotations: 0, bound: [],
+    policy: { witnesses, mode: "async", quorum: 1, maxUnwitnessedEvents: 1000 },
+    witnessedPosition: 5, unwitnessedEvents: 0, pending: [], witnesses, ...local,
+  };
+  const out = new Lines();
+  renderWitnessStatus(style({ isTTY: false, env: {} }), out, status, remote, remoteStatus);
+  return out.text().split("\n")[0];
+}
+const ALARM = { alarm: { code: "WITNESS_SPLIT_VIEW", message: "two logs" } };
+const REJECTED = { rejected: { url: "https://w0.invalid", code: "UNAUTHORIZED", message: "no token" } };
+
+test("witness status: the headline says WITNESSED only when the witnesses were asked, agree, and hold a head", () => {
+  assert.equal(headline("OK"), "WITNESSED  history");
+  assert.equal(headline("OK", { local: { unwitnessedEvents: 2 } }), "WITNESSED  history", "events written since: the witnesses still agree, and the rows say how many");
+  for (const finding of ["ROLLBACK", "SPLIT_VIEW", "INVALID", "UNREACHABLE", "NOT_CONSULTED"]) assert.equal(headline(finding), `REMOTE_WITNESS_${finding}  history`);
+  assert.equal(headline(undefined), "WITNESSES_NOT_ASKED  history");
+  assert.equal(headline("OK", { local: { witnessedPosition: 0, unwitnessedEvents: 5 }, held: [null] }), "NOT_WITNESSED  history", "the witnesses answer, but no quorum holds an event");
+});
+
+test("witness status: a remembered alarm stays the headline; a finding of now comes before a refused registration, too few answers after it", () => {
+  for (const remote of [undefined, "OK", "ROLLBACK", "UNREACHABLE"]) assert.equal(headline(remote, { local: ALARM }), "WITNESS_SPLIT_VIEW  history");
+  for (const remote of [undefined, "OK", "UNREACHABLE"]) assert.equal(headline(remote, { local: REJECTED }), "WITNESS_REJECTED  history");
+  for (const remote of ["ROLLBACK", "SPLIT_VIEW", "INVALID"]) assert.equal(headline(remote, { local: REJECTED }), `REMOTE_WITNESS_${remote}  history`);
+});
+
+test("witness status names the token in the command that repairs a binding without a receipt", () => {
+  const s = style({ isTTY: false, env: {} }), out = new Lines();
+  const witness = { name: "first", url: "https://first.invalid", verifierKey: "key-first", source: "sealed-cache", registered: true, bound: true, pendingRotations: null, bindingWithoutReceipt: true };
+  renderWitnessStatus(s, out, { statePath: "history.witness.json", keyRotations: 0, commitmentRotations: 0, policy: { witnesses: [witness], mode: "async", quorum: 1, maxUnwitnessedEvents: 1000 }, witnessedPosition: null, pending: [], witnesses: [witness] });
+  assert.match(out.text(), /irontrellis witness add https:\/\/first\.invalid --verifier-key <key> --token <token> /);
 });
