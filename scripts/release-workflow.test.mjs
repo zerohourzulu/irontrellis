@@ -34,6 +34,8 @@ function scratch(t) {
 }
 
 const ON_MAIN = "The tag's commit is on main";
+/** GitHub starts a step's bash with these two. Without them bash can read ~/.bashrc here (its input is a socket, as Node makes it), and what that file prints is not from the step. */
+const SHELL = ["--noprofile", "--norc"];
 const GIT = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
 
 /** A repository with two commits on main and one beside it, and a clone of it as actions/checkout leaves it, at `commit`. */
@@ -52,7 +54,7 @@ function checkout(t, { at, tag, shallow = false }) {
   if (shallow) git(clone, "fetch", "-q", "--depth=1", "--no-tags", "origin", "+refs/tags/v1.0.0:refs/tags/v1.0.0");
   else git(clone, "fetch", "-q", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*");
   git(clone, "checkout", "-q", "--detach", shallow ? "refs/tags/v1.0.0" : commits[at]);
-  const run = spawnSync("bash", ["-e", "-c", scriptOf(stepIn(VERIFY, ON_MAIN))], { cwd: clone, env: GIT, encoding: "utf8", timeout: 30_000 });
+  const run = spawnSync("bash", [...SHELL, "-e", "-c", scriptOf(stepIn(VERIFY, ON_MAIN))], { cwd: clone, env: GIT, encoding: "utf8", timeout: 30_000 });
   return { commit: commits[at], status: run.status, stderr: run.stderr };
 }
 
@@ -96,7 +98,7 @@ function installNpm(t, { served, integrity }) {
   const command = (name, ...lines) => writeFileSync(join(bin, name), ["#!/bin/sh", ...lines, ""].join("\n"), { mode: 0o755 });
   command("curl", 'echo "curl $*" >> "$CALLS"', 'while [ "$1" != -o ]; do shift; done', 'cp "$ANSWER" "$2"');
   command("npm", 'if [ "$1" = --version ]; then echo 11.21.1; else echo "npm $*" >> "$CALLS"; fi');
-  const run = spawnSync("bash", ["-e", "-c", scriptOf(stepIn(PUBLISH, NPM))], { encoding: "utf8", timeout: 30_000,
+  const run = spawnSync("bash", [...SHELL, "-e", "-c", scriptOf(stepIn(PUBLISH, NPM))], { encoding: "utf8", timeout: 30_000,
     env: { PATH: bin + ":" + dirname(process.execPath) + ":" + process.env.PATH, HOME: dir, RUNNER_TEMP: dir, CALLS: calls, ANSWER: answer, NPM_VERSION: "11.21.1", NPM_INTEGRITY: integrity } });
   return { status: run.status, stderr: run.stderr, calls: existsSync(calls) ? readFileSync(calls, "utf8").split("\n").slice(0, -1) : [], file: join(dir, "npm-11.21.1.tgz") };
 }
