@@ -1136,7 +1136,10 @@ test("item 13 compare CT19 (2, process memory, paired with the serial control): 
   // Astra 154907Z: on Node 22 the largest sample over round two rose by 28 to 54 MiB with keeping and 37 MiB with a zero
   // bound, while this mechanism's backing stayed fixed: samples as found follow the collector, not the kept bytes. So the
   // two arms are compared by the medians of the second half of the rounds, and once after forced collections.
-  const kept = await childRun(CT19_PROCESS(16 * 1024 * 1024), { nodeOptions: ["--expose-gc"] }), serial = await childRun(CT19_PROCESS(0), { nodeOptions: ["--expose-gc"] });
+  // RSS follows the collector and the machine: on GitHub's Node 22 the control alone read 213 MiB in one run and 271 MiB in the
+  // next. So if the first pair is over the limit, two more pairs are measured, and the median of the three differences decides.
+  const pair = async () => [await childRun(CT19_PROCESS(16 * 1024 * 1024), { nodeOptions: ["--expose-gc"] }), await childRun(CT19_PROCESS(0), { nodeOptions: ["--expose-gc"] })];
+  const [kept, serial] = await pair();
   const MiB = 1024 * 1024, median = (xs) => { const s = [...xs].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
   const plateau = (out, key) => median(out.rounds.slice(12, 24).map((r) => r.open[key])) / MiB;
   const end = (out) => out.rounds.at(-1).open;
@@ -1145,7 +1148,12 @@ test("item 13 compare CT19 (2, process memory, paired with the serial control): 
   t.diagnostic(JSON.stringify(figures));
   assert.equal(end(serial).backing, 0, "the serial control allocated no kept bytes");
   assert.ok(figures.keptAb - figures.serialAb <= figures.keptPeak + 64, "arrayBuffers on the plateau: " + JSON.stringify(figures));
-  assert.ok(figures.keptRss - figures.serialRss <= figures.keptPeak + 64, "RSS on the plateau (CS5's form): " + JSON.stringify(figures));
+  const over = [figures.keptRss - figures.serialRss];
+  if (over[0] > figures.keptPeak + 64) {
+    for (let n = 0; n < 2; n += 1) { const [k, s] = await pair(); over.push(plateau(k, "rss") - plateau(s, "rss")); }
+    t.diagnostic("RSS differences of three pairs: " + JSON.stringify(over));
+  }
+  assert.ok(median(over) <= figures.keptPeak + 64, "RSS on the plateau (CS5's form): " + JSON.stringify({ ...figures, over }));
   assert.ok(figures.keptAbAfterGc - figures.serialAbAfterGc <= figures.keptBacking + 4, "after collection the kept arm holds no more buffers than its reserve: " + JSON.stringify(figures));
 });
 

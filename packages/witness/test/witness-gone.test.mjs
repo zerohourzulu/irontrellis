@@ -18,7 +18,8 @@ import { cliFor, core, diskHead, freshProcess, ownerOn, scratch, startProxy, sta
  * come near its end: a command that must be refused meets an answer that is surely too old (waiting longer only makes it
  * older), and one that must succeed while a witness answers has the default minute, or SHORT with an answer older than that.
  */
-const T = { timeout: 300_000 };
+/** The longest row sets up eight histories and took up to 269 s on our own machines, and more than 300 s on GitHub's. */
+const T = { timeout: 900_000 };
 /** Longer than any one command takes from its question to its end; a wait of OLD makes every earlier answer too old for it. */
 const SHORT = 8_000, OLD = SHORT + 500;
 const WINDOW = 10_000, DAY = 86_400_000;

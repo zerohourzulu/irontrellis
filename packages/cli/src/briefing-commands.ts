@@ -415,17 +415,34 @@ export async function runBrief(p: Parsed, g: Global): Promise<Outcome> {
       if ((acks[historyId] ?? 0) >= ACK_DAILY_CAP) { writeCache(ctx.home, ctx.cache); throw new CliError("BRIEFING_NOT_ACKNOWLEDGED", undefined, { reason: "DAILY_LIMIT" }); }
       const ki = knownIssues();
       const failed = b.cursorCheck.status === "SHORTER" || b.cursorCheck.status === "DIFFERENT" || b.cursorCheck.status === "OTHER_HISTORY";
-      // M3: the ladder and the files read are kept compact, and fitted (the other accounts' files first, then the ladder down
-      // to 8 pairs) so the line stays within 2 KiB with nothing dropped silently by the writer.
-      let ladder = [...built.ladder], fileList = [...built.files];
-      const own = (f: { path: string }): boolean => f.path.endsWith("/uid-" + ctx.me.uid + ".jsonl") || (ctx.me.id !== undefined && f.path.toLowerCase().endsWith(ctx.me.id.toLowerCase() + ".jsonl"));
-      const size = (): number => JSON.stringify({ ladder, ...B().compactFiles(fileList), openItems: built.openKeys, ki: B().knownIssuesCompact(ki) }).length;
-      while (size() > 1150 && fileList.some((f) => !own(f))) fileList.splice(fileList.findIndex((f) => !own(f)), 1);
-      while (size() > 1150 && ladder.length > 8) ladder = ladder.slice(0, -1);
-      const r = appendOperatorLine("briefing-acknowledged", { history: path, historyId }, {
-        through: b.through, ladder, ...B().compactFiles(fileList), ...(fileList.length < built.files.length ? { filesLeftOut: built.files.length - fileList.length } : {}), shown: { digest: built.hash, items: itemsOf(b) }, openItems: built.openKeys,
+      const fixed = {
+        through: b.through, shown: { digest: built.hash, items: itemsOf(b) },
         knownIssues: { release: ki?.release ?? "unknown", entries: B().knownIssuesCompact(ki) }, logon: ctx.session.logon, terminal: interactive, sessionKey: key,
         ...(failed ? { acceptedChange: { finding: b.cursorCheck.status, oldCursor: (built.cursor?.line.body as { through?: unknown } | undefined)?.through ?? null, newHead: { position: b.through.position, hash: b.through.hash } } } : {}),
+      };
+      const r = appendOperatorLine("briefing-acknowledged", { history: path, historyId }, (fits, target) => {
+        // M3: fit the real line. The writer knows the active file, including the confirmed SID on Windows.
+        const files = [...built.files], ladder = [...built.ladder];
+        const win = operatorPlatform() === "win32";
+        const same = (a: string, b: string): boolean => win ? a.toLowerCase() === b.toLowerCase() : a === b;
+        const candidate = () => ({ ...fixed, ladder, ...(files.length || !built.files.length ? B().compactFiles(files) : {}),
+          ...(files.length < built.files.length ? { filesLeftOut: built.files.length - files.length } : {}) });
+        // First omit other accounts' files, then the farthest earlier positions down to eight.
+        for (;;) {
+          const body = candidate(), full = { ...body, openItems: built.openKeys };
+          if (fits(full)) return full;
+          const other = files.findIndex(f => !same(basename(f.path), basename(target)));
+          if (other >= 0) { files.splice(other, 1); continue; }
+          if (ladder.length > 8) { ladder.pop(); continue; }
+          // Open items can be shown again. Keep the active file ahead of this account's other file.
+          if (fits(body)) return body;
+          if (files.length === 0) break;
+          const inactive = files.findIndex(f => !same(f.path, target));
+          files.splice(inactive < 0 ? 0 : inactive, 1);
+        }
+        // No directory or omission count is worth losing the ladder. Only now can the ordinary writer
+        // fall back to dropping the ladder itself and, if necessary, reporting LINE_TOO_LARGE.
+        return { ...fixed, ladder };
       }, { surface: "irontrellis", home: ctx.home, ...(ctx.loginAccount === undefined ? {} : { loginAccount: ctx.loginAccount }) });
       if (!r.written) { writeCache(ctx.home, ctx.cache); throw ackNotWritten(r.cause, operatorPlatform() === "win32" && ctx.cache.windows?.file === undefined); }
       acks[historyId] = (acks[historyId] ?? 0) + 1;

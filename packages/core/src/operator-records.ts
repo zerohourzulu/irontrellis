@@ -613,17 +613,26 @@ export function machineOf(): Readonly<{ id?: string; name?: string }> {
   machineCache = Object.freeze({ ...(/^[0-9a-f]{32}$/.test(id) ? { id } : {}), ...(name === undefined || name === "" ? {} : { name }) });
   return machineCache;
 }
+// An acknowledgement can choose its optional evidence after the writer has all the real header fields.
+// The same header is used for fitting and writing, including the Windows copy of the path.
+type LineBody = OperatorLine["body"];
+type BodySource = LineBody | ((fits: (body: LineBody) => boolean, target: string) => LineBody);
+const fitsLine = (text: string): boolean => Buffer.byteLength(text) + 1 <= LINE_LIMIT;
+function makeLine(header: Omit<OperatorLine, "body">, source: BodySource, target: string): OperatorLine {
+  const body = typeof source === "function" ? source(candidate => fitsLine(JSON.stringify({ ...header, body: candidate })), target) : source;
+  return Object.freeze({ ...header, body });
+}
 /** P6, section 5: optional body fields dropped in this order until the line fits 2 KiB. */
 const DROP_ORDER = ["pathGiven", "hostSession", "agentId", "stage", "errorReason", "items", "ladder", "files", "openItems"] as const;
 function encodeLine(line: OperatorLine): string | undefined {
   let text = JSON.stringify(line);
-  if (Buffer.byteLength(text) + 1 <= LINE_LIMIT) return text;
+  if (fitsLine(text)) return text;
   const body: Record<string, unknown> = { ...line.body };
   for (const key of DROP_ORDER) {
     if (!(key in body)) continue;
     delete body[key];
     text = JSON.stringify({ ...line, body });
-    if (Buffer.byteLength(text) + 1 <= LINE_LIMIT) return text;
+    if (fitsLine(text)) return text;
   }
   return undefined;
 }
@@ -634,7 +643,7 @@ function writeLine(fd: number, text: string): void {
 }
 /** The one synchronous writer (f24 3B item 5, extended): one line, opened without following a link and without blocking,
  * checked on the open descriptor (a regular file with one link, this account's, private), appended, closed. Never throws. */
-export function appendOperatorLine(kind: string, scope: LineScope, body: Readonly<Record<string, unknown>>, extra: LineExtra = {}): AppendResult {
+export function appendOperatorLine(kind: string, scope: LineScope, body: BodySource, extra: LineExtra = {}): AppendResult {
   try {
     const me = effectiveAccount();
     const home = extra.home ?? operatorHome(false);
@@ -646,14 +655,14 @@ export function appendOperatorLine(kind: string, scope: LineScope, body: Readonl
       const problem = ensureFolder(target.folder); if (problem !== undefined) return { written: false, cause: problem };
     }
     const at = new Date(nowMs());
-    const line: OperatorLine = Object.freeze({
+    const file = join(target.folder, ownFileName(me));
+    const line = makeLine({
       version: OPERATOR_RECORD_VERSION, id: randomBytes(16).toString("hex"), kind, at: at.toISOString(), zone: zoneOf(at), machine: machineOf(), account: accountRef(me),
-      ...(extra.loginAccount === undefined ? {} : { loginAccount: extra.loginAccount }), scope, ...(extra.surface === undefined ? {} : { surface: extra.surface }), body,
-    });
+      ...(extra.loginAccount === undefined ? {} : { loginAccount: extra.loginAccount }), scope, ...(extra.surface === undefined ? {} : { surface: extra.surface }),
+    }, body, file);
     const text = encodeLine(line);
     if (text === undefined) return { written: false, cause: "LINE_TOO_LARGE" };
     if (operatorSeams().fullDisk === true) return { written: false, cause: "DISK_FULL" };
-    const file = join(target.folder, ownFileName(me));
     trace("store-write", file);
     let fd: number, from: number | undefined;
     try { fd = fs.openSync(file, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), target.shared ? 0o640 : 0o600); }
@@ -682,16 +691,16 @@ export function appendOperatorLine(kind: string, scope: LineScope, body: Readonl
  * no PowerShell. Until a full brief has run, nothing is written there, the refusal is counted (P9), and doctor and brief say
  * so.
  */
-function appendWindows(kind: string, scope: LineScope, body: Readonly<Record<string, unknown>>, extra: LineExtra, me: EffectiveAccount, home: string): AppendResult {
+function appendWindows(kind: string, scope: LineScope, body: BodySource, extra: LineExtra, me: EffectiveAccount, home: string): AppendResult {
   const facts = readCache(home).windows;
   if (facts === undefined || facts.file === undefined || facts.ino === undefined) return { written: false, cause: "STORE_NOT_WRITABLE" };
   const at = new Date(nowMs());
-  const line: OperatorLine = Object.freeze({
+  const line = makeLine({
     version: OPERATOR_RECORD_VERSION, id: randomBytes(16).toString("hex"), kind, at: at.toISOString(), zone: zoneOf(at), machine: machineOf(),
     account: Object.freeze({ id: facts.sid, ...(facts.name === undefined || facts.name === "" ? (me.name === undefined ? {} : { name: me.name }) : { name: facts.name }) }),
     ...(extra.loginAccount === undefined ? {} : { loginAccount: extra.loginAccount }), scope: { ...scope, ...(scope.history === undefined ? {} : { path: scope.history }) },
-    ...(extra.surface === undefined ? {} : { surface: extra.surface }), body,
-  });
+    ...(extra.surface === undefined ? {} : { surface: extra.surface }),
+  }, body, facts.file);
   const text = encodeLine(line);
   if (text === undefined) return { written: false, cause: "LINE_TOO_LARGE" };
   if (operatorSeams().fullDisk === true) return { written: false, cause: "DISK_FULL" };

@@ -4,8 +4,8 @@
   "acceptedE05Binding": false,
   "productSourceBasis": {
     "kind": "git-commit",
-    "gitHead": "9571c9624f269402a26aaf751434cfc8dcb9b249",
-    "gitTree": "8ea033eb3b6d9a156ff7ae171c99a28eb0615ea2",
+    "gitHead": "b9bedc828b425a7d70f6481dc6d663ad2fe9dd31",
+    "gitTree": "bd6a20e253953f6600e455809e261b57dd9b4908",
     "scope": "The source that this test-only edition was made on. No whole-program coverage claim."
   },
   "rawContext": [
@@ -1766,9 +1766,9 @@
         },
         "after": {
           "path": "packages/core/src/operator-records.ts",
-          "bytes": 81935,
-          "sha256": "a6a6e739af414b18cd661e7932b235d8d8b2216d0f44ac6d1ee072dc34c0c24c",
-          "gitBlob": "24f322fd378f3d3c539e9479a44ee405135ebb38"
+          "bytes": 82527,
+          "sha256": "282d531cfdf696e26f72f3678a5c78d2b8907cdc1db75ff26e29c6562ced5f34",
+          "gitBlob": "bf0650ef8a691138275901b410a195d8c626dc20"
         }
       },
       {
@@ -1820,7 +1820,7 @@
         "id": "file:packages/mcp-gateway/test/e05-merged-source-v2.test.mjs",
         "before": "ca0f7da56fc0dab86453f1ecbd7e2ac8a60c8a325c491cfbbd25e8c62729c9bd",
         "after": "d240b9f814e46555cd4390ae0d070028f124285e504441b4b375209d0a196ca1",
-        "commit": "9571c9624f269402a26aaf751434cfc8dcb9b249"
+        "commit": "b9bedc828b425a7d70f6481dc6d663ad2fe9dd31"
       },
       {
         "id": "file:packages/mcp-gateway/src/operations-relay.ts",
@@ -3275,14 +3275,14 @@
         "bytes": 553046,
         "sha256": "0f3063c67a8cb07ba5a3a6e5f6d96aab31c841cb5082d55db0331b6a10491eff",
         "gitBlob": "f76c1f3a06a0d7915006edd6d276229b67a0bbd5",
-        "lastCommit": "9571c9624f269402a26aaf751434cfc8dcb9b249"
+        "lastCommit": "b9bedc828b425a7d70f6481dc6d663ad2fe9dd31"
       },
       {
         "path": "packages/mcp-gateway/test/support/logical-node-read-source-oracle-integ06.mjs",
         "bytes": 43460,
         "sha256": "8c2bd316bacc8e75a8ab5501867b4e21401d70f28823c4c3d443f253d2e6f9bb",
         "gitBlob": "ecb5db5497e66b9a27fe9f25a23a260d7fd613e8",
-        "lastCommit": "9571c9624f269402a26aaf751434cfc8dcb9b249"
+        "lastCommit": "b9bedc828b425a7d70f6481dc6d663ad2fe9dd31"
       }
     ]
   },
@@ -3864,9 +3864,9 @@
       },
       {
         "path": "packages/core/src/operator-records.ts",
-        "bytes": 81935,
-        "sha256": "a6a6e739af414b18cd661e7932b235d8d8b2216d0f44ac6d1ee072dc34c0c24c",
-        "gitBlob": "24f322fd378f3d3c539e9479a44ee405135ebb38",
+        "bytes": 82527,
+        "sha256": "282d531cfdf696e26f72f3678a5c78d2b8907cdc1db75ff26e29c6562ced5f34",
+        "gitBlob": "bf0650ef8a691138275901b410a195d8c626dc20",
         "mode": "100644"
       },
       {

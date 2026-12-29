@@ -14,7 +14,7 @@ import { basename, dirname, join } from "node:path";
 import { HISTORY_REJECTED_STEP } from "./history-reader-text.ts";
 export { printable };
 import {
-  accountWords, lineEndingAt, printable, localTime, nowMs, operatorSeams, readOperatorStore, trace,
+  LINE_LIMIT, accountWords, lineEndingAt, printable, localTime, nowMs, operatorSeams, readOperatorStore, trace,
   type AccountRef, type EffectiveAccount, type Logon, type OperatorLine, type ReadLine, type StoreRead,
 } from "./operator-records.ts";
 
@@ -469,9 +469,7 @@ export function buildBriefing(input: BuildInput): Built {
   // Known issues (section 14, N3).
   const ki = input.knownIssues;
   const kiBefore = (base?.line.body as { knownIssues?: { entries?: unknown } } | undefined)?.knownIssues?.entries;
-  // K2 keeps the list compactly: "id:s,..." with s one of o (open), b (by-design), p (partly-resolved), r (resolved).
-  const STATUS: Readonly<Record<string, string>> = { o: "open", b: "by-design", p: "partly-resolved", r: "resolved" };
-  const seen = new Map<number, string>(typeof kiBefore === "string" ? kiBefore.split(",").map((x) => x.split(":")).filter((x) => x.length === 2 && STATUS[x[1]!] !== undefined).map((x) => [Number(x[0]), STATUS[x[1]!]!] as [number, string]) : []);
+  const seen = knownIssueStatuses(kiBefore);
   const openKi = ki === undefined ? [] : ki.entries.filter((e) => e.status === "open" || e.status === "partly-resolved");
   const knownIssues: Briefing["knownIssues"] = {
     release: ki?.release ?? "unknown", open: openKi.length,
@@ -669,8 +667,61 @@ export function agentParagraph(b: Briefing, agentId: string, registry: ReadonlyS
   if (text.length > AGENT_PARAGRAPH_LIMIT) text = text.slice(0, AGENT_PARAGRAPH_LIMIT - 3) + "...";
   return text;
 }
-/** K2: the compact form of a known-issues list ("id:s,..."). */
-export const knownIssuesCompact = (ki: KnownIssues | undefined): string => (ki?.entries ?? []).filter((e) => e.status === "open" || e.status === "partly-resolved").map((e) => e.id + ":" + e.status.slice(0, 1)).join(",");
+/** K2: only open and partly resolved entries are remembered. A group lists ascending inclusive runs.
+ * No colon in this form: an older reader treats every entry as unseen. */
+export function knownIssuesCompact(ki: KnownIssues | undefined): string {
+  const groups: string[] = [];
+  for (const status of ["open", "partly-resolved"] as const) {
+    const ids = (ki?.entries ?? []).filter(e => e.status === status).map(e => e.id).sort((a, b) => a - b);
+    const runs: string[] = [];
+    for (let i = 0; i < ids.length; i++) {
+      const first = ids[i]!;
+      while (i + 1 < ids.length && ids[i + 1] === ids[i]! + 1) i++;
+      runs.push(first === ids[i] ? String(first) : first + "-" + ids[i]);
+    }
+    if (runs.length !== 0) groups.push(status[0] + "=" + runs.join(","));
+  }
+  return groups.join("|");
+}
+
+type IssueStatus = KnownIssue["status"];
+const ISSUE_STATUS = { o: "open", b: "by-design", p: "partly-resolved", r: "resolved" } as const;
+/** K2: accept the old id:s list too. On any malformed entry trust none of the line's list.
+ * Bound the text and the total expansion independently. Check a range before visiting any of its IDs. */
+export function knownIssueStatuses(entries: unknown): ReadonlyMap<number, IssueStatus> {
+  const seen = new Map<number, IssueStatus>();
+  if (typeof entries !== "string" || entries.length === 0 || entries.length > LINE_LIMIT) return seen;
+  if (!entries.includes("=")) {
+    for (const item of entries.split(",")) {
+      const pair = /^([1-9][0-9]{0,15}):([obpr])$/.exec(item);
+      if (!pair) return new Map();
+      const id = Number(pair[1]);
+      if (!Number.isSafeInteger(id) || seen.has(id)) return new Map();
+      seen.set(id, ISSUE_STATUS[pair[2] as keyof typeof ISSUE_STATUS]);
+    }
+    return seen;
+  }
+  const groups = new Set<string>();
+  for (const group of entries.split("|")) {
+    const tag = group[0];
+    if ((tag !== "o" && tag !== "p") || group[1] !== "=" || groups.has(tag)) return new Map();
+    groups.add(tag);
+    let previous = 0;
+    for (const run of group.slice(2).split(",")) {
+      const pair = /^([1-9][0-9]{0,15})(?:-([1-9][0-9]{0,15}))?$/.exec(run);
+      if (!pair) return new Map();
+      const first = Number(pair[1]), last = Number(pair[2] ?? pair[1]);
+      if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first <= previous ||
+          (pair[2] !== undefined && last <= first) || last - first >= LINE_LIMIT - seen.size) return new Map();
+      for (let id = first; id <= last; id++) {
+        if (seen.has(id)) return new Map();
+        seen.set(id, ISSUE_STATUS[tag]);
+      }
+      previous = last;
+    }
+  }
+  return seen;
+}
 /** N4: the known-issues list shipped with the installed release, or undefined. */
 export function readKnownIssues(path: string): KnownIssues | undefined {
   const value = readJsonFile(path) as Partial<KnownIssues> | undefined;

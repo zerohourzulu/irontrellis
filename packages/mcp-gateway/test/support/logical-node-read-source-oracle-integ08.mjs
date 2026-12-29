@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { virtualNegatives, parse, declarationsOf, observeWork, astRecord, noAcquisition }
   from './logical-node-read-legacy-access-final44b-v1.mjs';
 import { evaluateCurrentOwnerClosure } from './logical-node-read-owner-closure-final44b-v2.mjs';
-const DATA_SHA256 = 'fed1d37bd69ab6f92750e7b7f64a67a6c3e42a32122e40a984e85a2eb4ffa0e1';
+const DATA_SHA256 = '1d1371f8437617081c6b05383218120c8dc1c6b53b0387f6e731196ab66b2be9';
 const sha = v => createHash('sha256').update(v).digest('hex');
 const blob = v => createHash('sha1').update(`blob ${v.length}\0`).update(v).digest('hex');
 const need = (ok, label) => { if (!ok) throw new Error(`E05 final44bad candidate: ${label}`); };
@@ -69,7 +69,7 @@ function loadData() {
   need(sha(bytes) === DATA_SHA256, 'exact reviewed source-data bytes');
   const data = JSON.parse(bytes);
   need(data.schema === 'e05-mem-assembly-source-data/integ08' && data.acceptedE05Binding === false &&
-       data.productSourceBasis.kind === 'git-commit' && data.productSourceBasis.gitHead === '9571c9624f269402a26aaf751434cfc8dcb9b249' && data.productSourceBasis.gitTree === '8ea033eb3b6d9a156ff7ae171c99a28eb0615ea2', 'explicit product/context identity');
+       data.productSourceBasis.kind === 'git-commit' && data.productSourceBasis.gitHead === 'b9bedc828b425a7d70f6481dc6d663ad2fe9dd31' && data.productSourceBasis.gitTree === 'bd6a20e253953f6600e455809e261b57dd9b4908', 'explicit product/context identity');
   return data;
 }
 export function assertCurrentReaderSource({ rootURL, variant = 'baseline' }) {
